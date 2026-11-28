@@ -560,6 +560,23 @@ struct KindPicker: View {
     }
 }
 
+/// Minutes entry: the text field plus a native Stepper, so logging
+/// time is typeable and steppable (1…1440).
+struct MinutesField: View {
+    @Binding var minutes: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            TextField("Minutes", text: $minutes)
+            Stepper("", value: Binding(
+                get: { Int(minutes) ?? 60 },
+                set: { minutes = String($0) }
+            ), in: 1...1440)
+            .labelsHidden()
+        }
+    }
+}
+
 /// Unified view selector, web ViewSelector parity: one joined icon
 /// group (Full · Slim · Grid · Tile, in web order), icon-only with
 /// help tooltips and the web's Ctrl+Shift+1…4 shortcuts. Shared by

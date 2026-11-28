@@ -550,7 +550,7 @@ struct TimeEntryRow: View {
             if editing {
                 TextField("Title", text: $title)
                 HStack {
-                    TextField("Minutes", text: $minutes)
+                    MinutesField(minutes: $minutes)
                     DatePicker("Day", selection: Binding(
                         get: { parseDay(date) ?? Date() },
                         set: { date = dayString($0) }
@@ -616,7 +616,7 @@ struct ManualEntryForm: View {
                 )
             }
                 KindPicker(kind: $kind)
-            TextField("Minutes", text: $minutes)
+            MinutesField(minutes: $minutes)
             DatePicker("Day", selection: Binding(
                 get: { parseDay(date.isEmpty ? defaultDay : date) ?? Date() },
                 set: { date = dayString($0) }
