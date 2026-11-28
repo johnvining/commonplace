@@ -105,6 +105,7 @@ struct DSButton: View {
             .foregroundStyle(DS.ink)
             .overlay(RoundedRectangle(cornerRadius: 5).stroke(DS.hairline, lineWidth: 1))
             .clipShape(RoundedRectangle(cornerRadius: 5))
+            .handPointer()
     }
 }
 
@@ -129,8 +130,21 @@ struct LoadStateView: View {
     }
 }
 
-/// Web edit-input treatment: hairline border, 3pt radius, quiet padding.
 extension View {
+    /// The macOS link pointer over anything clickable. Applied inside
+    /// the shared controls (DSButton, DSIconButton, DSButtonLabel,
+    /// links) so no page hand-rolls its own hover behaviour.
+    @ViewBuilder func handPointer() -> some View {
+        #if os(macOS)
+        onHover { hovering in
+            if hovering { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+        }
+        #else
+        self
+        #endif
+    }
+
+    /// Web edit-input treatment: hairline border, 3pt radius, quiet padding.
     func dsInput() -> some View {
         self
             .textFieldStyle(.plain)
@@ -163,5 +177,6 @@ struct DSIconButton: View {
         .clipShape(RoundedRectangle(cornerRadius: 5))
         .help(label)
         .accessibilityLabel(label)
+        .handPointer()
     }
 }

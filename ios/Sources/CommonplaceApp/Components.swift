@@ -27,6 +27,8 @@ struct CopyNickButton: View {
                 Text(nick).font(DS.mono(11))
             }.foregroundStyle(DS.faint)
         }
+        .buttonStyle(.plain)
+        .handPointer()
     }
 }
 
@@ -256,6 +258,7 @@ struct OpenInWebButton: View {
             }
             .buttonStyle(.plain)
             .help("Open this page on the website")
+            .handPointer()
         }
     }
 }
@@ -273,6 +276,7 @@ struct DSButtonLabel: View {
             .foregroundStyle(DS.ink)
             .overlay(RoundedRectangle(cornerRadius: 4).stroke(DS.hairline, lineWidth: 1))
             .clipShape(RoundedRectangle(cornerRadius: 4))
+            .handPointer()
     }
 }
 
@@ -291,6 +295,7 @@ struct NoteTag: View {
             .frame(height: 19)
             .background(tint)
             .clipShape(RoundedRectangle(cornerRadius: 2))
+            .handPointer()
     }
 }
 
@@ -569,6 +574,7 @@ struct UnifiedViewSelector: View {
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                 }
                 .buttonStyle(.plain)
+                .handPointer()
                 .help("\(v.label) (Ctrl+Shift+\(v.key))")
                 .keyboardShortcut(KeyEquivalent(v.key), modifiers: [.control, .shift])
                 if idx < views.count - 1 {

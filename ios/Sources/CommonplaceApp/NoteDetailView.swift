@@ -138,6 +138,7 @@ struct NoteDetailView: View {
                         // of the reading card (labels via help).
                         HStack(spacing: 6) {
                             Spacer()
+                            if let nick = note.nick { CopyNickButton(nick: nick) }
                             DSIconButton(systemImage: starred ? "star.fill" : "star", selected: starred, label: starred ? "Starred" : "Star") { toggleStar() }
                                 .keyboardShortcut("s", modifiers: [.control])
                             DSIconButton(systemImage: "pencil", label: "Edit") { beginEditing() }
@@ -249,7 +250,6 @@ struct NoteDetailView: View {
                                         }
                                     }
                                 }
-                                if let nick = note.nick { CopyNickButton(nick: nick) }
                             }
                             .padding(.vertical, 2)
                         }
