@@ -28,16 +28,17 @@ enum DS {
         #endif
     }
 
+    // Values are the web's tokens (site/_minimal.scss), light/dark.
     static let ink = dynamic(light: (0.106, 0.106, 0.102), dark: (0.894, 0.894, 0.878))
-    static let muted = dynamic(light: (0.431, 0.431, 0.420), dark: (0.62, 0.62, 0.60))
-    static let faint = dynamic(light: (0.639, 0.639, 0.624), dark: (0.45, 0.45, 0.44))
-    static let hairline = dynamic(light: (0.906, 0.906, 0.890), dark: (0.22, 0.22, 0.21))
-    static let surface = dynamic(light: (1, 1, 1), dark: (0.09, 0.10, 0.12))
-    static let hover = dynamic(light: (0.949, 0.949, 0.937), dark: (0.14, 0.15, 0.17))
-    static let accent = dynamic(light: (0.145, 0.341, 0.788), dark: (0.45, 0.62, 1.0))
-    static let accentSoft = dynamic(light: (0.933, 0.953, 0.992), dark: (0.13, 0.20, 0.35))
-    static let pile = dynamic(light: (0.482, 0.247, 0.639), dark: (0.75, 0.55, 0.90))
-    static let pileSoft = dynamic(light: (0.961, 0.933, 0.976), dark: (0.25, 0.16, 0.32))
+    static let muted = dynamic(light: (0.431, 0.431, 0.420), dark: (0.608, 0.608, 0.588))
+    static let faint = dynamic(light: (0.639, 0.639, 0.624), dark: (0.420, 0.420, 0.404))
+    static let hairline = dynamic(light: (0.906, 0.906, 0.890), dark: (0.149, 0.153, 0.165))
+    static let surface = dynamic(light: (1, 1, 1), dark: (0.090, 0.094, 0.106))
+    static let hover = dynamic(light: (0.949, 0.949, 0.937), dark: (0.114, 0.122, 0.137))
+    static let accent = dynamic(light: (0.145, 0.341, 0.788), dark: (0.494, 0.643, 1.0))
+    static let accentSoft = dynamic(light: (0.933, 0.953, 0.992), dark: (0.102, 0.137, 0.220))
+    static let pile = dynamic(light: (0.482, 0.247, 0.639), dark: (0.776, 0.604, 0.902))
+    static let pileSoft = dynamic(light: (0.961, 0.933, 0.976), dark: (0.141, 0.102, 0.173))
     static let danger = dynamic(light: (0.72, 0.16, 0.12), dark: (1.0, 0.55, 0.48))
 
     static func ui(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
