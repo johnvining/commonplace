@@ -831,8 +831,11 @@ struct TypeaheadField: View {
     }
 }
 
-/// Chips + typeahead for a multi-select (a note's piles/ideas, a work's
-/// authors). The parent owns the API calls via onAdd/onRemove/onCreateNew.
+/// Chips + input in ONE bordered flow box — the web's PillInput:
+/// existing values are chips with an x, the text field flows right
+/// after the last chip inside the same border, and the border picks
+/// up the accent while the field has focus. Adds/removes save per
+/// action (the parent owns the API calls).
 struct PillEditor: View {
     let placeholder: String
     var tint: Color = DS.accentSoft
@@ -844,39 +847,137 @@ struct PillEditor: View {
     var focusSignal: Binding<Int>? = nil
     var onTab: ((Bool) -> Void)? = nil
 
+    @State private var query = ""
+    @State private var matches: [PickOption] = []
+    @State private var highlighted = 0
+    @State private var searchTask: Task<Void, Never>?
+    @FocusState private var inputFocused: Bool
+
+    private var trimmed: String { query.trimmingCharacters(in: .whitespaces) }
+    private var filtered: [PickOption] {
+        matches.filter { opt in
+            !selected.contains { $0.id == opt.id } &&
+            !selected.contains { $0.name.lowercased() == opt.name.lowercased() }
+        }
+    }
+    private var canCreate: Bool {
+        onCreateNew != nil && trimmed.count >= 1 &&
+            !filtered.contains { $0.name.lowercased() == trimmed.lowercased() }
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if !selected.isEmpty {
-                FlowLayout(spacing: 4) {
-                    ForEach(selected) { option in
-                        HStack(spacing: 4) {
-                            Text(option.name)
-                                .font(DS.ui(12))
-                                .foregroundStyle(tint == DS.pileSoft ? DS.pile : DS.accent)
-                                .lineLimit(1)
-                            Button("×") { onRemove(option) }
-                                .font(DS.ui(12, weight: .bold))
-                                .foregroundStyle(DS.muted)
-                                .buttonStyle(.borderless)
+        VStack(alignment: .leading, spacing: 4) {
+            FlowLayout(spacing: 4) {
+                ForEach(selected) { option in
+                    HStack(spacing: 4) {
+                        Text(option.name)
+                            .font(DS.ui(12))
+                            .foregroundStyle(tint == DS.pileSoft ? DS.pile : DS.accent)
+                            .lineLimit(1)
+                        Button("×") { onRemove(option) }
+                            .font(DS.ui(12, weight: .bold))
+                            .foregroundStyle(DS.muted)
+                            .buttonStyle(.borderless)
+                            .handPointer()
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(tint)
+                    .clipShape(RoundedRectangle(cornerRadius: 2))
+                }
+                TextField(placeholder, text: $query)
+                    .font(DS.ui(13.5))
+                    .textFieldStyle(.plain)
+                    .autocorrectionDisabled()
+                    .focused($inputFocused)
+                    .frame(minWidth: 130, maxWidth: 240, alignment: .leading)
+                    .onChange(of: focusSignal?.wrappedValue) { newValue in
+                        if let newValue, newValue > 0 { inputFocused = true }
+                    }
+                    .onKeyPress(phases: .down) { press in
+                        if press.key == .tab, let onTab {
+                            onTab(press.modifiers.contains(.shift))
+                            return .handled
                         }
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(tint)
-                        .clipShape(RoundedRectangle(cornerRadius: 2))
+                        if press.key == .downArrow {
+                            highlighted = min(highlighted + 1, filtered.count - 1); return .handled
+                        }
+                        if press.key == .upArrow {
+                            highlighted = max(highlighted - 1, 0); return .handled
+                        }
+                        if press.key == .return, filtered.indices.contains(highlighted) {
+                            onAdd(filtered[highlighted]); query = ""; matches = []
+                            return .handled
+                        }
+                        return .ignored
+                    }
+                    .onChange(of: query) { scheduleSearch() }
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 5)
+            .background(DS.surface)
+            .overlay(RoundedRectangle(cornerRadius: 3).stroke(inputFocused ? DS.accent : DS.hairline, lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: 3))
+
+            if !filtered.isEmpty || canCreate {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(filtered.enumerated()), id: \.element.id) { idx, option in
+                        Button {
+                            onAdd(option); query = ""; matches = []
+                        } label: {
+                            HStack(spacing: 6) {
+                                Text(option.name).font(DS.ui(13.5)).lineLimit(1)
+                                if let sub = option.subtitle {
+                                    Text(sub).font(DS.ui(11)).foregroundStyle(DS.muted)
+                                }
+                                Spacer()
+                            }
+                            .foregroundStyle(DS.ink)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(idx == highlighted ? DS.accentSoft : Color.clear)
+                            .overlay(alignment: .leading) {
+                                if idx == highlighted {
+                                    Rectangle().fill(DS.accent).frame(width: 2)
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .focusable(false)
+                        .handPointer()
+                    }
+                    if canCreate {
+                        Button {
+                            onCreateNew?(trimmed); query = ""; matches = []
+                        } label: {
+                            Text("+ \(trimmed)")
+                                .font(DS.ui(13.5, weight: .medium))
+                                .foregroundStyle(DS.accent)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 8).padding(.vertical, 4)
+                        }
+                        .buttonStyle(.plain)
+                        .focusable(false)
+                        .handPointer()
                     }
                 }
+                .background(DS.surface)
+                .overlay(RoundedRectangle(cornerRadius: 4).stroke(DS.hairline, lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: 4))
             }
-            TypeaheadField(
-                placeholder: placeholder,
-                tint: tint,
-                load: load,
-                onPick: onAdd,
-                onCreate: onCreateNew,
-                excludeIds: Set(selected.map(\.id)),
-                excludeNames: Set(selected.map { $0.name.lowercased() }),
-                focusSignal: focusSignal,
-                onTab: onTab
-            )
+        }
+    }
+
+    private func scheduleSearch() {
+        searchTask?.cancel()
+        let q = trimmed
+        guard q.count >= 3 else { matches = []; return }
+        searchTask = Task {
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            if Task.isCancelled { return }
+            let results = await load(q)
+            if Task.isCancelled { return }
+            await MainActor.run { matches = results; highlighted = 0 }
         }
     }
 }
