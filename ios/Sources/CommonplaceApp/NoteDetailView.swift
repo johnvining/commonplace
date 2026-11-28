@@ -204,9 +204,6 @@ struct NoteDetailView: View {
                                     .font(DS.ui(13))
                                     .foregroundStyle(DS.muted)
                                 }
-                                if let ts = note.titleSource, !ts.isEmpty {
-                                    Text("title source: \(ts)").font(DS.ui(11)).foregroundStyle(DS.muted)
-                                }
                                 if let t = note.text, !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                                     NoteText(text: t)
                                 }
