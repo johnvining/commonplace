@@ -19,7 +19,7 @@ struct MaintenanceView: View {
                 Section {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(task.title ?? task.id ?? "").font(DS.ui(14, weight: .medium))
-                        Text("#\(task.issue ?? 0) · \(task.pending == true ? "Pending" : "Done")")
+                        Text((task.issue.map { "#\($0) · " } ?? "") + (task.pending == true ? "Pending" : "Done"))
                             .font(DS.ui(11)).foregroundStyle(task.pending == true ? DS.accent : DS.muted)
                         if let d = task.description {
                             Text(d).font(DS.ui(12)).foregroundStyle(DS.muted)
@@ -33,15 +33,20 @@ struct MaintenanceView: View {
                     } else {
                         HStack {
                             DSButton(title: "Dry run") { run(task, dry: true) }
+                                .disabled(jobs[task.id ?? ""]?.status == "running")
                             DSButton(title: "Run") { confirming = task.id }
+                                .disabled(jobs[task.id ?? ""]?.status == "running")
                         }
                     }
                     if let job = jobs[task.id ?? ""] {
                         Text("\(job.status == "running" ? "Running" : "Finished") — \(job.status ?? "")")
                             .font(DS.ui(11)).foregroundStyle(DS.muted)
-                        Text((job.output ?? []).joined(separator: "\n"))
-                            .font(DS.mono(11))
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        ScrollView {
+                            Text((job.output ?? []).joined(separator: "\n"))
+                                .font(DS.mono(11))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(maxHeight: 300)
                     }
                 }
             }

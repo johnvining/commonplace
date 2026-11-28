@@ -18,8 +18,8 @@ struct FlipView: View {
             if !loaded {
                 LoadingBlock()
             } else if done || index >= deck.count {
-                Section { Text(deck.isEmpty ? "Nothing due for review." : "Deck finished — nice work.").font(DS.ui(13)).foregroundStyle(DS.muted) }
-                Section { DSButton(title: "Load deck") { load() } }
+                Section { Text(deck.isEmpty ? "Nothing left to review today." : "Done.").font(DS.ui(13)).foregroundStyle(DS.muted) }
+                Section { DSButton(title: "Deal again") { load() } }
             } else {
                 let n = deck[index]
                 Section {
@@ -51,7 +51,6 @@ struct FlipView: View {
                             .disabled(index == 0).opacity(index == 0 ? 0.5 : 1)
                         DSButton(title: "Skip") { index += 1 }
                     }.disabled(rating)
-                    Text("\(index + 1) of \(deck.count)")
                         .font(DS.ui(12)).monospacedDigit().foregroundStyle(DS.muted)
                 }
                 .listRowSeparator(.hidden)
@@ -76,7 +75,6 @@ struct FlipView: View {
         }
         .refreshable { load() }
         .task { load() }
-        .onAppear { if !deck.isEmpty { load() } }
     }
 
     private func load() {
