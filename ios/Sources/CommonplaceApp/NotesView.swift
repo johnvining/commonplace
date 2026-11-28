@@ -22,7 +22,7 @@ struct NotesView: View {
     @State private var error: String?
     @State private var newNoteId: String?
     @State private var showingNewNote = false
-    @AppStorage("notesViewMode") private var viewMode = "slim"
+    @AppStorage("notesViewMode") private var viewMode = "full"
     // Keyboard focus + multi-selection (issue #406): focus moves with
     // j/k in Full view; x toggles the focused note in the other modes.
     @State private var focusedIndex = 0

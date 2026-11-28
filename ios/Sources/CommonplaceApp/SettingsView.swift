@@ -41,6 +41,16 @@ struct SettingsView: View {
             } header: { DSLabel(text: "Server") }
 
             Section {
+                Picker("Appearance", selection: $state.themeMode) {
+                    Text("System").tag("system")
+                    Text("Day").tag("day")
+                    Text("Night").tag("night")
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            } header: { DSLabel(text: "Appearance") }
+
+            Section {
                 field("Current password") {
                     SecureField("Current password", text: $oldPassword)
                         .dsInput().font(DS.ui(13))

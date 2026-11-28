@@ -40,6 +40,8 @@ final class AppState: ObservableObject {
         timerStartedAt = nil
         UserDefaults.standard.removeObject(forKey: "time_timer_v1")
         counts = nil
+        recentIdeasList = []
+        recentPiles = []
         nickMemo = [:]
         recentNotesCache = []
         pins = []
@@ -83,6 +85,9 @@ final class AppState: ObservableObject {
     @Published var maintenancePending: Int = 0
     /// Library totals shown grey beside sidebar sections.
     @Published var counts: StatsCounts?
+    /// Sidebar recents (web Sidebar: 15 recent ideas + piles).
+    @Published var recentIdeasList: [Idea] = []
+    @Published var recentPiles: [Pile] = []
     /// Quick-bar overlay visibility (Cmd+K).
     @Published var quickBarOpen = false
     /// Keyboard-shortcuts help overlay (? / Ctrl+/).
@@ -187,6 +192,15 @@ final class AppState: ObservableObject {
     func refreshCounts() async {
         guard isSignedIn else { return }
         counts = try? await client.stats()
+    }
+
+    /// Sidebar recent ideas/piles (web Sidebar, 15 each).
+    func refreshRecents() async {
+        guard isSignedIn else { return }
+        async let ideas = try? client.recentIdeas()
+        async let piles = try? client.recentPilesList()
+        if let ideas = await ideas { recentIdeasList = Array(ideas.prefix(15)) }
+        if let piles = await piles { recentPiles = Array(piles.prefix(15)) }
     }
 
     func persistTimer() {

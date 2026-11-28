@@ -33,12 +33,14 @@ struct CommonplaceApp: App {
                 if state.isSignedIn {
                     await state.refreshPins()
                     await state.refreshCounts()
+                    await state.refreshRecents()
                     await state.refreshMaintenancePending()
                     await state.syncRunningTimer()
                     state.startTimerPolling()
                 }
             }
         }
+        .defaultSize(width: 1180, height: 760)
         .commands {
             #if os(macOS)
             CommandGroup(replacing: .newItem) {

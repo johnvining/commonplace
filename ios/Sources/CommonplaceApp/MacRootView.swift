@@ -82,6 +82,57 @@ struct MacRootView: View {
                     .fill(DS.accent)
                     .frame(width: 7, height: 7)
                     .help("\(state.maintenancePending) open maintenance tasks")
+                if !state.recentIdeasList.isEmpty {
+                    Section("Recent Ideas") {
+                        ForEach(state.recentIdeasList, id: \._id) { idea in
+                            Button {
+                                routedType = "idea"; routedId = idea._id
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Text(idea.name ?? "").font(DS.ui(12)).lineLimit(1)
+                                    Spacer()
+                                    if let n = idea.note_count {
+                                        Text("\(n)").font(DS.ui(11)).monospacedDigit().foregroundStyle(DS.faint)
+                                    }
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .handPointer()
+                        }
+                    }
+                }
+                if !state.recentPiles.isEmpty {
+                    Section("Recent Piles") {
+                        ForEach(state.recentPiles, id: \._id) { pile in
+                            Button {
+                                routedType = "pile"; routedId = pile._id
+                            } label: {
+                                HStack(spacing: 6) {
+                                    PileSidebarLabel(name: pile.name ?? "")
+                                    Spacer()
+                                    if let n = pile.note_count {
+                                        Text("\(n)").font(DS.ui(11)).monospacedDigit().foregroundStyle(DS.faint)
+                                    }
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .handPointer()
+                        }
+                    }
+                }
+                if state.maintenancePending > 0 {
+                    Section {
+                        Button {
+                            section = "maintenance"; routedType = nil; routedId = nil
+                        } label: {
+                            Text("\(state.maintenancePending) maintenance task(s) to run")
+                                .font(DS.ui(12)).underline().foregroundStyle(DS.accent)
+                        }
+                        .buttonStyle(.plain)
+                        .handPointer()
+                    }
+                }
+
             }
         }
         .tag(s.id)
@@ -116,11 +167,19 @@ struct MacRootView: View {
                                     Image(systemName: pin.typeIcon)
                                         .font(DS.ui(11)).foregroundStyle(DS.muted)
                                         .frame(width: 16, height: 16)
-                                    Text(pin.label ?? pin.id)
-                                        .font(DS.ui(12)).lineLimit(1)
+                                    sidebarPinLabel(pin)
                                     if pin.pending == true {
                                         Text("pending").font(DS.ui(9)).foregroundStyle(DS.faint)
                                     }
+                                    Spacer()
+                                    Button {
+                                        state.queueUnpin(type: pin.type, id: pin.id)
+                                    } label: {
+                                        Image(systemName: "star.fill").font(DS.ui(10)).foregroundStyle(DS.muted)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help("Unstar")
+                                    .handPointer()
                                 }
                             }
                             .buttonStyle(.plain)
@@ -128,7 +187,7 @@ struct MacRootView: View {
                     }
                 }
             }
-            .navigationSplitViewColumnWidth(min: 180, ideal: 210, max: 260)
+            .navigationSplitViewColumnWidth(min: 180, ideal: 190, max: 240)
             .safeAreaInset(edge: .bottom) {
                 if state.timerIsRunning {
                     SidebarTimerView()
@@ -217,6 +276,37 @@ struct MacRootView: View {
         case "ideas": return c.ideas
         case "piles": return c.piles
         default: return nil
+        }
+    }
+
+    private func PileSidebarLabel(name: String) -> some View {
+        let parts = PileTag.split(name)
+        return HStack(spacing: 6) {
+            if let pre = parts.pre {
+                Text(pre.uppercased()).font(DS.ui(10, weight: .semibold)).tracking(0.6).foregroundStyle(DS.faint)
+            }
+            Text(parts.value).font(DS.ui(12)).lineLimit(1)
+        }
+    }
+
+    @ViewBuilder
+    private func sidebarPinLabel(_ pin: PinItem) -> some View {
+        let label = pin.label ?? pin.id
+        if pin.type == "pile" {
+            let parts = PileTag.split(label)
+            HStack(spacing: 6) {
+                if let pre = parts.pre {
+                    Text(pre.uppercased()).font(DS.ui(10, weight: .semibold)).tracking(0.6).foregroundStyle(DS.faint)
+                }
+                Text(parts.value).font(DS.ui(12)).lineLimit(1)
+            }
+            .opacity(pin.pending == true ? 0.6 : 1)
+        } else if pin.type == "work" {
+            Text(label).font(DS.ui(12)).italic().lineLimit(1)
+                .opacity(pin.pending == true ? 0.6 : 1)
+        } else {
+            Text(label).font(DS.ui(12)).lineLimit(1)
+                .opacity(pin.pending == true ? 0.6 : 1)
         }
     }
 
