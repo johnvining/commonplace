@@ -6,6 +6,7 @@ struct SettingsView: View {
     @State private var message: String?
     @State private var oldPassword = ""
     @State private var newPassword = ""
+    @AppStorage("reading_scale") private var readingScale: Double = 1.0
 
     var body: some View {
         List {
@@ -49,6 +50,16 @@ struct SettingsView: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
             } header: { DSLabel(text: "Appearance") }
+
+            Section {
+                Picker("Reading size", selection: $readingScale) {
+                    Text("Small").tag(0.9)
+                    Text("Default").tag(1.0)
+                    Text("Large").tag(1.15)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            } header: { DSLabel(text: "Reading size") }
 
             Section {
                 field("Current password") {

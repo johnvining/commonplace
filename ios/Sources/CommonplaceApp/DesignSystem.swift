@@ -54,7 +54,11 @@ enum DS {
     /// The web's reading face (Iowan Old Style, Charter, Georgia). Apple's
     /// system serif is visibly tighter and harder to read at note sizes.
     static func reading(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
-        .custom("Iowan Old Style", size: size).weight(weight)
+        // Reading-size preference (Settings > Reading size): scales
+        // note text only, never UI chrome.
+        let stored = UserDefaults.standard.double(forKey: "reading_scale")
+        let scale = stored > 0 ? CGFloat(stored) : 1
+        return .custom("Iowan Old Style", size: size * scale).weight(weight)
     }
     /// Web note title: 15pt sans, semibold, 1.3 line height.
     static func noteTitle(_ size: CGFloat = 15) -> Font {
