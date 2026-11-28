@@ -178,7 +178,7 @@ struct NoteDetailView: View {
                         // on the web the blue bar means keyboard-selected,
                         // and this note is not in a selection.)
                         readingCard(note: note)
-                        .listRowInsets(EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 12))
+                        .listRowInsets(.readingRow)
                         .listRowBackground(DS.background)
                     }
                 }

@@ -70,10 +70,13 @@ enum DS {
 }
 
 /// The standard content padding: every list/content row uses these
-/// insets so pages line up (16pt sides, 6pt vertical).
+/// insets so pages line up on ONE left margin (20pt sides — slightly
+/// wider than the web's 16px at the user's request — 6pt vertical).
 extension EdgeInsets {
-    static let standardRow = EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16)
-    static let standardRowWide = EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16)
+    static let standardRow = EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20)
+    static let standardRowWide = EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20)
+    /// Reading rows: same 20pt sides, more air above/below.
+    static let readingRow = EdgeInsets(top: 12, leading: 20, bottom: 12, trailing: 20)
 }
 
 /// Small uppercase section label, like the web's form labels.

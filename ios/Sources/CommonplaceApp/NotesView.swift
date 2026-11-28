@@ -132,7 +132,7 @@ struct NotesView: View {
                                 DSButton(title: "Load more") { loadRecent(page: page + 1) }
                             }
                         }
-                        .padding(16)
+                        .padding(.horizontal, 20).padding(.vertical, 16)
                     }
                     .refreshable { loadRecent() }
     }
@@ -226,7 +226,7 @@ struct NotesView: View {
         List {
             headerControls
                 .listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
 
             if let error {
                 Text(error).font(DS.ui(12)).foregroundStyle(DS.danger)
@@ -251,9 +251,7 @@ struct NotesView: View {
                     #endif
                 }
                 .listRowSeparatorTint(DS.hairline)
-                .listRowInsets(viewMode == "full"
-                    ? EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 12)
-                    : EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                .listRowInsets(viewMode == "full" ? .readingRow : .standardRowWide)
             }
             if !loaded {
                 LoadingBlock()

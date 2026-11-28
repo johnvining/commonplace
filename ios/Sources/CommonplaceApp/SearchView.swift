@@ -71,7 +71,7 @@ struct SearchView: View {
                         }
                     }
                     .listRowSeparator(.hidden)
-                    .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
+                    .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
                 }
                 if searching { LoadStateView(state: .loading) }
                 if let error { Text(error).font(DS.ui(12)).foregroundStyle(DS.danger) }

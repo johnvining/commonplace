@@ -31,6 +31,7 @@ struct WorksListView: View {
                 }
             }
             .listRowSeparator(.hidden)
+            .listRowInsets(.standardRow)
         }
         .listStyle(.plain)
         .listSectionSeparator(.hidden)
@@ -84,6 +85,7 @@ struct AuthorsListView: View {
                 }
             }
             .listRowSeparator(.hidden)
+            .listRowInsets(.standardRow)
         }
         .listStyle(.plain)
         .listSectionSeparator(.hidden)
@@ -137,6 +139,7 @@ struct IdeasListView: View {
                 }
             }
             .listRowSeparator(.hidden)
+            .listRowInsets(.standardRow)
         }
         .listStyle(.plain)
         .listSectionSeparator(.hidden)
