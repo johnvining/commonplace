@@ -631,6 +631,12 @@ struct AuthorDetailView: View {
                         .listRowSeparator(.hidden)
                     }
                 }
+                Section {
+                    NavigationLink { AuthorAllNotesView(authorId: authorId, authorName: a.name ?? "Author") } label: {
+                        Text("See all notes").font(DS.ui(13)).foregroundStyle(DS.accent)
+                    }
+                }
+                .listRowSeparator(.hidden)
                 Section(header: Text("Notes — showing \(notes.count) of \(a.note_count ?? notes.count)")) {
                     ForEach(notes, id: \.stableId) { n in
                         NavigationLink { NoteDetailView(noteId: n._id ?? "") } label: { NoteRow(note: n) }
@@ -714,6 +720,52 @@ struct AuthorDetailView: View {
     private func toggleStar() {
         if starred { state.queueUnpin(type: "auth", id: authorId) }
         else { state.queuePin(type: "auth", id: authorId, label: author?.name, href: "/auth/\(authorId)") }
+    }
+}
+
+/// Every note by or on works by this author (web AuthorNotes),
+/// grouped by work where there is one.
+struct AuthorAllNotesView: View {
+    @EnvironmentObject var state: AppState
+    let authorId: String
+    let authorName: String
+    @State private var notes: [Note] = []
+    @State private var loaded = false
+    @State private var error: String?
+
+    private var groups: [(work: String, notes: [Note])] {
+        var order: [String] = []
+        var byWork: [String: [Note]] = [:]
+        for n in notes {
+            let key = n.work?.name ?? "No work"
+            if byWork[key] == nil { order.append(key) }
+            byWork[key, default: []].append(n)
+        }
+        return order.map { ($0, byWork[$0] ?? []) }
+    }
+
+    var body: some View {
+        List {
+            if let error { Text(error).font(DS.ui(12)).foregroundStyle(DS.danger) }
+            if !loaded { LoadingBlock() }
+            ForEach(groups, id: \.work) { group in
+                Section(group.work) {
+                    ForEach(group.notes, id: \.stableId) { n in
+                        NavigationLink { NoteDetailView(noteId: n._id ?? "") } label: { NoteFlowRow(note: n) }
+                    }
+                    .listRowSeparator(.hidden)
+                }
+                .listRowInsets(.standardRow)
+            }
+        }
+        .listStyle(.plain)
+        .listSectionSeparator(.hidden)
+        .navigationTitle("All notes")
+        .task {
+            do { notes = try await state.client.authorAllNotes(id: authorId) }
+            catch { self.error = "Load failed: \(describe(error))" }
+            loaded = true
+        }
     }
 }
 

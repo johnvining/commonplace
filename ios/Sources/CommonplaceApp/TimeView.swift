@@ -597,6 +597,8 @@ struct ManualEntryForm: View {
     @State private var title = ""
     @State private var pile = ""
     @State private var pileName = ""
+    @State private var work = ""
+    @State private var workName = ""
     @State private var kind = "writing"
     @State private var minutes = ""
     @State private var date = ""
@@ -625,6 +627,26 @@ struct ManualEntryForm: View {
                     }
                 )
             }
+            if !work.isEmpty {
+                HStack {
+                    Text(workName.isEmpty ? work : workName).italic()
+                    Spacer()
+                    Button("Clear") { work = ""; workName = "" }
+                }
+            } else {
+                TypeaheadField(
+                    placeholder: "Link a work…",
+                    load: { q in ((try? await state.client.autocompleteWorks(q)) ?? []).compactMap { w in w._id.map { PickOption(id: $0, name: w.name ?? "") } } },
+                    onPick: { opt in work = opt.id; workName = opt.name },
+                    onCreate: { name in
+                        Task {
+                            if let w = try? await state.client.createWork(name: name), let id = w._id {
+                                await MainActor.run { work = id; workName = w.name ?? name }
+                            }
+                        }
+                    }
+                )
+            }
                 KindPicker(kind: $kind)
             MinutesField(minutes: $minutes)
             DatePicker("Day", selection: Binding(
@@ -639,8 +661,13 @@ struct ManualEntryForm: View {
     private func save() {
         guard let m = Int(minutes), m >= 1 else { self.error = "Minutes must be ≥ 1."; return }
         let pileId = pile.trimmingCharacters(in: .whitespaces).isEmpty ? nil : pile
-        let body = TimeEntryBody(title: title.isEmpty ? nil : title,
-                                 pile: pileId, kind: kind, minutes: m,
+        let workId = work.trimmingCharacters(in: .whitespaces).isEmpty ? nil : work
+        guard !(title.trimmingCharacters(in: .whitespaces).isEmpty && pileId == nil && workId == nil) else {
+            self.error = "Give the entry a title, a pile or a work."
+            return
+        }
+        var body = TimeEntryBody(title: title.isEmpty ? nil : title,
+                                 pile: pileId, work: workId, kind: kind, minutes: m,
                                  date: date.isEmpty ? defaultDay : date)
         Task {
             do {
