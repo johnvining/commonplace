@@ -274,7 +274,7 @@ struct MacRootView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(DS.surface)
+            .background(DS.background)
             .zIndex(1)
             }
         }

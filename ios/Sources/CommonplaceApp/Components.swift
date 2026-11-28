@@ -288,13 +288,13 @@ struct NoteTag: View {
 
     var body: some View {
         Text(name)
-            .font(DS.ui(11))
+            .font(DS.ui(12))
             .foregroundStyle(color)
             .lineLimit(1)
-            .padding(.horizontal, 5)
+            .padding(.horizontal, 6)
             .frame(height: 19)
             .background(tint)
-            .clipShape(RoundedRectangle(cornerRadius: 2))
+            .clipShape(RoundedRectangle(cornerRadius: 0))
             .handPointer()
     }
 }
@@ -306,21 +306,22 @@ struct PileTag: View {
 
     var body: some View {
         let parts = Self.split(name)
-        HStack(spacing: 4) {
+        HStack(spacing: 6) {
             if let pre = parts.pre {
                 Text(pre.uppercased())
-                    .font(DS.ui(9, weight: .semibold))
-                    .foregroundStyle(DS.pile.opacity(0.75))
+                    .font(DS.ui(10, weight: .semibold))
+                    .tracking(0.6)
+                    .foregroundStyle(DS.pile.opacity(0.7))
             }
             Text(parts.value)
-                .font(DS.ui(11))
+                .font(DS.ui(12))
                 .foregroundStyle(DS.pile)
                 .lineLimit(1)
         }
-        .padding(.horizontal, 5)
+        .padding(.horizontal, 6)
         .frame(height: 19)
         .background(DS.pileSoft)
-        .clipShape(RoundedRectangle(cornerRadius: 2))
+        .clipShape(RoundedRectangle(cornerRadius: 0))
         .handPointer()
     }
 
@@ -353,7 +354,7 @@ struct NoteTagRow: View {
     }
 }
 
-/// One row in an entity list (works/authors/ideas/piles): serif name,
+/// One row in an entity list (works/authors/ideas/piles): sans name,
 /// quiet count line, no system separator — the site's lists separate
 /// with whitespace, not lines under every row.
 struct EntityListRow: View {
@@ -364,7 +365,7 @@ struct EntityListRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(name)
-                .font(DS.serif(15.5, weight: .semibold))
+                .font(DS.ui(14))
                 .italic(italicName)
                 .foregroundStyle(DS.ink)
                 .lineLimit(1)

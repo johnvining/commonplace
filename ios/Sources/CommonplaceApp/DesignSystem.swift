@@ -39,7 +39,11 @@ enum DS {
     static let accentSoft = dynamic(light: (0.933, 0.953, 0.992), dark: (0.102, 0.137, 0.220))
     static let pile = dynamic(light: (0.482, 0.247, 0.639), dark: (0.776, 0.604, 0.902))
     static let pileSoft = dynamic(light: (0.961, 0.933, 0.976), dark: (0.141, 0.102, 0.173))
-    static let danger = dynamic(light: (0.72, 0.16, 0.12), dark: (1.0, 0.55, 0.48))
+    /// Page background (--background-color), distinct from surface.
+    static let background = dynamic(light: (0.984, 0.984, 0.980), dark: (0.067, 0.071, 0.078))
+    /// Removal/danger tint (--semantic-removal).
+    static let removalSoft = dynamic(light: (0.984, 0.914, 0.906), dark: (0.227, 0.114, 0.106))
+    static let danger = dynamic(light: (0.898, 0.243, 0.243), dark: (1.0, 0.55, 0.48))
 
     static func ui(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
         .system(size: size, weight: weight)
@@ -96,15 +100,27 @@ struct DSButton: View {
     let title: String
     var selected = false
     var action: () -> Void
+    @State private var hovering = false
+    @FocusState private var focused: Bool
+    @Environment(\.isEnabled) private var isEnabled
     var body: some View {
         Button(title, action: action)
             .buttonStyle(.plain)
+            .focused($focused)
             .font(DS.ui(13, weight: .medium))
             .padding(.horizontal, 10)
             .frame(minHeight: 28)
-            .background(selected ? DS.hover : Color.clear)
+            .background(selected || hovering ? DS.hover : Color.clear)
             .foregroundStyle(DS.ink)
+            .opacity(isEnabled ? 1 : 0.45)
+            .onHover { hovering = $0 }
             .overlay(RoundedRectangle(cornerRadius: 5).stroke(DS.hairline, lineWidth: 1))
+            .overlay {
+                if focused {
+                    RoundedRectangle(cornerRadius: 6).stroke(DS.accent, lineWidth: 2)
+                        .padding(-1.5)
+                }
+            }
             .clipShape(RoundedRectangle(cornerRadius: 5))
             .handPointer()
     }
@@ -131,6 +147,22 @@ struct LoadStateView: View {
     }
 }
 
+/// Web focus treatment for inputs: background colour unfocused,
+/// surface + accent border focused.
+struct DSInputModifier: ViewModifier {
+    @FocusState private var focused: Bool
+    func body(content: Content) -> some View {
+        content
+            .textFieldStyle(.plain)
+            .focused($focused)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(focused ? DS.surface : DS.background)
+            .overlay(RoundedRectangle(cornerRadius: 3).stroke(focused ? DS.accent : DS.hairline, lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: 3))
+    }
+}
+
 extension View {
     /// The macOS link pointer over anything clickable. Applied inside
     /// the shared controls (DSButton, DSIconButton, DSButtonLabel,
@@ -147,13 +179,7 @@ extension View {
 
     /// Web edit-input treatment: hairline border, 3pt radius, quiet padding.
     func dsInput() -> some View {
-        self
-            .textFieldStyle(.plain)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(DS.surface)
-            .overlay(RoundedRectangle(cornerRadius: 3).stroke(DS.hairline, lineWidth: 1))
-            .clipShape(RoundedRectangle(cornerRadius: 3))
+        modifier(DSInputModifier())
     }
 }
 
@@ -164,6 +190,9 @@ struct DSIconButton: View {
     var selected = false
     let label: String
     var action: () -> Void
+    @State private var hovering = false
+    @FocusState private var focused: Bool
+    @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
         Button(action: action) {
@@ -172,9 +201,18 @@ struct DSIconButton: View {
                 .frame(width: 26, height: 26)
         }
         .buttonStyle(.plain)
-        .background(selected ? DS.hover : Color.clear)
+        .focused($focused)
+        .background(selected || hovering ? DS.hover : Color.clear)
         .foregroundStyle(DS.ink)
+        .opacity(isEnabled ? 1 : 0.45)
+        .onHover { hovering = $0 }
         .overlay(RoundedRectangle(cornerRadius: 5).stroke(DS.hairline, lineWidth: 1))
+        .overlay {
+            if focused {
+                RoundedRectangle(cornerRadius: 6).stroke(DS.accent, lineWidth: 2)
+                    .padding(-1.5)
+            }
+        }
         .clipShape(RoundedRectangle(cornerRadius: 5))
         .help(label)
         .accessibilityLabel(label)

@@ -258,7 +258,7 @@ struct NoteDetailView: View {
                             .padding(.vertical, 2)
                         }
                         .listRowInsets(EdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6))
-                        .listRowBackground(DS.surface)
+                        .listRowBackground(DS.background)
                     }
                 }
                 .listRowSeparator(.hidden)
