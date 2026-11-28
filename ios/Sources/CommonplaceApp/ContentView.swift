@@ -7,6 +7,7 @@ struct ContentView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var tab = 0
     @State private var timePreselect: String?
+    @State private var showingCompactRoute = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -78,6 +79,43 @@ struct ContentView: View {
         .onChange(of: state.pendingFind) { newValue in
             if newValue != nil, sizeClass != .regular { tab = 3 }
         }
+        .onChange(of: state.entityRoute) { route in
+            if route != nil, sizeClass != .regular { showingCompactRoute = true }
+        }
+        .sheet(isPresented: $showingCompactRoute, onDismiss: { state.entityRoute = nil }) {
+            NavigationStack {
+                if let route = state.entityRoute {
+                    switch route.type {
+                    case "note": NoteDetailView(noteId: route.id)
+                    case "pile": PileDetailView(pileId: route.id)
+                    case "work": WorkDetailView(workId: route.id)
+                    case "idea": IdeaDetailView(ideaId: route.id)
+                    case "read": ReadView(workId: route.id, title: "Read")
+                    default: AuthorDetailView(authorId: route.id)
+                    }
+                }
+            }
+        }
+        // Global keys on compact too (Mac gets them from MacRootView/menus).
+        .background {
+            Group {
+                Button("") { tab = 0 }.keyboardShortcut("h", modifiers: [])
+                Button("") {
+                    tab = 0
+                    NotificationCenter.default.post(name: .macNewNote, object: nil)
+                }.keyboardShortcut("c", modifiers: [])
+                Button("") { state.cycleTheme() }.keyboardShortcut("d", modifiers: [])
+                Button("") { UserDefaults.standard.set("full", forKey: "notesViewMode") }
+                    .keyboardShortcut("1", modifiers: [.control, .shift])
+                Button("") { UserDefaults.standard.set("slim", forKey: "notesViewMode") }
+                    .keyboardShortcut("2", modifiers: [.control, .shift])
+                Button("") { UserDefaults.standard.set("grid", forKey: "notesViewMode") }
+                    .keyboardShortcut("3", modifiers: [.control, .shift])
+                Button("") { UserDefaults.standard.set("tile", forKey: "notesViewMode") }
+                    .keyboardShortcut("4", modifiers: [.control, .shift])
+            }
+            .hidden()
+        }
         // commonplace://time?subject=pile:<id> | title:<slug>
         .onOpenURL { url in openDeepLink(url) }
     }
@@ -143,31 +181,24 @@ struct ContentView: View {
 /// Overflow tab: counts, entity lists, starred pins + settings.
 struct MoreView: View {
     @EnvironmentObject var state: AppState
-    @State private var counts: StatsCounts?
-    @State private var countsError: String?
 
     var body: some View {
         NavigationStack {
             List {
-                if let countsError { Text(countsError).font(DS.ui(12)).foregroundStyle(DS.danger) }
-                if let c = counts {
-                    Section("Library") {
-                        NavigationLink { NotesView() } label: { Text("Notes: \(c.notes ?? 0)") }
-                        NavigationLink { AuthorsListView() } label: { Text("Authors: \(c.authors ?? 0)") }
-                        NavigationLink { IdeasListView() } label: { Text("Ideas: \(c.ideas ?? 0)") }
-                        NavigationLink { WorksListView() } label: { Text("Works: \(c.works ?? 0)") }
-                        NavigationLink { PileListView() } label: { Text("Piles: \(c.piles ?? 0)") }
-                    }
+                // One Library list, counts from the shared sidebar fetch.
+                Section("Library") {
+                    NavigationLink { NotesView() } label: { Text("Notes: \(state.counts?.notes ?? 0)") }
+                    NavigationLink { AuthorsListView() } label: { Text("Authors: \(state.counts?.authors ?? 0)") }
+                    NavigationLink { IdeasListView() } label: { Text("Ideas: \(state.counts?.ideas ?? 0)") }
+                    NavigationLink { WorksListView() } label: { Text("Works: \(state.counts?.works ?? 0)") }
+                    NavigationLink { PileListView() } label: { Text("Piles: \(state.counts?.piles ?? 0)") }
                 }
-                NavigationLink("Works") { WorksListView() }
-                NavigationLink("Authors") { AuthorsListView() }
-                NavigationLink("Ideas") { IdeasListView() }
                 NavigationLink("Review (Flip)") { FlipView() }
                 NavigationLink("Notes to file") { FileListView() }
                 NavigationLink("Import / Load") { ImportView() }
                 NavigationLink("Maintenance") { MaintenanceView() }
                 NavigationLink("Starred") { PinsView() }
-                NavigationLink("Help & shortcuts") { HelpView() }
+                Button("Help & shortcuts") { state.helpOpen = true }
                 NavigationLink("Settings") { SettingsView() }
                 if let web = state.webURL {
                     Link(destination: web) {
@@ -180,32 +211,7 @@ struct MoreView: View {
                 }
             }
             .navigationTitle("More")
-            .task {
-                do { counts = try await state.client.stats() }
-                catch { countsError = "Stats failed: \(describe(error))" }
-            }
         }
     }
 }
 
-/// Keyboard shortcuts and gestures (mirrors the web HelpOverlay).
-struct HelpView: View {
-    var body: some View {
-        List {
-            Section("Everywhere (hardware keyboard)") {
-                Text("⌘N — new note (Notes tab)").font(DS.ui(13))
-                Text("Pull down — refresh lists").font(DS.ui(13))
-            }
-            Section("Notes") {
-                Text("Tap a note to open it; star it from its page. Piles and ideas are pill editors — type 2+ letters, tap a match, or Create.").font(DS.ui(13))
-            }
-            Section("Time") {
-                Text("Pick a starred/recent subject (or name something new), choose Reading or Writing, Start. Stop logs to today; a failed stop keeps the timer running.").font(DS.ui(13))
-            }
-            Section("Search") {
-                Text("Type to search everything, or paste a nick like n123456 / p123456. Tap a nick anywhere to copy it.").font(DS.ui(13))
-            }
-        }
-        .navigationTitle("Help")
-    }
-}

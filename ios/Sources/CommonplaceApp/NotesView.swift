@@ -74,6 +74,16 @@ struct NotesView: View {
                 ToolbarItem(placement: .primaryAction) {
                     UnifiedViewSelector(mode: $viewMode)
                 }
+                #if os(iOS)
+                // Quick bar needs a touch entry point, not only keys.
+                ToolbarItem(placement: .primaryAction) {
+                    Button { state.quickBarOpen = true } label: {
+                        Image(systemName: "magnifyingglass")
+                    }
+                    .help("Quick search")
+                    .accessibilityLabel("Quick search")
+                }
+                #endif
             }
             .task {
                 // Seed from the session cache so coming back to Notes
