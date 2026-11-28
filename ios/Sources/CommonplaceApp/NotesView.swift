@@ -27,6 +27,7 @@ struct NotesView: View {
     // j/k in Full view; x toggles the focused note in the other modes.
     @State private var focusedIndex = 0
     @State private var selectedIds: Set<String> = []
+    @State private var selectionAnchor: Int?
     @State private var openedNoteId: String?
     @State private var openedNoteEdit = false
     @State private var showingOpenedNote = false
@@ -124,7 +125,7 @@ struct NotesView: View {
                             } else if notes.isEmpty && error == nil {
                                 Text("No notes yet.").font(DS.ui(13)).italic().foregroundStyle(DS.muted)
                             }
-                            if loaded && !notes.isEmpty {
+                            if loaded && !notes.isEmpty && search.isEmpty && pileSel.isEmpty && ideaSel.isEmpty {
                                 DSButton(title: "Load more") { loadRecent(page: page + 1) }
                             }
                         }
@@ -194,6 +195,26 @@ struct NotesView: View {
                     }
                     .font(DS.ui(13))
                     .foregroundStyle(DS.muted)
+                    // Visible bulk bar (web): the actions also exist as
+                    // keys, but never only as keys.
+                    if !selectedIds.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                Text("\(selectedIds.count) selected")
+                                    .font(DS.ui(12, weight: .semibold)).foregroundStyle(DS.muted)
+                                DSButton(title: "Delete") { confirmingDeleteSelected = true }
+                                DSButton(title: "Idea") { startBulk("idea") }
+                                DSButton(title: "Work") { startBulk("work") }
+                                DSButton(title: "Author") { startBulk("auth") }
+                                DSButton(title: "Pile") { startBulk("pile") }
+                                DSButton(title: "OCR") { runBulkOcr() }
+                                DSButton(title: "Suggest titles") { runBulkSuggestTitles() }
+                                DSButton(title: "Copy as list") { copySelectedAsList() }
+                                DSButton(title: "Unselect") { selectedIds = [] }
+                            }
+                        }
+                        .padding(.top, 8)
+                    }
                 }
     }
 
@@ -227,7 +248,9 @@ struct NotesView: View {
                     #endif
                 }
                 .listRowSeparatorTint(DS.hairline)
-                .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                .listRowInsets(viewMode == "full"
+                    ? EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 12)
+                    : EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
             }
             if !loaded {
                 LoadingBlock()
@@ -235,7 +258,7 @@ struct NotesView: View {
                 Text("No notes yet.").font(DS.ui(13)).italic().foregroundStyle(DS.muted)
                     .listRowSeparator(.hidden)
             }
-            if loaded && !notes.isEmpty {
+            if loaded && !notes.isEmpty && search.isEmpty && pileSel.isEmpty && ideaSel.isEmpty {
                 DSButton(title: "Load more") { loadRecent(page: page + 1) }
                     .listRowSeparator(.hidden)
             }
@@ -279,6 +302,14 @@ struct NotesView: View {
     private func toggleFocusedSelection() {
         guard let id = focusedNote?._id else { return }
         if selectedIds.contains(id) { selectedIds.remove(id) } else { selectedIds.insert(id) }
+    }
+
+    private func selectRangeToFocused() {
+        guard let anchor = selectionAnchor, notes.indices.contains(anchor),
+              notes.indices.contains(focusedIndex) else { toggleFocusedSelection(); return }
+        for i in min(anchor, focusedIndex)...max(anchor, focusedIndex) {
+            if let id = notes[i]._id { selectedIds.insert(id) }
+        }
     }
 
     private func toggleSelectAll() {
@@ -438,19 +469,21 @@ struct NotesView: View {
                 Button("") { runBulkOcr() }.keyboardShortcut("r", modifiers: [.control])
                 Button("") { runBulkSuggestTitles() }.keyboardShortcut("s", modifiers: [.control])
                 Button("") { copySelectedAsList() }.keyboardShortcut("y", modifiers: [])
-                if isCardMode || viewMode != "full" {
-                    Button("") { toggleFocusedSelection() }.keyboardShortcut("x", modifiers: [])
-                    Button("") { toggleSelectAll() }.keyboardShortcut("*", modifiers: [.shift])
-                } else {
-                    Button("") { moveFocus(1) }.keyboardShortcut("j", modifiers: [])
-                    Button("") { moveFocus(-1) }.keyboardShortcut("k", modifiers: [])
+                // j/k move focus in EVERY mode (previously focus was
+                // stuck at 0 outside Full, so x could only select row 0).
+                Button("") { moveFocus(1) }.keyboardShortcut("j", modifiers: [])
+                Button("") { moveFocus(-1) }.keyboardShortcut("k", modifiers: [])
+                Button("") {
+                    selectionAnchor = focusedIndex; toggleFocusedSelection()
+                }.keyboardShortcut("x", modifiers: [])
+                Button("") { selectRangeToFocused() }.keyboardShortcut("X", modifiers: [.shift])
+                Button("") { toggleSelectAll() }.keyboardShortcut("*", modifiers: [.shift])
+                if viewMode == "full" && !isCardMode {
                     Button("") { openFocused() }.keyboardShortcut(.return)
                     Button("") { openFocused() }.keyboardShortcut("o", modifiers: [])
                     Button("") { openFocused(edit: true) }.keyboardShortcut("e", modifiers: [])
                     Button("") { openFocused(edit: true) }.keyboardShortcut("e", modifiers: [.control])
-                    Button("") { openFocused(edit: true) }.keyboardShortcut("t", modifiers: [.control])
-                    Button("") { openFocused(edit: true) }.keyboardShortcut("p", modifiers: [.control])
-                    Button("") { focusedIndex = -1 }.keyboardShortcut(.escape)
+                    Button("") { focusedIndex = -1; selectedIds = [] }.keyboardShortcut(.escape)
                 }
             }
         }
@@ -468,7 +501,7 @@ struct NotesView: View {
                     if wanted == 1 { state.recentNotesCache = rows }
                 }
             } catch {
-                await MainActor.run { self.error = "Load failed: \(describe(error))" }
+                await MainActor.run { self.error = "Load failed: \(describe(error))"; loaded = true }
             }
         }
     }
@@ -489,13 +522,23 @@ struct NotesView: View {
                 let ideas = ideaSel.map(\.id)
                 let rows: [Note]
                 if !piles.isEmpty || !ideas.isEmpty {
-                    rows = try await state.client.filterNotes(piles: piles, ideas: ideas)
+                    let all = try await state.client.filterNotes(piles: piles, ideas: ideas)
+                    if search.isEmpty {
+                        rows = all
+                    } else {
+                        let q = search.lowercased()
+                        rows = all.filter {
+                            ($0.title ?? "").lowercased().contains(q)
+                                || ($0.text ?? "").lowercased().contains(q)
+                                || ($0.take ?? "").lowercased().contains(q)
+                        }
+                    }
                 } else if !search.isEmpty {
                     rows = try await state.client.findNotes(searchString: search)
                 } else {
                     rows = try await state.client.recentNotes(page: 1)
                 }
-                await MainActor.run { notes = rows }
+                await MainActor.run { notes = rows; focusedIndex = 0; selectedIds = []; selectionAnchor = nil }
             } catch {
                 await MainActor.run { self.error = "Search failed: \(describe(error))" }
             }
@@ -574,7 +617,7 @@ struct NoteCard: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .frame(height: large ? 272 : 160)
+        .frame(height: large ? 290 : 160)
         .background(DS.surface)
         .overlay(RoundedRectangle(cornerRadius: 0).stroke(DS.hairline, lineWidth: 1))
         .clipShape(RoundedRectangle(cornerRadius: 0))
@@ -630,16 +673,19 @@ struct NoteRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .top, spacing: 6) {
+                // Worn marker: LEFT 4px amber stripe, web wornClass.
+                if (note.openCount ?? 0) >= 5 {
+                    Rectangle()
+                        .fill(Color(red: 0.769, green: 0.549, blue: 0.235)
+                            .opacity((note.openCount ?? 0) >= 50 ? 0.95 : (note.openCount ?? 0) >= 20 ? 0.6 : 0.3))
+                        .frame(width: 4)
+                        .accessibilityLabel("Opened \(note.openCount ?? 0) times")
+                        .help("Opened \(note.openCount ?? 0) times")
+                }
                 // One flowing serif paragraph, one size (web pattern).
                 NoteFlowText(note: note, lines: full ? 10 : 3)
                 if let imgs = note.images, !imgs.isEmpty {
                     HStack(spacing: 3) { Image(systemName: "photo").font(DS.ui(10)); Text("\(imgs.count)") }.font(DS.ui(11)).foregroundStyle(DS.muted)
-                }
-                if (note.openCount ?? 0) >= 5 {
-                    Rectangle()
-                        .fill(Color.orange.opacity((note.openCount ?? 0) >= 50 ? 0.95 : (note.openCount ?? 0) >= 20 ? 0.6 : 0.3))
-                        .frame(width: 4)
-                        .accessibilityLabel("Opened \(note.openCount ?? 0) times")
                 }
             }
             if full { NoteStatusLine(note: note) }
