@@ -554,37 +554,35 @@ struct UnifiedViewSelector: View {
     @Binding var mode: String
 
     private let views: [(mode: String, icon: String, label: String, key: Character)] = [
-        ("full", "doc.text", "Full view", "1"),
+        ("full", "list.bullet.rectangle.portrait", "Full view", "1"),
         ("slim", "list.bullet", "Slim view", "2"),
         ("grid", "square.grid.2x2", "Grid view", "3"),
         ("tile", "square.grid.3x3", "Tile view", "4"),
     ]
 
     var body: some View {
-        HStack(spacing: 0) {
-            ForEach(Array(views.enumerated()), id: \.element.mode) { idx, v in
-                Button {
-                    mode = v.mode
-                } label: {
-                    Image(systemName: v.icon)
-                        .font(DS.ui(13, weight: mode == v.mode ? .semibold : .regular))
-                        .foregroundStyle(mode == v.mode ? DS.ink : DS.muted)
-                        .frame(width: 34, height: 26)
-                        .background(mode == v.mode ? DS.hover : Color.clear)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                }
-                .buttonStyle(.plain)
-                .handPointer()
-                .help("\(v.label) (Ctrl+Shift+\(v.key))")
-                .keyboardShortcut(KeyEquivalent(v.key), modifiers: [.control, .shift])
-                if idx < views.count - 1 {
-                    Rectangle().fill(DS.hairline).frame(width: 1, height: 18)
-                }
+        Picker("View", selection: $mode) {
+            ForEach(views, id: \.mode) { v in
+                Image(systemName: v.icon)
+                    .tag(v.mode)
+                    .help("\(v.label) (Ctrl+Shift+\(v.key))")
+                    .accessibilityLabel(v.label)
             }
         }
-        // No border of its own: in a toolbar the system already draws
-        // one capsule around the group — a second outline fought it.
-        .padding(.horizontal, 2)
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .fixedSize()
+        .background {
+            // The segmented control replaces the hand-drawn segments;
+            // the Ctrl+Shift+1…4 keys ride along invisibly.
+            Group {
+                ForEach(views, id: \.mode) { v in
+                    Button("") { mode = v.mode }
+                        .keyboardShortcut(KeyEquivalent(v.key), modifiers: [.control, .shift])
+                }
+            }
+            .hidden()
+        }
     }
 }
 
