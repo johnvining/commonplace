@@ -135,3 +135,17 @@ same way. Fix differences in the shared components first (see the
     - [ ] iOS
     - [ ] Mac
     - [ ] iPad
+
+## Remaining parity gaps (Nov audit, Units 00–12)
+
+Implemented and awaiting check-off runs above; these are still open:
+
+- [ ] Screenshots both themes + narrow width for every page (gates all ticks)
+- [ ] Runtime keyboard probe: plain keys vs typing contexts, duplicate winners
+- [ ] Server probes (read-only): X-Total-Count, search fields, note/find
+- [ ] Note detail: staged one-save model; image reader + fullscreen lightbox; block markdown
+- [ ] Entities: 24px byline, two-row Work header editors, Missing/alias pages, ResultWork meta
+- [ ] Find: 50-fetch client paging, tag-results mode, search-row citations
+- [ ] Time: subject typeahead (vs menu picker), cards, manual/edit work link done via form check
+- [ ] Flip: full note card in place; File inline filing; Recent pages; standalone Filter section
+- [ ] Devices: iPad pass, menu-bar run, widgets/Live Activity, deep-link click-through
