@@ -2244,6 +2244,7 @@ mark.search-highlight {
 .pill-input.piles .pill {
   background: $semantic_pile;
   border-color: transparent;
+  font-family: $main_font;
 }
 
 // .pile-pre is defined once, in _minimal.scss — no boxed variant here,
@@ -2360,7 +2361,7 @@ mark.search-highlight {
 .time-entry .time-subject {
   font-family: $reading_font;
 }
-.time-pile-pill { font-family: $reading_font; }
+.time-subject-chip span.time-pile-pill { font-family: $main_font; }
 
 .time-analysis-head {
   display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap;
@@ -2611,7 +2612,7 @@ mark.search-highlight {
   display: inline-flex; align-items: center; padding: 1px 6px;
   border: 1px solid transparent; border-radius: 3px;
   background: var(--semantic-pile); font-size: 13px; line-height: 1.4;
-  font-family: $reading_font;
+  font-family: $main_font;
 }
 
 // Manual form

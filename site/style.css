@@ -2821,6 +2821,7 @@ mark.search-highlight {
 .pill-input.piles .pill {
   background: var(--semantic-pile);
   border-color: transparent;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
 }
 
 .maintenance-task {
@@ -4373,8 +4374,8 @@ a.grid-link > a {
   font-family: "Iowan Old Style", Charter, "Source Serif Pro", Georgia, serif;
 }
 
-.time-pile-pill {
-  font-family: "Iowan Old Style", Charter, "Source Serif Pro", Georgia, serif;
+.time-subject-chip span.time-pile-pill {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
 }
 
 .time-analysis-head {
@@ -4957,7 +4958,7 @@ a.grid-link > a {
   background: var(--semantic-pile);
   font-size: 13px;
   line-height: 1.4;
-  font-family: "Iowan Old Style", Charter, "Source Serif Pro", Georgia, serif;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
 }
 
 .time-manual {
