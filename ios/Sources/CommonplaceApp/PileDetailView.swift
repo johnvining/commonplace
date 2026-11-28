@@ -107,6 +107,7 @@ struct PileDetailView: View {
             }
         }
         .listStyle(.plain)
+        .listSectionSeparator(.hidden)
         .background {
             EntityShortcutButtons(
                 editing: editing,

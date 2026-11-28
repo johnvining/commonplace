@@ -33,6 +33,7 @@ struct WorksListView: View {
             .listRowSeparator(.hidden)
         }
         .listStyle(.plain)
+        .listSectionSeparator(.hidden)
         .navigationTitle("Works")
         .task { do { works = try await state.client.recentWorks() } catch { self.error = "Load failed: \(describe(error))" } }
     }
@@ -85,6 +86,7 @@ struct AuthorsListView: View {
             .listRowSeparator(.hidden)
         }
         .listStyle(.plain)
+        .listSectionSeparator(.hidden)
         .navigationTitle("Authors")
         .task { do { authors = try await state.client.recentAuthors() } catch { self.error = "Load failed: \(describe(error))" } }
     }
@@ -137,6 +139,7 @@ struct IdeasListView: View {
             .listRowSeparator(.hidden)
         }
         .listStyle(.plain)
+        .listSectionSeparator(.hidden)
         .navigationTitle("Ideas")
         .task { do { ideas = try await state.client.recentIdeas() } catch { self.error = "Load failed: \(describe(error))" } }
     }
@@ -319,6 +322,7 @@ struct WorkDetailView: View {
             }
         }
         .listStyle(.plain)
+        .listSectionSeparator(.hidden)
         .navigationDestination(isPresented: $showingNewNote) {
             NoteDetailView(noteId: newNoteId ?? "", editFirst: true)
         }
@@ -521,6 +525,7 @@ struct AuthorDetailView: View {
             }
         }
         .listStyle(.plain)
+        .listSectionSeparator(.hidden)
         .background {
             EntityShortcutButtons(
                 editing: editing,
@@ -680,6 +685,7 @@ struct IdeaDetailView: View {
             }
         }
         .listStyle(.plain)
+        .listSectionSeparator(.hidden)
         .background {
             EntityShortcutButtons(
                 editing: editing,

@@ -425,6 +425,7 @@ struct NoteDetailView: View {
             }
         }
         .listStyle(.plain)
+        .listSectionSeparator(.hidden)
         .listRowSeparator(.hidden)
         .navigationTitle("Note")
         .interactiveDismissDisabled(dirty)
