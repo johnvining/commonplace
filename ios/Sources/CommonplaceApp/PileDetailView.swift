@@ -22,11 +22,16 @@ struct PileDetailView: View {
     @State private var showingNarrow = false
     @State private var notesOnly = false
     @State private var nick: String?
+    @State private var loaded = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         List {
             if let error { Text(error).font(DS.ui(12)).foregroundStyle(DS.danger) }
+            if loaded && pile == nil {
+                MissingEntityView(type: "pile", id: pileId)
+            }
+            if pile != nil {
             Section {
                 if editing {
                     DSLabel(text: "Name")
@@ -93,7 +98,8 @@ struct PileDetailView: View {
                 }
             }
             .listRowSeparator(.hidden)
-            if !works.isEmpty && !notesOnly {
+            }
+            if pile != nil && !works.isEmpty && !notesOnly {
                 Section {
                     ForEach(works, id: \.stableId) { w in
                         NavigationLink { WorkDetailView(workId: w._id ?? "") } label: {
@@ -162,11 +168,11 @@ struct PileDetailView: View {
                 let r = tt.filter { $0.kind == "reading" }.reduce(0) { $0 + ($1.minutes ?? 0) }
                 let wr = tt.filter { $0.kind == "writing" }.reduce(0) { $0 + ($1.minutes ?? 0) }
                 await MainActor.run {
-                    pile = pp; notes = nn; works = ww
+                    pile = pp; notes = nn; works = ww; loaded = true
                     timeTotals = (tt.reduce(0) { $0 + ($1.minutes ?? 0) }, r, wr, tt.count)
                 }
             } catch {
-                await MainActor.run { self.error = "Load failed: \(describe(error))" }
+                await MainActor.run { self.error = "Load failed: \(describe(error))"; loaded = true }
             }
         }
     }

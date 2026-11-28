@@ -304,8 +304,7 @@ struct NoteDetailView: View {
                     }
                 }
             } else if loaded {
-                Text("Note not found — it may have been deleted.")
-                    .foregroundStyle(.secondary)
+                MissingEntityView(type: "note", id: noteId)
             } else {
                 LoadingBlock()
             }

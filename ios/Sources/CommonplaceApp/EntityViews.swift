@@ -5,6 +5,62 @@ import CommonplaceKit
 // with their notes (and works, for authors/ideas). Mirrors the web entity
 // pages at the speed-first level: one tap from search or More tab.
 
+/// Web Missing page: say the deleted record's name when its retired
+/// nick kept one, forward to the record it was merged into, else
+/// plainly "does not exist".
+struct MissingEntityView: View {
+    @EnvironmentObject var state: AppState
+    @Environment(\.dismiss) private var dismiss
+    let type: String
+    let id: String
+    @State private var name: String?
+    @State private var forwardId: String?
+
+    private var label: String {
+        switch type {
+        case "auth": return "Author"
+        case "work": return "Work"
+        case "idea": return "Idea"
+        case "pile": return "Pile"
+        default: return "Note"
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(name.map { "\(label) “\($0)” was deleted" } ?? "\(label) does not exist")
+                .font(DS.ui(16, weight: .semibold)).foregroundStyle(DS.ink)
+            Text(name == nil ? "It may have been deleted." : "It is no longer here.")
+                .font(DS.ui(13)).foregroundStyle(DS.muted)
+            if let forwardId {
+                NavigationLink { forwardDestination(forwardId) } label: {
+                    Text("Open the record it was merged into")
+                }
+            }
+            DSButton(title: "Go back") { dismiss() }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .task {
+            guard let former = try? await state.client.formerLookup(type: type, id: id) else { return }
+            name = former.name
+            if former.state == "alias" {
+                forwardId = former.note ?? former.work ?? former.idea ?? former.pile ?? former.auth
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func forwardDestination(_ fid: String) -> some View {
+        switch type {
+        case "work": WorkDetailView(workId: fid)
+        case "idea": IdeaDetailView(ideaId: fid)
+        case "pile": PileDetailView(pileId: fid)
+        case "auth": AuthorDetailView(authorId: fid)
+        default: NoteDetailView(noteId: fid)
+        }
+    }
+}
+
 struct WorksListView: View {
     @EnvironmentObject var state: AppState
     @State private var works: [Work] = []
@@ -355,7 +411,7 @@ struct WorkDetailView: View {
                     }
                 }
             } else if loaded {
-                Text("Work not found.").foregroundStyle(.secondary)
+                MissingEntityView(type: "work", id: workId)
             } else {
                 LoadingBlock()
             }
@@ -579,7 +635,7 @@ struct AuthorDetailView: View {
                     if notes.count >= 500 { DSButton(title: "Load more") { Task { await loadMoreNotes() } } }
                 }
             } else if loaded {
-                Text("Author not found.").foregroundStyle(.secondary)
+                MissingEntityView(type: "auth", id: authorId)
             } else {
                 LoadingBlock()
             }
@@ -749,7 +805,7 @@ struct IdeaDetailView: View {
                     NotesView(initialIdea: PickOption(id: ideaId, name: idea?.name ?? "Idea"))
                 }
             } else if loaded {
-                Text("Idea not found.").foregroundStyle(.secondary)
+                MissingEntityView(type: "idea", id: ideaId)
             } else {
                 LoadingBlock()
             }
