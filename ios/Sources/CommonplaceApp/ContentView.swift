@@ -75,6 +75,9 @@ struct ContentView: View {
             consumePendingRoute()
         }
         .onChange(of: state.isSignedIn) { if state.isSignedIn { consumePendingRoute() } }
+        .onChange(of: state.pendingFind) { newValue in
+            if newValue != nil, sizeClass != .regular { tab = 3 }
+        }
         // commonplace://time?subject=pile:<id> | title:<slug>
         .onOpenURL { url in openDeepLink(url) }
     }

@@ -62,14 +62,17 @@ struct HelpOverlayView: View {
     var body: some View {
         GeometryReader { geo in
             ZStack {
-                Color.black.opacity(0.7)
+                Color.black.opacity(0.35)
                     .ignoresSafeArea()
                     .onTapGesture { state.helpOpen = false }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
-                        HStack {
+                        VStack(spacing: 2) {
                             Text("Keyboard Shortcuts")
-                                .font(DS.ui(17, weight: .semibold)).foregroundStyle(DS.ink)
+                                .font(DS.ui(16, weight: .semibold)).foregroundStyle(DS.ink)
+                            Text("? or Esc to close").font(DS.ui(12)).foregroundStyle(DS.faint)
+                        }
+                        HStack {
                             Spacer()
                             Button { state.helpOpen = false } label: {
                                 Text("×").font(DS.ui(18)).foregroundStyle(DS.muted)
@@ -81,7 +84,11 @@ struct HelpOverlayView: View {
                                 ForEach(section.rows, id: \.key) { row in
                                     HStack(spacing: 12) {
                                         Text(row.key)
-                                            .font(DS.mono(12))
+                                            .font(DS.mono(11))
+                                            .padding(.horizontal, 5).padding(.vertical, 1)
+                                            .background(DS.surface)
+                                            .overlay(RoundedRectangle(cornerRadius: 3).stroke(DS.hairline, lineWidth: 1))
+                                            .clipShape(RoundedRectangle(cornerRadius: 3))
                                             .frame(minWidth: 150, alignment: .leading)
                                             .foregroundStyle(DS.ink)
                                         Text(row.action)

@@ -42,6 +42,8 @@ struct LoginView: View {
                     }
                     if let error {
                         Text(error).font(DS.ui(12)).foregroundStyle(DS.danger)
+                    } else if let authError = state.authError {
+                        Text(authError).font(DS.ui(12)).foregroundStyle(DS.danger)
                     }
                     HStack {
                         DSButton(title: busy ? "Signing in…" : "Sign In") { signIn() }

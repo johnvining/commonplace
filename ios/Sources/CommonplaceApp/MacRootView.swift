@@ -357,6 +357,7 @@ struct MacRootView: View {
                     case "note": NoteDetailView(noteId: routedId)
                     case "pile": PileDetailView(pileId: routedId)
                     case "work": WorkDetailView(workId: routedId)
+                    case "read": ReadView(workId: routedId, title: "Read")
                     case "idea": IdeaDetailView(ideaId: routedId)
                     case "auth": AuthorDetailView(authorId: routedId)
                     default: PinsView()

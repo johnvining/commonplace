@@ -10,6 +10,16 @@ struct CommonplaceApp: App {
                 Group {
                     if state.authChecking && !state.isSignedIn {
                         ProgressView("Checking session…").environmentObject(state)
+                    } else if state.unreachable && !state.isSignedIn {
+                        // Cold launch offline: the web shows Retry, not
+                        // a login form for a still-signed-in user.
+                        VStack(spacing: 12) {
+                            Text("Commonplace").font(DS.ui(22, weight: .semibold))
+                            Text("Server unreachable.").font(DS.ui(13)).foregroundStyle(DS.muted)
+                            DSButton(title: "Retry") { Task { await state.validateSession() } }
+                        }
+                        .padding(24)
+                        .environmentObject(state)
                     } else if state.isSignedIn {
                         ContentView()
                             .environmentObject(state)

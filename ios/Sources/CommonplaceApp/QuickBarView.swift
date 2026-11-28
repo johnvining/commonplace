@@ -49,7 +49,7 @@ struct QuickBarView: View {
         NavigationStack {
             GeometryReader { geo in
                 ZStack {
-                    Color.black.opacity(0.7)
+                    Color.black.opacity(0.35)
                         .ignoresSafeArea()
                         .onTapGesture { close() }
                     VStack(spacing: 0) {
@@ -58,18 +58,18 @@ struct QuickBarView: View {
                             Text(searchError)
                                 .font(DS.ui(12)).foregroundStyle(DS.danger)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.top, 8)
+                                .padding(.top, 2).padding(.horizontal, 8)
                         }
                         if dbType != nil && !suggestions.isEmpty {
                             suggestionsList
                         }
                     }
-                    .padding(.horizontal, 20).padding(.vertical, 18)
+                    .padding(10)
                     .frame(width: min(720, geo.size.width * 0.9))
                     .background(DS.surface)
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(DS.hairline, lineWidth: 1))
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                    .shadow(color: .black.opacity(0.3), radius: 20, y: 4)
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(DS.hairline, lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                    .shadow(color: .black.opacity(0.12), radius: 16, y: 6)
                 }
             }
             .navigationDestination(item: $route) { r in destination(r) }
@@ -84,13 +84,12 @@ struct QuickBarView: View {
         HStack(spacing: 0) {
             if !modifier.isEmpty {
                 Text(modifier.uppercased())
-                    .font(DS.ui(15, weight: .semibold))
-                    .foregroundStyle(DS.surface)
-                    .padding(.horizontal, 12)
-                    .frame(height: 36)
-                    .background(DS.ink)
-                    .clipShape(RoundedRectangle(cornerRadius: 4))
-                    .padding(.leading, 4)
+                    .font(DS.ui(12, weight: .semibold))
+                    .tracking(0.5)
+                    .foregroundStyle(DS.accent)
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(DS.accentSoft)
+                    .clipShape(RoundedRectangle(cornerRadius: 2))
             }
             TextField("", text: $typedText)
                 .textFieldStyle(.plain)
@@ -114,14 +113,14 @@ struct QuickBarView: View {
                     return .ignored
                 }
             Button { close() } label: {
-                Text("×").font(DS.ui(18)).foregroundStyle(DS.muted)
+                Text("×").font(DS.ui(14)).foregroundStyle(DS.muted.opacity(0.6))
             }
             .buttonStyle(.plain)
             .handPointer()
             .padding(.horizontal, 6)
         }
         .frame(height: 44)
-        .overlay(RoundedRectangle(cornerRadius: 4).stroke(DS.hairline, lineWidth: 1))
+        .overlay(alignment: .bottom) { Rectangle().fill(DS.hairline).frame(height: 1) }
     }
 
     private var suggestionsList: some View {
@@ -132,19 +131,23 @@ struct QuickBarView: View {
                         if s.isCreate {
                             Image(systemName: "plus").font(DS.ui(11)).foregroundStyle(DS.muted)
                         }
-                        Text(s.isCreate ? "Create \u{201C}\(s.name)\u{201D}" : s.name)
-                            .font(DS.noteTitle(14))
+                        Text(s.isCreate ? "+ \(s.name)" : s.name)
+                            .font(DS.ui(13.5))
                             .foregroundStyle(DS.ink).lineLimit(1)
                         Spacer()
                     }
-                    .padding(.horizontal, 10).padding(.vertical, 7)
-                    .background(idx == highlighted ? DS.hover : Color.clear)
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .background(idx == highlighted ? DS.accentSoft : Color.clear)
+                    .overlay(alignment: .leading) { if idx == highlighted { Rectangle().fill(DS.accent).frame(width: 2) } }
                 }
                 .buttonStyle(.plain)
                 .handPointer()
             }
         }
         .padding(.top, 8)
+        .background(DS.surface)
+        .overlay(RoundedRectangle(cornerRadius: 3).stroke(DS.hairline, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 3))
     }
 
     @ViewBuilder
@@ -153,6 +156,7 @@ struct QuickBarView: View {
         case "note": NoteDetailView(noteId: r.id, editFirst: r.editFirst)
         case "pile": PileDetailView(pileId: r.id)
         case "work": WorkDetailView(workId: r.id)
+        case "read": ReadView(workId: r.id, title: "Read")
         case "idea": IdeaDetailView(ideaId: r.id)
         case "auth", "author": AuthorDetailView(authorId: r.id)
         default: Text("Can't open that here.")
@@ -191,13 +195,15 @@ struct QuickBarView: View {
         searchTask?.cancel()
         guard dbType != nil else { suggestions = []; return }
         let q = typedText.trimmingCharacters(in: .whitespaces)
+        guard q.count >= 3 else { suggestions = []; return }
         searchTask = Task {
-            try? await Task.sleep(nanoseconds: 200_000_000)
+            try? await Task.sleep(nanoseconds: 300_000_000)
             if Task.isCancelled { return }
             do {
                 let rows = try await fetchSuggestions(q)
                 await MainActor.run {
-                    suggestions = rows + (q.isEmpty ? [] : [Suggestion(id: "__create__", name: q, isCreate: true)])
+                    let exact = rows.contains { $0.name.lowercased() == q.lowercased() }
+                    suggestions = rows + (q.isEmpty || exact ? [] : [Suggestion(id: "__create__", name: q, isCreate: true)])
                     highlighted = 0
                 }
             } catch {
@@ -219,6 +225,8 @@ struct QuickBarView: View {
     private func pick(_ s: Suggestion) {
         if s.isCreate {
             createEntity(name: s.name)
+        } else if modifier == "read" {
+            navigate(type: "read", id: s.id)
         } else if let type = dbType {
             navigate(type: type, id: s.id)
         }
@@ -236,7 +244,7 @@ struct QuickBarView: View {
                 case "pile": id = try await state.client.createPile(name: name)._id
                 default: id = nil
                 }
-                if let id { await MainActor.run { navigate(type: type, id: id) } }
+                if let id { await MainActor.run { navigate(type: self.modifier == "read" ? "read" : type, id: id) } }
             } catch { await MainActor.run { searchError = "Could not create that." } }
         }
     }
@@ -254,7 +262,14 @@ struct QuickBarView: View {
 
     private func find(_ query: String) {
         state.pendingFind = query
+        #if os(macOS)
         navigate(type: "find", id: "")
+        #else
+        // Compact: ContentView switches to the Search tab, which
+        // consumes pendingFind. (Pushing a local "find" route here
+        // used to land on a "Can't open that here" dead end.)
+        close()
+        #endif
     }
 
     private func execute() {
