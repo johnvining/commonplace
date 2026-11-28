@@ -691,35 +691,71 @@ struct TypeaheadField: View {
                 .font(DS.ui(14))
                 .autocorrectionDisabled()
                 .onChange(of: query) { scheduleSearch() }
+                .onKeyPress(.downArrow) {
+                    highlighted = min(highlighted + 1, filtered.count - 1); return .handled
+                }
+                .onKeyPress(.upArrow) {
+                    highlighted = max(highlighted - 1, 0); return .handled
+                }
+                .onKeyPress(.return) {
+                    if filtered.indices.contains(highlighted) {
+                        onPick(filtered[highlighted]); query = ""; matches = []
+                        return .handled
+                    }
+                    return .ignored
+                }
             if !filtered.isEmpty || canCreate {
+                // Web autocomplete panel: one bordered surface, flat
+                // 13px rows, highlighted = accent tint + 2pt left tick,
+                // never a focus ring or a box per row.
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(filtered.enumerated()), id: \.element.id) { idx, option in
                         Button {
                             onPick(option)
                             query = ""; matches = []
                         } label: {
-                            HStack {
+                            HStack(spacing: 6) {
                                 Text(option.name)
-                                    .font(DS.ui(14, weight: idx == highlighted ? .semibold : .regular))
+                                    .font(DS.ui(13.5))
+                                    .lineLimit(1)
                                 if let sub = option.subtitle {
                                     Text(sub).font(DS.ui(11)).foregroundStyle(DS.muted)
                                 }
+                                Spacer()
                             }
-                                .foregroundStyle(DS.ink)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.vertical, 6)
-                                .background(idx == highlighted ? DS.hover : Color.clear)
+                            .foregroundStyle(DS.ink)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(idx == highlighted ? DS.accentSoft : Color.clear)
+                            .overlay(alignment: .leading) {
+                                if idx == highlighted {
+                                    Rectangle().fill(DS.accent).frame(width: 2)
+                                }
+                            }
                         }
+                        .buttonStyle(.plain)
+                        .focusable(false)
+                        .handPointer()
                     }
                     if canCreate {
-                        Button("Create “\(trimmed)”") {
+                        Button {
                             onCreate?(trimmed)
                             query = ""; matches = []
+                        } label: {
+                            Text("+ \(trimmed)")
+                                .font(DS.ui(13.5, weight: .medium))
+                                .foregroundStyle(DS.accent)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 8).padding(.vertical, 4)
                         }
-                        .font(DS.ui(14, weight: .medium))
-                        .foregroundStyle(DS.accent)
+                        .buttonStyle(.plain)
+                        .focusable(false)
+                        .handPointer()
                     }
                 }
+                .background(DS.surface)
+                .overlay(RoundedRectangle(cornerRadius: 4).stroke(DS.hairline, lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: 4))
             }
         }
     }
