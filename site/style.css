@@ -4576,6 +4576,13 @@ a.grid-link > a {
   margin-bottom: 0;
 }
 
+/* The running-timer chip carries .pill-input too, so it has the same
+   8px bottom margin; the picker centres its margin box and the chip
+   sits 4px above the line. */
+.time-timer-row .time-subject-chip {
+  margin-bottom: 0;
+}
+
 /* One 36px centre line for every control in the timer row. Leaving
    each control to size itself made the subject, kind toggles, elapsed
    time and Stop button all sit at slightly different heights. */
