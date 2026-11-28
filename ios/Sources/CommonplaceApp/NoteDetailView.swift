@@ -300,7 +300,10 @@ struct NoteDetailView: View {
                             onTab: { back in if back { focusTickPeople += 1 } else { focusTickPiles += 1 } }
                         )
                     }
-                    Section("Piles") {
+                    // Ideas and piles edit inline, the web way: the
+                    // chip row itself becomes chips-with-x and a
+                    // typeahead — no labelled form sections.
+                    Group {
                         PillEditor(
                             placeholder: "Add a pile…", tint: DS.pileSoft, selected: $pileOptions,
                             load: { q in ((try? await state.client.autocompletePiles(q)) ?? []).compactMap { p in p._id.map { PickOption(id: $0, name: p.name ?? "") } } },
@@ -311,7 +314,7 @@ struct NoteDetailView: View {
                             onTab: { back in if back { focusTickWork += 1 } else { focusTickIdeas += 1 } }
                         )
                     }
-                    Section("Ideas") {
+                    Group {
                         PillEditor(
                             placeholder: "Add an idea…", tint: DS.accentSoft, selected: $ideaOptions,
                             load: { q in ((try? await state.client.autocompleteIdeas(q)) ?? []).compactMap { i in i._id.map { PickOption(id: $0, name: i.name ?? "") } } },

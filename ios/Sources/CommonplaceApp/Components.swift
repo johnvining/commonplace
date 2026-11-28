@@ -299,6 +299,40 @@ struct NoteTag: View {
     }
 }
 
+/// A pile tag the web way: a short "Prefix:" becomes a small quiet
+/// key in front of the value (PIECE Discordant Harmonies).
+struct PileTag: View {
+    let name: String
+
+    var body: some View {
+        let parts = Self.split(name)
+        HStack(spacing: 4) {
+            if let pre = parts.pre {
+                Text(pre.uppercased())
+                    .font(DS.ui(9, weight: .semibold))
+                    .foregroundStyle(DS.pile.opacity(0.75))
+            }
+            Text(parts.value)
+                .font(DS.ui(11))
+                .foregroundStyle(DS.pile)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 5)
+        .frame(height: 19)
+        .background(DS.pileSoft)
+        .clipShape(RoundedRectangle(cornerRadius: 2))
+        .handPointer()
+    }
+
+    /// "Piece: X" splits only when the prefix is one short word.
+    static func split(_ name: String) -> (pre: String?, value: String) {
+        guard let colon = name.firstIndex(of: ":") else { return (nil, name) }
+        let pre = String(name[..<colon])
+        guard pre.count <= 20, !pre.contains(" ") else { return (nil, name) }
+        return (pre, String(name[name.index(after: colon)...]).trimmingCharacters(in: .whitespaces))
+    }
+}
+
 /// All idea/pile tags for a note on one clipped line (web clips the
 /// row instead of counting "+N").
 struct NoteTagRow: View {
@@ -310,7 +344,7 @@ struct NoteTagRow: View {
                 NoteTag(name: idea.name ?? "", color: DS.accent, tint: DS.accentSoft)
             }
             ForEach(note.piles ?? [], id: \.id) { pile in
-                NoteTag(name: pile.name ?? "", color: DS.pile, tint: DS.pileSoft)
+                PileTag(name: pile.name ?? "")
             }
         }
         .lineLimit(1)
