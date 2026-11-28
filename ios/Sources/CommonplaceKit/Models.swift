@@ -84,11 +84,15 @@ public struct WorkRef: Codable, Equatable, Sendable {
     public var id: String
     public var name: String?
     public var authors: [PopulatedRef]?
+    public var year: Int?
+    public var url: String?
 
-    public init(id: String, name: String? = nil, authors: [PopulatedRef]? = nil) {
+    public init(id: String, name: String? = nil, authors: [PopulatedRef]? = nil, year: Int? = nil, url: String? = nil) {
         self.id = id
         self.name = name
         self.authors = authors
+        self.year = year
+        self.url = url
     }
 
     public init(from decoder: Decoder) throws {
@@ -97,17 +101,23 @@ public struct WorkRef: Codable, Equatable, Sendable {
             self.id = id
             self.name = nil
             self.authors = nil
+            self.year = nil
+            self.url = nil
             return
         }
         struct Obj: Decodable {
             var _id: String
             var name: String?
             var authors: [PopulatedRef]?
+            var year: Int?
+            var url: String?
         }
         let obj = try container.decode(Obj.self)
         self.id = obj._id
         self.name = obj.name
         self.authors = obj.authors
+        self.year = obj.year
+        self.url = obj.url
     }
 
     public func encode(to encoder: Encoder) throws {

@@ -111,10 +111,13 @@ struct NoteDetailView: View {
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 6) {
                                     ForEach(Array(imageDatas.enumerated()), id: \.offset) { idx, data in
-                                        NoteImageView(data: data)
-                                            .frame(width: 120, height: 80)
-                                            .clipShape(RoundedRectangle(cornerRadius: 4))
-                                            .onTapGesture { lightboxIndex = idx }
+                                        VStack(spacing: 2) {
+                                            NoteImageView(data: data)
+                                                .frame(width: 120, height: 80)
+                                                .clipShape(RoundedRectangle(cornerRadius: 4))
+                                                .onTapGesture { lightboxIndex = idx }
+                                            DSButton(title: "Delete") { deleteImage(idx) }
+                                        }
                                     }
                                 }
                             }
@@ -173,91 +176,8 @@ struct NoteDetailView: View {
                         // serif title, take in italics. (No accent edge:
                         // on the web the blue bar means keyboard-selected,
                         // and this note is not in a selection.)
-                        HStack(alignment: .top, spacing: 12) {
-                            VStack(alignment: .leading, spacing: 8) {
-                                if !imageDatas.isEmpty {
-                                    // Web image row: every image once,
-                                    // small — never a giant cropped hero.
-                                    ScrollView(.horizontal, showsIndicators: false) {
-                                        HStack(spacing: 6) {
-                                            ForEach(Array(imageDatas.enumerated()), id: \.offset) { idx, data in
-                                                NoteImageView(data: data)
-                                                    .frame(width: 120, height: 80)
-                                                    .clipShape(RoundedRectangle(cornerRadius: 4))
-                                                    .onTapGesture { lightboxIndex = idx }
-                                            }
-                                        }
-                                    }
-                                }
-                                // The note page shows the real title
-                                // only — the title→text→take→URL cascade
-                                // is for list rows, which need something
-                                // to show. No fake titles here.
-                                Text(note.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-                                     ? note.title! : "(untitled)")
-                                    .font(DS.noteTitle())
-                                    .tracking(-0.075)
-                                    .lineSpacing(2)
-                                    .foregroundStyle(DS.ink)
-                                if !note.displayAuthors.isEmpty || note.work != nil {
-                                    HStack(spacing: 6) {
-                                        if !note.displayAuthors.isEmpty {
-                                            Text(note.displayAuthors.compactMap(\.name).joined(separator: ", "))
-                                        }
-                                        if let w = note.work?.name, !w.isEmpty {
-                                            Text(w).italic()
-                                        }
-                                    }
-                                    .font(DS.ui(13))
-                                    .foregroundStyle(DS.muted)
-                                }
-                                if let t = note.text, !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                    NoteText(text: t)
-                                }
-                                if let k = note.take, !k.isEmpty {
-                                    HStack(alignment: .top, spacing: 0) {
-                                        Rectangle().fill(DS.hairline).frame(width: 2)
-                                        Text(k).font(DS.reading(14)).italic().foregroundStyle(DS.muted).lineSpacing(5).padding(.leading, 10)
-                                    }
-                                }
-                                if let u = note.url, !u.isEmpty,
-                                   u != note.text?.trimmingCharacters(in: .whitespacesAndNewlines) {
-                                    Text(u).font(DS.ui(11)).foregroundStyle(DS.muted)
-                                }
-                                if note.year != nil || (note.page?.isEmpty == false) {
-                                    Text([note.year.map(String.init), note.page].compactMap { $0 }.joined(separator: " · "))
-                                        .font(DS.ui(11)).foregroundStyle(DS.muted)
-                                }
-                                // Piles/ideas (and people/work) tags at
-                                // the top of the page, right-aligned, in
-                                // the web's square kind-tag format.
-                                if !(note.piles ?? []).isEmpty || !(note.ideas ?? []).isEmpty
-                                    || !(note.people ?? []).isEmpty {
-                                    HStack(alignment: .top, spacing: 0) {
-                                        Spacer(minLength: 24)
-                                        FlowLayout(spacing: 4) {
-                                            ForEach(note.piles ?? [], id: \.id) { p in
-                                                NavigationLink { PileDetailView(pileId: p.id) } label: {
-                                                    linkTag(p.name ?? "", color: DS.pile, tint: DS.pileSoft)
-                                                }.buttonStyle(.plain)
-                                            }
-                                            ForEach(note.ideas ?? [], id: \.id) { i in
-                                                NavigationLink { IdeaDetailView(ideaId: i.id) } label: {
-                                                    linkTag(i.name ?? "", color: DS.accent, tint: DS.accentSoft)
-                                                }.buttonStyle(.plain)
-                                            }
-                                            ForEach(note.people ?? [], id: \.id) { a in
-                                                NavigationLink { AuthorDetailView(authorId: a.id) } label: {
-                                                    linkTag(a.name ?? "", color: DS.muted, tint: .clear)
-                                                }.buttonStyle(.plain)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            .padding(.vertical, 2)
-                        }
-                        .listRowInsets(EdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6))
+                        readingCard(note: note)
+                        .listRowInsets(EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 12))
                         .listRowBackground(DS.background)
                     }
                 }
@@ -342,25 +262,8 @@ struct NoteDetailView: View {
                 // Images: read mode is just the photos (+ lightbox);
                 // add/delete/OCR/suggest are Edit-mode tools. The whole
                 // section disappears when there's nothing to show.
-                if editing || !imageDatas.isEmpty {
-                    Section("Images") {
-                        if !imageDatas.isEmpty {
-                            ScrollView(.horizontal) {
-                                HStack {
-                                    ForEach(Array(imageDatas.enumerated()), id: \.offset) { idx, data in
-                                        VStack {
-                                            NoteImageView(data: data)
-                                                .frame(width: 90, height: 90)
-                                                .clipShape(RoundedRectangle(cornerRadius: 6))
-                                                .onTapGesture { lightboxIndex = idx }
-                                            if editing {
-                                                DSButton(title: "Delete") { deleteImage(idx) }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                if editing || lightboxIndex != nil {
+                    Section(editing ? "Images" : "") {
                         if let idx = lightboxIndex, imageDatas.indices.contains(idx) {
                             VStack {
                                 NoteImageView(data: imageDatas[idx], contentMode: .fit)
@@ -518,6 +421,109 @@ struct NoteDetailView: View {
         return order[min(max(idx + (backward ? -1 : 1), 0), order.count - 1)]
     }
 
+    /// Web citation line: linked authors, then the linked work italic.
+    @ViewBuilder
+    private func citationLine(note: Note) -> some View {
+        if !note.displayAuthors.isEmpty || note.work != nil {
+            HStack(spacing: 4) {
+                ForEach(note.displayAuthors, id: \.id) { a in
+                    NavigationLink { AuthorDetailView(authorId: a.id) } label: {
+                        Text(a.name ?? "")
+                    }.buttonStyle(.plain).handPointer()
+                }
+                if let wid = note.work?.id, let w = note.work?.name, !w.isEmpty {
+                    NavigationLink { WorkDetailView(workId: wid) } label: {
+                        Text(w).italic()
+                    }.buttonStyle(.plain).handPointer()
+                }
+            }
+            .font(DS.ui(13))
+            .foregroundStyle(DS.muted)
+        }
+    }
+
+    /// The reading card (extracted so the List body type-checks).
+    private func readingCard(note: Note) -> some View {
+    HStack(alignment: .top, spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
+            if !imageDatas.isEmpty {
+                // Web image row: every image once,
+                // small — never a giant cropped hero.
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(Array(imageDatas.enumerated()), id: \.offset) { idx, data in
+                            NoteImageView(data: data)
+                                .frame(width: 120, height: 80)
+                                .clipShape(RoundedRectangle(cornerRadius: 4))
+                                .onTapGesture { lightboxIndex = idx }
+                        }
+                    }
+                }
+            }
+            // The note page shows the real title
+            // only — the title→text→take→URL cascade
+            // is for list rows, which need something
+            // to show. No fake titles here.
+            if let realTitle = note.title?.trimmingCharacters(in: .whitespacesAndNewlines), !realTitle.isEmpty {
+                Text(realTitle)
+                    .font(DS.noteTitle())
+                    .tracking(-0.075)
+                    .lineSpacing(2)
+                    .foregroundStyle(DS.ink)
+            }
+            citationLine(note: note)
+            if let t = note.text, !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                NoteText(text: t)
+            }
+            if let k = note.take, !k.isEmpty {
+                HStack(alignment: .top, spacing: 0) {
+                    Rectangle().fill(DS.hairline).frame(width: 2)
+                    Text(k).font(DS.reading(14)).italic().foregroundStyle(DS.muted).lineSpacing(5).padding(.leading, 10)
+                }
+            }
+            if let u = (note.url ?? note.work?.url), !u.isEmpty,
+               u != note.text?.trimmingCharacters(in: .whitespacesAndNewlines) {
+                if let link = URL(string: u) {
+                    Link(u, destination: link).font(DS.ui(11)).foregroundStyle(DS.muted).handPointer()
+                } else {
+                    Text(u).font(DS.ui(11)).foregroundStyle(DS.muted)
+                }
+            }
+            if (note.year ?? note.work?.year) != nil || (note.page?.isEmpty == false) {
+                Text([(note.year ?? note.work?.year).map(String.init), note.page].compactMap { $0 }.joined(separator: " · "))
+                    .font(DS.ui(11)).foregroundStyle(DS.muted)
+            }
+            // Piles/ideas (and people/work) tags at
+            // the top of the page, right-aligned, in
+            // the web's square kind-tag format.
+            if !(note.piles ?? []).isEmpty || !(note.ideas ?? []).isEmpty
+                || !(note.people ?? []).isEmpty {
+                HStack(alignment: .top, spacing: 0) {
+                    Spacer(minLength: 24)
+                    FlowLayout(spacing: 4) {
+                        ForEach(note.piles ?? [], id: \.id) { p in
+                            NavigationLink { PileDetailView(pileId: p.id) } label: {
+                                linkTag(p.name ?? "", color: DS.pile, tint: DS.pileSoft)
+                            }.buttonStyle(.plain)
+                        }
+                        ForEach(note.ideas ?? [], id: \.id) { i in
+                            NavigationLink { IdeaDetailView(ideaId: i.id) } label: {
+                                linkTag(i.name ?? "", color: DS.accent, tint: DS.accentSoft)
+                            }.buttonStyle(.plain)
+                        }
+                        ForEach(note.people ?? [], id: \.id) { a in
+                            NavigationLink { AuthorDetailView(authorId: a.id) } label: {
+                                linkTag(a.name ?? "", color: DS.muted, tint: .clear)
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.vertical, 2)
+    }
+    }
+
     private func beginEditing() {
         guard let note else { return }
         title = note.title ?? ""; text = note.text ?? ""; take = note.take ?? ""
@@ -622,10 +628,11 @@ struct NoteDetailView: View {
     }
 
     private func formatText() {
-        // Web Format-text: trim trailing space, collapse 3+ blank lines.
-        text = text.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
-            .joined(separator: "\n")
-            .replacingOccurrences(of: "\n\n\n+", with: "\n\n", options: .regularExpression)
+        // Web Format-text: newlines become spaces, double spaces collapse.
+        text = text
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: " {2,}", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private func yearsLabel(_ a: Author) -> String? {
@@ -736,7 +743,7 @@ struct NoteDetailView: View {
                 let result = try await state.client.ocrText(noteId: noteId)
                 await MainActor.run {
                     if result.isEmpty { toast = "No text found in images."; ocrResult = nil }
-                    else { ocrResult = result }
+                    else { text = result; ocrResult = nil }
                 }
             } catch { await MainActor.run { self.error = "OCR failed: \(describe(error))" } }
         }
