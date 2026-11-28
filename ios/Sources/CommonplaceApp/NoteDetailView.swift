@@ -39,6 +39,7 @@ struct NoteDetailView: View {
     @State private var focusTickAuthors = 0
     @State private var focusTickPeople = 0
     @State private var focusTickWork = 0
+    @State private var changingWork = false
     @State private var focusTickPiles = 0
     @State private var focusTickIdeas = 0
     @State private var suggestedIdeas: [String] = []
@@ -261,10 +262,12 @@ struct NoteDetailView: View {
                     }
                 }
                 .listRowSeparator(.hidden)
+                .listSectionSeparator(.hidden)
                 // Labels (Authors/Work/Piles/…) belong to the edit form
                 // only. Read mode shows the linked things themselves,
                 // unlabeled, and tapping one opens it — never deletes.
                 if editing {
+                  Group {
                     Section("Authors") {
                         PillEditor(
                             placeholder: "Add an author…", tint: DS.accentSoft, selected: $authorOptions,
@@ -288,17 +291,22 @@ struct NoteDetailView: View {
                         )
                     }
                     Section("Work") {
-                        if let w = note.work {
-                            Text(w.name ?? w.id).font(DS.serif(14.5)).italic().foregroundStyle(DS.ink)
-                        }
+                        if let w = note.work, !changingWork {
+                            HStack(spacing: 8) {
+                                Text(w.name ?? w.id).font(DS.serif(14.5)).italic().foregroundStyle(DS.ink)
+                                Spacer()
+                                DSButton(title: "Change") { changingWork = true }
+                            }
+                        } else {
                         TypeaheadField(
                             placeholder: "Link a work…",
                             load: { q in ((try? await state.client.autocompleteWorks(q)) ?? []).compactMap { w in w._id.map { PickOption(id: $0, name: w.name ?? "") } } },
-                            onPick: { opt in Task { do { _ = try await state.client.addWorkToNote(noteId: noteId, workId: opt.id); reloadNote() } catch { self.error = "Work link failed: \(describe(error))" } } },
+                            onPick: { opt in changingWork = false; Task { do { _ = try await state.client.addWorkToNote(noteId: noteId, workId: opt.id); reloadNote() } catch { self.error = "Work link failed: \(describe(error))" } } },
                             onCreate: { name in Task { do { _ = try await state.client.createWorkForNote(noteId: noteId, name: name); reloadNote() } catch { self.error = "Work create failed: \(describe(error))" } } },
                             focusSignal: $focusTickWork,
                             onTab: { back in if back { focusTickPeople += 1 } else { focusTickPiles += 1 } }
                         )
+                        }
                     }
                     // Ideas and piles edit inline, the web way: the
                     // chip row itself becomes chips-with-x and a
@@ -325,6 +333,9 @@ struct NoteDetailView: View {
                             onTab: { back in if back { focusTickPiles += 1 } else { focusedField = .title } }
                         )
                     }
+                  }
+                  .listRowSeparator(.hidden)
+                  .listSectionSeparator(.hidden)
                 }
                 // (Read-mode tags live in the reading card now, right-
                 // aligned under the text — nothing more to render here.)
