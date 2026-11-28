@@ -679,8 +679,13 @@ struct TypeaheadField: View {
     var onCreate: ((String) -> Void)? = nil
     var excludeIds: Set<String> = []
     var excludeNames: Set<String> = []
+    /// Parent-driven focus (form tab chains): bump the signal to focus
+    /// this field; Tab inside it reports back through onTab.
+    var focusSignal: Binding<Int>? = nil
+    var onTab: ((Bool) -> Void)? = nil
 
     @State private var query = ""
+    @FocusState private var textFocused: Bool
     @State private var matches: [PickOption] = []
     @State private var highlighted = 0
     @State private var searchTask: Task<Void, Never>?
@@ -690,6 +695,15 @@ struct TypeaheadField: View {
             TextField(placeholder, text: $query)
                 .font(DS.ui(14))
                 .autocorrectionDisabled()
+                .focused($textFocused)
+                .onChange(of: focusSignal?.wrappedValue) { newValue in
+                    if let newValue, newValue > 0 { textFocused = true }
+                }
+                .onKeyPress(phases: .down) { press in
+                    guard press.key == .tab, let onTab else { return .ignored }
+                    onTab(press.modifiers.contains(.shift))
+                    return .handled
+                }
                 .onChange(of: query) { scheduleSearch() }
                 .onKeyPress(.downArrow) {
                     highlighted = min(highlighted + 1, filtered.count - 1); return .handled
@@ -793,6 +807,8 @@ struct PillEditor: View {
     let onAdd: (PickOption) -> Void
     let onRemove: (PickOption) -> Void
     var onCreateNew: ((String) -> Void)? = nil
+    var focusSignal: Binding<Int>? = nil
+    var onTab: ((Bool) -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -823,7 +839,9 @@ struct PillEditor: View {
                 onPick: onAdd,
                 onCreate: onCreateNew,
                 excludeIds: Set(selected.map(\.id)),
-                excludeNames: Set(selected.map { $0.name.lowercased() })
+                excludeNames: Set(selected.map { $0.name.lowercased() }),
+                focusSignal: focusSignal,
+                onTab: onTab
             )
         }
     }

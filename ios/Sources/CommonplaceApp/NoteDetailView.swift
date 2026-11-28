@@ -34,6 +34,13 @@ struct NoteDetailView: View {
     @State private var ocrResult: String?
     @State private var suggestedTitle: String?
     @State private var fewerFields = false
+    // Tab-chain continuation into the link editors (Page -> Authors
+    // -> About -> Work -> Piles -> Ideas -> back to Title).
+    @State private var focusTickAuthors = 0
+    @State private var focusTickPeople = 0
+    @State private var focusTickWork = 0
+    @State private var focusTickPiles = 0
+    @State private var focusTickIdeas = 0
     @State private var suggestedIdeas: [String] = []
     @State private var suggestBusy = false
     @State private var error: String?
@@ -61,8 +68,11 @@ struct NoteDetailView: View {
             if let error { Text(error).font(DS.ui(12)).foregroundStyle(DS.danger).listRowSeparator(.hidden) }
             if let note {
                 Section {
+                    noteActionBar(note: note)
                     if editing {
-                        editField("Title") {
+                        editField("Title", actions: {
+                            labelAction("Suggest") { suggestTitle() }
+                        }) {
                             TextField("Title", text: $title)
                                 .dsInput()
                                 .font(DS.noteTitle())
@@ -73,7 +83,12 @@ struct NoteDetailView: View {
                                     return .handled
                                 }
                         }
-                        editField("Text") {
+                        editField("Text", actions: {
+                            HStack(spacing: 10) {
+                                labelAction("OCR") { runOCR() }
+                                labelAction("Format") { formatText() }
+                            }
+                        }) {
                             TextField("Text", text: $text, axis: .vertical)
                                 .dsInput()
                                 .font(DS.reading(15))
@@ -84,83 +99,74 @@ struct NoteDetailView: View {
                                     return .handled
                                 }
                         }
-                        editField("Take") {
-                            TextField("Take", text: $take, axis: .vertical)
-                                .dsInput()
-                                .font(DS.reading(14))
-                                .focused($focusedField, equals: .take)
-                                .onKeyPress(phases: .down) { press in
-                                    guard press.key == .tab else { return .ignored }
-                                    focusedField = tabTarget(from: .take, backward: press.modifiers.contains(.shift))
-                                    return .handled
-                                }
+                        if let t = suggestedTitle {
+                            HStack(spacing: 8) {
+                                Text(t).font(DS.reading(13)).italic().foregroundStyle(DS.muted).lineLimit(1)
+                                labelAction("Use title") { title = t; suggestedTitle = nil }
+                                Spacer()
+                            }
                         }
-                        editField("URL") {
-                            TextField("URL", text: $urlField)
-                                .dsInput()
-                                .font(DS.mono(13))
-                                .autocorrectionDisabled()
-                                .focused($focusedField, equals: .url)
-                                .onKeyPress(phases: .down) { press in
-                                    guard press.key == .tab else { return .ignored }
-                                    focusedField = tabTarget(from: .url, backward: press.modifiers.contains(.shift))
-                                    return .handled
+                        if editing && !imageDatas.isEmpty {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 6) {
+                                    ForEach(Array(imageDatas.enumerated()), id: \.offset) { idx, data in
+                                        NoteImageView(data: data)
+                                            .frame(width: 120, height: 80)
+                                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                                            .onTapGesture { lightboxIndex = idx }
+                                    }
                                 }
+                            }
                         }
-                        HStack(spacing: 12) {
-                            editField("Year") {
-                                TextField("Year", text: $yearField).dsInput().font(DS.ui(13)).focused($focusedField, equals: .year)
+                        if !fewerFields {
+                            editField("Take") {
+                                TextField("Take", text: $take, axis: .vertical)
+                                    .dsInput()
+                                    .font(DS.reading(14))
+                                    .focused($focusedField, equals: .take)
                                     .onKeyPress(phases: .down) { press in
-                                    guard press.key == .tab else { return .ignored }
-                                        focusedField = tabTarget(from: .year, backward: press.modifiers.contains(.shift))
+                                        guard press.key == .tab else { return .ignored }
+                                        focusedField = tabTarget(from: .take, backward: press.modifiers.contains(.shift))
                                         return .handled
                                     }
                             }
-                            editField("Page") {
-                                TextField("Page", text: $pageField).dsInput().font(DS.ui(13)).focused($focusedField, equals: .page)
+                            editField("URL") {
+                                TextField("URL", text: $urlField)
+                                    .dsInput()
+                                    .font(DS.mono(13))
+                                    .autocorrectionDisabled()
+                                    .focused($focusedField, equals: .url)
                                     .onKeyPress(phases: .down) { press in
-                                    guard press.key == .tab else { return .ignored }
-                                        focusedField = tabTarget(from: .page, backward: press.modifiers.contains(.shift))
+                                        guard press.key == .tab else { return .ignored }
+                                        focusedField = tabTarget(from: .url, backward: press.modifiers.contains(.shift))
                                         return .handled
                                     }
                             }
-                        }
-                        HStack {
-                            DSButton(title: "Save") { save() }
-                                .keyboardShortcut("a", modifiers: [.control])
-                            DSButton(title: "Format text") { formatText() }
-                                .keyboardShortcut("f", modifiers: [.control])
-                            Spacer()
+                            HStack(spacing: 12) {
+                                editField("Year") {
+                                    TextField("Year", text: $yearField).dsInput().font(DS.ui(13)).focused($focusedField, equals: .year)
+                                        .onKeyPress(phases: .down) { press in
+                                            guard press.key == .tab else { return .ignored }
+                                            focusedField = tabTarget(from: .year, backward: press.modifiers.contains(.shift))
+                                            return .handled
+                                        }
+                                }
+                                editField("Page") {
+                                    TextField("Page", text: $pageField).dsInput().font(DS.ui(13)).focused($focusedField, equals: .page)
+                                        .onKeyPress(phases: .down) { press in
+                                            guard press.key == .tab else { return .ignored }
+                                            if press.modifiers.contains(.shift) {
+                                                focusedField = .year
+                                            } else {
+                                                focusTickAuthors += 1
+                                            }
+                                            return .handled
+                                        }
+                                }
+                            }
                         }
                         if dirty { Text("Unsaved changes").font(DS.ui(11)).foregroundStyle(DS.danger) }
                     } else {
-                        // Web action bar: icon buttons at the top-right
-                        // of the reading card (labels via help).
-                        HStack(spacing: 6) {
-                            Spacer()
-                            if let nick = note.nick { CopyNickButton(nick: nick) }
-                            DSIconButton(systemImage: starred ? "star.fill" : "star", selected: starred, label: starred ? "Starred" : "Star") { toggleStar() }
-                                .keyboardShortcut("s", modifiers: [.control])
-                            DSIconButton(systemImage: "pencil", label: "Edit") { beginEditing() }
-                                .keyboardShortcut("e", modifiers: [.control])
-                            DSIconButton(systemImage: "trash", label: "Delete") { confirming = true }
-                                .keyboardShortcut("#", modifiers: [.shift])
-                            if let web = state.webURL(path: "note/\(noteId)") {
-                                Link(destination: web) {
-                                    Image(systemName: "arrow.up.forward.square")
-                                        .font(DS.ui(12, weight: .medium))
-                                        .frame(width: 26, height: 26)
-                                }
-                                .buttonStyle(.plain)
-                                .foregroundStyle(DS.ink)
-                                .overlay(RoundedRectangle(cornerRadius: 5).stroke(DS.hairline, lineWidth: 1))
-                                .clipShape(RoundedRectangle(cornerRadius: 5))
-                                .help("Open in web")
-                            }
-                        }
-                        .confirmationDialog("Delete note?", isPresented: $confirming) {
-                            Button("Delete", role: .destructive) { remove() }
-                        }
                         NoteStatusLine(note: note)
                         // Reading card like the web note: image on top,
                         // serif title, take in italics. (No accent edge:
@@ -258,15 +264,16 @@ struct NoteDetailView: View {
                 // Labels (Authors/Work/Piles/…) belong to the edit form
                 // only. Read mode shows the linked things themselves,
                 // unlabeled, and tapping one opens it — never deletes.
-                // Ctrl+M toggles these link sections (fewer/all fields).
-                if editing && !fewerFields {
+                if editing {
                     Section("Authors") {
                         PillEditor(
                             placeholder: "Add an author…", tint: DS.accentSoft, selected: $authorOptions,
                             load: { q in ((try? await state.client.autocompleteAuthors(q)) ?? []).compactMap { a in a._id.map { PickOption(id: $0, name: a.name ?? "") } } },
                             onAdd: { opt in authorOptions.append(opt); saveAuthors() },
                             onRemove: { opt in authorOptions.removeAll { $0.id == opt.id }; saveAuthors() },
-                            onCreateNew: { name in createAuthorNamed(name) }
+                            onCreateNew: { name in createAuthorNamed(name) },
+                            focusSignal: $focusTickAuthors,
+                            onTab: { back in if back { focusedField = .page } else { focusTickPeople += 1 } }
                         )
                     }
                     Section("About (people)") {
@@ -275,7 +282,9 @@ struct NoteDetailView: View {
                             load: { q in ((try? await state.client.autocompleteAuthors(q)) ?? []).compactMap { a in a._id.map { PickOption(id: $0, name: a.name ?? "", subtitle: yearsLabel(a)) } } },
                             onAdd: { opt in peopleOptions.append(opt); savePeople() },
                             onRemove: { opt in peopleOptions.removeAll { $0.id == opt.id }; savePeople() },
-                            onCreateNew: { name in createPersonNamed(name) }
+                            onCreateNew: { name in createPersonNamed(name) },
+                            focusSignal: $focusTickPeople,
+                            onTab: { back in if back { focusTickAuthors += 1 } else { focusTickWork += 1 } }
                         )
                     }
                     Section("Work") {
@@ -286,7 +295,9 @@ struct NoteDetailView: View {
                             placeholder: "Link a work…",
                             load: { q in ((try? await state.client.autocompleteWorks(q)) ?? []).compactMap { w in w._id.map { PickOption(id: $0, name: w.name ?? "") } } },
                             onPick: { opt in Task { do { _ = try await state.client.addWorkToNote(noteId: noteId, workId: opt.id); reloadNote() } catch { self.error = "Work link failed: \(describe(error))" } } },
-                            onCreate: { name in Task { do { _ = try await state.client.createWorkForNote(noteId: noteId, name: name); reloadNote() } catch { self.error = "Work create failed: \(describe(error))" } } }
+                            onCreate: { name in Task { do { _ = try await state.client.createWorkForNote(noteId: noteId, name: name); reloadNote() } catch { self.error = "Work create failed: \(describe(error))" } } },
+                            focusSignal: $focusTickWork,
+                            onTab: { back in if back { focusTickPeople += 1 } else { focusTickPiles += 1 } }
                         )
                     }
                     Section("Piles") {
@@ -295,7 +306,9 @@ struct NoteDetailView: View {
                             load: { q in ((try? await state.client.autocompletePiles(q)) ?? []).compactMap { p in p._id.map { PickOption(id: $0, name: p.name ?? "") } } },
                             onAdd: { opt in pileOptions.append(opt); Task { _ = try? await state.client.addPileToNote(noteId: noteId, pileId: opt.id); reloadNote() } },
                             onRemove: { opt in pileOptions.removeAll { $0.id == opt.id }; Task { _ = try? await state.client.removePileFromNote(noteId: noteId, pileId: opt.id); reloadNote() } },
-                            onCreateNew: { name in Task { _ = try? await state.client.createPileForNote(noteId: noteId, name: name); reloadNote() } }
+                            onCreateNew: { name in Task { _ = try? await state.client.createPileForNote(noteId: noteId, name: name); reloadNote() } },
+                            focusSignal: $focusTickPiles,
+                            onTab: { back in if back { focusTickWork += 1 } else { focusTickIdeas += 1 } }
                         )
                     }
                     Section("Ideas") {
@@ -304,31 +317,14 @@ struct NoteDetailView: View {
                             load: { q in ((try? await state.client.autocompleteIdeas(q)) ?? []).compactMap { i in i._id.map { PickOption(id: $0, name: i.name ?? "") } } },
                             onAdd: { opt in ideaOptions.append(opt); Task { _ = try? await state.client.addIdeaToNote(noteId: noteId, ideaId: opt.id); reloadNote() } },
                             onRemove: { opt in ideaOptions.removeAll { $0.id == opt.id }; Task { _ = try? await state.client.removeIdeaFromNote(noteId: noteId, ideaId: opt.id); reloadNote() } },
-                            onCreateNew: { name in Task { _ = try? await state.client.createIdeaForNote(noteId: noteId, name: name); reloadNote() } }
+                            onCreateNew: { name in Task { _ = try? await state.client.createIdeaForNote(noteId: noteId, name: name); reloadNote() } },
+                            focusSignal: $focusTickIdeas,
+                            onTab: { back in if back { focusTickPiles += 1 } else { focusedField = .title } }
                         )
                     }
                 }
                 // (Read-mode tags live in the reading card now, right-
                 // aligned under the text — nothing more to render here.)
-                if editing {
-                Section {
-                    HStack(spacing: 6) {
-                        DSButton(title: starred ? "Starred" : "Star", selected: starred) { toggleStar() }
-                        DSButton(title: editing ? "Cancel" : "Edit") {
-                            title = note.title ?? ""; text = note.text ?? ""; take = note.take ?? ""
-                            urlField = note.url ?? ""; yearField = note.year.map(String.init) ?? ""; pageField = note.page ?? ""
-                            editing.toggle()
-                        }
-                        DSButton(title: "Delete") { confirming = true }
-                        OpenInWebButton(path: "note/\(noteId)")
-                        Spacer()
-                    }
-                    .confirmationDialog("Delete note?", isPresented: $confirming) {
-                        Button("Delete", role: .destructive) { remove() }
-                    }
-                }
-                .listRowSeparator(.hidden)
-                }
                 // Images: read mode is just the photos (+ lightbox);
                 // add/delete/OCR/suggest are Edit-mode tools. The whole
                 // section disappears when there's nothing to show.
@@ -371,8 +367,6 @@ struct NoteDetailView: View {
                             .onChange(of: photoItems) { uploadPhotos() }
                             if uploading { ProgressView() }
                             HStack {
-                                DSButton(title: "Run OCR") { runOCR() }
-                                DSButton(title: "Suggest title") { suggestTitle() }
                                 DSButton(title: suggestBusy ? "Suggesting…" : "Suggest ideas") { suggestIdeas() }
                                     .disabled(suggestBusy)
                                     .opacity(suggestBusy ? 0.5 : 1)
@@ -514,6 +508,7 @@ struct NoteDetailView: View {
         guard let note else { return }
         title = note.title ?? ""; text = note.text ?? ""; take = note.take ?? ""
         urlField = note.url ?? ""; yearField = note.year.map(String.init) ?? ""; pageField = note.page ?? ""
+        fewerFields = true
         editing = true
     }
 
@@ -545,9 +540,70 @@ struct NoteDetailView: View {
     }
 
     private func editField<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
+        editField(label, actions: { EmptyView() }, content: content)
+    }
+
+    /// Web edit-form label row: small caps left, quiet label buttons
+    /// (SUGGEST, OCR, FORMAT) on the right of the same line.
+    private func editField<Content: View, Actions: View>(
+        _ label: String,
+        @ViewBuilder actions: () -> Actions,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            DSLabel(text: label)
+            HStack(spacing: 8) {
+                DSLabel(text: label)
+                Spacer()
+                actions()
+            }
             content()
+        }
+    }
+
+    /// The small ghost label button (web ClickableLabelButton).
+    private func labelAction(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(title.uppercased(), action: action)
+            .buttonStyle(.plain)
+            .font(DS.ui(10, weight: .semibold))
+            .foregroundStyle(DS.muted)
+            .handPointer()
+    }
+
+    /// One action bar for the note, same place in both modes: nick,
+    /// star, Edit (or Save/Cancel), delete, web — top right of the card.
+    private func noteActionBar(note: Note) -> some View {
+        HStack(spacing: 6) {
+            Spacer()
+            if let nick = note.nick { CopyNickButton(nick: nick) }
+            DSIconButton(systemImage: starred ? "star.fill" : "star", selected: starred, label: starred ? "Starred" : "Star") { toggleStar() }
+                .keyboardShortcut("s", modifiers: [.control])
+            if editing {
+                DSIconButton(systemImage: "checkmark", label: "Save") { save() }
+                    .keyboardShortcut("a", modifiers: [.control])
+                DSIconButton(systemImage: "xmark", label: "Cancel") { editing = false }
+                    .keyboardShortcut(.escape)
+            } else {
+                DSIconButton(systemImage: "pencil", label: "Edit") { beginEditing() }
+                    .keyboardShortcut("e", modifiers: [.control])
+            }
+            DSIconButton(systemImage: "trash", label: "Delete") { confirming = true }
+                .keyboardShortcut("#", modifiers: [.shift])
+            if let web = state.webURL(path: "note/\(noteId)") {
+                Link(destination: web) {
+                    Image(systemName: "arrow.up.forward.square")
+                        .font(DS.ui(12, weight: .medium))
+                        .frame(width: 26, height: 26)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(DS.ink)
+                .overlay(RoundedRectangle(cornerRadius: 5).stroke(DS.hairline, lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: 5))
+                .help("Open in web")
+                .handPointer()
+            }
+        }
+        .confirmationDialog("Delete note?", isPresented: $confirming) {
+            Button("Delete", role: .destructive) { remove() }
         }
     }
 
