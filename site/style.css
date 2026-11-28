@@ -4606,6 +4606,18 @@ a.grid-link > a {
   border: none;
   background: none;
   padding: 0;
+  gap: 2px;
+}
+.time-timer-row .time-subject-chip-pile button {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  font-size: 14px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
 }
 
 .time-timer-row .time-kind-toggle {

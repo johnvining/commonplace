@@ -2480,6 +2480,14 @@ mark.search-highlight {
 /* A pile subject shows as the compact pile pill, not a boxed chip. */
 .time-timer-row .time-subject-chip-pile {
   border: none; background: none; padding: 0;
+  gap: 2px;
+
+  button {
+    width: 18px; height: 18px; padding: 0;
+    font-size: 14px; line-height: 1;
+    display: inline-flex; align-items: center; justify-content: center;
+    border-radius: 50%;
+  }
 }
 .time-timer-row .time-kind-toggle {
   align-items: center;
