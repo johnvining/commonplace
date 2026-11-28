@@ -139,7 +139,7 @@ struct TimeView: View {
 
                         HStack(spacing: 10) {
                             Text(formatMinutes(analysis.total) + " total")
-                                .font(DS.serif(19))
+                                .font(DS.reading(19))
                                 .foregroundStyle(DS.ink)
                             KindMinutes(kind: "reading", minutes: analysis.reading)
                             KindMinutes(kind: "writing", minutes: analysis.writing)
@@ -208,11 +208,21 @@ struct TimeView: View {
             }
             .listStyle(.plain)
         .navigationTitle("Time")
-            .task { initialLoad() }
+            .task { syncControlsFromRunningTimer(); initialLoad() }
+            // A timer started on web/phone must show ITS subject/kind
+            // here, not whatever the picker last held.
+            .onChange(of: state.timerSubjectKey) { syncControlsFromRunningTimer() }
+            .onChange(of: state.timerKind) { if state.timerIsRunning { kind = state.timerKind } }
             .onChange(of: preselectSubject) {
                 if let preselectSubject, !preselectSubject.isEmpty { selection = preselectSubject }
             }
         }
+    }
+
+    private func syncControlsFromRunningTimer() {
+        guard state.timerIsRunning, let key = state.timerSubjectKey else { return }
+        selection = key
+        kind = state.timerKind
     }
 
     private func initialLoad() {
@@ -447,7 +457,7 @@ struct TimeView: View {
     private func tableRow(name: String, reading: Int, writing: Int, total: Int, italicName: Bool = false) -> some View {
         HStack(spacing: 8) {
             Text(name)
-                .font(DS.serif(13.5))
+                .font(DS.reading(13.5))
                 .italic(italicName)
                 .foregroundStyle(DS.ink)
                 .lineLimit(1)
@@ -520,7 +530,7 @@ struct TimeEntryRow: View {
                     .overlay(RoundedRectangle(cornerRadius: 2).stroke(DS.hairline, lineWidth: 1))
                     .clipShape(RoundedRectangle(cornerRadius: 2))
                 Text(entry.pile?.name ?? entry.work?.name ?? entry.title ?? "")
-                    .font(DS.serif(13))
+                    .font(DS.reading(13))
                     .foregroundStyle(DS.ink)
                     .lineLimit(1)
                 Text(formatMinutes(entry.minutes ?? 0))

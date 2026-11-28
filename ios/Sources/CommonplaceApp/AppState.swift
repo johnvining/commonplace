@@ -222,7 +222,7 @@ final class AppState: ObservableObject {
             let f = DateFormatter()
             f.calendar = Calendar(identifier: .gregorian)
             f.locale = Locale(identifier: "en_US_POSIX")
-            f.timeZone = TimeZone(secondsFromGMT: 0)
+            f.timeZone = .current
             f.dateFormat = "yyyy-MM-dd"
             return f.string(from: Date())
         }()
@@ -231,10 +231,12 @@ final class AppState: ObservableObject {
                                  startedAt: iso.string(from: at), endedAt: iso.string(from: Date()))
         if key.hasPrefix("pile:") {
             body.pile = String(key.dropFirst(5))
+            body.title = timerSubjectLabel
         } else if key.hasPrefix("work:") {
             body.work = String(key.dropFirst(5))
+            body.title = timerSubjectLabel
         } else if key.hasPrefix("title:") {
-            body.title = String(key.dropFirst(6))
+            body.title = timerSubjectLabel ?? String(key.dropFirst(6))
         } else {
             body.title = key
         }
@@ -247,12 +249,13 @@ final class AppState: ObservableObject {
         }
     }
 
-    func clearTimer() {
+    func clearTimer(clearServer: Bool = true) {
         timerSubjectKey = nil
         timerSubjectLabel = nil
         timerStartedAt = nil
+        pushedTimerIdentity = nil
         UserDefaults.standard.removeObject(forKey: "time_timer_v1")
-        Task { try? await client.clearRunningTimer() }
+        if clearServer { Task { try? await client.clearRunningTimer() } }
         publishWidgetSnapshot()
         syncLiveActivity()
     }
@@ -265,14 +268,20 @@ final class AppState: ObservableObject {
         persistTimer()
         let iso = ISO8601DateFormatter().string(from: timerStartedAt!)
         Task {
-            try? await client.setRunningTimer(
-                RunningTimerState(key: key, kind: kind, label: label, startedAt: iso))
+            if (try? await client.setRunningTimer(
+                RunningTimerState(key: key, kind: kind, label: label, startedAt: iso))) != nil {
+                pushedTimerIdentity = key + "|" + iso
+            }
         }
         publishWidgetSnapshot()
         syncLiveActivity()
     }
 
     private var timerPollTask: Task<Void, Never>?
+    /// Identity of the local timer last known to be on the server, so
+    /// a later empty server read means "stopped elsewhere", not
+    /// "push it back up forever".
+    private var pushedTimerIdentity: String?
 
     /// Poll the shared timer every 5s so a timer started/stopped on
     /// another client (web, phone, Mac) shows up here without a relaunch.
@@ -282,8 +291,7 @@ final class AppState: ObservableObject {
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
                 if Task.isCancelled { break }
-                await syncRunningTimer()
-                await refreshTodayTotal()
+                if await syncRunningTimer() { await refreshTodayTotal() }
             }
             timerPollTask = nil
         }
@@ -344,15 +352,23 @@ final class AppState: ObservableObject {
     func syncLiveActivity() {}
     #endif
 
-    /// Reconcile with the server's running timer: the server copy wins
-    /// when it exists (another client started it); a local-only timer
-    /// is pushed up so the web sees it too.
-    func syncRunningTimer() async {
-        guard isSignedIn else { return }
-        if let remote = try? await client.runningTimer(),
-           let at = ISO8601DateFormatter().date(from: remote.startedAt) {
-            // Only touch state (and disk) when something actually
-            // changed — identical writes every 5s churn the UI.
+    /// Reconcile with the server's running timer. Returns true when
+    /// local timer state changed. The server copy wins when it exists;
+    /// a local-only timer is pushed up ONCE — after that, an empty
+    /// server read means another client stopped it, so the local
+    /// timer clears instead of resurrecting every poll. Transport
+    /// failures change nothing.
+    @discardableResult
+    func syncRunningTimer() async -> Bool {
+        guard isSignedIn else { return false }
+        let remote: RunningTimerState?
+        do {
+            remote = try await client.runningTimer()
+        } catch {
+            return false
+        }
+        if let remote, let at = ISO8601DateFormatter().date(from: remote.startedAt) {
+            pushedTimerIdentity = remote.key + "|" + remote.startedAt
             if timerSubjectKey != remote.key || timerKind != remote.kind
                 || timerStartedAt != at || timerSubjectLabel != remote.label {
                 timerSubjectKey = remote.key
@@ -362,13 +378,25 @@ final class AppState: ObservableObject {
                 persistTimer()
                 publishWidgetSnapshot()
                 syncLiveActivity()
+                return true
             }
-        } else if let key = timerSubjectKey, let at = timerStartedAt {
-            try? await client.setRunningTimer(
+            return false
+        }
+        // Server has no timer.
+        guard let key = timerSubjectKey, let at = timerStartedAt else { return false }
+        let identity = key + "|" + ISO8601DateFormatter().string(from: at)
+        if pushedTimerIdentity == identity {
+            clearTimer(clearServer: false)
+            return true
+        }
+        do {
+            _ = try await client.setRunningTimer(
                 RunningTimerState(key: key, kind: timerKind,
                                   label: timerSubjectLabel,
                                   startedAt: ISO8601DateFormatter().string(from: at)))
-        }
+            pushedTimerIdentity = identity
+        } catch { /* keep local; next poll retries the push */ }
+        return false
     }
 
     // Stars sync like the web client: the queued star/unstar shows at once
