@@ -254,6 +254,7 @@ struct WorkDetailView: View {
     @State private var nick: String?
     @State private var summaryOpen = false
     @State private var showingRead = false
+    @State private var didRecordOpen = false
     @State private var showingAuthor = false
     @State private var notesOnly = false
     @Environment(\.dismiss) private var dismiss
@@ -515,8 +516,11 @@ struct WorkDetailView: View {
             nick = await state.nick(type: "work", id: workId)
             pileSel = (ww.piles ?? []).map { PickOption(id: $0.id, name: $0.name ?? "") }
             ideaSel = (ww.ideas ?? []).map { PickOption(id: $0.id, name: $0.name ?? "") }
-            do { _ = try await state.client.recordWorkOpened(id: workId) }
-            catch { self.error = "Opened-count failed: \(describe(error))" }
+            if !didRecordOpen {
+                didRecordOpen = true
+                do { _ = try await state.client.recordWorkOpened(id: workId) }
+                catch { self.error = "Opened-count failed: \(describe(error))" }
+            }
         } catch { self.error = "Load failed: \(describe(error))"; loaded = true }
     }
 

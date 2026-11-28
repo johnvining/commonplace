@@ -160,6 +160,7 @@ struct PileDetailView: View {
                 async let n = state.client.pileNotes(id: pileId)
                 async let w = state.client.pileWorks(id: pileId)
                 let (pp, nn, ww) = try await (p, n, w)
+                await MainActor.run { pile = pp; notes = nn; works = ww; loaded = true }
                 let fetched = await state.nick(type: "pile", id: pileId)
                 await MainActor.run { nick = fetched }
                 // Time totals are decoration: a failure there must not

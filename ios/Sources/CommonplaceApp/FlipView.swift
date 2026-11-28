@@ -24,18 +24,9 @@ struct FlipView: View {
                 let n = deck[index]
                 Section {
                     NoteStatusLine(note: n)
-                    Text(n.displayTitle).font(DS.noteTitle()).tracking(-0.075).foregroundStyle(DS.ink)
-                    if let t = n.text, !t.isEmpty {
-                        NoteText(text: t)
-                        if let k = n.take, !k.isEmpty {
-                            HStack(alignment: .top, spacing: 0) {
-                                Rectangle().fill(DS.hairline).frame(width: 2)
-                                Text(k).font(DS.reading(14)).italic().foregroundStyle(DS.muted).lineSpacing(5).padding(.leading, 10)
-                            }
-                        }
-                    } else {
-                        Text(n.displayText).font(DS.reading(15)).foregroundStyle(DS.ink).lineSpacing(5)
-                    }
+                    // The full note, web Flip parity: citation, text,
+                    // take, tags, images — the shared flow row.
+                    NoteFlowRow(note: n)
                     if let id = n._id {
                         NavigationLink { NoteDetailView(noteId: id, editFirst: true) } label: { Text("Edit in place") }
                     }

@@ -8,6 +8,7 @@ import CommonplaceKit
 struct SearchView: View {
     @EnvironmentObject var state: AppState
     @State private var query = ""
+    @State private var searchGen = 0
     @State private var items: [UnifiedSearchItem] = []
     @State private var nickNote: [Note] = []
     @State private var nickPileId: String?
@@ -165,6 +166,8 @@ struct SearchView: View {
         guard !raw.isEmpty else { return }
         let (modifier, term) = parseModifier(raw)
         searching = true; hasSearched = true
+        searchGen += 1
+        let gen = searchGen
         Task {
             defer { Task { @MainActor in searching = false } }
             if !loadMore, isNick(term) {
@@ -196,7 +199,10 @@ struct SearchView: View {
                         rows = [exact]
                     }
                 }
-                await MainActor.run { items = rows; nickNote = []; nickPileId = nil; nickInfo = nil; error = nil }
+                await MainActor.run {
+                    guard gen == searchGen else { return }
+                    items = rows; nickNote = []; nickPileId = nil; nickInfo = nil; error = nil
+                }
             } catch {
                 await MainActor.run { self.error = "Search failed: \(describe(error))" }
             }
