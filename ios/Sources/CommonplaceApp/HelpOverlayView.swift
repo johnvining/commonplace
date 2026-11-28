@@ -73,7 +73,7 @@ struct HelpOverlayView: View {
                             Spacer()
                             Button { state.helpOpen = false } label: {
                                 Text("×").font(DS.ui(18)).foregroundStyle(DS.muted)
-                            }.buttonStyle(.plain)
+                            }.buttonStyle(.plain).handPointer()
                         }
                         ForEach(sections, id: \.title) { section in
                             VStack(alignment: .leading, spacing: 6) {

@@ -117,6 +117,7 @@ struct QuickBarView: View {
                 Text("×").font(DS.ui(18)).foregroundStyle(DS.muted)
             }
             .buttonStyle(.plain)
+            .handPointer()
             .padding(.horizontal, 6)
         }
         .frame(height: 44)
@@ -140,6 +141,7 @@ struct QuickBarView: View {
                     .background(idx == highlighted ? DS.hover : Color.clear)
                 }
                 .buttonStyle(.plain)
+                .handPointer()
             }
         }
         .padding(.top, 8)
