@@ -180,6 +180,12 @@ struct WorkDetailView: View {
     @State private var editName = ""
     @State private var editYear = ""
     @State private var editURL = ""
+    @State private var editOriginal = ""
+    @State private var editCitation = ""
+    @State private var editSummary = ""
+    @State private var authorOpts: [PickOption] = []
+    @State private var editorOpts: [PickOption] = []
+    @State private var translatorOpts: [PickOption] = []
     @State private var pileSel: [PickOption] = []
     @State private var ideaSel: [PickOption] = []
     @State private var confirmingDelete = false
@@ -205,6 +211,36 @@ struct WorkDetailView: View {
                         TextField("Year", text: $editYear).dsInput().font(DS.ui(13))
                         editLabel("URL")
                         TextField("URL", text: $editURL).dsInput().font(DS.mono(13))
+                        editLabel("Original title")
+                        TextField("Original title", text: $editOriginal).dsInput().font(DS.ui(14))
+                        editLabel("Authors")
+                        PillEditor(
+                            placeholder: "Add an author…", tint: DS.accentSoft, selected: $authorOpts,
+                            load: { q in ((try? await state.client.autocompleteAuthors(q)) ?? []).compactMap { a in a._id.map { PickOption(id: $0, name: a.name ?? "") } } },
+                            onAdd: { authorOpts.append($0) },
+                            onRemove: { opt in authorOpts.removeAll { $0.id == opt.id } },
+                            onCreateNew: { name in Task { if let a = try? await state.client.createAuthor(name: name), let id = a._id { await MainActor.run { authorOpts.append(PickOption(id: id, name: name)) } } } }
+                        )
+                        editLabel("Editors")
+                        PillEditor(
+                            placeholder: "Add an editor…", tint: DS.accentSoft, selected: $editorOpts,
+                            load: { q in ((try? await state.client.autocompleteAuthors(q)) ?? []).compactMap { a in a._id.map { PickOption(id: $0, name: a.name ?? "") } } },
+                            onAdd: { editorOpts.append($0) },
+                            onRemove: { opt in editorOpts.removeAll { $0.id == opt.id } },
+                            onCreateNew: { name in Task { if let a = try? await state.client.createAuthor(name: name), let id = a._id { await MainActor.run { editorOpts.append(PickOption(id: id, name: name)) } } } }
+                        )
+                        editLabel("Translators")
+                        PillEditor(
+                            placeholder: "Add a translator…", tint: DS.accentSoft, selected: $translatorOpts,
+                            load: { q in ((try? await state.client.autocompleteAuthors(q)) ?? []).compactMap { a in a._id.map { PickOption(id: $0, name: a.name ?? "") } } },
+                            onAdd: { translatorOpts.append($0) },
+                            onRemove: { opt in translatorOpts.removeAll { $0.id == opt.id } },
+                            onCreateNew: { name in Task { if let a = try? await state.client.createAuthor(name: name), let id = a._id { await MainActor.run { translatorOpts.append(PickOption(id: id, name: name)) } } } }
+                        )
+                        editLabel("Citation information")
+                        TextField("Citation information", text: $editCitation, axis: .vertical).dsInput().font(DS.reading(13))
+                        editLabel("Summary")
+                        TextField("Summary", text: $editSummary, axis: .vertical).dsInput().font(DS.reading(14))
                         HStack(spacing: 6) {
                             DSButton(title: "Done") { saveEdit() }
                             DSButton(title: "Cancel") { editing = false }
@@ -354,6 +390,10 @@ struct WorkDetailView: View {
     private func beginEditing() {
         guard let w = work else { return }
         editName = w.name ?? ""; editYear = w.year.map(String.init) ?? ""; editURL = w.url ?? ""
+        editOriginal = w.original_name ?? ""; editCitation = w.citation_information ?? ""; editSummary = w.summary ?? ""
+        authorOpts = (w.authors ?? []).map { PickOption(id: $0.id, name: $0.name ?? "") }
+        editorOpts = (w.editors ?? []).map { PickOption(id: $0.id, name: $0.name ?? "") }
+        translatorOpts = (w.translators ?? []).map { PickOption(id: $0.id, name: $0.name ?? "") }
         editing = true
     }
 
@@ -393,6 +433,12 @@ struct WorkDetailView: View {
         w.name = editName
         w.year = Int(editYear)
         w.url = editURL.isEmpty ? nil : editURL
+        w.original_name = editOriginal.isEmpty ? nil : editOriginal
+        w.citation_information = editCitation.isEmpty ? nil : editCitation
+        w.summary = editSummary.isEmpty ? nil : editSummary
+        w.authors = authorOpts.map { PopulatedRef(id: $0.id, name: $0.name) }
+        w.editors = editorOpts.map { PopulatedRef(id: $0.id, name: $0.name) }
+        w.translators = translatorOpts.map { PopulatedRef(id: $0.id, name: $0.name) }
         Task {
             do {
                 work = try await state.client.updateWork(id: workId, w)
@@ -435,6 +481,7 @@ struct AuthorDetailView: View {
     @State private var editing = false
     @State private var editName = ""
     @State private var editBirth = ""
+    @State private var editUsernames = ""
     @State private var editDeath = ""
     @State private var confirmingDelete = false
     @State private var nick: String?
@@ -451,6 +498,8 @@ struct AuthorDetailView: View {
                         TextField("Name", text: $editName).dsInput().font(DS.ui(14))
                         editLabel("Birth year")
                         TextField("Birth year", text: $editBirth).dsInput().font(DS.ui(13))
+                        DSLabel(text: "Usernames")
+                        TextField("Usernames (comma separated)", text: $editUsernames).dsInput().font(DS.ui(13))
                         editLabel("Death year")
                         TextField("Death year", text: $editDeath).dsInput().font(DS.ui(13))
                         HStack(spacing: 6) {
@@ -511,6 +560,14 @@ struct AuthorDetailView: View {
                     }
                 }
                 }
+                if !notesAbout.isEmpty {
+                    Section(header: Text("Notes about \(a.name ?? "this author") — showing \(notesAbout.count)")) {
+                        ForEach(notesAbout, id: \.stableId) { n in
+                            NavigationLink { NoteDetailView(noteId: n._id ?? "") } label: { NoteFlowRow(note: n) }
+                        }
+                        .listRowSeparator(.hidden)
+                    }
+                }
                 Section(header: Text("Notes — showing \(notes.count) of \(a.note_count ?? notes.count)")) {
                     ForEach(notes, id: \.stableId) { n in
                         NavigationLink { NoteDetailView(noteId: n._id ?? "") } label: { NoteRow(note: n) }
@@ -543,6 +600,7 @@ struct AuthorDetailView: View {
     private func beginEditing() {
         guard let a = author else { return }
         editName = a.name ?? ""
+        editUsernames = (a.usernames ?? []).joined(separator: ", ")
         editBirth = a.birth_year.map(String.init) ?? ""
         editDeath = a.death_year.map(String.init) ?? ""
         editing = true
@@ -553,6 +611,7 @@ struct AuthorDetailView: View {
     private func saveEdit() {
         guard var a = author else { return }
         a.name = editName
+        a.usernames = editUsernames.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         a.birth_year = Int(editBirth)
         a.death_year = Int(editDeath)
         Task {
@@ -608,6 +667,8 @@ struct IdeaDetailView: View {
     @State private var editStart = ""
     @State private var editEnd = ""
     @State private var editPerson = false
+    @State private var editText = ""
+    @State private var showingNarrow = false
     @State private var confirmingDelete = false
     @State private var newNoteId: String?
     @State private var showingNewNote = false
@@ -628,6 +689,8 @@ struct IdeaDetailView: View {
                         editLabel("End year")
                         TextField("End year", text: $editEnd).dsInput().font(DS.ui(13))
                         Toggle("This idea is a person", isOn: $editPerson).font(DS.ui(13))
+                        editLabel("Overview")
+                        TextField("Overview", text: $editText, axis: .vertical).dsInput().font(DS.reading(14))
                         HStack(spacing: 6) {
                             DSButton(title: "Done") { saveEdit() }
                             DSButton(title: "Cancel") { editing = false }
@@ -646,6 +709,7 @@ struct IdeaDetailView: View {
                             DSButton(title: starred ? "Starred" : "Star", selected: starred) { toggleStar() }
                             DSButton(title: "Edit") { beginEditing() }
                             DSButton(title: "Add Note") { addNoteForIdea() }
+                            NavigationLink { NotesView(initialIdea: PickOption(id: ideaId, name: i.name ?? "Idea")) } label: { DSButtonLabel(title: "Narrow") }.buttonStyle(.plain)
                             OpenInWebButton(path: "idea/\(ideaId)")
                             DSButton(title: "Delete") { confirmingDelete = true }
                         }
@@ -678,6 +742,9 @@ struct IdeaDetailView: View {
                 .navigationDestination(isPresented: $showingNewNote) {
                     NoteDetailView(noteId: newNoteId ?? "", editFirst: true)
                 }
+                .navigationDestination(isPresented: $showingNarrow) {
+                    NotesView(initialIdea: PickOption(id: ideaId, name: idea?.name ?? "Idea"))
+                }
             } else if loaded {
                 Text("Idea not found.").foregroundStyle(.secondary)
             } else {
@@ -694,7 +761,8 @@ struct IdeaDetailView: View {
                 onToggleStar: toggleStar,
                 onDelete: { confirmingDelete = true },
                 onNewNote: addNoteForIdea,
-                onViewNotes: { notesOnly.toggle() }
+                onViewNotes: { notesOnly.toggle() },
+                onNarrow: { showingNarrow = true }
             )
         }
         .navigationTitle("Idea")
@@ -705,6 +773,7 @@ struct IdeaDetailView: View {
         guard let i = idea else { return }
         editName = i.name ?? ""; editStart = i.start_year.map(String.init) ?? ""
         editEnd = i.end_year.map(String.init) ?? ""; editPerson = i.person ?? false
+        editText = i.text ?? ""
         editing = true
     }
 
@@ -712,7 +781,7 @@ struct IdeaDetailView: View {
 
     private func saveEdit() {
         guard var i = idea else { return }
-        i.name = editName; i.start_year = Int(editStart); i.end_year = Int(editEnd); i.person = editPerson
+        i.name = editName; i.start_year = Int(editStart); i.end_year = Int(editEnd); i.person = editPerson; i.text = editText
         Task {
             do { idea = try await state.client.updateIdea(id: ideaId, i); editing = false }
             catch { self.error = "Save failed: \(describe(error))" }

@@ -12,6 +12,9 @@ struct PileDetailView: View {
     @State private var timeTotals: (total: Int, reading: Int, writing: Int, count: Int)?
     @State private var error: String?
     @State private var newName = ""
+    @State private var newStart = ""
+    @State private var newEnd = ""
+    @State private var newText = ""
     @State private var editing = false
     @State private var confirmingDelete = false
     @State private var newNoteId: String?
@@ -30,6 +33,12 @@ struct PileDetailView: View {
                     TextField("Name", text: $newName)
                         .dsInput()
                         .font(DS.ui(14))
+                    DSLabel(text: "Start year")
+                    TextField("Start year", text: $newStart).dsInput().font(DS.ui(13))
+                    DSLabel(text: "End year")
+                    TextField("End year", text: $newEnd).dsInput().font(DS.ui(13))
+                    DSLabel(text: "Overview")
+                    TextField("Overview", text: $newText, axis: .vertical).dsInput().font(DS.reading(14))
                     HStack(spacing: 6) {
                         DSButton(title: "Done") { saveName() }
                         DSButton(title: "Cancel") { editing = false }
@@ -48,6 +57,9 @@ struct PileDetailView: View {
                         DSButton(title: starred ? "Starred" : "Star", selected: starred) { toggleStar() }
                         DSButton(title: "Edit") {
                             newName = pile?.name ?? ""
+                            newStart = pile?.start_year.map(String.init) ?? ""
+                            newEnd = pile?.end_year.map(String.init) ?? ""
+                            newText = pile?.text ?? ""
                             editing = true
                         }
                         DSButton(title: "Add Note") { addNote() }
@@ -100,7 +112,7 @@ struct PileDetailView: View {
                 if notes.count >= 500 { DSButton(title: "Load more") { loadMoreNotes() } }
             }
             .navigationDestination(isPresented: $showingNewNote) {
-                NoteDetailView(noteId: newNoteId ?? "")
+                NoteDetailView(noteId: newNoteId ?? "", editFirst: true)
             }
             .navigationDestination(isPresented: $showingNarrow) {
                 NotesView(initialPile: PickOption(id: pileId, name: pile?.name ?? "Pile"))
@@ -111,7 +123,13 @@ struct PileDetailView: View {
         .background {
             EntityShortcutButtons(
                 editing: editing,
-                onEdit: { newName = pile?.name ?? ""; editing = true },
+                onEdit: {
+                    newName = pile?.name ?? ""
+                    newStart = pile?.start_year.map(String.init) ?? ""
+                    newEnd = pile?.end_year.map(String.init) ?? ""
+                    newText = pile?.text ?? ""
+                    editing = true
+                },
                 onSave: saveName,
                 onExitEdit: { editing = false },
                 onToggleStar: toggleStar,
@@ -157,6 +175,9 @@ struct PileDetailView: View {
         Task {
             var update = Pile()
             update.name = newName
+            update.start_year = Int(newStart)
+            update.end_year = Int(newEnd)
+            update.text = newText
             do {
                 let saved = try await state.client.updatePile(id: pileId, update)
                 await MainActor.run { pile = saved; editing = false }

@@ -10,6 +10,7 @@ import AppKit
 /// (mirrors RecentList + Filter AND semantics).
 struct NotesView: View {
     var initialPile: PickOption? = nil
+    var initialIdea: PickOption? = nil
     @EnvironmentObject var state: AppState
     @Environment(\.openWindow) private var openWindow
     @State private var notes: [Note] = []
@@ -80,7 +81,9 @@ struct NotesView: View {
                 if notes.isEmpty, initialPile == nil, !state.recentNotesCache.isEmpty {
                     notes = state.recentNotesCache
                 }
-                if let initialPile, pileSel.isEmpty { pileSel = [initialPile]; applySearch() } else { loadRecent() }
+                if let initialPile, pileSel.isEmpty { pileSel = [initialPile]; applySearch() }
+                else if let initialIdea, ideaSel.isEmpty { ideaSel = [initialIdea]; applySearch() }
+                else { loadRecent() }
             }
         }
     }
