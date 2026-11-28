@@ -711,6 +711,7 @@ struct TypeaheadField: View {
     /// this field; Tab inside it reports back through onTab.
     var focusSignal: Binding<Int>? = nil
     var onTab: ((Bool) -> Void)? = nil
+    var onFocusChange: ((Bool) -> Void)? = nil
 
     @State private var query = ""
     @FocusState private var textFocused: Bool
@@ -727,6 +728,7 @@ struct TypeaheadField: View {
                 .onChange(of: focusSignal?.wrappedValue) { newValue in
                     if let newValue, newValue > 0 { textFocused = true }
                 }
+                .onChange(of: textFocused) { onFocusChange?($0) }
                 .onKeyPress(phases: .down) { press in
                     guard press.key == .tab, let onTab else { return .ignored }
                     onTab(press.modifiers.contains(.shift))
@@ -840,6 +842,7 @@ struct PillEditor: View {
     var onCreateNew: ((String) -> Void)? = nil
     var focusSignal: Binding<Int>? = nil
     var onTab: ((Bool) -> Void)? = nil
+    var onFocusChange: ((Bool) -> Void)? = nil
 
     @State private var query = ""
     @State private var matches: [PickOption] = []
@@ -888,6 +891,7 @@ struct PillEditor: View {
                     .onChange(of: focusSignal?.wrappedValue) { newValue in
                         if let newValue, newValue > 0 { inputFocused = true }
                     }
+                    .onChange(of: inputFocused) { onFocusChange?($0) }
                     .onKeyPress(phases: .down) { press in
                         if press.key == .tab, let onTab {
                             onTab(press.modifiers.contains(.shift))

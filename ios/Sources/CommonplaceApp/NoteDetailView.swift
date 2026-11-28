@@ -42,6 +42,7 @@ struct NoteDetailView: View {
     @State private var changingWork = false
     @State private var focusTickPiles = 0
     @State private var focusTickIdeas = 0
+    @State private var ideasActive = false
     @State private var suggestedIdeas: [String] = []
     @State private var suggestBusy = false
     @State private var error: String?
@@ -90,15 +91,7 @@ struct NoteDetailView: View {
                                 labelAction("Format") { formatText() }
                             }
                         }) {
-                            TextField("Text", text: $text, axis: .vertical)
-                                .dsInput()
-                                .font(DS.reading(15))
-                                .focused($focusedField, equals: .text)
-                                .onKeyPress(phases: .down) { press in
-                                    guard press.key == .tab else { return .ignored }
-                                    focusedField = tabTarget(from: .text, backward: press.modifiers.contains(.shift))
-                                    return .handled
-                                }
+                            multilineField(placeholder: "Text", text: $text, field: .text, size: 15)
                         }
                         if let t = suggestedTitle {
                             HStack(spacing: 8) {
@@ -107,7 +100,9 @@ struct NoteDetailView: View {
                                 Spacer()
                             }
                         }
-                        if editing && !imageDatas.isEmpty {
+                        if editing {
+                            // One image place (web): thumbs under Title,
+                            // add/delete/lightbox all right here.
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 6) {
                                     ForEach(Array(imageDatas.enumerated()), id: \.offset) { idx, data in
@@ -119,20 +114,26 @@ struct NoteDetailView: View {
                                             DSButton(title: "Delete") { deleteImage(idx) }
                                         }
                                     }
+                                    PhotosPicker(selection: $photoItems, matching: .images) {
+                                        Text(uploading ? "Uploading…" : "Add photos")
+                                            .font(DS.ui(12, weight: .medium))
+                                            .foregroundStyle(DS.muted)
+                                            .frame(width: 120, height: 80)
+                                            .overlay(RoundedRectangle(cornerRadius: 4).stroke(DS.hairline, lineWidth: 1))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .handPointer()
+                                    .keyboardShortcut("u", modifiers: [.control])
+                                    .onChange(of: photoItems) { uploadPhotos() }
+                                    if uploading { ProgressView() }
                                 }
                             }
+                            lightboxView
+                            if let toast { Text(toast).font(DS.ui(12)).foregroundStyle(DS.muted) }
                         }
                         if !fewerFields {
                             editField("Take") {
-                                TextField("Take", text: $take, axis: .vertical)
-                                    .dsInput()
-                                    .font(DS.reading(14))
-                                    .focused($focusedField, equals: .take)
-                                    .onKeyPress(phases: .down) { press in
-                                        guard press.key == .tab else { return .ignored }
-                                        focusedField = tabTarget(from: .take, backward: press.modifiers.contains(.shift))
-                                        return .handled
-                                    }
+                                multilineField(placeholder: "Take", text: $take, field: .take, size: 14)
                             }
                             editField("URL") {
                                 TextField("URL", text: $urlField)
@@ -250,8 +251,29 @@ struct NoteDetailView: View {
                             onRemove: { opt in ideaOptions.removeAll { $0.id == opt.id }; Task { _ = try? await state.client.removeIdeaFromNote(noteId: noteId, ideaId: opt.id); reloadNote() } },
                             onCreateNew: { name in Task { _ = try? await state.client.createIdeaForNote(noteId: noteId, name: name); reloadNote() } },
                             focusSignal: $focusTickIdeas,
-                            onTab: { back in if back { focusTickPiles += 1 } else { focusedField = .title } }
+                            onTab: { back in if back { focusTickPiles += 1 } else { focusedField = .title } },
+                            onFocusChange: { ideasActive = $0 }
                         )
+                        // Web: AI suggestions belong to the ideas editor
+                        // (its lightbulb), not floating elsewhere.
+                        if ideasActive {
+                            HStack(spacing: 8) {
+                                Button {
+                                    suggestIdeas()
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "lightbulb").font(DS.ui(11))
+                                        Text(suggestBusy ? "Suggesting…" : "Suggest ideas").font(DS.ui(12, weight: .medium))
+                                    }
+                                }
+                                .buttonStyle(.plain).handPointer()
+                                .disabled(suggestBusy).opacity(suggestBusy ? 0.5 : 1)
+                                ForEach(suggestedIdeas, id: \.self) { idea in
+                                    DSButton(title: "Add: \(idea)") { addSuggestedIdea(idea) }
+                                }
+                                Spacer()
+                            }
+                        }
                     }
                   }
                   .listRowSeparator(.hidden)
@@ -259,53 +281,6 @@ struct NoteDetailView: View {
                 }
                 // (Read-mode tags live in the reading card now, right-
                 // aligned under the text — nothing more to render here.)
-                // Images: read mode is just the photos (+ lightbox);
-                // add/delete/OCR/suggest are Edit-mode tools. The whole
-                // section disappears when there's nothing to show.
-                if editing || lightboxIndex != nil {
-                    Section(editing ? "Images" : "") {
-                        if let idx = lightboxIndex, imageDatas.indices.contains(idx) {
-                            VStack {
-                                NoteImageView(data: imageDatas[idx], contentMode: .fit)
-                                    .frame(maxHeight: 420)
-                                HStack {
-                                    DSButton(title: "‹ Prev") { lightboxIndex = max(0, idx - 1) }.disabled(idx == 0).opacity(idx == 0 ? 0.5 : 1)
-                                    Text("\(idx + 1) / \(imageDatas.count)").font(DS.ui(11)).foregroundStyle(DS.muted)
-                                    DSButton(title: "Next ›") { lightboxIndex = min(imageDatas.count - 1, idx + 1) }.disabled(idx >= imageDatas.count - 1).opacity(idx >= imageDatas.count - 1 ? 0.5 : 1)
-                                    DSButton(title: "Close") { lightboxIndex = nil }
-                                }
-                            }
-                        }
-                        if editing {
-                            PhotosPicker(selection: $photoItems, matching: .images) {
-                                Text(uploading ? "Uploading…" : "Add photos")
-                            }
-                            .keyboardShortcut("u", modifiers: [.control])
-                            .onChange(of: photoItems) { uploadPhotos() }
-                            if uploading { ProgressView() }
-                            HStack {
-                                DSButton(title: suggestBusy ? "Suggesting…" : "Suggest ideas") { suggestIdeas() }
-                                    .disabled(suggestBusy)
-                                    .opacity(suggestBusy ? 0.5 : 1)
-                            }
-                            if let t = suggestedTitle {
-                                DSButton(title: "Use title: \(t)") {
-                                    title = t
-                                }
-                            }
-                            ForEach(suggestedIdeas, id: \.self) { idea in
-                                DSButton(title: "Add idea: \(idea)") { addSuggestedIdea(idea) }
-                            }
-                            if let ocr = ocrResult {
-                                Text(ocr).font(DS.reading(13)).lineSpacing(4)
-                                DSButton(title: "Append OCR to text") {
-                                    text = (text.isEmpty ? ocr : text + "\n\n" + ocr)
-                                }
-                            }
-                        }
-                        if let toast { Text(toast).font(DS.ui(12)).foregroundStyle(DS.muted) }
-                    }
-                }
                 if editing || !linked.isEmpty {
                     Section("Linked notes") {
                         ForEach(linked, id: \.stableId) { n in
@@ -383,7 +358,8 @@ struct NoteDetailView: View {
                 Button("") { save() }.keyboardShortcut("a", modifiers: [.control])
                 Button("") { editing = false }.keyboardShortcut(.escape)
                 Button("") { formatText() }.keyboardShortcut("f", modifiers: [.control])
-                Button("") { suggestTitle() }.keyboardShortcut("s", modifiers: [.control])
+                Button("") { if ideasActive { suggestIdeas() } else { suggestTitle() } }
+                    .keyboardShortcut("s", modifiers: [.control])
                 Button("") { runOCR() }.keyboardShortcut("r", modifiers: [.control])
                 Button("") { fewerFields.toggle() }.keyboardShortcut("m", modifiers: [.control])
                 Button("") { fewerFields = false }.keyboardShortcut("l", modifiers: [.control])
@@ -411,6 +387,23 @@ struct NoteDetailView: View {
             }
         }
         .hidden()
+    }
+
+    /// Inline lightbox under whichever image strip opened it.
+    @ViewBuilder
+    private var lightboxView: some View {
+        if let idx = lightboxIndex, imageDatas.indices.contains(idx) {
+            VStack(spacing: 6) {
+                NoteImageView(data: imageDatas[idx], contentMode: .fit)
+                    .frame(maxHeight: 420)
+                HStack(spacing: 6) {
+                    DSButton(title: "‹ Prev") { lightboxIndex = max(0, idx - 1) }.disabled(idx == 0).opacity(idx == 0 ? 0.5 : 1)
+                    Text("\(idx + 1) / \(imageDatas.count)").font(DS.ui(11)).foregroundStyle(DS.muted)
+                    DSButton(title: "Next ›") { lightboxIndex = min(imageDatas.count - 1, idx + 1) }.disabled(idx >= imageDatas.count - 1).opacity(idx >= imageDatas.count - 1 ? 0.5 : 1)
+                    DSButton(title: "Close") { lightboxIndex = nil }
+                }
+            }
+        }
     }
 
     /// Tab order for the edit form. SwiftUI's own focus ring wanders
@@ -460,6 +453,7 @@ struct NoteDetailView: View {
                     }
                 }
             }
+            lightboxView
             // The note page shows the real title
             // only — the title→text→take→URL cascade
             // is for list rows, which need something
@@ -522,6 +516,30 @@ struct NoteDetailView: View {
         }
         .padding(.vertical, 2)
     }
+    }
+
+    /// Multiline fields: on macOS a real NSTextView, because SwiftUI's
+    /// vertical TextField swallows Tab before .onKeyPress can move
+    /// focus (Tab past Text never left the field). The text view
+    /// forwards Tab/Shift-Tab to the form's tab chain. iOS keeps the
+    /// SwiftUI field.
+    @ViewBuilder
+    private func multilineField(placeholder: String, text: Binding<String>, field: EditField, size: CGFloat) -> some View {
+        #if os(macOS)
+        MacMultilineField(
+            text: text,
+            font: NSFont(name: "Iowan Old Style", size: size) ?? NSFont(name: "Georgia", size: size) ?? .systemFont(ofSize: size),
+            isFocused: focusedField == field,
+            onFocus: { focusedField = field },
+            onTab: { backward in focusedField = tabTarget(from: field, backward: backward) }
+        )
+        .dsInput()
+        #else
+        TextField(placeholder, text: text, axis: .vertical)
+            .dsInput()
+            .font(DS.reading(size))
+            .focused($focusedField, equals: field)
+        #endif
     }
 
     private func beginEditing() {
@@ -890,3 +908,80 @@ private extension Idea {
 private extension Note {
     var stableId: String { _id ?? ["n", title, text].compactMap { $0 }.joined(separator: "|") }
 }
+
+#if os(macOS)
+/// NSTextView wrapper whose Tab/Shift-Tab leave the field (form
+/// navigation) instead of inserting a tab character.
+private struct MacMultilineField: NSViewRepresentable {
+    @Binding var text: String
+    var font: NSFont
+    var isFocused: Bool
+    var onFocus: () -> Void
+    var onTab: (Bool) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSTextView.scrollableTextView()
+        scroll.borderType = .noBorder
+        scroll.hasVerticalScroller = true
+        scroll.drawsBackground = false
+        guard let tv = scroll.documentView as? NSTextView else { return scroll }
+        tv.delegate = context.coordinator
+        tv.font = font
+        tv.isRichText = false
+        tv.allowsUndo = true
+        tv.drawsBackground = false
+        tv.textContainerInset = NSSize(width: 2, height: 4)
+        tv.string = text
+        context.coordinator.textView = tv
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        guard let tv = scroll.documentView as? NSTextView else { return }
+        context.coordinator.parent = self
+        if tv.string != text {
+            let sel = tv.selectedRange()
+            tv.string = text
+            tv.setSelectedRange(NSRange(location: min(sel.location, (text as NSString).length), length: 0))
+        }
+        tv.font = font
+        if isFocused, tv.window?.firstResponder !== tv {
+            DispatchQueue.main.async { tv.window?.makeFirstResponder(tv) }
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
+        let width = proposal.width ?? 520
+        let approxChars = max(30, Int(width / (font.pointSize * 0.55)))
+        let paragraphs = text.components(separatedBy: "\n")
+        let lines = paragraphs.reduce(0) { $0 + max(1, Int(ceil(Double(max($1.count, 1)) / Double(approxChars)))) }
+        let height = min(max(CGFloat(lines) * font.pointSize * 1.5 + 12, 64), 360)
+        return CGSize(width: width, height: height)
+    }
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var parent: MacMultilineField
+        weak var textView: NSTextView?
+        init(_ parent: MacMultilineField) { self.parent = parent }
+
+        func textDidChange(_ notification: Notification) {
+            guard let tv = notification.object as? NSTextView else { return }
+            parent.text = tv.string
+        }
+
+        func textDidBeginEditing(_ notification: Notification) { parent.onFocus() }
+
+        func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            if commandSelector == #selector(NSResponder.insertTab(_:)) {
+                parent.onTab(false); return true
+            }
+            if commandSelector == #selector(NSResponder.insertBacktab(_:)) {
+                parent.onTab(true); return true
+            }
+            return false
+        }
+    }
+}
+#endif
