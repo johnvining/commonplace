@@ -62,9 +62,11 @@ struct ReadView: View {
     private func load() {
         Task {
             do {
-                work = try await state.client.work(id: workId)
+                async let w = state.client.work(id: workId)
+                async let nn = state.client.workNotes(id: workId, skip: 0, limit: 500, reverse: true)
+                work = try await w
+                notes = try await nn
                 nick = await state.nick(type: "work", id: workId)
-                notes = Array(try await state.client.workNotes(id: workId, skip: 0, limit: 500).reversed())
                 loaded = true
             } catch { self.error = "Load failed: \(describe(error))" }
         }
@@ -73,8 +75,8 @@ struct ReadView: View {
     private func loadMore() {
         Task {
             do {
-                let more = try await state.client.workNotes(id: workId, skip: notes.count, limit: 500)
-                notes += Array(more.reversed())
+                let more = try await state.client.workNotes(id: workId, skip: notes.count, limit: 500, reverse: true)
+                notes += more
             } catch { self.error = "Load more failed: \(describe(error))" }
         }
     }

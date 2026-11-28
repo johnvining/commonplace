@@ -416,7 +416,11 @@ extension Note {
 /// Parsed flow paragraphs by content key, so scrolling and view-mode
 /// switches never re-parse markdown for the same note text.
 final class FlowTextCache {
-    static let shared = NSCache<NSString, AnyObject>()
+    static let shared: NSCache<NSString, AnyObject> = {
+        let cache = NSCache<NSString, AnyObject>()
+        cache.countLimit = 400
+        return cache
+    }()
 }
 
 final class FlowTextBox {

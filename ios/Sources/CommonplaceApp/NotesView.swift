@@ -310,16 +310,30 @@ struct NotesView: View {
 
     private func copySelectedAsList() {
         let chosen = notes.filter { selectedIds.contains($0._id ?? "") }
-        let text = chosen.map { n in
-            let nick = n.nick.map { " (\($0))" } ?? ""
-            return "- \(n.displayTitle)\(nick)"
-        }.joined(separator: "\n")
-        #if os(iOS)
-        UIPasteboard.general.string = text
-        #elseif os(macOS)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-        #endif
+        let ids = chosen.compactMap(\._id)
+        guard !ids.isEmpty else { return }
+        Task {
+            let text: String
+            if let rows = try? await state.client.bulkMarkdown(noteIds: ids) {
+                let byId = Dictionary(uniqueKeysWithValues: rows.compactMap { r in r.noteId.map { ($0, r) } })
+                text = ids.compactMap { id -> String? in
+                    guard let r = byId[id], r.success == true, let nick = r.nick, let title = r.title else { return nil }
+                    return "- `\(nick)` \(title)"
+                }.joined(separator: "\n")
+            } else {
+                text = chosen.map { n in
+                    n.nick.map { "- `\($0)` \(n.displayTitle)" } ?? "- \(n.displayTitle)"
+                }.joined(separator: "\n")
+            }
+            await MainActor.run {
+                #if os(iOS)
+                UIPasteboard.general.string = text
+                #elseif os(macOS)
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+                #endif
+            }
+        }
     }
 
     private func bulkTargets() -> [String] {

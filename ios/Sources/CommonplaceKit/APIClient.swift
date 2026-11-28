@@ -42,6 +42,11 @@ public final class APIClient: Sendable {
 
     // MARK: - Plumbing
 
+    /// Shared coders: ISO8601 formatter creation is expensive and was
+    /// repeated on every request.
+    public static let sharedDecoder: JSONDecoder = makeDecoder()
+    public static let sharedEncoder = JSONEncoder()
+
     public static func makeDecoder() -> JSONDecoder {
         let decoder = JSONDecoder()
         let withFractional = ISO8601DateFormatter()
@@ -78,8 +83,7 @@ public final class APIClient: Sendable {
             req.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
         }
         if let body {
-            let encoder = JSONEncoder()
-            req.httpBody = try encoder.encode(AnyEncodable(body))
+            req.httpBody = try Self.sharedEncoder.encode(AnyEncodable(body))
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
         return req
@@ -88,7 +92,7 @@ public final class APIClient: Sendable {
     private func mapError(status: Int, body: Data?) -> APIError {
         let message: String?
         if let body, !body.isEmpty {
-            message = try? Self.makeDecoder().decode(APIErrorBody.self, from: body).message
+            message = try? Self.sharedDecoder.decode(APIErrorBody.self, from: body).message
         } else {
             message = nil
         }
@@ -118,7 +122,7 @@ public final class APIClient: Sendable {
             return EmptyResponse() as! T
         }
         do {
-            let envelope = try Self.makeDecoder().decode(APIEnvelope<T>.self, from: data)
+            let envelope = try Self.sharedDecoder.decode(APIEnvelope<T>.self, from: data)
             return envelope.data
         } catch {
             throw APIError.decoding(error.localizedDescription)
@@ -142,6 +146,22 @@ public final class APIClient: Sendable {
 
     private func get<T: Decodable>(_ path: String, query: [String: String] = [:]) async throws -> T {
         try await perform(try request(path: path, method: "GET", query: query))
+    }
+
+    /// A paged GET that also surfaces X-Total-Count (web notePageTotal),
+    /// so callers show true totals instead of page-size heuristics.
+    public func getPaged<T: Decodable>(_ path: String, query: [String: String] = [:]) async throws -> (value: T, total: Int?) {
+        let req = try request(path: path, method: "GET", query: query)
+        let (data, response): (Data, URLResponse)
+        do { (data, response) = try await session.data(for: req) }
+        catch { throw APIError.transport(error.localizedDescription) }
+        guard let http = response as? HTTPURLResponse else { throw APIError.transport("Non-HTTP response") }
+        guard (200..<300).contains(http.statusCode) else { throw mapError(status: http.statusCode, body: data) }
+        do {
+            let envelope = try Self.sharedDecoder.decode(APIEnvelope<T>.self, from: data)
+            let raw = http.value(forHTTPHeaderField: "X-Total-Count")
+            return (envelope.data, raw.flatMap(Int.init))
+        } catch { throw APIError.decoding(error.localizedDescription) }
     }
 
     private func post<T: Decodable, B: Encodable>(_ path: String, body: B? = nil,
@@ -235,8 +255,24 @@ public final class APIClient: Sendable {
         try await put("note/find", body: ["searchString": searchString])
     }
 
-    public func unifiedSearch(query: String, limit: Int = 20) async throws -> [UnifiedSearchItem] {
-        try await post("note/unified-search", body: ["query": query, "limit": String(limit)])
+    private struct UnifiedSearchBody: Encodable { let query: String; let limit: Int }
+    private struct NoteIdsBody: Encodable { let noteIds: [String] }
+
+    public func unifiedSearch(query: String, limit: Int = 50) async throws -> [UnifiedSearchItem] {
+        try await post("note/unified-search", body: UnifiedSearchBody(query: query, limit: limit))
+    }
+
+    public struct BulkMarkdownResult: Codable, Sendable {
+        public var noteId: String?
+        public var success: Bool?
+        public var nick: String?
+        public var title: String?
+        public var error: String?
+    }
+
+    /// Server markdown export lines for clipboard (web bulkGetNotesForMarkdown).
+    public func bulkMarkdown(noteIds: [String]) async throws -> [BulkMarkdownResult] {
+        try await post("note/bulk-markdown", body: NoteIdsBody(noteIds: noteIds))
     }
 
     public func filterNotes(piles: [String] = [], ideas: [String] = [],
@@ -439,6 +475,17 @@ public final class APIClient: Sendable {
                       query: ["skip": String(skip), "limit": String(limit)])
     }
 
+    /// All notes by or on works by this author (web AuthorNotes page).
+    public func authorAllNotes(id: String, skip: Int = 0, limit: Int = 500) async throws -> [Note] {
+        try await get("auth/\(id)/all-notes",
+                      query: ["skip": String(skip), "limit": String(limit)])
+    }
+
+    public func authorNotesPaged(id: String, skip: Int = 0, limit: Int = 500) async throws -> (value: [Note], total: Int?) {
+        try await getPaged("auth/\(id)/notes",
+                           query: ["skip": String(skip), "limit": String(limit)])
+    }
+
     public func authorWorks(id: String) async throws -> [Work] {
         try await get("auth/\(id)/works")
     }
@@ -473,9 +520,20 @@ public final class APIClient: Sendable {
         try await post("work/autocomplete", body: ["string": string])
     }
 
-    public func workNotes(id: String, skip: Int = 0, limit: Int = 500) async throws -> [Note] {
-        try await get("work/\(id)/notes",
-                      query: ["skip": String(skip), "limit": String(limit)])
+    public func autocompleteWorksWithCounts(_ string: String) async throws -> [Work] {
+        try await post("work/autocomplete/with-counts", body: ["string": string])
+    }
+
+    public func workNotes(id: String, skip: Int = 0, limit: Int = 500, reverse: Bool = false) async throws -> [Note] {
+        var q = ["skip": String(skip), "limit": String(limit)]
+        if reverse { q["reverse"] = "1" }
+        return try await get("work/\(id)/notes", query: q)
+    }
+
+    public func workNotesPaged(id: String, skip: Int = 0, limit: Int = 500, reverse: Bool = false) async throws -> (value: [Note], total: Int?) {
+        var q = ["skip": String(skip), "limit": String(limit)]
+        if reverse { q["reverse"] = "1" }
+        return try await getPaged("work/\(id)/notes", query: q)
     }
 
     public func addPileToWork(workId: String, pileId: String) async throws -> Work {
@@ -528,6 +586,10 @@ public final class APIClient: Sendable {
         try await post("idea/autocomplete", body: ["string": string])
     }
 
+    public func autocompleteIdeasWithCounts(_ string: String) async throws -> [Idea] {
+        try await post("idea/autocomplete/with-counts", body: ["string": string])
+    }
+
     public func ideaNotes(id: String, skip: Int = 0, limit: Int = 500) async throws -> [Note] {
         try await get("idea/\(id)/notes",
                       query: ["skip": String(skip), "limit": String(limit)])
@@ -561,6 +623,10 @@ public final class APIClient: Sendable {
 
     public func autocompletePiles(_ string: String) async throws -> [Pile] {
         try await post("pile/autocomplete", body: ["string": string])
+    }
+
+    public func autocompletePilesWithCounts(_ string: String) async throws -> [Pile] {
+        try await post("pile/autocomplete/with-counts", body: ["string": string])
     }
 
     public func pileNotes(id: String, skip: Int = 0, limit: Int = 500) async throws -> [Note] {
@@ -636,6 +702,7 @@ public final class APIClient: Sendable {
     public func recentWorks() async throws -> [Work] { try await get("stats/recent/works") }
     public func recentIdeas() async throws -> [Idea] { try await get("stats/recent/ideas") }
     public func recentPilesList() async throws -> [Pile] { try await get("stats/recent/piles") }
+    public func recentItemsNotes() async throws -> [Note] { try await get("stats/recent/notes") }
 
     /// `GET /api/stats` answers `{success, data}` directly (no `{data:}` envelope).
     public func stats() async throws -> StatsCounts {

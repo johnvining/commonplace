@@ -40,6 +40,7 @@ final class AppState: ObservableObject {
         timerStartedAt = nil
         UserDefaults.standard.removeObject(forKey: "time_timer_v1")
         counts = nil
+        nickMemo = [:]
         recentNotesCache = []
         pins = []
         pinQueue = []
@@ -141,9 +142,13 @@ final class AppState: ObservableObject {
         }
     }
 
+    private var cachedClient: (url: URL, client: APIClient)?
     var client: APIClient {
         let url = URL(string: serverURLString) ?? URL(string: "http://localhost:3000/api")!
-        return APIClient(baseURL: url)
+        if let cachedClient, cachedClient.url == url { return cachedClient.client }
+        let made = APIClient(baseURL: url)
+        cachedClient = (url, made)
+        return made
     }
 
     /// The web app for this server (the API base minus its /api suffix).
@@ -160,8 +165,14 @@ final class AppState: ObservableObject {
     }
 
     /// The standard nick fetch for entity pages (nil on any failure).
+    private var nickMemo: [String: String] = [:]
+
     func nick(type: String, id: String) async -> String? {
-        (try? await client.nickFor(type: type, id: id))?.key
+        let cacheKey = "\(type):\(id)"
+        if let cached = nickMemo[cacheKey] { return cached }
+        let value = (try? await client.nickFor(type: type, id: id))?.key
+        if let value { nickMemo[cacheKey] = value }
+        return value
     }
 
     /// Refresh the open-maintenance count behind the sidebar dot.

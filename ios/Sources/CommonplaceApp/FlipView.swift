@@ -83,11 +83,12 @@ struct FlipView: View {
         done = false
         Task {
             do {
-                deck = try await state.client.flipDeck()
+                let since = ISO8601DateFormatter().string(from: Calendar.current.startOfDay(for: Date()))
+                deck = try await state.client.flipDeck(since: since)
                 index = 0
                 loaded = true
                 error = nil
-            } catch { self.error = "Load failed: \(describe(error))" }
+            } catch { self.error = "Load failed: \(describe(error))"; loaded = true }
         }
     }
 
