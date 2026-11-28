@@ -644,17 +644,6 @@ struct UnifiedViewSelector: View {
         .pickerStyle(.segmented)
         .labelsHidden()
         .fixedSize()
-        .background {
-            // The segmented control replaces the hand-drawn segments;
-            // the Ctrl+Shift+1…4 keys ride along invisibly.
-            Group {
-                ForEach(views, id: \.mode) { v in
-                    Button("") { mode = v.mode }
-                        .keyboardShortcut(KeyEquivalent(v.key), modifiers: [.control, .shift])
-                }
-            }
-            .hidden()
-        }
     }
 }
 

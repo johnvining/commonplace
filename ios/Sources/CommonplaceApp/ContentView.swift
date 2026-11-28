@@ -91,11 +91,35 @@ struct ContentView: View {
     }
 
     private func openDeepLink(_ url: URL) {
-        guard url.scheme == "commonplace" else { return }
-        if url.host == "time" {
+        guard url.scheme == "commonplace", let host = url.host else { return }
+        if host == "time" {
             let subject = URLComponents(url: url, resolvingAgainstBaseURL: false)?
                 .queryItems?.first(where: { $0.name == "subject" })?.value
             applyRoute(subject.map { "time?subject=\($0)" } ?? "time")
+            return
+        }
+        // commonplace://note/<id>, work/<id>, idea/<id>, pile/<id>,
+        // auth/<id>, nick/<n123456>
+        let ident = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard !ident.isEmpty else { return }
+        if host == "nick" {
+            Task {
+                guard let nick = try? await state.client.nickLookup(ident), nick.retired != true else { return }
+                let route: AppState.QuickRoute?
+                switch ident.first {
+                case "n": route = nick.note.map { .init(type: "note", id: $0) }
+                case "w": route = nick.work.map { .init(type: "work", id: $0) }
+                case "i": route = nick.idea.map { .init(type: "idea", id: $0) }
+                case "p": route = nick.pile.map { .init(type: "pile", id: $0) }
+                case "a": route = nick.auth.map { .init(type: "auth", id: $0) }
+                default: route = nil
+                }
+                if let route { await MainActor.run { state.entityRoute = route } }
+            }
+            return
+        }
+        if ["note", "work", "idea", "pile", "auth"].contains(host) {
+            state.entityRoute = AppState.QuickRoute(type: host, id: ident)
         }
     }
 
