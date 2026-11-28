@@ -641,8 +641,8 @@ function Time(props: any) {
         <div className="time-timer-row">
           <div className="time-subject-picker pill-input">
             {timerKey ? (
-              <div className={'time-subject-chip' + (timerKey.startsWith('pile:') ? ' pill-input piles' : '')}>
-                <span className={timerKey.startsWith('pile:') ? 'pill' : undefined}>
+              <div className={'time-subject-chip' + (timerKey.startsWith('pile:') ? ' time-subject-chip-pile' : '')}>
+                <span className={timerKey.startsWith('pile:') ? 'time-pile-pill' : undefined}>
                   {timerKey.startsWith('pile:') ? (
                     <PileLabel name={timerLabel || subjectLabelForKey(timerKey)} />
                   ) : (

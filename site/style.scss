@@ -2477,6 +2477,10 @@ mark.search-highlight {
 .time-timer-row .top-level.input.time-subject-select {
   min-height: 36px; box-sizing: border-box;
 }
+/* A pile subject shows as the compact pile pill, not a boxed chip. */
+.time-timer-row .time-subject-chip-pile {
+  border: none; background: none; padding: 0;
+}
 .time-timer-row .time-kind-toggle {
   align-items: center;
 }

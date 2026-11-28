@@ -4601,6 +4601,13 @@ a.grid-link > a {
   box-sizing: border-box;
 }
 
+/* A pile subject shows as the compact pile pill, not a boxed chip. */
+.time-timer-row .time-subject-chip-pile {
+  border: none;
+  background: none;
+  padding: 0;
+}
+
 .time-timer-row .time-kind-toggle {
   align-items: center;
 }
