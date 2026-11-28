@@ -60,13 +60,9 @@ struct TimeView: View {
                         .labelsHidden()
                         .pickerStyle(.menu)
                         .fixedSize()
-                        HStack(spacing: 6) {
-                            ForEach(["reading", "writing"], id: \.self) { value in
-                                DSButton(title: value.capitalized, selected: kind == value) { kind = value }
-                                    .disabled(state.timerIsRunning)
-                                    .opacity(state.timerIsRunning ? 0.5 : 1)
-                            }
-                        }
+                            KindPicker(kind: $kind)
+                                .disabled(state.timerIsRunning)
+                                .opacity(state.timerIsRunning ? 0.5 : 1)
                         if state.timerIsRunning, let at = state.timerStartedAt {
                             TimelineView(.periodic(from: Date(), by: 1.0)) { ctx in
                                 Text(formatElapsed(ctx.date.timeIntervalSince(at) * 1000))
@@ -128,9 +124,15 @@ struct TimeView: View {
                 if summary != nil {
                     Section {
                         HStack(spacing: 6) {
-                            ForEach([("today", "Today"), ("week", "This week"), ("last7", "Last 7 days"), ("month", "This month")], id: \.0) { item in
-                                DSButton(title: item.1, selected: scope == item.0) { scope = item.0 }
+                            Picker("Scope", selection: $scope) {
+                                Text("Today").tag("today")
+                                Text("This week").tag("week")
+                                Text("Last 7 days").tag("last7")
+                                Text("This month").tag("month")
                             }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .fixedSize()
                             Spacer()
                             if let scopeWhen { Text(scopeWhen).font(DS.ui(11)).foregroundStyle(DS.muted) }
                         }
@@ -554,11 +556,7 @@ struct TimeEntryRow: View {
                         set: { date = dayString($0) }
                     ), displayedComponents: .date)
                 }
-                HStack(spacing: 6) {
-                    ForEach(["reading", "writing"], id: \.self) { value in
-                        DSButton(title: value.capitalized, selected: kind == value) { kind = value }
-                    }
-                }
+                    KindPicker(kind: $kind)
                 DSButton(title: "Save") { save() }
             }
         }
@@ -617,11 +615,7 @@ struct ManualEntryForm: View {
                     }
                 )
             }
-            HStack(spacing: 6) {
-                ForEach(["reading", "writing"], id: \.self) { value in
-                    DSButton(title: value.capitalized, selected: kind == value) { kind = value }
-                }
-            }
+                KindPicker(kind: $kind)
             TextField("Minutes", text: $minutes)
             DatePicker("Day", selection: Binding(
                 get: { parseDay(date.isEmpty ? defaultDay : date) ?? Date() },

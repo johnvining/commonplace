@@ -115,9 +115,15 @@ struct ImportView: View {
                     .listRowSeparator(.hidden)
             }
             HStack(spacing: 6) {
-                ForEach([("time", "Time"), ("notes", "Notes"), ("instapaper", "Instapaper"), ("urls", "URLs")], id: \.0) { item in
-                    DSButton(title: item.1, selected: kind == item.0) { kind = item.0 }
+                Picker("Import kind", selection: $kind) {
+                    Text("Time").tag("time")
+                    Text("Notes").tag("notes")
+                    Text("Instapaper").tag("instapaper")
+                    Text("URLs").tag("urls")
                 }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
                 Spacer()
             }
             .listRowInsets(.standardRow)

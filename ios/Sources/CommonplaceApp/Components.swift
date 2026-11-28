@@ -544,6 +544,22 @@ struct KindSubjectLine: View {
     }
 }
 
+/// Reading/Writing as the native segmented control, shared by the
+/// timer start row, the manual log form and the entry editor.
+struct KindPicker: View {
+    @Binding var kind: String
+
+    var body: some View {
+        Picker("Kind", selection: $kind) {
+            Text("Reading").tag("reading")
+            Text("Writing").tag("writing")
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .fixedSize()
+    }
+}
+
 /// Unified view selector, web ViewSelector parity: one joined icon
 /// group (Full · Slim · Grid · Tile, in web order), icon-only with
 /// help tooltips and the web's Ctrl+Shift+1…4 shortcuts. Shared by
