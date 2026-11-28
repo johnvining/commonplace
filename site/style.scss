@@ -618,7 +618,6 @@ a {
       background-color: $semantic_pile;
     }
 
-
     &.idea {
       background-color: $semantic_idea;
     }
@@ -1665,7 +1664,6 @@ mark.search-highlight {
       margin: 4px 0px 4px 0px;
       padding: 4px;
 
-
       &:focus {
         outline: none;
         background-color: $button_input_background_selected;
@@ -2349,9 +2347,9 @@ mark.search-highlight {
 // Actual pile pills (same tokens as .pill-input.piles .pill): purple
 // tint, no border, for pile subjects on the time page.
 .time-pile-pill {
-  display: inline-flex; align-items: center; padding: 1px 6px;
-  border: 1px solid transparent; border-radius: 3px;
-  background: var(--semantic-pile); font-size: 13px; line-height: 1.4;
+  display: inline-flex; align-items: center; gap: 2px; padding: 1px 2px 1px 6px;
+  border: 1px solid transparent; border-radius: 2px;
+  background: var(--semantic-pile); font-size: var(--font-size-sm); line-height: 1.4;
 }
 
 // Serif for names and content on the time page (reading font); only
@@ -2411,9 +2409,7 @@ mark.search-highlight {
 .time-entries .time-entry { padding: 6px 0; gap: 10px; }
 .time-entries .time-kind { width: 64px; justify-content: center; flex: 0 0 auto; }
 .time-entries .time-entry .time-minutes { min-width: 44px; }
-.time-entries .time-entry-actions .button.compact {
-  min-height: 28px; padding: 2px 10px; font-size: 12px;
-}
+
 .time-entries .time-entry-actions { gap: 6px; }
 .time-entries .time-section-head { margin: 8px 0 4px; }
 
@@ -2424,7 +2420,7 @@ mark.search-highlight {
 .time-entries-head .time-section-head { margin: 8px 0 4px; }
 .time-entries-head .time-day-nav { margin: 0; gap: 4px; }
 .time-entries-head .top-level.input.time-date-input {
-  width: 132px; flex: 0 0 auto; font-size: 12px; padding: 3px 6px;
+  width: 132px; flex: 0 0 auto;
 }
 .time-timer .time-section-head, .time-analysis .time-section-head { margin: 0 0 10px; }
 
@@ -2519,7 +2515,7 @@ mark.search-highlight {
   font-size: 20px; font-variant-numeric: tabular-nums;
   min-width: 64px; text-align: right;
 }
-.time-error { color: #a00; margin-bottom: 8px; }
+.time-error { color: #e53e3e; margin-bottom: 8px; }
 .top-level.input.compact { font-size: 14px; padding: 6px 8px; }
 .button.compact {
   height: auto; min-height: 32px; padding: 4px 12px; font-size: 13px;
@@ -2538,7 +2534,7 @@ mark.search-highlight {
 .time-entries-head .time-section-head { margin: 8px 0 4px; }
 .time-entries-head .time-day-nav { display: flex; align-items: center; margin: 0; gap: 4px; flex-wrap: wrap; }
 .time-entries-head .top-level.input.time-date-input {
-  width: 132px; flex: 0 0 auto; font-size: 12px; padding: 3px 6px;
+  width: 132px; flex: 0 0 auto;
 }
 .time-entry-list { list-style: none; margin: 0; padding: 0; width: 100%; }
 .time-entry {
@@ -2553,7 +2549,6 @@ mark.search-highlight {
 }
 .time-entry .time-subject { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; font-family: $reading_font; }
 .time-entry-actions { margin-left: auto; display: flex; gap: 6px; align-items: center; }
-.time-entry-actions .button.compact { min-height: 28px; padding: 2px 10px; font-size: 12px; }
 
 // Kind tags: neutral hairline labels (entity colours stay reserved
 // for actual ideas/piles).
@@ -2609,9 +2604,9 @@ mark.search-highlight {
 
 // Pile subjects use the standard pile pill component tokens.
 .time-pile-pill {
-  display: inline-flex; align-items: center; padding: 1px 6px;
-  border: 1px solid transparent; border-radius: 3px;
-  background: var(--semantic-pile); font-size: 13px; line-height: 1.4;
+  display: inline-flex; align-items: center; gap: 2px; padding: 1px 2px 1px 6px;
+  border: 1px solid transparent; border-radius: 2px;
+  background: var(--semantic-pile); font-size: var(--font-size-sm); line-height: 1.4;
   font-family: $main_font;
 }
 
