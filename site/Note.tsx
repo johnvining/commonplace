@@ -1,7 +1,7 @@
 import React from 'react'
 import { showToast } from './Toast'
 import { Link } from 'react-router-dom'
-import { guessYearFromURL, NO_AUTOFILL, wornClass, titleSourceOf, isAiTitleSource, type TitleSource } from './utils'
+import { guessYearFromURL, NO_AUTOFILL, wornClass } from './utils'
 import * as db from './Database'
 import Autocomplete from './Autocomplete'
 import AuthorsChipList from './AuthorsChipList'
@@ -486,7 +486,6 @@ class Note extends React.Component<any, any> {
       take: this.state.pendingTake,
       text: this.state.pendingText,
       title: this.state.pendingTitle,
-      titleSource: this.titleSourceToSave(),
       url: this.state.pendingUrl,
       work: this.state.pendingWorkId,
     }
@@ -529,20 +528,11 @@ class Note extends React.Component<any, any> {
     this.props.refetchMe(this.props.index)
   }
 
-  // The title's source as it will be saved: a suggestion taken here is
-  // ai-accepted, anything typed is the user's, and an untouched title
-  // keeps its source, which may be null (not sure). The server checks any
-  // AI claim (#370).
-  titleSourceToSave(): TitleSource | null {
-    if (this.state.titleOrigin === 'typed') return 'user'
-    if (this.state.titleOrigin === 'suggestion') return 'ai-accepted'
-    return titleSourceOf(this.props.note)
-  }
-
-  // Whether the title is AI-made (#330): from a suggestion and not typed
-  // over since, or saved as such
+  // Whether the title in the editor right now is the AI suggestion
+  // fetched in this session and not typed over since (#330). Nothing
+  // about where a title came from is saved.
   isAiTitle() {
-    return Boolean(this.state.pendingTitle) && isAiTitleSource(this.titleSourceToSave())
+    return Boolean(this.state.pendingTitle) && this.state.titleOrigin === 'suggestion'
   }
 
   async generateTitleSuggestion() {

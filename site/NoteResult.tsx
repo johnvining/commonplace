@@ -4,7 +4,7 @@ import note_img from 'url:./icons/write.svg'
 import WorkCitationSpan from './WorkCitationSpan'
 import PinButton from './PinButton'
 import { authorsWithWorkFallback } from './authorsDisplay'
-import { wornClass, wornTitle, titleSourceOf, isAiTitleSource } from './utils'
+import { wornClass, wornTitle } from './utils'
 
 function snippetAround(text: any, query: any) {
   const idx = text.toLowerCase().indexOf(query.toLowerCase())
@@ -100,9 +100,6 @@ class NoteResult extends React.PureComponent<any> {
                 </>
               ) : null}
               {primaryContent}
-              {title && isAiTitleSource(titleSourceOf(note)) ? (
-                <span className="ai-title-tag" title="Title suggested by AI">AI</span>
-              ) : null}
               {fallback}
             </span>
             {this.props.semantic ? <span className="semantic-badge">~</span> : null}

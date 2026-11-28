@@ -137,7 +137,6 @@ public struct Note: Codable, Sendable {
     public var reviewedAt: Date?
     public var reviewDueAt: Date?
     public var lastOpenedAt: Date?
-    public var titleSource: String?
     public var embeddingHash: String?
     public var embeddingStale: Bool?
 
@@ -145,7 +144,7 @@ public struct Note: Codable, Sendable {
         case _id, title, text, take, url, year, page, authors, people, work
         case ideas, piles, images, nick, reviewState, openCount, reviewCount
         case createdAt, updatedAt, reviewedAt, reviewDueAt, lastOpenedAt
-        case titleSource, embeddingHash, embeddingStale
+        case embeddingHash, embeddingStale
     }
 
     public init() {}
@@ -172,7 +171,6 @@ public struct Note: Codable, Sendable {
         reviewedAt = try? c.decodeIfPresent(Date.self, forKey: .reviewedAt)
         reviewDueAt = try? c.decodeIfPresent(Date.self, forKey: .reviewDueAt)
         lastOpenedAt = try? c.decodeIfPresent(Date.self, forKey: .lastOpenedAt)
-        titleSource = try? c.decodeIfPresent(String.self, forKey: .titleSource)
         embeddingHash = try? c.decodeIfPresent(String.self, forKey: .embeddingHash)
         embeddingStale = try? c.decodeIfPresent(Bool.self, forKey: .embeddingStale)
         createdAt = try? c.decodeIfPresent(Date.self, forKey: .createdAt)
