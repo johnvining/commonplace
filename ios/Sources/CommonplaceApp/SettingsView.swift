@@ -14,6 +14,7 @@ struct SettingsView: View {
                     TextField("Server URL", text: $state.serverURLString)
                         .dsInput().font(DS.mono(13))
                         .autocorrectionDisabled()
+                        .onSubmit { state.applyServerSwitch() }
                     #if os(iOS)
                         .textInputAutocapitalization(.never)
                     #endif

@@ -15,7 +15,43 @@ import ActivityKit
 @MainActor
 final class AppState: ObservableObject {
     @Published var serverURLString: String {
-        didSet { UserDefaults.standard.set(serverURLString, forKey: "serverURL") }
+        didSet {
+            UserDefaults.standard.set(serverURLString, forKey: "serverURL")
+            // Everything server-bound (persisted timer, counts, pins,
+            // session) belongs to the OLD server. Carrying it across
+            // showed the wrong timer and totals after a URL switch —
+            // and a local-only timer even got pushed up to the new
+            // server. Debounced so typing the URL doesn't reset mid-word.
+            guard oldValue != serverURLString else { return }
+            serverResetTask?.cancel()
+            serverResetTask = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 800_000_000)
+                if !Task.isCancelled { self.resetServerBoundState() }
+            }
+        }
+    }
+    private var serverResetTask: Task<Void, Never>?
+
+    /// The server changed: drop everything cached from the old one and
+    /// require a fresh sign-in. No network calls against either server.
+    func resetServerBoundState() {
+        timerSubjectKey = nil
+        timerSubjectLabel = nil
+        timerStartedAt = nil
+        UserDefaults.standard.removeObject(forKey: "time_timer_v1")
+        counts = nil
+        recentNotesCache = []
+        pins = []
+        pinQueue = []
+        persistPinQueue()
+        isSignedIn = false
+        publishWidgetSnapshot()
+    }
+
+    /// Settings/Login submitted the URL: switch now, not after the debounce.
+    func applyServerSwitch() {
+        serverResetTask?.cancel()
+        resetServerBoundState()
     }
     @Published var username: String {
         didSet { UserDefaults.standard.set(username, forKey: "username") }
