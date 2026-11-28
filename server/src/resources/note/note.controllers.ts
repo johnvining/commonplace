@@ -18,7 +18,7 @@ import { embedNoteIfStale, generateEmbedding, cosineSimilarity } from '../../uti
 import { getEmbeddingCache } from '../../utils/embeddingCache.js'
 import { saveEmbedding } from '../../utils/embeddingRefresh.js'
 import { ocrMayWrite } from '../../utils/noteText.js'
-import { checkedTitleSource, suggestTitle } from '../../utils/noteTitle.js'
+import { suggestTitle } from '../../utils/noteTitle.js'
 import { nickFor, nickKeysFor, resolveNick } from '../nick/nickLifecycle.js'
 import { deleteEntity } from '../../utils/deleteEntity.js'
 import { sanitizeSearchInput, escapeRegexInput, wordPrefixFilter } from '../../utils/searchInput.js'
@@ -48,7 +48,7 @@ const LIST_OMIT = '-embedding -ocrText'
 // payload should be able to overwrite them.
 const NOTE_WRITABLE = [
   'title', 'authors', 'text', 'ideas', 'work', 'year', 'url',
-  'images', 'page', 'piles', 'take', 'ocrText', 'people', 'titleSource',
+  'images', 'page', 'piles', 'take', 'ocrText', 'people',
 ] as const
 
 // Lean note + runtime augmentations added across the request pipeline:
@@ -278,18 +278,6 @@ export const reqAddNewWork = async (req: Request, res: Response) => {
 
 export const reqUpdateNote = async (req: Request, res: Response) => {
   const updates: Record<string, unknown> = pickAllowed(req.body, NOTE_WRITABLE)
-
-  // A title claimed as AI-made must be the note's last suggestion (#370).
-  // With no source (null: not sure), the model decides: an unchanged
-  // title keeps its source, a changed one becomes the user's.
-  if ('titleSource' in updates) {
-    if (updates.titleSource == null) {
-      delete updates.titleSource
-    } else {
-      const current = await Note.findById(req.params.id, { title: 1, aiTitle: 1 }).lean()
-      updates.titleSource = checkedTitleSource(updates.titleSource, updates.title ?? current?.title, current?.aiTitle)
-    }
-  }
 
   // An empty year and authors are filled from the URL, and a work with no
   // URL gets its notes' shared site, by the shared rule (#377)
