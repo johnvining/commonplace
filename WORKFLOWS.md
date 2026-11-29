@@ -136,14 +136,14 @@ same way. Fix differences in the shared components first (see the
     - [ ] Mac
     - [ ] iPad
 
-## Remaining parity gaps (Nov audit, Units 00–12)
+## Remaining parity gaps — see PARITY_ARCHITECTURE_PLAN.md (Units U0–U15)
 
-Implemented and awaiting check-off runs above; these are still open:
-
-- [ ] Screenshots both themes + narrow width for every page (gates all ticks)
-- [ ] Runtime keyboard probe: plain keys vs typing contexts, duplicate winners
-- [ ] Note detail: staged one-save model; image reader + fullscreen lightbox; block markdown
-- [ ] Entities: 24px byline, two-row Work header editors, Missing/alias pages, ResultWork meta
-- [ ] Find: tag-results mode
-- [ ] Flip: edit-in-place mode; File inline filing; Recent pages
-- [ ] Devices: iPad pass, menu-bar run, widgets/Live Activity, deep-link click-through
+The frozen architecture, unit-by-unit scope, validation gates, open
+decisions, and probe-pending list live in `PARITY_ARCHITECTURE_PLAN.md`.
+This file stays the only checklist. A box may be ticked only with:
+fresh web-vs-platform screenshot pairs (light+dark) passing the pixel
+diff, a passing keyboard walk/probe, `scripts/parity-check.sh` green,
+and a fresh `parity/results/<workflow>-<platform>.json`. Manual-only
+items (menu-bar extra, Live Activity, cross-app deep-link click, real
+iPad size-class switch) need a device + date sign-off in
+`parity/MANUAL.md`.
