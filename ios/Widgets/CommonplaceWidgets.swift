@@ -47,7 +47,14 @@ struct StartTimerIntent: AppIntent {
         req.setValue("jwt=\(jwt)", forHTTPHeaderField: "Cookie")
         req.httpBody = try JSONEncoder().encode(
             RunningTimerState(key: key, kind: kind, label: label, startedAt: iso))
-        _ = try? await URLSession.shared.data(for: req)
+        // Honesty (U12): only show the timer running when the PUT
+        // actually landed — a failed start must not paint a
+        // false-running widget the server knows nothing about.
+        guard let (_, response) = try? await URLSession.shared.data(for: req),
+              let http = response as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode) else {
+            return .result()
+        }
         snap.runningKey = key
         snap.runningLabel = label
         snap.runningKind = kind
@@ -156,8 +163,10 @@ struct TimerLiveActivityWidget: Widget {
                     .frame(maxWidth: 90)
             }
             .padding(14)
-            .activityBackgroundTint(Color(red: 0.98, green: 0.95, blue: 0.89))
-            .activitySystemActionForegroundColor(.black)
+            // DS tokens (DesignSystem.swift light values; the
+            // widget target cannot import the app's DS).
+            .activityBackgroundTint(Color(red: 0.984, green: 0.984, blue: 0.980))
+            .activitySystemActionForegroundColor(Color(red: 0.106, green: 0.106, blue: 0.102))
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {

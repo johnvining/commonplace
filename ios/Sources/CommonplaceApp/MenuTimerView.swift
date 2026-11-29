@@ -47,15 +47,16 @@ struct MenuTimerLabel: View {
     }
 
     private var shortSubject: String {
-        let label = state.timerSubjectLabel
-            ?? state.timerSubjectKey?.replacingOccurrences(of: "title:", with: "")
-            ?? ""
+        let label = state.timerSubjectKey.map {
+            timeSubjectLabel(key: $0, pinLabel: state.timerSubjectLabel)
+        } ?? ""
         return label.count > 18 ? String(label.prefix(17)) + "…" : label
     }
 }
 
 struct MenuTimerView: View {
     @EnvironmentObject var state: AppState
+    @EnvironmentObject var router: AppRouter
     @State private var now = Date()
     @State private var subjects: [RecentSubject] = []
     @State private var filter = ""
@@ -66,8 +67,8 @@ struct MenuTimerView: View {
         VStack(alignment: .leading, spacing: 8) {
             if let at = state.timerStartedAt {
                 Text(formatElapsed(now.timeIntervalSince(at) * 1000))
-                    .font(DS.ui(22, weight: .semibold))
-                    .monospacedDigit()
+                    .font(DS.ui(DS.FontSize.xxl, weight: .semibold))
+                    .tabularDigits()
                     .onReceive(ticker) { now = $0 }
                 KindSubjectLine(kind: state.timerKind, subject: subjectName)
                 if state.todayTotalMinutes > 0 {
@@ -76,14 +77,14 @@ struct MenuTimerView: View {
                             .font(DS.ui(10, weight: .semibold)).tracking(0.8)
                             .foregroundStyle(DS.muted)
                         Text(formatMinutes(state.todayTotalMinutes))
-                            .font(DS.ui(13, weight: .semibold)).monospacedDigit()
+                            .font(DS.ui(13, weight: .semibold)).tabularDigits()
                     }
                 }
                 Button("Stop & log") {
                     Task { await state.stopAndLogTimer() }
                 }
                 Button("Open Time to modify…") {
-                    NotificationCenter.default.post(name: .macSection, object: "time")
+                    router.navigate(to: .time(subject: nil))
                     NSApp.activate(ignoringOtherApps: true)
                 }
                 Button("Discard timer", role: .destructive) {
@@ -97,11 +98,11 @@ struct MenuTimerView: View {
                             .font(DS.ui(10, weight: .semibold)).tracking(0.8)
                             .foregroundStyle(DS.muted)
                         Text(formatMinutes(state.todayTotalMinutes))
-                            .font(DS.ui(13, weight: .semibold)).monospacedDigit()
+                            .font(DS.ui(13, weight: .semibold)).tabularDigits()
                     }
                 }
                 Button("Open Time…") {
-                    NotificationCenter.default.post(name: .macSection, object: "time")
+                    router.navigate(to: .time(subject: nil))
                     NSApp.activate(ignoringOtherApps: true)
                 }
             }
@@ -130,7 +131,7 @@ struct MenuTimerView: View {
     private func loadRecents() async {
         subjects = (try? await state.client.recentSubjects(limit: 20)) ?? []
         state.publishWidgetSnapshot(recents: subjects.map {
-            WidgetRecent(key: $0.key, label: subjectLabel($0), kind: $0.kind ?? "writing")
+            WidgetRecent(key: $0.key, label: timeSubjectLabel($0), kind: $0.kind ?? "writing")
         })
     }
 
@@ -158,11 +159,7 @@ struct MenuTimerView: View {
 
     private func matchesFilter(_ s: RecentSubject) -> Bool {
         let q = filter.trimmingCharacters(in: .whitespaces).lowercased()
-        return q.isEmpty || subjectLabel(s).lowercased().contains(q)
-    }
-
-    private func subjectLabel(_ s: RecentSubject) -> String {
-        s.pile?.name ?? s.work?.name ?? s.title ?? s.key
+        return q.isEmpty || timeSubjectLabel(s).lowercased().contains(q)
     }
 
     @ViewBuilder
@@ -177,8 +174,8 @@ struct MenuTimerView: View {
                         Image(systemName: "play.circle.fill")
                             .font(DS.ui(15))
                             .foregroundStyle(DS.accent)
-                        Text(subjectLabel(s))
-                            .font(DS.serif(13.5))
+                        Text(timeSubjectLabel(s))
+                            .font(DS.reading(DS.FontSize.md))
                             .foregroundStyle(DS.ink)
                             .lineLimit(1)
                         Spacer()
@@ -196,33 +193,33 @@ struct MenuTimerView: View {
             // Switching subjects logs the running timer first.
             Task {
                 await state.stopAndLogTimer()
-                state.startTimer(key: s.key, kind: kind, label: subjectLabel(s))
+                state.startTimer(key: s.key, kind: kind, label: timeSubjectLabel(s))
             }
         } else {
-            state.startTimer(key: s.key, kind: kind, label: subjectLabel(s))
+            state.startTimer(key: s.key, kind: kind, label: timeSubjectLabel(s))
         }
     }
 
     @State private var resolvedSubject = ""
 
+    /// Labels via the one Kit subject service (U12): recents, then
+    /// the kept label, then the slug — never the raw key.
     private var subjectName: String {
         guard let key = state.timerSubjectKey else { return "" }
-        if key.hasPrefix("title:") { return String(key.dropFirst(6)) }
-        return resolvedSubject.isEmpty ? key : resolvedSubject
+        if !resolvedSubject.isEmpty { return resolvedSubject }
+        return timeSubjectLabel(key: key, recents: subjects, pinLabel: state.timerSubjectLabel)
     }
 
     private func resolveSubject() async {
         guard let key = state.timerSubjectKey else { return }
-        if key.hasPrefix("pile:") {
-            let id = String(key.dropFirst(5))
-            if let pile = try? await state.client.pile(id: id) {
-                resolvedSubject = pile.name ?? id
-            }
-        } else if key.hasPrefix("work:") {
-            let id = String(key.dropFirst(5))
-            if let work = try? await state.client.work(id: id) {
-                resolvedSubject = work.name ?? id
-            }
+        let label = timeSubjectLabel(key: key, recents: subjects, pinLabel: state.timerSubjectLabel)
+        guard label == "Pile" || label == "Work" else { return }
+        if case .pile(let id) = TimeSubjectKey.parse(key),
+           let pile = try? await state.client.pile(id: id), let name = pile.name {
+            resolvedSubject = name
+        } else if case .work(let id) = TimeSubjectKey.parse(key),
+                  let work = try? await state.client.work(id: id), let name = work.name {
+            resolvedSubject = name
         }
     }
 }

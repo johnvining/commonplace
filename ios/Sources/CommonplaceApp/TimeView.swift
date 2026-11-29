@@ -1,388 +1,343 @@
 import SwiftUI
 import CommonplaceKit
 
-/// Timer-first time log (mirrors site/Time.tsx). Top: subject picker
-/// (starred then recent), Reading/Writing toggle, Start/Stop + elapsed.
-/// Below: day nav, daily + weekly summaries with cross-checks, day entries
-/// with star/edit/delete, and a manual entry form.
+/// Timer-first time log (mirrors site/Time.tsx). The page is a
+/// stack of `.time-card` surfaces (surface, r6, pad 14×16) — the
+/// timer row wraps, which a List row cannot. Top: subject picker
+/// (starred unfiltered, then recents, then pile/work search, then
+/// the typed-name row; arrows + Enter/Tab pick, Enter alone uses
+/// the typed name, Esc closes), Reading/Writing toggle, Start/Stop
+/// + elapsed. Below: day nav + entries (toggling star, Start again,
+/// Edit into the one shared form, Delete confirming by
+/// minutes/kind/subject), KindTotals pills + split bar, subject
+/// tables with links, by-day rows that jump to the day, and the
+/// "Log manually" disclosure holding the shared entry editor
+/// ("Log time" creating, Save+Cancel editing). Subject resolution,
+/// labels and validation all go through the Kit service
+/// (TimeFormatting); stopping goes through the one validated
+/// AppState path.
 struct TimeView: View {
     @EnvironmentObject var state: AppState
+    @EnvironmentObject var router: AppRouter
     var preselectSubject: String? = nil
     @State private var subjects: [RecentSubject] = []
     @State private var selection = ""
+    @State private var selectionLabel = ""
     @State private var kind = "writing"
     @State private var day = localDayString()
     @State private var entries: [TimeEntry] = []
     @State private var summary: TimeSummary?
+    @State private var isLoading = true
     @State private var error: String?
-    @State private var showManual = false
-    @State private var newName = ""
     @State private var customTitles: [String: String] = [:]
     @State private var subjectQuery = ""
     @State private var pickingSubject = false
+    @State private var subjectHighlight = 0
     @State private var serverSubjects: [RecentSubject] = []
     @State private var subjectSearchTask: Task<Void, Never>?
     @FocusState private var subjectFocused: Bool
     @State private var scope = "today"
+    @State private var appliedPreselect: String?
+    // The one shared entry editor (web: the same form logs manually
+    // and edits; Edit fills it, opens the disclosure and scrolls).
+    @State private var manualOpen = false
+    @State private var editingId: String?
+    @State private var formTitle = ""
+    @State private var formPileId: String?
+    @State private var formPileName = ""
+    @State private var formWorkId: String?
+    @State private var formWorkName = ""
+    @State private var formKind = "writing"
+    @State private var formMinutes = ""
+    @State private var formDate = localDayString()
+    @State private var scrollTarget: String?
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    DSLabel(text: "Start Entry")
-                    // One left-to-right row like the web timer:
-                    // subject, kind, elapsed/Start — nothing right-aligned.
-                    HStack(spacing: 10) {
-                        subjectField
-                            KindPicker(kind: $kind)
-                                .disabled(state.timerIsRunning)
-                                .opacity(state.timerIsRunning ? 0.5 : 1)
-                        if state.timerIsRunning, let at = state.timerStartedAt {
-                            TimelineView(.periodic(from: Date(), by: 1.0)) { ctx in
-                                Text(formatElapsed(ctx.date.timeIntervalSince(at) * 1000))
-                                    .font(DS.ui(19, weight: .semibold))
-                                    .monospacedDigit()
-                                    .foregroundStyle(DS.ink)
-                            }
-                            DSButton(title: "Stop") { stopTimer() }
-                        } else {
-                            DSButton(title: "Start") {
-                                state.startTimer(key: selection, kind: kind,
-                                             label: displayTitle(forKey: selection) ?? subjects.first(where: { $0.key == selection }).map(subjectLabel))
-                            }
-                            .disabled(selection.isEmpty)
-                            .opacity(selection.isEmpty ? 0.5 : 1)
-                        }
-                        Spacer()
-                    }
-                    if pickingSubject { subjectPanel }
-                    if let error { Text(error).font(DS.ui(12)).foregroundStyle(DS.danger) }
-                }
-                .listRowSeparator(.hidden)
-
-                Section {
-                    if entries.isEmpty {
-                        Text("No entries this day.").font(DS.ui(13)).foregroundStyle(DS.muted)
-                    }
-                    ForEach(entries, id: \.stableId) { e in
-                        TimeEntryRow(entry: e, onStar: { star(e) },
-                                    onStartAgain: { startAgain(e) },
-                                    onSave: { reload() },
-                                    onDelete: { delete(e) },
-                                    onError: { self.error = $0 })
-                    }
-                } header: {
-                    HStack(spacing: 8) {
-                        Text(day == localDayString() ? "Today" : day)
-                            .font(DS.ui(15, weight: .semibold))
-                            .foregroundStyle(DS.ink)
-                            .textCase(nil)
-                        Spacer()
-                        DSButton(title: "‹") { shift(-1) }
-                        DatePicker("", selection: dayBinding, displayedComponents: .date)
-                            .labelsHidden()
-                        DSButton(title: "›") { shift(1) }
-                        DSButton(title: "Today", selected: day == localDayString()) { day = dayString(Date()); reload() }
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: DS.Space.xl) {
+                    timerCard.id("timer-card")
+                    if isLoading || summary == nil {
+                        Text("Loading…")
+                            .font(DS.ui(DS.FontSize.md))
+                            .foregroundStyle(DS.muted)
+                    } else {
+                        entriesSection
+                        analysisCard
+                        manualCard.id("manual-form")
                     }
                 }
-
-                if summary != nil {
-                    Section {
-                        HStack(spacing: 6) {
-                            Picker("Scope", selection: $scope) {
-                                Text("Today").tag("today")
-                                Text("This week").tag("week")
-                                Text("Last 7 days").tag("last7")
-                                Text("This month").tag("month")
-                            }
-                            .pickerStyle(.segmented)
-                            .labelsHidden()
-                            .fixedSize()
-                            Spacer()
-                            if let scopeWhen { Text(scopeWhen).font(DS.ui(11)).foregroundStyle(DS.muted) }
-                        }
-
-                        HStack(spacing: 10) {
-                            Text(formatMinutes(analysis.total) + " total")
-                                .font(DS.reading(19))
-                                .foregroundStyle(DS.ink)
-                            KindMinutes(kind: "reading", minutes: analysis.reading)
-                            KindMinutes(kind: "writing", minutes: analysis.writing)
-                            Text("\(analysis.count) \(analysis.count == 1 ? "entry" : "entries")")
-                                .font(DS.ui(11)).foregroundStyle(DS.faint)
-                            Spacer()
-                        }
-
-                        GeometryReader { proxy in
-                            let total = max(analysis.total, 1)
-                            HStack(spacing: 0) {
-                                Rectangle().fill(DS.accent).frame(width: proxy.size.width * CGFloat(analysis.reading) / CGFloat(total))
-                                Rectangle().fill(DS.faint).frame(width: proxy.size.width * CGFloat(analysis.writing) / CGFloat(total))
-                            }
-                        }
-                        .frame(maxWidth: 420)
-                        .frame(height: 4)
-
-                        if let rows = analysis.byPile, !rows.isEmpty {
-                            DSLabel(text: "By pile")
-                            tableHeader
-                            ForEach(rows, id: \.pile) { r in
-                                tableRow(name: r.name ?? r.pile ?? "", reading: r.readingMinutes ?? 0,
-                                         writing: r.writingMinutes ?? 0, total: r.minutes ?? 0)
-                            }
-                        }
-                        if let rows = analysis.byWork, !rows.isEmpty {
-                            DSLabel(text: "By work")
-                            tableHeader
-                            ForEach(rows, id: \.work) { r in
-                                tableRow(name: r.name ?? r.work ?? "", reading: r.readingMinutes ?? 0,
-                                         writing: r.writingMinutes ?? 0, total: r.minutes ?? 0, italicName: true)
-                            }
-                        }
-                        if let rows = analysis.byTitle, !rows.isEmpty {
-                            DSLabel(text: "By title")
-                            tableHeader
-                            ForEach(rows, id: \.title) { r in
-                                tableRow(name: r.title ?? "", reading: r.readingMinutes ?? 0,
-                                         writing: r.writingMinutes ?? 0, total: r.minutes ?? 0)
-                            }
-                        }
-                        if scope != "today", let days = analysis.byDay {
-                            DSLabel(text: "By day")
-                            tableHeader
-                            ForEach(days, id: \.date) { d in
-                                tableRow(name: d.date ?? "", reading: d.readingMinutes ?? 0,
-                                         writing: d.writingMinutes ?? 0, total: d.totalMinutes ?? 0)
-                            }
-                        }
-                    } header: {
-                        Text("Analysis")
-                            .font(DS.ui(15, weight: .semibold))
-                            .foregroundStyle(DS.ink)
-                            .textCase(nil)
-                    }
-                }
-                Section {
-                    DSButton(title: showManual ? "Hide manual log" : "Log manually") {
-                        showManual.toggle()
-                    }
-                    if showManual {
-                        ManualEntryForm(defaultDay: day, onSaved: { reload() })
-                    }
-                }
+                .padding(DS.Space.mainPad)
+                .frame(maxWidth: DS.maxContentWidth, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .center)
             }
-            .listStyle(.plain)
-            .listRowBackground(DS.surface)
-            .scrollContentBackground(.hidden)
             .background(DS.background)
+            .onChange(of: scrollTarget) { _, target in
+                guard let target else { return }
+                withAnimation { proxy.scrollTo(target, anchor: .top) }
+                scrollTarget = nil
+            }
+        }
         .navigationTitle("Time")
-            .task { syncControlsFromRunningTimer(); initialLoad() }
-            // A timer started on web/phone must show ITS subject/kind
-            // here, not whatever the picker last held.
-            .onChange(of: state.timerSubjectKey) { syncControlsFromRunningTimer() }
-            .onChange(of: state.timerKind) { if state.timerIsRunning { kind = state.timerKind } }
-            .onChange(of: preselectSubject) {
-                if let preselectSubject, !preselectSubject.isEmpty { selection = preselectSubject }
-            }
-        }
+        .task { syncControlsFromRunningTimer(); initialLoad() }
+        // A timer started on web/phone must show ITS subject/kind
+        // here, not whatever the picker last held.
+        .onChange(of: state.timerSubjectKey) { syncControlsFromRunningTimer() }
+        .onChange(of: state.timerKind) { if state.timerIsRunning { kind = state.timerKind } }
+        .onChange(of: preselectSubject) { applyPreselectIfNeeded() }
+        .onChange(of: subjects.map(\.key)) { applyPreselectIfNeeded(); refreshSelectionLabel() }
+        .onChange(of: selection) { refreshSelectionLabel() }
     }
 
-    private func syncControlsFromRunningTimer() {
-        guard state.timerIsRunning, let key = state.timerSubjectKey else { return }
-        selection = key
-        kind = state.timerKind
-    }
+    // MARK: - Timer card
 
-    private func initialLoad() {
-        if let data = UserDefaults.standard.data(forKey: "time_custom_titles"),
-           let map = try? JSONDecoder().decode([String: String].self, from: data) {
-            customTitles = map
-        }
-        if let preselectSubject, !preselectSubject.isEmpty { selection = preselectSubject }
-        Task {
-            do {
-                subjects = try await state.client.recentSubjects(limit: 20)
-                state.publishWidgetSnapshot(recents: subjects.map {
-                    WidgetRecent(key: $0.key, label: subjectLabel($0), kind: $0.kind ?? "writing")
-                })
-                if let first = subjects.first, selection.isEmpty { selection = first.key }
-            } catch { self.error = "Recent subjects failed: \(describe(error))" }
-        }
-        reload()
-    }
-
-    @State private var reloadTask: Task<Void, Never>?
-
-    private func reload() {
-        // Coalesce rapid day changes: cancel the in-flight load so stale
-        // results can't land after newer ones.
-        reloadTask?.cancel()
-        let forDay = day
-        reloadTask = Task {
-            do {
-                async let e = state.client.listTimeEntries(from: forDay, to: forDay)
-                async let s = state.client.timeSummary(date: forDay)
-                let (entriesResult, summaryResult) = try await (e, s)
-                if Task.isCancelled { return }
-                await MainActor.run {
-                    if day == forDay {
-                        entries = entriesResult
-                        summary = summaryResult
+    private var timerCard: some View {
+        VStack(alignment: .leading, spacing: DS.Space.md) {
+            DSLabel(text: "Start Entry")
+            FlowLayout(spacing: 10) {
+                subjectField
+                KindPicker(kind: $kind)
+                    .disabled(state.timerIsRunning)
+                    .opacity(state.timerIsRunning ? DS.disabledOpacity : 1)
+                if state.timerIsRunning, let at = state.timerStartedAt {
+                    TimelineView(.periodic(from: Date(), by: 1.0)) { ctx in
+                        Text(formatElapsed(ctx.date.timeIntervalSince(at) * 1000))
+                            .font(DS.ui(DS.FontSize.xxl, weight: .semibold))
+                            .tabularDigits()
+                            .foregroundStyle(DS.ink)
                     }
+                    DSButton(title: "Stop") { stopTimer() }
+                        .accessibilityIdentifier(A11yID.timerStop)
+                } else {
+                    DSButton(title: "Start") {
+                        state.startTimer(key: selection, kind: kind,
+                                         label: selectionLabel.isEmpty ? nil : selectionLabel)
+                    }
+                    .accessibilityIdentifier(A11yID.timerStart)
+                    .disabled(resolvedSelection == nil)
+                    .help(resolvedSelection == nil ? "Pick or type a subject first" : "Start timer")
                 }
-            } catch {
-                if !Task.isCancelled {
-                    await MainActor.run { self.error = "Load failed: \(describe(error))" }
-                }
             }
-        }
-    }
-
-    private var dayBinding: Binding<Date> {
-        Binding(
-            get: { parseDay(day) ?? Date() },
-            set: { day = dayString($0); reload() }
-        )
-    }
-
-    private func shift(_ delta: Int) {
-        if let s = shiftDay(day, by: delta) { day = s; reload() }
-    }
-
-    private func stopTimer() {
-        guard let at = state.timerStartedAt else { return }
-        let key = state.timerSubjectKey ?? selection
-        guard !key.isEmpty else { self.error = "Pick a subject before stopping."; return }
-        if case .pile(let pid) = TimeSubjectKey.parse(key) {
-            // Validate the pile still exists before logging against it.
-            Task {
-                do { _ = try await state.client.pile(id: pid) }
-                catch { await MainActor.run { self.error = "That pile no longer exists — pick another subject." }; return }
-                finishStop(at: at, key: key)
+            if pickingSubject { subjectPanel }
+            if state.timerIsRunning {
+                Text("Timing \(state.timerKind) — stopping logs it to today.")
+                    .font(DS.ui(DS.FontSize.sm))
+                    .foregroundStyle(DS.muted)
             }
-            return
+            if let error { Text(error).font(DS.ui(12)).foregroundStyle(DS.danger) }
         }
-        finishStop(at: at, key: key)
+        .timeCard()
     }
 
-    private func finishStop(at: Date, key: String) {
-        let logKind = state.timerKind
-        var t = TimerState(subjectKey: key, kind: logKind, startedAt: at)
-        guard let minutes = t.stop(at: Date()), minutes >= 1 else { self.error = "Nothing to log yet."; return }
-        Task {
-            do {
-                let iso = ISO8601DateFormatter()
-                try await log(key: key, kind: logKind, minutes: max(1, minutes), date: localDayString(),
-                              startedAt: iso.string(from: at), endedAt: iso.string(from: Date()))
-                await MainActor.run { state.clearTimer(); reload() }
-                await state.refreshTodayTotal()
-            } catch {
-                await MainActor.run { self.error = "Stop failed: \(describe(error))" }
-            }
-        }
+    private var resolvedSelection: ResolvedTimeSubject? {
+        resolveTimeSubject(key: selection, recents: subjects, pinLabel: pinLabel(for: selection))
     }
+
+    private func pinLabel(for key: String) -> String? {
+        customTitles[key] ?? state.pins.first { $0.type == "time" && $0.id == key }?.label
+    }
+
+    // MARK: - Subject picker (U3 .timeManual profile: ≥2/250ms search)
 
     private struct SubjectOption {
         let key: String
+        /// Row text as shown (★ / "Pile: " / "Work: " / Use "…"…).
+        let display: String
+        /// Clean label kept for the chip (prefixes stripped).
         let label: String
-        let kind: String?
-        var starred: Bool = false
+        var isUseRow = false
     }
 
+    /// Web `timerOptions`: starred first and unfiltered, then
+    /// recents, then pile/work search hits, then the typed-name row.
     private var subjectOptions: [SubjectOption] {
         var out: [SubjectOption] = []
-        var seen = Set<String>()
-        func add(_ o: SubjectOption) {
-            guard !seen.contains(o.key) else { return }
-            if !subjectQuery.isEmpty,
-               !o.label.lowercased().contains(subjectQuery.lowercased()) { return }
-            seen.insert(o.key); out.append(o)
+        for pin in state.pins.filter({ $0.type == "time" }) {
+            let label = timeSubjectLabel(key: pin.id, recents: subjects, pinLabel: pinLabel(for: pin.id))
+            out.append(SubjectOption(key: pin.id, display: "★ \(label)", label: label))
         }
-        for p in state.pins.filter({ $0.type == "time" }) {
-            add(.init(key: p.id, label: p.label ?? p.id,
-                      kind: subjects.first { $0.key == p.id }?.kind, starred: true))
+        let q = subjectQuery.trimmingCharacters(in: .whitespaces).lowercased()
+        for sub in subjects where !state.pins.contains(where: { $0.type == "time" && $0.id == sub.key }) {
+            let label = timeSubjectLabel(sub)
+            if !q.isEmpty && !label.lowercased().contains(q) { continue }
+            out.append(SubjectOption(key: sub.key, display: label, label: label))
         }
-        for sub in subjects { add(.init(key: sub.key, label: subjectLabel(sub), kind: sub.kind)) }
-        for sub in serverSubjects { add(.init(key: sub.key, label: subjectLabel(sub), kind: sub.kind)) }
-        for kv in customTitles.sorted(by: { $0.value < $1.value }) {
-            add(.init(key: kv.key, label: kv.value, kind: nil))
+        for sub in serverSubjects where !out.contains(where: { $0.key == sub.key }) {
+            if let pile = sub.pile?.name {
+                out.append(SubjectOption(key: sub.key, display: "Pile: \(pile)", label: pile))
+            } else if let work = sub.work?.name {
+                out.append(SubjectOption(key: sub.key, display: "Work: \(work)", label: work))
+            }
         }
-        return Array(out.prefix(12))
+        // Locally remembered typed names (time_custom_titles —
+        // server-sync-or-delete is a user decision still pending).
+        for kv in customTitles.sorted(by: { $0.value < $1.value })
+        where !out.contains(where: { $0.key == kv.key }) {
+            if !q.isEmpty && !kv.value.lowercased().contains(q) { continue }
+            out.append(SubjectOption(key: kv.key, display: kv.value, label: kv.value))
+        }
+        let typed = subjectQuery.trimmingCharacters(in: .whitespaces)
+        if !typed.isEmpty {
+            out.append(SubjectOption(key: TimeSubjectKey.titleKey(title: typed),
+                                     display: "Use “\(typed)” as a name", label: typed, isUseRow: true))
+        }
+        return out
     }
 
     @ViewBuilder
     private var subjectField: some View {
         if !selection.isEmpty && !pickingSubject {
-            HStack(spacing: 6) {
-                Text(displayTitle(forKey: selection) ?? selection)
-                    .font(DS.reading(13.5)).lineLimit(1).foregroundStyle(DS.ink)
-                Button("×") { selection = ""; subjectQuery = ""; pickingSubject = true }
-                    .font(DS.ui(12, weight: .bold)).foregroundStyle(DS.muted)
-                    .buttonStyle(.borderless).handPointer()
-                    .help("Clear subject")
+            HStack(spacing: DS.Space.sm) {
+                selectionChip
+                Button("×") {
+                    selection = ""; selectionLabel = ""; subjectQuery = ""
+                    subjectHighlight = 0; pickingSubject = true
+                }
+                .font(DS.ui(12, weight: .bold)).foregroundStyle(DS.muted)
+                .buttonStyle(DSButtonStyle(size: .labelOnly))
+                .help("Clear subject")
+                .accessibilityLabel("Clear subject")
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, DS.Space.md)
             .frame(minHeight: 36)
             .background(DS.surface)
-            .overlay(RoundedRectangle(cornerRadius: 3).stroke(DS.hairline, lineWidth: 1))
-            .clipShape(RoundedRectangle(cornerRadius: 3))
+            .overlay(RoundedRectangle(cornerRadius: DS.Radius.input).stroke(DS.hairline, lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: DS.Radius.input))
         } else {
-            TextField("Subject", text: $subjectQuery)
-                .dsInput()
-                .font(DS.ui(13.5))
-                .autocorrectionDisabled()
-                .focused($subjectFocused)
+            TextField("Type a name, pick a recent, or search a pile…", text: $subjectQuery)
+                .dsInput(focused: $subjectFocused)
+                .font(DS.ui(DS.FontSize.md))
+                .dsNoAutofill()
+                .frame(minWidth: 220)
                 .onTapGesture { pickingSubject = true }
-                .onChange(of: subjectFocused) { if $0 { pickingSubject = true } }
-                .onChange(of: subjectQuery) { scheduleSubjectSearch() }
+                .onChange(of: subjectFocused) { _, focused in if focused { pickingSubject = true } }
+                .onChange(of: subjectQuery) { subjectHighlight = 0; scheduleSubjectSearch() }
+                .onKeyPress(phases: .down) { press in
+                    let options = subjectOptions
+                    if press.key == .downArrow {
+                        guard !options.isEmpty else { return .ignored }
+                        pickingSubject = true
+                        subjectHighlight = min(max(0, options.count - 1), subjectHighlight + 1)
+                        return .handled
+                    }
+                    if press.key == .upArrow {
+                        guard !options.isEmpty else { return .ignored }
+                        subjectHighlight = max(0, subjectHighlight - 1)
+                        return .handled
+                    }
+                    if press.key == .return || press.key == .tab {
+                        // Web: Enter/Tab picks the highlighted row
+                        // while open; Enter alone uses the typed name.
+                        if pickingSubject, options.indices.contains(subjectHighlight) {
+                            pickOption(options[subjectHighlight])
+                            return .handled
+                        }
+                        if press.key == .return {
+                            useTypedName()
+                            return .handled
+                        }
+                        return .ignored
+                    }
+                    if press.key == .escape {
+                        if pickingSubject { pickingSubject = false; return .handled }
+                        return .ignored
+                    }
+                    return .ignored
+                }
+                .keyboardTextInput(subjectFocused)
+        }
+    }
+
+    /// The picked subject chip: pile = pile pill, work = italic,
+    /// title = plain (web `.time-subject-chip`).
+    @ViewBuilder
+    private var selectionChip: some View {
+        let label = selectionLabel.isEmpty
+            ? timeSubjectLabel(key: selection, recents: subjects, pinLabel: pinLabel(for: selection))
+            : selectionLabel
+        switch TimeSubjectKey.parse(selection) {
+        case .pile:
+            PileLabel(name: label)
+                .font(DS.ui(DS.FontSize.md))
+                .foregroundStyle(DS.pile)
+                .padding(.horizontal, DS.Space.tagPadH)
+                .frame(height: DS.Space.tagHeight)
+                .background(DS.pileSoft)
+                .clipShape(RoundedRectangle(cornerRadius: DS.Radius.pill))
+        case .work:
+            Text(label).italic()
+                .font(DS.reading(DS.FontSize.md)).lineLimit(1).foregroundStyle(DS.ink)
+        default:
+            Text(label)
+                .font(DS.reading(DS.FontSize.md)).lineLimit(1).foregroundStyle(DS.ink)
         }
     }
 
     private var subjectPanel: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(subjectOptions, id: \.key) { opt in
-                Button {
-                    selection = opt.key
-                    if let k = opt.kind { kind = k }
-                    customTitles[opt.key] = opt.label
-                    subjectQuery = ""; pickingSubject = false; subjectFocused = false
-                } label: {
-                    HStack(spacing: 6) {
-                        if opt.starred {
-                            Image(systemName: "star.fill").font(DS.ui(10)).foregroundStyle(DS.accent)
+            ForEach(Array(subjectOptions.enumerated()), id: \.offset) { idx, opt in
+                Button { pickOption(opt) } label: {
+                    HStack(spacing: 0) {
+                        if idx == subjectHighlight {
+                            Rectangle().fill(DS.accent).frame(width: 2)
                         }
-                        Text(opt.label).font(DS.ui(13.5)).lineLimit(1)
-                        Spacer()
+                        Text(opt.display)
+                            .font(DS.ui(DS.FontSize.md))
+                            .foregroundStyle(opt.isUseRow ? DS.accent : DS.ink)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 10).padding(.vertical, 5)
                     }
-                    .foregroundStyle(DS.ink)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .background(idx == subjectHighlight ? DS.accentSoft : Color.clear)
+                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).handPointer()
+                .buttonStyle(DSButtonStyle(size: .labelOnly))
+                .focusable(false)
+                .onHover { if $0 { subjectHighlight = idx } }
             }
-            if !subjectQuery.trimmingCharacters(in: .whitespaces).isEmpty {
-                Button {
-                    newName = subjectQuery; useNewName()
-                    subjectQuery = ""; pickingSubject = false; subjectFocused = false
-                } label: {
-                    Text("+ Use “\(subjectQuery.trimmingCharacters(in: .whitespaces))” as a name")
-                        .font(DS.ui(13.5, weight: .medium)).foregroundStyle(DS.accent)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 8).padding(.vertical, 4)
-                }
-                .buttonStyle(.plain).handPointer()
-                .disabled(state.timerIsRunning)
+            if subjectOptions.isEmpty {
+                Text("No matches — type a name and press Enter.")
+                    .font(DS.ui(DS.FontSize.md))
+                    .foregroundStyle(DS.muted)
+                    .padding(.horizontal, 10).padding(.vertical, 5)
             }
         }
         .background(DS.surface)
-        .overlay(RoundedRectangle(cornerRadius: 3).stroke(DS.hairline, lineWidth: 1))
-        .clipShape(RoundedRectangle(cornerRadius: 3))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.input).stroke(DS.hairline, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.input))
+    }
+
+    private func pickOption(_ opt: SubjectOption) {
+        if opt.isUseRow { useTypedName(); return }
+        selectSubject(key: opt.key, label: opt.label)
+    }
+
+    /// Web `selectTimerKey`: keep the label, infer the kind from
+    /// the matching recent (writing only when the recent says so).
+    private func selectSubject(key: String, label: String? = nil) {
+        selection = key
+        selectionLabel = label ?? timeSubjectLabel(key: key, recents: subjects, pinLabel: pinLabel(for: key))
+        if let recent = subjects.first(where: { $0.key == key }) {
+            kind = recent.kind == "writing" ? "writing" : "reading"
+        }
+        subjectQuery = ""; pickingSubject = false; subjectFocused = false
+    }
+
+    private func useTypedName() {
+        let name = subjectQuery.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return }
+        let key = TimeSubjectKey.titleKey(title: name)
+        customTitles[key] = name
+        if let data = try? JSONEncoder().encode(customTitles) {
+            UserDefaults.standard.set(data, forKey: "time_custom_titles")
+        }
+        selectSubject(key: key, label: name)
     }
 
     private func scheduleSubjectSearch() {
         subjectSearchTask?.cancel()
         let q = subjectQuery.trimmingCharacters(in: .whitespaces)
-        guard q.count >= 2 else { serverSubjects = []; return }
+        guard pickingSubject, selection.isEmpty, q.count >= 2 else { serverSubjects = []; return }
         subjectSearchTask = Task {
             try? await Task.sleep(nanoseconds: 250_000_000)
             if Task.isCancelled { return }
@@ -392,71 +347,91 @@ struct TimeView: View {
             if Task.isCancelled { return }
             await MainActor.run {
                 serverSubjects =
-                    pp.compactMap { p in p._id.map { RecentSubject(key: "pile:\($0)", title: p.name, pile: .init(id: p._id!, name: p.name)) } } +
-                    ww.compactMap { w in w._id.map { RecentSubject(key: "work:\($0)", title: w.name, work: .init(id: w._id!, name: w.name)) } }
+                    pp.compactMap { p in p._id.map { RecentSubject(key: "pile:\($0)", pile: .init(id: $0, name: p.name)) } } +
+                    ww.compactMap { w in w._id.map { RecentSubject(key: "work:\($0)", work: .init(id: $0, name: w.name)) } }
             }
         }
     }
 
-    private func useNewName() {
-        let name = newName.trimmingCharacters(in: .whitespaces)
-        guard !name.isEmpty else { return }
-        let key = TimeSubjectKey.titleKey(title: name)
-        customTitles[key] = name
-        if let data = try? JSONEncoder().encode(customTitles) {
-            UserDefaults.standard.set(data, forKey: "time_custom_titles")
-        }
-        selection = key
-        newName = ""
-    }
-
-    /// Original-case title for a subject: recents first, then the pin
-    /// label, then the raw key (matching the web resolve order).
-    private func displayTitle(forKey key: String) -> String? {
-        if let custom = customTitles[key], !custom.isEmpty { return custom }
-        if let recent = subjects.first(where: { $0.key == key }) { return recent.title }
-        if let pin = state.pins.first(where: { $0.id == key }),
-           let label = pin.label, !label.isEmpty { return label }
-        if case .title(let slug) = TimeSubjectKey.parse(key) { return slug }
-        return nil
-    }
-
-    func log(key: String, kind: String, minutes: Int, date: String,
-             startedAt: String? = nil, endedAt: String? = nil) async throws {
-        let recent = subjects.first(where: { $0.key == key })
-        let body: TimeEntryBody
-        if let sub = TimeSubjectKey.parse(key) {
-            switch sub {
-            case .pile(let id):
-                body = TimeEntryBody(title: recent?.title, pile: id,
-                                     kind: kind, minutes: minutes, date: date,
-                                     startedAt: startedAt, endedAt: endedAt)
-            case .work(let id):
-                body = TimeEntryBody(title: recent?.title, work: id,
-                                     kind: kind, minutes: minutes, date: date,
-                                     startedAt: startedAt, endedAt: endedAt)
-            case .title:
-                body = TimeEntryBody(title: displayTitle(forKey: key) ?? key,
-                                     kind: kind, minutes: minutes, date: date,
-                                     startedAt: startedAt, endedAt: endedAt)
+    /// Web's label effect: once recents arrive (or a deep-linked
+    /// pile/work name is fetched) the chip shows the real name;
+    /// until then the Kit fallback is "Pile"/"Work", never the key.
+    private func refreshSelectionLabel() {
+        guard !selection.isEmpty else { return }
+        let label = timeSubjectLabel(key: selection, recents: subjects, pinLabel: pinLabel(for: selection))
+        if label != "Pile" && label != "Work" {
+            if selectionLabel.isEmpty || selectionLabel == "Pile" || selectionLabel == "Work" {
+                selectionLabel = label
             }
+            return
+        }
+        let key = selection
+        Task {
+            var name: String?
+            if case .pile(let id) = TimeSubjectKey.parse(key) {
+                name = (try? await state.client.pile(id: id))?.name
+            } else if case .work(let id) = TimeSubjectKey.parse(key) {
+                name = (try? await state.client.work(id: id))?.name
+            }
+            await MainActor.run {
+                if selection == key, let name { selectionLabel = name }
+            }
+        }
+    }
+
+    // MARK: - Day entries
+
+    private var entriesSection: some View {
+        VStack(alignment: .leading, spacing: DS.Space.md) {
+            HStack(spacing: DS.Space.md) {
+                Text(day == localDayString() ? "Today" : day)
+                    .font(DS.ui(15, weight: .semibold)).foregroundStyle(DS.ink)
+                Spacer()
+                DSButton(title: "‹") { shift(-1) }
+                DatePicker("", selection: dayBinding, displayedComponents: .date)
+                    .labelsHidden()
+                DSButton(title: "›") { shift(1) }
+                DSButton(title: "Today", selected: day == localDayString()) {
+                    day = localDayString(); reload()
+                }
+            }
+            if entries.isEmpty {
+                Text("No entries this day.").font(DS.ui(13)).foregroundStyle(DS.muted)
+            }
+            ForEach(entries, id: \.stableId) { e in
+                TimeEntryRowView(entry: e, isStarred: isStarred(e),
+                                 onToggleStar: { toggleStar(e) },
+                                 onStartAgain: { startAgain(e) },
+                                 onEdit: { edit(e) },
+                                 onDelete: { delete(e) })
+            }
+        }
+    }
+
+    private func isStarred(_ e: TimeEntry) -> Bool {
+        let key = timeSubjectKey(for: e).key
+        return state.pins.contains { $0.type == "time" && $0.id == key }
+    }
+
+    private func toggleStar(_ e: TimeEntry) {
+        let subject = timeSubjectKey(for: e)
+        if isStarred(e) {
+            state.queueUnpin(type: "time", id: subject.key)
         } else {
-            body = TimeEntryBody(title: key, kind: kind, minutes: minutes, date: date,
-                                 startedAt: startedAt, endedAt: endedAt)
+            state.queuePin(type: "time", id: subject.key, label: subject.label,
+                           href: "/time?subject=\(subject.key)")
         }
-        _ = try await state.client.createTimeEntry(body)
     }
 
-    private func star(_ e: TimeEntry) {
-        let key = subjectKey(of: e)
-        state.queuePin(type: "time", id: key, label: subjectTitle(of: e),
-                       href: "/time?subject=\(key)")
-    }
-
+    /// Web `startAgain`: pick the entry's subject, start it (never
+    /// while running), scroll to the timer.
     private func startAgain(_ e: TimeEntry) {
         guard !state.timerIsRunning else { return }
-        let key = subjectKey(of: e)
-        state.startTimer(key: key, kind: e.kind ?? "writing", label: subjectTitle(of: e))
+        let subject = timeSubjectKey(for: e)
+        selectSubject(key: subject.key, label: subject.label)
+        state.startTimer(key: subject.key, kind: e.kind == "reading" ? "reading" : "writing",
+                         label: subject.label)
+        scrollTarget = "timer-card"
     }
 
     private func delete(_ e: TimeEntry) {
@@ -464,25 +439,433 @@ struct TimeView: View {
         Task {
             do {
                 try await state.client.deleteTimeEntry(id: id)
-                await MainActor.run { reload() }
+                await state.refreshTodayTotal()
+                await MainActor.run {
+                    if editingId == id { resetForm() }
+                    reload()
+                }
             } catch {
-                await MainActor.run { self.error = "Delete failed — retry." }
+                await MainActor.run { self.error = "Delete failed: \(describe(error))" }
             }
         }
     }
 
-    private func subjectKey(of e: TimeEntry) -> String {
-        if let pid = e.pile?.id { return TimeSubjectKey.pileKey(pileId: pid) }
-        if let wid = e.work?.id { return TimeSubjectKey.workKey(workId: wid) }
-        return TimeSubjectKey.titleKey(title: e.title ?? "")
+    // MARK: - Analysis (KindTotals + tables)
+
+    private var analysisCard: some View {
+        VStack(alignment: .leading, spacing: DS.Space.md) {
+            DSLabel(text: "Analysis")
+            HStack(spacing: DS.Space.sm) {
+                Picker("Scope", selection: $scope) {
+                    Text("Today").tag("today")
+                    Text("This week").tag("week")
+                    Text("Last 7 days").tag("last7")
+                    Text("This month").tag("month")
+                }
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
+                if let scopeWhen {
+                    Text(scopeWhen).font(DS.ui(11)).foregroundStyle(DS.muted)
+                }
+                Spacer()
+            }
+            FlowLayout(spacing: DS.Space.md) {
+                Text(formatMinutes(analysis.total) + " total")
+                    .font(DS.reading(DS.FontSize.xxl)).foregroundStyle(DS.ink)
+                kindPill(kind: "reading", minutes: analysis.reading)
+                kindPill(kind: "writing", minutes: analysis.writing)
+                Text("\(analysis.count) \(analysis.count == 1 ? "entry" : "entries")")
+                    .font(DS.ui(11)).foregroundStyle(DS.faint)
+            }
+            if analysis.total > 0 {
+                let pct = timeReadingPercent(total: analysis.total, reading: analysis.reading)
+                GeometryReader { proxy in
+                    HStack(spacing: 0) {
+                        Rectangle().fill(DS.accent)
+                            .frame(width: proxy.size.width * CGFloat(pct) / 100)
+                        Rectangle().fill(DS.faint)
+                            .frame(width: proxy.size.width * CGFloat(100 - pct) / 100)
+                    }
+                }
+                .frame(height: 4)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(pct)% reading, \(100 - pct)% writing")
+            }
+            if let rows = analysis.byPile, !rows.isEmpty {
+                DSLabel(text: "By pile")
+                tableHeader(firstColumn: "Pile")
+                ForEach(rows, id: \.pile) { r in
+                    tableRow(reading: r.readingMinutes ?? 0, writing: r.writingMinutes ?? 0,
+                             total: r.minutes ?? 0) {
+                        if let pileId = r.pile {
+                            Button { router.navigate(to: .pile(id: pileId)) } label: {
+                                PileLabel(name: r.name ?? "")
+                                    .font(DS.reading(DS.FontSize.md)).foregroundStyle(DS.pile)
+                                    .padding(.horizontal, DS.Space.tagPadH)
+                                    .frame(height: DS.Space.tagHeight)
+                                    .background(DS.pileSoft)
+                                    .clipShape(RoundedRectangle(cornerRadius: DS.Radius.pill))
+                            }
+                            .buttonStyle(DSButtonStyle(size: .labelOnly))
+                        } else {
+                            Text(r.name ?? "").font(DS.reading(DS.FontSize.md)).foregroundStyle(DS.ink)
+                        }
+                    }
+                }
+            }
+            if let rows = analysis.byWork, !rows.isEmpty {
+                DSLabel(text: "By work")
+                tableHeader(firstColumn: "Work")
+                ForEach(rows, id: \.work) { r in
+                    tableRow(reading: r.readingMinutes ?? 0, writing: r.writingMinutes ?? 0,
+                             total: r.minutes ?? 0) {
+                        if let workId = r.work {
+                            Button { router.navigate(to: .work(id: workId)) } label: {
+                                Text(r.name ?? "").italic()
+                                    .font(DS.reading(DS.FontSize.md)).foregroundStyle(DS.ink).lineLimit(1)
+                            }
+                            .buttonStyle(DSButtonStyle(size: .labelOnly))
+                        } else {
+                            Text(r.name ?? "").italic()
+                                .font(DS.reading(DS.FontSize.md)).foregroundStyle(DS.ink)
+                        }
+                    }
+                }
+            }
+            if let rows = analysis.byTitle, !rows.isEmpty {
+                DSLabel(text: "By title")
+                tableHeader(firstColumn: "Title")
+                ForEach(rows, id: \.title) { r in
+                    tableRow(reading: r.readingMinutes ?? 0, writing: r.writingMinutes ?? 0,
+                             total: r.minutes ?? 0) {
+                        Text(r.title ?? "").font(DS.reading(DS.FontSize.md))
+                            .foregroundStyle(DS.ink).lineLimit(1)
+                    }
+                }
+            }
+            if let days = analysis.byDay, !days.isEmpty {
+                DSLabel(text: "By day")
+                tableHeader(firstColumn: "Day")
+                ForEach(days, id: \.date) { d in
+                    tableRow(reading: d.readingMinutes ?? 0, writing: d.writingMinutes ?? 0,
+                             total: d.totalMinutes ?? 0) {
+                        Button { if let date = d.date { day = date; reload() } } label: {
+                            Text(d.date ?? "")
+                                .font(DS.ui(DS.FontSize.sm, weight: d.date == day ? .bold : .regular))
+                                .foregroundStyle(DS.accent)
+                        }
+                        .buttonStyle(DSButtonStyle(size: .labelOnly))
+                    }
+                }
+            }
+            if analysis.count == 0 {
+                Text("Nothing logged in this range.").font(DS.ui(13)).foregroundStyle(DS.muted)
+            }
+        }
+        .timeCard()
     }
 
-    private func subjectTitle(of e: TimeEntry) -> String {
-        e.pile?.name ?? e.work?.name ?? e.title ?? ""
+    private func kindPill(kind: String, minutes: Int) -> some View {
+        Text("\(formatMinutes(minutes)) \(kind.capitalized)")
+            .font(DS.ui(DS.FontSize.sm)).tabularDigits().foregroundStyle(DS.ink)
+            .padding(.horizontal, DS.Space.tagPadH)
+            .frame(height: DS.Space.tagHeight)
+            .overlay(RoundedRectangle(cornerRadius: DS.Radius.pill).stroke(DS.hairline, lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: DS.Radius.pill))
     }
 
-    private func subjectLabel(_ s: RecentSubject) -> String {
-        s.pile?.name ?? s.work?.name ?? s.title ?? s.key
+    private func tableHeader(firstColumn: String) -> some View {
+        HStack(spacing: DS.Space.md) {
+            Text(firstColumn)
+            Spacer()
+            ForEach(["Reading", "Writing", "Total"], id: \.self) { label in
+                Text(label).frame(width: 56, alignment: .trailing)
+            }
+        }
+        .font(DS.ui(10, weight: .semibold)).tracking(0.6).foregroundStyle(DS.faint)
+    }
+
+    private func tableRow<Name: View>(reading: Int, writing: Int, total: Int,
+                                      @ViewBuilder name: () -> Name) -> some View {
+        HStack(spacing: DS.Space.md) {
+            name()
+            Spacer()
+            Text(formatMinutes(reading)).frame(width: 56, alignment: .trailing)
+            Text(formatMinutes(writing)).frame(width: 56, alignment: .trailing)
+            Text(formatMinutes(total)).frame(width: 56, alignment: .trailing)
+                .font(DS.ui(12, weight: .semibold)).foregroundStyle(DS.ink)
+        }
+        .font(DS.ui(12)).tabularDigits().foregroundStyle(DS.muted)
+    }
+
+    // MARK: - Shared entry editor (manual log + edit)
+
+    private var manualCard: some View {
+        DisclosureGroup(isExpanded: $manualOpen) {
+            VStack(alignment: .leading, spacing: DS.Space.md) {
+                Grid(alignment: .leading, horizontalSpacing: DS.Space.md, verticalSpacing: DS.Space.md) {
+                    GridRow {
+                        DSLabel(text: "Title")
+                        TextField("e.g. Morning pages", text: $formTitle)
+                    }
+                    GridRow {
+                        DSLabel(text: "Pile")
+                        if let pileId = formPileId {
+                            HStack(spacing: DS.Space.sm) {
+                                Button { router.navigate(to: .pile(id: pileId)) } label: {
+                                    Text(formPileName).font(DS.reading(DS.FontSize.md)).foregroundStyle(DS.accent)
+                                }
+                                .buttonStyle(DSButtonStyle(size: .labelOnly))
+                                Button("×") { formPileId = nil; formPileName = "" }
+                                    .font(DS.ui(12, weight: .bold)).foregroundStyle(DS.muted)
+                                    .buttonStyle(DSButtonStyle(size: .labelOnly))
+                                    .accessibilityLabel("Clear pile")
+                            }
+                        } else {
+                            TypeaheadField(
+                                placeholder: "Link a pile (optional)", profile: .timeManual, pileLabels: true,
+                                load: { q in ((try? await state.client.autocompletePiles(q)) ?? []).compactMap { p in p._id.map { PickOption(id: $0, name: p.name ?? "", subtitle: yearsLabel(p)) } } },
+                                onPick: { opt in formPileId = opt.id; formPileName = opt.name },
+                                onCreate: { name in createFormRecord(name, work: false) }
+                            )
+                        }
+                    }
+                    GridRow {
+                        DSLabel(text: "Work")
+                        if let workId = formWorkId {
+                            HStack(spacing: DS.Space.sm) {
+                                Button { router.navigate(to: .work(id: workId)) } label: {
+                                    Text(formWorkName).italic()
+                                        .font(DS.reading(DS.FontSize.md)).foregroundStyle(DS.accent)
+                                }
+                                .buttonStyle(DSButtonStyle(size: .labelOnly))
+                                Button("×") { formWorkId = nil; formWorkName = "" }
+                                    .font(DS.ui(12, weight: .bold)).foregroundStyle(DS.muted)
+                                    .buttonStyle(DSButtonStyle(size: .labelOnly))
+                                    .accessibilityLabel("Clear work")
+                            }
+                        } else {
+                            TypeaheadField(
+                                placeholder: "Link a work (optional)", profile: .timeManual,
+                                load: { q in ((try? await state.client.autocompleteWorks(q)) ?? []).compactMap { w in w._id.map { PickOption(id: $0, name: w.name ?? "") } } },
+                                onPick: { opt in formWorkId = opt.id; formWorkName = opt.name },
+                                onCreate: { name in createFormRecord(name, work: true) }
+                            )
+                        }
+                    }
+                    GridRow {
+                        DSLabel(text: "Kind")
+                        KindPicker(kind: $formKind)
+                    }
+                    GridRow {
+                        DSLabel(text: "Minutes")
+                        MinutesField(minutes: $formMinutes)
+                    }
+                    GridRow {
+                        DSLabel(text: "Day")
+                        DatePicker("", selection: formDayBinding, displayedComponents: .date)
+                            .labelsHidden()
+                    }
+                }
+                if let error { Text(error).font(DS.ui(12)).foregroundStyle(DS.danger) }
+                HStack(spacing: DS.Space.md) {
+                    DSButton(title: editingId != nil ? "Save" : "Log time") { saveForm() }
+                    if editingId != nil {
+                        DSButton(title: "Cancel") { resetForm() }
+                    }
+                }
+            }
+            .padding(.top, DS.Space.md)
+        } label: {
+            DSLabel(text: "Log manually")
+        }
+        .timeCard()
+    }
+
+    private var formDayBinding: Binding<Date> {
+        Binding(
+            get: { parseLocalDay(formDate) ?? Date() },
+            set: { formDate = localDayString($0) }
+        )
+    }
+
+    /// Create-and-pick for the editor's pile/work pickers (web
+    /// `createPile`/`createWork`); a failure keeps the form and
+    /// shows why (web lets it throw to the toast).
+    private func createFormRecord(_ name: String, work: Bool) {
+        Task {
+            do {
+                if work {
+                    let record = try await state.client.createWork(name: name)
+                    await MainActor.run { formWorkId = record._id; formWorkName = record.name ?? name }
+                } else {
+                    let record = try await state.client.createPile(name: name)
+                    await MainActor.run { formPileId = record._id; formPileName = record.name ?? name }
+                }
+            } catch {
+                await MainActor.run { self.error = "\(work ? "Work" : "Pile") create failed: \(describe(error))" }
+            }
+        }
+    }
+
+    /// Web `edit`: fill the shared form, open the disclosure,
+    /// scroll to it. The entry date keeps the web's UTC date slice
+    /// (`new Date(entry.date).toISOString().slice(0, 10)`) — the
+    /// picker then renders that day via the local binding.
+    private func edit(_ e: TimeEntry) {
+        editingId = e._id
+        formTitle = e.title ?? ""
+        formKind = e.kind ?? "writing"
+        formMinutes = String(e.minutes ?? 0)
+        formDate = e.date.map(dayString) ?? day
+        formPileId = e.pile?.id
+        formPileName = e.pile?.name ?? ""
+        formWorkId = e.work?.id
+        formWorkName = e.work?.name ?? ""
+        error = nil
+        manualOpen = true
+        scrollTarget = "manual-form"
+    }
+
+    private func resetForm() {
+        formTitle = ""
+        formKind = "writing"
+        formMinutes = ""
+        formDate = day
+        formPileId = nil; formPileName = ""
+        formWorkId = nil; formWorkName = ""
+        editingId = nil
+        error = nil
+        manualOpen = false
+    }
+
+    private func saveForm() {
+        if let message = timeEntryValidationError(
+            title: formTitle, pileId: formPileId, workId: formWorkId,
+            minutesText: formMinutes, date: formDate) {
+            self.error = message
+            return
+        }
+        self.error = nil
+        let trimmedTitle = formTitle.trimmingCharacters(in: .whitespaces)
+        let editing = editingId
+        // Editing with a field emptied sends explicit null so the
+        // clear really lands (pileIsNull + its title/work twins);
+        // creating just omits empty fields.
+        let body = TimeEntryBody(
+            title: trimmedTitle.isEmpty ? nil : trimmedTitle,
+            pile: formPileId, work: formWorkId,
+            pileIsNull: editing != nil && formPileId == nil,
+            titleIsNull: editing != nil && trimmedTitle.isEmpty,
+            workIsNull: editing != nil && formWorkId == nil,
+            kind: formKind, minutes: Int(formMinutes), date: formDate)
+        Task {
+            do {
+                if let editing {
+                    _ = try await state.client.updateTimeEntry(id: editing, body)
+                } else {
+                    _ = try await state.client.createTimeEntry(body)
+                }
+                await state.refreshTodayTotal()
+                await MainActor.run { resetForm(); reload() }
+            } catch {
+                await MainActor.run { self.error = "Save failed: \(describe(error))" }
+            }
+        }
+    }
+
+    // MARK: - Loading, day, preselect, stop
+
+    private func syncControlsFromRunningTimer() {
+        guard state.timerIsRunning, let key = state.timerSubjectKey else { return }
+        if selection != key {
+            selection = key
+            selectionLabel = state.timerSubjectLabel
+                ?? timeSubjectLabel(key: key, recents: subjects, pinLabel: pinLabel(for: key))
+        }
+        kind = state.timerKind
+    }
+
+    private func initialLoad() {
+        if let data = UserDefaults.standard.data(forKey: "time_custom_titles"),
+           let map = try? JSONDecoder().decode([String: String].self, from: data) {
+            customTitles = map
+        }
+        formDate = day
+        reload()
+    }
+
+    @State private var reloadTask: Task<Void, Never>?
+
+    /// Web `load`: summary + entries + recents together, loading
+    /// shown until they land (never a false empty day).
+    private func reload() {
+        reloadTask?.cancel()
+        isLoading = true
+        let forDay = day
+        reloadTask = Task {
+            do {
+                async let e = state.client.listTimeEntries(from: forDay, to: forDay)
+                async let s = state.client.timeSummary(date: forDay)
+                async let r = state.client.recentSubjects(limit: 20)
+                let (entriesResult, summaryResult, recentsResult) = try await (e, s, r)
+                if Task.isCancelled { return }
+                await MainActor.run {
+                    subjects = recentsResult
+                    state.publishWidgetSnapshot(recents: recentsResult.map {
+                        WidgetRecent(key: $0.key, label: timeSubjectLabel($0), kind: $0.kind ?? "writing")
+                    })
+                    if day == forDay {
+                        entries = entriesResult
+                        summary = summaryResult
+                    }
+                    isLoading = false
+                    applyPreselectIfNeeded()
+                }
+            } catch {
+                if !Task.isCancelled {
+                    await MainActor.run {
+                        isLoading = false
+                        self.error = "Load failed: \(describe(error))"
+                    }
+                }
+            }
+        }
+    }
+
+    /// DatePicker bound to the LOCAL day: parse to local noon and
+    /// format in the local calendar (the UTC pair rendered a day
+    /// early west of UTC).
+    private var dayBinding: Binding<Date> {
+        Binding(
+            get: { parseLocalDay(day) ?? Date() },
+            set: { day = localDayString($0); reload() }
+        )
+    }
+
+    private func shift(_ delta: Int) {
+        if let s = shiftDay(day, by: delta) { day = s; reload() }
+    }
+
+    /// A starred subject lands here via /time?subject=…: select it
+    /// once (kind inferred), then clear the router slot so leaving
+    /// and returning does not re-apply it (web replaces the param).
+    private func applyPreselectIfNeeded() {
+        guard let key = preselectSubject, !key.isEmpty, appliedPreselect != key,
+              !subjects.isEmpty || !state.pins.isEmpty else { return }
+        appliedPreselect = key
+        selectSubject(key: key)
+        if router.timePreselect == key { router.timePreselect = nil }
+    }
+
+    private func stopTimer() {
+        Task {
+            if let message = await state.stopAndLogTimer() {
+                error = message
+            } else {
+                error = nil
+                reload()
+            }
+        }
     }
 
     /// Normalised view over the four summary scopes.
@@ -523,59 +906,18 @@ struct TimeView: View {
             return "\(x.start ?? "") – \(x.end ?? "")"
         }
     }
-
-    private var tableHeader: some View {
-        HStack(spacing: 8) {
-            Spacer()
-            ForEach(["READING", "WRITING", "TOTAL"], id: \.self) { label in
-                Text(label).frame(width: 56, alignment: .trailing)
-            }
-        }
-        .font(DS.ui(10, weight: .semibold))
-        .tracking(0.6)
-        .foregroundStyle(DS.faint)
-    }
-
-    /// One quiet table row: serif name, then R/W/total as plain
-    /// tabular text — never buttons.
-    private func tableRow(name: String, reading: Int, writing: Int, total: Int, italicName: Bool = false) -> some View {
-        HStack(spacing: 8) {
-            Text(name)
-                .font(DS.reading(13.5))
-                .italic(italicName)
-                .foregroundStyle(DS.ink)
-                .lineLimit(1)
-            Spacer()
-            Text(formatMinutes(reading))
-                .frame(width: 56, alignment: .trailing)
-            Text(formatMinutes(writing))
-                .frame(width: 56, alignment: .trailing)
-            Text(formatMinutes(total))
-                .frame(width: 56, alignment: .trailing)
-                .font(DS.ui(12, weight: .semibold))
-                .foregroundStyle(DS.ink)
-        }
-        .font(DS.ui(12))
-        .monospacedDigit()
-        .foregroundStyle(DS.muted)
-    }
 }
 
-/// Minutes beside a small-caps kind label (Reading/Writing never serif).
-private struct KindMinutes: View {
-    let kind: String
-    let minutes: Int
-
-    var body: some View {
-        HStack(spacing: 4) {
-            Text(formatMinutes(minutes))
-                .font(DS.ui(12))
-                .monospacedDigit()
-                .foregroundStyle(DS.ink)
-            Text(kind.capitalized)
-                .font(DS.ui(12))
-                .foregroundStyle(DS.muted)
-        }
+private extension View {
+    /// Web `.time-card`: surface card, r6, pad 14×16.
+    func timeCard() -> some View {
+        self
+            .padding(.vertical, 14)
+            .padding(.horizontal, DS.Space.xl)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(DS.surface)
+            .overlay(RoundedRectangle(cornerRadius: DS.Radius.focusRing).stroke(DS.hairline, lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: DS.Radius.focusRing))
     }
 }
 
@@ -588,182 +930,93 @@ private extension TimeEntry {
     }
 }
 
-/// One day entry with star / edit / delete (delete confirms).
-/// Edit covers title, kind, minutes and day; the pile link is unchanged.
-struct TimeEntryRow: View {
+/// One day entry (web `.time-entry`): kind pill 64×19, minutes 64
+/// tabular, linked pile pill / italic work + " — title" (or the
+/// title, else "Untitled"), then toggling star, Start again, Edit,
+/// Delete (confirming with minutes/kind/subject).
+private struct TimeEntryRowView: View {
     @EnvironmentObject var state: AppState
+    @EnvironmentObject var router: AppRouter
     let entry: TimeEntry
-    let onStar: () -> Void
-    var onStartAgain: () -> Void = {}
-    let onSave: () -> Void
+    let isStarred: Bool
+    let onToggleStar: () -> Void
+    let onStartAgain: () -> Void
+    let onEdit: () -> Void
     let onDelete: () -> Void
-    let onError: (String) -> Void
-    @State private var editing = false
-    @State private var title = ""
-    @State private var minutes = ""
-    @State private var kind = "reading"
-    @State private var date = ""
     @State private var confirming = false
 
-    var body: some View {
-        VStack(alignment: .leading) {
-            HStack(spacing: 8) {
-                Text((entry.kind ?? "").capitalized)
-                    .font(DS.ui(12))
-                    .frame(width: 64, height: 19)
-                    .overlay(RoundedRectangle(cornerRadius: 2).stroke(DS.hairline, lineWidth: 1))
-                    .clipShape(RoundedRectangle(cornerRadius: 2))
-                Text(entry.pile?.name ?? entry.work?.name ?? entry.title ?? "")
-                    .font(DS.reading(13))
-                    .foregroundStyle(DS.ink)
-                    .lineLimit(1)
-                Text(formatMinutes(entry.minutes ?? 0))
-                    .font(DS.ui(13))
-                    .monospacedDigit()
-                    .frame(width: 64, alignment: .trailing)
-                    .foregroundStyle(DS.muted)
-                Spacer()
-                Button { onStar() } label: { Image(systemName: "star") }
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(DS.muted)
-                DSButton(title: "Start again") { onStartAgain() }
-                    .disabled(state.timerIsRunning)
-                    .opacity(state.timerIsRunning ? 0.5 : 1)
-                DSButton(title: "Edit") {
-                    title = entry.title ?? ""
-                    minutes = String(entry.minutes ?? 0)
-                    kind = entry.kind ?? "reading"
-                    date = entry.date.map(dayString) ?? ""
-                    editing.toggle()
-                }
-                DSButton(title: "Delete") { confirming = true }
-                    .confirmationDialog("Delete entry?", isPresented: $confirming) {
-                        Button("Delete", role: .destructive, action: onDelete)
-                    }
-            }
-            if editing {
-                TextField("Title", text: $title)
-                HStack {
-                    MinutesField(minutes: $minutes)
-                    DatePicker("Day", selection: Binding(
-                        get: { parseDay(date) ?? Date() },
-                        set: { date = dayString($0) }
-                    ), displayedComponents: .date)
-                }
-                    KindPicker(kind: $kind)
-                DSButton(title: "Save") { save() }
-            }
-        }
+    private var deletePrompt: String {
+        let label = entry.pile?.name ?? entry.title ?? "this entry"
+        return "Delete \(entry.minutes ?? 0)m of \(entry.kind ?? "") on ‘\(label)’?"
     }
-
-    private func save() {
-        guard let id = entry._id, let m = Int(minutes), m >= 1 else { return }
-        Task {
-            do {
-                _ = try await state.client.updateTimeEntry(
-                    id: id, TimeEntryBody(
-                        title: title.trimmingCharacters(in: .whitespaces).isEmpty ? nil : title,
-                        kind: kind, minutes: m,
-                        date: date.trimmingCharacters(in: .whitespaces).isEmpty ? nil : date))
-                await MainActor.run { editing = false; onSave() }
-            } catch {
-                await MainActor.run { onError("Save failed — retry.") }
-            }
-        }
-    }
-}
-
-/// Manual log form: title or pile id, kind toggle, minutes, date.
-struct ManualEntryForm: View {
-    @EnvironmentObject var state: AppState
-    let defaultDay: String
-    let onSaved: () -> Void
-    @State private var title = ""
-    @State private var pile = ""
-    @State private var pileName = ""
-    @State private var work = ""
-    @State private var workName = ""
-    @State private var kind = "writing"
-    @State private var minutes = ""
-    @State private var date = ""
-    @State private var error: String?
 
     var body: some View {
-        VStack {
-            TextField("Title", text: $title)
-            if !pile.isEmpty {
-                HStack {
-                    Text(pileName.isEmpty ? pile : pileName)
-                    Spacer()
-                    Button("Clear") { pile = ""; pileName = "" }
+        HStack(spacing: DS.Space.md) {
+            Text((entry.kind ?? "").capitalized)
+                .font(DS.ui(12))
+                .frame(width: 64, height: DS.Space.tagHeight)
+                .overlay(RoundedRectangle(cornerRadius: DS.Radius.pill).stroke(DS.hairline, lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: DS.Radius.pill))
+            Text(formatMinutes(entry.minutes ?? 0))
+                .font(DS.ui(13)).tabularDigits()
+                .frame(width: 64, alignment: .trailing)
+                .foregroundStyle(DS.muted)
+            subjectLine
+            Spacer()
+            StarButton(starred: isStarred, variant: .iconOnly) { onToggleStar() }
+            DSButton(title: "Start again") { onStartAgain() }
+                .disabled(state.timerIsRunning)
+                .help(state.timerIsRunning ? "Stop the running timer first" : "Start this again")
+            DSButton(title: "Edit") { onEdit() }
+            DSButton(title: "Delete") { confirming = true }
+                .confirmationDialog(deletePrompt, isPresented: $confirming, titleVisibility: .visible) {
+                    Button("Delete", role: .destructive, action: onDelete)
+                    Button("Cancel", role: .cancel) {}
                 }
-            } else {
-                TypeaheadField(
-                    placeholder: "Link a pile…",
-                    load: { q in ((try? await state.client.autocompletePiles(q)) ?? []).compactMap { p in p._id.map { PickOption(id: $0, name: p.name ?? "") } } },
-                    onPick: { opt in pile = opt.id; pileName = opt.name },
-                    onCreate: { name in
-                        Task {
-                            if let p = try? await state.client.createPile(name: name), let id = p._id {
-                                await MainActor.run { pile = id; pileName = p.name ?? name }
-                            }
-                        }
-                    }
-                )
-            }
-            if !work.isEmpty {
-                HStack {
-                    Text(workName.isEmpty ? work : workName).italic()
-                    Spacer()
-                    Button("Clear") { work = ""; workName = "" }
-                }
-            } else {
-                TypeaheadField(
-                    placeholder: "Link a work…",
-                    load: { q in ((try? await state.client.autocompleteWorks(q)) ?? []).compactMap { w in w._id.map { PickOption(id: $0, name: w.name ?? "") } } },
-                    onPick: { opt in work = opt.id; workName = opt.name },
-                    onCreate: { name in
-                        Task {
-                            if let w = try? await state.client.createWork(name: name), let id = w._id {
-                                await MainActor.run { work = id; workName = w.name ?? name }
-                            }
-                        }
-                    }
-                )
-            }
-                KindPicker(kind: $kind)
-            MinutesField(minutes: $minutes)
-            DatePicker("Day", selection: Binding(
-                get: { parseDay(date.isEmpty ? defaultDay : date) ?? Date() },
-                set: { date = dayString($0) }
-            ), displayedComponents: .date)
-            DSButton(title: "Save") { save() }
-            if let error { Text(error).foregroundStyle(DS.danger).font(DS.ui(11)) }
         }
     }
 
-    private func save() {
-        guard let m = Int(minutes), m >= 1 else { self.error = "Minutes must be ≥ 1."; return }
-        let pileId = pile.trimmingCharacters(in: .whitespaces).isEmpty ? nil : pile
-        let workId = work.trimmingCharacters(in: .whitespaces).isEmpty ? nil : work
-        guard !(title.trimmingCharacters(in: .whitespaces).isEmpty && pileId == nil && workId == nil) else {
-            self.error = "Give the entry a title, a pile or a work."
-            return
-        }
-        var body = TimeEntryBody(title: title.isEmpty ? nil : title,
-                                 pile: pileId, work: workId, kind: kind, minutes: m,
-                                 date: date.isEmpty ? defaultDay : date)
-        Task {
-            do {
-                _ = try await state.client.createTimeEntry(body)
-                await MainActor.run { onSaved() }
-            } catch {
-                await MainActor.run { self.error = "Save failed — retry." }
+    @ViewBuilder
+    private var subjectLine: some View {
+        if let pile = entry.pile {
+            HStack(spacing: DS.Space.xs) {
+                Button { router.navigate(to: .pile(id: pile.id)) } label: {
+                    PileLabel(name: pile.name ?? "Pile")
+                        .font(DS.reading(DS.FontSize.md)).foregroundStyle(DS.pile)
+                        .padding(.horizontal, DS.Space.tagPadH)
+                        .frame(height: DS.Space.tagHeight)
+                        .background(DS.pileSoft)
+                        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.pill))
+                }
+                .buttonStyle(DSButtonStyle(size: .labelOnly))
+                if let work = entry.work {
+                    Text("·").foregroundStyle(DS.muted)
+                    workLink(work)
+                }
+                if let title = entry.title, !title.isEmpty {
+                    Text("— \(title)").font(DS.reading(DS.FontSize.md))
+                        .foregroundStyle(DS.ink).lineLimit(1)
+                }
             }
+        } else if let work = entry.work {
+            HStack(spacing: DS.Space.xs) {
+                workLink(work)
+                if let title = entry.title, !title.isEmpty {
+                    Text("— \(title)").font(DS.reading(DS.FontSize.md))
+                        .foregroundStyle(DS.ink).lineLimit(1)
+                }
+            }
+        } else {
+            Text(entry.title?.isEmpty == false ? entry.title! : "Untitled")
+                .font(DS.reading(DS.FontSize.md)).foregroundStyle(DS.ink).lineLimit(1)
         }
     }
-}
 
-private extension Pile {
-    var stableId: String { _id ?? ["p", name].compactMap { $0 }.joined(separator: "|") }
+    private func workLink(_ work: PopulatedRef) -> some View {
+        Button { router.navigate(to: .work(id: work.id)) } label: {
+            Text(work.name ?? "Work").italic()
+                .font(DS.reading(DS.FontSize.md)).foregroundStyle(DS.ink).lineLimit(1)
+        }
+        .buttonStyle(DSButtonStyle(size: .labelOnly))
+    }
 }
