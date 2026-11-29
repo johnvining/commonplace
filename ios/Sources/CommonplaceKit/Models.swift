@@ -397,6 +397,8 @@ public struct UnifiedSearchItem: Codable, Sendable {
         public var name: String?
         public var text: String?
         public var take: String?
+        /// True when this hit came from semantic (embedding) match.
+        public var _semantic: Bool?
     }
 
     public var itemId: String? { item?._id }

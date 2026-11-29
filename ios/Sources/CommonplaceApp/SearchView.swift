@@ -9,6 +9,8 @@ struct SearchView: View {
     @EnvironmentObject var state: AppState
     @State private var query = ""
     @State private var searchGen = 0
+    @State private var displayLimit = 20
+    @State private var fetchedLimit = 50
     @State private var items: [UnifiedSearchItem] = []
     @State private var nickNote: [Note] = []
     @State private var nickPileId: String?
@@ -100,10 +102,12 @@ struct SearchView: View {
                 if let aid = nickAuthorId {
                     NavigationLink { AuthorDetailView(authorId: aid) } label: { Text("Open author").font(DS.serif(15, weight: .semibold)).foregroundStyle(DS.ink) }
                 }
-                ForEach(items, id: \.stableId) { item in
+                ForEach(Array(items.prefix(displayLimit)), id: \.stableId) { item in
                     searchRow(item)
                 }
-                if items.count >= 20 {
+                if items.count > displayLimit {
+                    DSButton(title: "Show more") { displayLimit += 20 }
+                } else if items.count >= fetchedLimit && fetchedLimit > 0 {
                     DSButton(title: "Load more results") { run(loadMore: true) }
                 }
             }
@@ -188,7 +192,7 @@ struct SearchView: View {
                 }
             }
             do {
-                let limit = loadMore ? items.count + 20 : 20
+                let limit = loadMore ? fetchedLimit + 50 : 50
                 var rows = try await state.client.unifiedSearch(query: term, limit: limit)
                 if let modifier, modifier != "find" {
                     let wanted = modifier == "auth" ? ["auth", "author"] : [modifier]
@@ -201,7 +205,9 @@ struct SearchView: View {
                 }
                 await MainActor.run {
                     guard gen == searchGen else { return }
-                    items = rows; nickNote = []; nickPileId = nil; nickInfo = nil; error = nil
+                    items = rows; fetchedLimit = limit
+                    if !loadMore { displayLimit = 20 }
+                    nickNote = []; nickPileId = nil; nickInfo = nil; error = nil
                 }
             } catch {
                 await MainActor.run { self.error = "Search failed: \(describe(error))" }
@@ -254,9 +260,15 @@ struct SearchView: View {
                 .font(DS.ui(13)).foregroundStyle(DS.muted)
                 .frame(width: 16, height: 16)
             VStack(alignment: .leading, spacing: 2) {
-                highlighted(item.displayName, font: DS.noteTitle())
-                    .foregroundStyle(DS.ink)
-                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    highlighted(item.displayName, font: DS.noteTitle())
+                        .foregroundStyle(DS.ink)
+                        .lineLimit(1)
+                    if item.item?._semantic == true {
+                        Text("~").font(DS.ui(11, weight: .semibold)).foregroundStyle(DS.accent)
+                            .help("Semantic match")
+                    }
+                }
                 if let snippet = snippet(for: item) {
                     highlighted(snippet, font: DS.reading(12))
                         .foregroundStyle(DS.muted)
