@@ -5,32 +5,31 @@ import CommonplaceKit
 /// backdrop and a centred card, never a sheet. Keyword modifiers work
 /// like the site's: type `auth`, `idea`, `work`, `read`, `pile` (or
 /// `note`, `find`, `list`) and the word becomes a pill; suggestions run
-/// for entity keywords, Enter applies the web's rules (exact name opens
-/// it, otherwise a category search; a nick opens its entity; plain text
-/// searches). Esc backs out of a keyword, then closes. Choosing
-/// something navigates the main window; it does not open another one.
+/// for entity keywords. Enter applies the web's rules in web order
+/// (U10): an arrow-chosen suggestion wins, `note` creates (even
+/// empty), direct/view commands match the raw text exactly (view
+/// commands set the view and close — no navigation), then entity
+/// Enter re-fetches suggestions and opens an exact name match
+/// (`read` exact → the read page) or lands on the category find;
+/// a nick opens its entity; anything else searches. Esc backs out
+/// of a keyword, then closes. Choosing something navigates the main
+/// window; it does not open another one.
 struct QuickBarView: View {
     @EnvironmentObject var state: AppState
+    @EnvironmentObject var router: AppRouter
     @State private var modifier = ""
     @State private var typedText = ""
     @State private var searchError = ""
-    @State private var suggestions: [Suggestion] = []
-    @State private var highlighted = 0
-    @State private var route: Route?
-    @State private var searchTask: Task<Void, Never>?
+    // Entity suggestions run on the shared autocomplete core
+    // (plan §2.4/U3, `.legacy` profile): the engine owns matches,
+    // debounce, stale-cancellation and the highlight; the shared
+    // PickOption carries the years subtitle.
+    @StateObject private var engine = AutocompleteEngine(profile: .legacy)
+    /// True once the user arrows to a suggestion (web: focus on an
+    /// autocomplete option). Only then does Enter pick that row —
+    /// the engine's default first-row highlight never does (U10).
+    @State private var highlightChosen = false
     @FocusState private var focused: Bool
-
-    private struct Suggestion: Identifiable, Hashable {
-        let id: String
-        let name: String
-        var isCreate: Bool = false
-    }
-
-    private struct Route: Hashable {
-        let type: String
-        let id: String
-        var editFirst: Bool = false
-    }
 
     private static let keywordModifiers = ["auth", "find", "idea", "list", "note", "pile", "work", "read"]
     private static let entityModifiers = ["auth", "idea", "work", "read", "pile"]
@@ -46,7 +45,6 @@ struct QuickBarView: View {
     }
 
     var body: some View {
-        NavigationStack {
             GeometryReader { geo in
                 ZStack {
                     Color.black.opacity(0.35)
@@ -60,24 +58,38 @@ struct QuickBarView: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.top, 2).padding(.horizontal, 8)
                         }
-                        if dbType != nil && !suggestions.isEmpty {
+                        if dbType != nil && (!engine.matches.isEmpty || canCreateSuggestion) {
                             suggestionsList
                         }
                     }
                     .padding(10)
                     .frame(width: min(720, geo.size.width * 0.9))
-                    .background(DS.surface)
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(DS.hairline, lineWidth: 1))
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-                    .shadow(color: .black.opacity(0.12), radius: 16, y: 6)
+                    // Web quick-bar surface: page background, r6,
+                    // shadow 0 12 32 rgba(0,0,0,.12) (SwiftUI radius
+                    // is roughly half the CSS blur).
+                    .background(DS.background)
+                    .overlay(RoundedRectangle(cornerRadius: DS.Radius.focusRing).stroke(DS.hairline, lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: DS.Radius.focusRing))
+                    .shadow(color: .black.opacity(0.12), radius: 16, x: 0, y: 12)
                 }
             }
-            .navigationDestination(item: $route) { r in destination(r) }
             #if os(iOS)
             .toolbar(.hidden, for: .navigationBar)
             #endif
-        }
         .task { focused = true }
+        .onDisappear { engine.cancel() }
+        .onChange(of: engine.matches) { highlightChosen = false }
+        // Search-bar scope (U4 router): arrows/Return/Backspace
+        // and real Escape stay field-local above (the focused
+        // field sees keys first, like the web); this registration
+        // carries the Cmd+./Ctrl+[ escape-alias path through the
+        // router and puts the scope in Help's live context.
+        .keyboardTextInput(focused)
+        .keyboardScope(.searchBar) { chord in
+            guard chord == .escape else { return false }
+            escape()
+            return true
+        }
     }
 
     private var bar: some View {
@@ -89,16 +101,14 @@ struct QuickBarView: View {
                     .foregroundStyle(DS.accent)
                     .padding(.horizontal, 6).padding(.vertical, 2)
                     .background(DS.accentSoft)
-                    .clipShape(RoundedRectangle(cornerRadius: 2))
+                    .clipShape(RoundedRectangle(cornerRadius: DS.Radius.pill))
             }
             TextField("", text: $typedText)
+                .accessibilityIdentifier(A11yID.quickBarField)
                 .textFieldStyle(.plain)
                 .font(DS.ui(16))
                 .focused($focused)
-                .autocorrectionDisabled()
-                #if os(iOS)
-                .textInputAutocapitalization(.never)
-                #endif
+                .dsNoAutofill()
                 .padding(.horizontal, 10)
                 .onChange(of: typedText) { onTextChange() }
                 .onSubmit { execute() }
@@ -107,7 +117,7 @@ struct QuickBarView: View {
                 .onKeyPress(.escape) { escape(); return .handled }
                 .onKeyPress(.delete) {
                     if typedText.isEmpty && !modifier.isEmpty {
-                        typedText = modifier; modifier = ""; suggestions = []
+                        typedText = modifier; modifier = ""; engine.reset()
                         return .handled
                     }
                     return .ignored
@@ -115,120 +125,107 @@ struct QuickBarView: View {
             Button { close() } label: {
                 Text("×").font(DS.ui(14)).foregroundStyle(DS.muted.opacity(0.6))
             }
-            .buttonStyle(.plain)
-            .handPointer()
+            .buttonStyle(DSButtonStyle(size: .labelOnly))
+            .accessibilityIdentifier(A11yID.quickBarClose)
             .padding(.horizontal, 6)
         }
-        .frame(height: 44)
+        .frame(height: DS.Space.topbarHeight)
         .overlay(alignment: .bottom) { Rectangle().fill(DS.hairline).frame(height: 1) }
     }
 
+    // The shared autocomplete panel, in-flow inside the card (the
+    // card itself is the overlay; web SearchBar's list sits the
+    // same way). Hover syncs the highlight via the engine.
     private var suggestionsList: some View {
-        VStack(spacing: 0) {
-            ForEach(Array(suggestions.enumerated()), id: \.element.id) { idx, s in
-                Button { pick(s) } label: {
-                    HStack(spacing: 8) {
-                        if s.isCreate {
-                            Image(systemName: "plus").font(DS.ui(11)).foregroundStyle(DS.muted)
-                        }
-                        Text(s.isCreate ? "+ \(s.name)" : s.name)
-                            .font(DS.ui(13.5))
-                            .foregroundStyle(DS.ink).lineLimit(1)
-                        Spacer()
-                    }
-                    .padding(.horizontal, 8).padding(.vertical, 4)
-                    .background(idx == highlighted ? DS.accentSoft : Color.clear)
-                    .overlay(alignment: .leading) { if idx == highlighted { Rectangle().fill(DS.accent).frame(width: 2) } }
-                }
-                .buttonStyle(.plain)
-                .handPointer()
-            }
-        }
-        .padding(.top, 8)
-        .background(DS.surface)
-        .overlay(RoundedRectangle(cornerRadius: 3).stroke(DS.hairline, lineWidth: 1))
-        .clipShape(RoundedRectangle(cornerRadius: 3))
+        AutocompletePanel(
+            entries: engine.matches,
+            highlighted: engine.highlighted,
+            createLabel: canCreateSuggestion ? trimmedText : nil,
+            rowIdentifier: A11yID.quickBarSuggestion,
+            onPick: { pick($0) },
+            onCreate: { createEntity(name: trimmedText) },
+            onHover: { engine.highlighted = $0 }
+        )
+        .padding(.top, DS.Space.md)
     }
 
-    @ViewBuilder
-    private func destination(_ r: Route) -> some View {
-        switch r.type {
-        case "note": NoteDetailView(noteId: r.id, editFirst: r.editFirst)
-        case "pile": PileDetailView(pileId: r.id)
-        case "work": WorkDetailView(workId: r.id)
-        case "read": ReadView(workId: r.id, title: "Read")
-        case "idea": IdeaDetailView(ideaId: r.id)
-        case "auth", "author": AuthorDetailView(authorId: r.id)
-        default: Text("Can't open that here.")
-        }
+    private var trimmedText: String {
+        typedText.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// Legacy create row: shown for any non-empty text that is not a
+    /// case-sensitive exact match (web Autocomplete, §2.4).
+    private var canCreateSuggestion: Bool {
+        dbType != nil && !trimmedText.isEmpty &&
+            !engine.matches.contains { $0.name == trimmedText }
+    }
+
+    private var suggestionRowCount: Int {
+        engine.matches.count + (canCreateSuggestion ? 1 : 0)
     }
 
     private func close() { state.quickBarOpen = false }
 
     private func escape() {
         if !modifier.isEmpty {
-            typedText = modifier; modifier = ""; suggestions = []
+            typedText = modifier; modifier = ""; engine.reset()
         } else {
             close()
         }
     }
 
     private func move(_ delta: Int) {
-        guard !suggestions.isEmpty else { return }
-        highlighted = min(max(0, highlighted + delta), suggestions.count - 1)
+        if suggestionRowCount > 0 { highlightChosen = true }
+        engine.move(delta, count: suggestionRowCount)
     }
 
     private func onTextChange() {
         searchError = ""
+        highlightChosen = false
         if modifier.isEmpty {
             let lower = typedText.lowercased()
             if Self.keywordModifiers.contains(lower) {
                 modifier = lower
                 typedText = ""
+                engine.reset()
                 return
             }
         }
-        scheduleSuggestions()
+        refreshSuggestions()
     }
 
-    private func scheduleSuggestions() {
-        searchTask?.cancel()
-        guard dbType != nil else { suggestions = []; return }
-        let q = typedText.trimmingCharacters(in: .whitespaces)
-        guard q.count >= 3 else { suggestions = []; return }
-        searchTask = Task {
-            try? await Task.sleep(nanoseconds: 300_000_000)
-            if Task.isCancelled { return }
-            do {
-                let rows = try await fetchSuggestions(q)
-                await MainActor.run {
-                    let exact = rows.contains { $0.name.lowercased() == q.lowercased() }
-                    suggestions = rows + (q.isEmpty || exact ? [] : [Suggestion(id: "__create__", name: q, isCreate: true)])
-                    highlighted = 0
-                }
-            } catch {
-                await MainActor.run { suggestions = [] }
-            }
+    private func refreshSuggestions() {
+        guard let type = dbType else { engine.reset(); return }
+        let client = state.client
+        engine.schedule(query: typedText) { q in
+            await Self.fetchOptions(client: client, type: type, query: q)
         }
     }
 
-    private func fetchSuggestions(_ q: String) async throws -> [Suggestion] {
-        switch dbType {
-        case "auth": return try await state.client.autocompleteAuthors(q).map { Suggestion(id: $0._id ?? "", name: $0.name ?? "") }
-        case "idea": return try await state.client.autocompleteIdeas(q).map { Suggestion(id: $0._id ?? "", name: $0.name ?? "") }
-        case "work": return try await state.client.autocompleteWorks(q).map { Suggestion(id: $0._id ?? "", name: $0.name ?? "") }
-        case "pile": return try await state.client.autocompletePiles(q).map { Suggestion(id: $0._id ?? "", name: $0.name ?? "") }
-        default: return []
+    private static func fetchOptions(client: APIClient, type: String, query q: String) async -> [PickOption] {
+        switch type {
+        case "auth":
+            return ((try? await client.autocompleteAuthors(q)) ?? [])
+                .compactMap { a in a._id.map { PickOption(id: $0, name: a.name ?? "", subtitle: yearsLabel(a)) } }
+        case "idea":
+            return ((try? await client.autocompleteIdeas(q)) ?? [])
+                .compactMap { i in i._id.map { PickOption(id: $0, name: i.name ?? "", subtitle: yearsLabel(i)) } }
+        case "work":
+            return ((try? await client.autocompleteWorks(q)) ?? [])
+                .compactMap { w in w._id.map { PickOption(id: $0, name: w.name ?? "") } }
+        case "pile":
+            return ((try? await client.autocompletePiles(q)) ?? [])
+                .compactMap { p in p._id.map { PickOption(id: $0, name: p.name ?? "", subtitle: yearsLabel(p)) } }
+        default:
+            return []
         }
     }
 
-    private func pick(_ s: Suggestion) {
-        if s.isCreate {
-            createEntity(name: s.name)
-        } else if modifier == "read" {
-            navigate(type: "read", id: s.id)
+    private func pick(_ option: PickOption) {
+        if modifier == "read" {
+            navigate(type: "read", id: option.id)
         } else if let type = dbType {
-            navigate(type: type, id: s.id)
+            navigate(type: type, id: option.id)
         }
     }
 
@@ -244,47 +241,62 @@ struct QuickBarView: View {
                 case "pile": id = try await state.client.createPile(name: name)._id
                 default: id = nil
                 }
-                if let id { await MainActor.run { navigate(type: self.modifier == "read" ? "read" : type, id: id) } }
+                // Web handleCreate lands on the record's own page
+                // ('/' + dbType), even for the `read` modifier.
+                if let id { await MainActor.run { navigate(type: type, id: id) } }
             } catch { await MainActor.run { searchError = "Could not create that." } }
         }
     }
 
-    /// Web navigation, in app terms: the main window shows the entity
-    /// (Mac routes its split view; iOS pushes inside the overlay stack).
+    /// Web navigation, in app terms: the bar closes FIRST, then
+    /// the router shows the entity in the main window — on every
+    /// platform, and `editFirst` rides along on Mac too (U5).
     private func navigate(type: String, id: String, editFirst: Bool = false) {
-        #if os(macOS)
-        state.entityRoute = AppState.QuickRoute(type: type, id: id)
-        close()
-        #else
-        route = Route(type: type, id: id, editFirst: editFirst)
-        #endif
-    }
-
-    private func find(_ query: String) {
-        state.pendingFind = query
-        #if os(macOS)
-        navigate(type: "find", id: "")
-        #else
-        // Compact: ContentView switches to the Search tab, which
-        // consumes pendingFind. (Pushing a local "find" route here
-        // used to land on a "Can't open that here" dead end.)
-        close()
-        #endif
-    }
-
-    private func execute() {
-        if dbType != nil && suggestions.indices.contains(highlighted) && !typedText.isEmpty {
-            let s = suggestions[highlighted]
-            if !s.isCreate { pick(s); return }
+        let route: Route
+        switch type {
+        case "note": route = .note(id: id, editFirst: editFirst)
+        case "pile": route = .pile(id: id)
+        case "work": route = .work(id: id)
+        case "read": route = .read(workId: id)
+        case "idea": route = .idea(id: id)
+        case "auth", "author": route = .author(id: id)
+        default: return
         }
-        let text = typedText.trimmingCharacters(in: .whitespaces)
+        close()
+        router.navigate(to: route)
+    }
+
+    private func navigate(to route: Route) {
+        close()
+        router.navigate(to: route)
+    }
+
+    private func find(_ query: String, category: String? = nil) {
+        navigate(to: .find(query: query, category: category))
+    }
+
+    /// Web `handleExecute`, branch for branch (site/SearchBar.tsx).
+    private func execute() {
+        // An arrow-chosen row (or the create row) wins, like Enter
+        // on a focused web autocomplete option. Without that, the
+        // default first-row highlight is never picked (U10).
+        if dbType != nil && highlightChosen {
+            if engine.matches.indices.contains(engine.highlighted) {
+                pick(engine.matches[engine.highlighted]); return
+            }
+            if engine.highlighted == engine.matches.count && canCreateSuggestion {
+                createEntity(name: trimmedText); return
+            }
+        }
+        let rawText = typedText
+        let text = trimmedText
         let normalized = text.lowercased()
 
+        // `note` creates from the raw text — even when it's empty.
         if modifier == "note" {
-            guard !text.isEmpty else { return }
             Task {
                 do {
-                    let note = try await state.client.createNote(title: text)
+                    let note = try await state.client.createNote(title: rawText)
                     if let id = note._id {
                         await MainActor.run { navigate(type: "note", id: id, editFirst: true) }
                     }
@@ -304,49 +316,40 @@ struct QuickBarView: View {
             }
             return
         }
-        if modifier.isEmpty && ["flip", "file", "home", "load", "maintenance"].contains(normalized) {
-            let section = ["flip": "flip", "file": "files", "home": "notes", "load": "import", "maintenance": "maintenance"][normalized]!
-            NotificationCenter.default.post(name: .macSection, object: section)
-            close()
+        // Direct commands match the raw text, case-sensitively.
+        if modifier.isEmpty, let route = quickBarDirectRoute(rawText: rawText) {
+            navigate(to: route)
             return
         }
         if modifier == "list" && (normalized == "pile" || normalized == "piles") {
-            NotificationCenter.default.post(name: .macSection, object: "piles")
-            close()
+            navigate(to: .piles)
             return
         }
-        if ["slim", "full", "grid", "tile"].contains(normalized) {
-            UserDefaults.standard.set(normalized, forKey: "notesViewMode")
-            NotificationCenter.default.post(name: .macSection, object: "notes")
+        // View commands (raw, any modifier): set the view, close,
+        // and stay put — the web never navigates for these.
+        if let mode = quickBarViewMode(rawText: rawText) {
+            UserDefaults.standard.set(mode, forKey: "notesViewMode")
             close()
             return
         }
         if let type = dbType {
-            // Exact name opens it; otherwise a search in that category.
-            if let exact = suggestions.first(where: { !$0.isCreate && $0.name.lowercased() == normalized }) {
-                navigate(type: type, id: exact.id)
-            } else if !text.isEmpty {
-                find("\(modifier): \(text)")
-            }
+            guard !text.isEmpty else { return }
+            openOrSearchEntity(type: type, text: text)
             return
         }
         guard !text.isEmpty else { return }
-        if text.range(of: #"^[nwipa][0-9]{6}$"#, options: .regularExpression) != nil {
+        if isNickShape(text) {
             Task {
                 do {
-                    let nick = try await state.client.nickLookup(text)
+                    let lookup = try await state.client.nickLookup(text)
                     await MainActor.run {
-                        guard let nick, nick.retired != true else {
-                            searchError = nick?.retired == true ? "That nick belonged to something deleted." : "Nick not found"
-                            return
-                        }
-                        switch text.first {
-                        case "n": if let v = nick.note { navigate(type: "note", id: v) }
-                        case "w": if let v = nick.work { navigate(type: "work", id: v) }
-                        case "i": if let v = nick.idea { navigate(type: "idea", id: v) }
-                        case "p": if let v = nick.pile { navigate(type: "pile", id: v) }
-                        case "a": if let v = nick.auth { navigate(type: "auth", id: v) }
-                        default: searchError = "Nick not found"
+                        switch resolveNick(text, lookup: lookup) {
+                        case .resolved(let route):
+                            navigate(to: route)
+                        case .retired(let key, let name, let retiredAt):
+                            searchError = retiredNickMessage(key: key, name: name, retiredAt: retiredAt)
+                        case .notANick, .invalid, .notFound:
+                            searchError = "Nick not found"
                         }
                     }
                 } catch { await MainActor.run { searchError = "Nick not found" } }
@@ -354,5 +357,26 @@ struct QuickBarView: View {
             return
         }
         find(text)
+    }
+
+    /// Web `openOrSearchEntity`: a FRESH suggestion fetch (never
+    /// the possibly-stale dropdown contents); an exact name opens
+    /// the record — `read` exact on its read page — and anything
+    /// else lands on the category find (`read` non-exact → work).
+    private func openOrSearchEntity(type: String, text: String) {
+        let modifier = self.modifier
+        let client = state.client
+        Task {
+            let options = await Self.fetchOptions(client: client, type: type, query: text)
+            let exactId = quickBarExactMatchId(
+                options.map { (id: $0.id, name: $0.name) }, text: text)
+            await MainActor.run {
+                if let exactId {
+                    navigate(type: modifier == "read" ? "read" : type, id: exactId)
+                } else {
+                    find(text, category: type)
+                }
+            }
+        }
     }
 }

@@ -1,151 +1,57 @@
 import SwiftUI
 import CommonplaceKit
 
-/// Unified search (mirrors the overlay SearchBar → /find/:search):
-/// keyword search across notes/works/authors/ideas/piles plus direct
-/// nick resolution (`[nwipa]nnnnnn`) and typed modifiers
-/// (`auth:`/`find:`/`idea:`/`list:`/`note:`/`pile:`/`work:`/`read:`).
+/// The Search section's root: an entry field only (plan U10 —
+/// Find is a route value, not an in-page search). Submitting runs
+/// the web's destinations: a nick-shaped term goes straight to
+/// nick resolution (which replace-redirects, or explains a
+/// retired nick), a typed `auth:`/`work:`/… modifier picks the
+/// find category, and anything else opens the unified find.
+/// Results live on `FindView`; coming back here keeps the query.
 struct SearchView: View {
     @EnvironmentObject var state: AppState
+    @EnvironmentObject var router: AppRouter
     @State private var query = ""
-    @State private var searchGen = 0
-    @State private var displayLimit = 20
-    @State private var fetchedLimit = 50
-    @State private var items: [UnifiedSearchItem] = []
-    @State private var nickNote: [Note] = []
-    @State private var nickPileId: String?
-    @State private var nickWorkId: String?
-    @State private var nickIdeaId: String?
-    @State private var nickAuthorId: String?
-    @State private var nickInfo: String?
-    @State private var error: String?
-    @State private var searching = false
-    @State private var hasSearched = false
-    @State private var newNoteId: String?
-    @State private var showingNewNote = false
-    @State private var searchTask: Task<Void, Never>?
+    @FocusState private var fieldFocused: Bool
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(spacing: 8) {
-                            Image(systemName: "magnifyingglass")
-                                .font(DS.ui(13)).foregroundStyle(DS.faint)
-                            TextField("Search or paste a nick", text: $query)
-                                .textFieldStyle(.plain)
-                                .font(DS.ui(14))
-                                .onChange(of: query) { scheduleRun() }
-                                .onSubmit { run() }
-                                .task { consumePendingFind() }
-                                .onChange(of: state.pendingFind) { consumePendingFind() }
-                            if !query.isEmpty {
-                                Button {
-                                    query = ""; items = []; nickNote = []; nickInfo = nil
-                                } label: {
-                                    Image(systemName: "xmark.circle.fill").foregroundStyle(DS.faint)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                        .background(DS.surface)
-                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(DS.hairline, lineWidth: 1))
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
-
-                        HStack(spacing: 4) {
-                            ForEach(["auth", "find", "idea", "list", "note", "pile", "work", "read"], id: \.self) { prefix in
-                                Button("\(prefix):") { applyPrefix(prefix) }
-                                    .font(DS.mono(10))
-                                    .foregroundStyle(DS.muted)
-                                    .padding(.horizontal, 5).padding(.vertical, 2)
-                                    .background(DS.hover)
-                                    .clipShape(RoundedRectangle(cornerRadius: 3))
-                                    .buttonStyle(.plain)
-                                    .help("Search only \(prefix) results")
-                            }
-                        }
-
-                        HStack {
-                            Spacer()
-                            DSButton(title: "Create note from search") { createNoteFromSearch() }
-                        }
+        VStack(alignment: .leading, spacing: DS.Space.md) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(DS.ui(13)).foregroundStyle(DS.faint)
+                TextField("Search or paste a nick", text: $query)
+                    .textFieldStyle(.plain)
+                    .font(DS.ui(14))
+                    .focused($fieldFocused)
+                    .onSubmit { submit() }
+                    .task { consumeFindRequest() }
+                    .onChange(of: router.findRequest) { consumeFindRequest() }
+                if !query.isEmpty {
+                    Button { query = "" } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(DS.faint)
                     }
-                    .listRowSeparator(.hidden)
-                    .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 20))
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Clear search")
                 }
-                if searching { LoadStateView(state: .loading) }
-                if let error { Text(error).font(DS.ui(12)).foregroundStyle(DS.danger) }
-                if let info = nickInfo {
-                    Text(info).font(DS.ui(11)).foregroundStyle(DS.muted)
-                }
-                if hasSearched && !searching && items.isEmpty && nickNote.isEmpty && nickPileId == nil && nickWorkId == nil && nickIdeaId == nil && nickAuthorId == nil && nickInfo == nil {
-                    Text("No results.").font(DS.ui(13)).foregroundStyle(DS.muted)
-                }
-                ForEach(nickNote, id: \.stableId) { n in
-                    NavigationLink { NoteDetailView(noteId: n._id ?? "") } label: {
-                        NoteRow(note: n)
-                    }
-                }
-                if let pid = nickPileId {
-                    NavigationLink { PileDetailView(pileId: pid) } label: { Text("Open pile").font(DS.serif(15, weight: .semibold)).foregroundStyle(DS.ink) }
-                }
-                if let wid = nickWorkId {
-                    NavigationLink { WorkDetailView(workId: wid) } label: { Text("Open work").font(DS.serif(15, weight: .semibold)).foregroundStyle(DS.ink) }
-                    NavigationLink { ReadView(workId: wid, title: "Read") } label: { Text("Read work").font(DS.ui(13)) }
-                }
-                if let iid = nickIdeaId {
-                    NavigationLink { IdeaDetailView(ideaId: iid) } label: { Text("Open idea").font(DS.serif(15, weight: .semibold)).foregroundStyle(DS.ink) }
-                }
-                if let aid = nickAuthorId {
-                    NavigationLink { AuthorDetailView(authorId: aid) } label: { Text("Open author").font(DS.serif(15, weight: .semibold)).foregroundStyle(DS.ink) }
-                }
-                ForEach(Array(items.prefix(displayLimit)), id: \.stableId) { item in
-                    searchRow(item)
-                }
-                if items.count > displayLimit {
-                    DSButton(title: "Show more") { displayLimit += 20 }
-                } else if items.count >= fetchedLimit && fetchedLimit > 0 {
-                    DSButton(title: "Load more results") { run(loadMore: true) }
-                }
+                DSButton(title: "Search", submit: true) { submit() }
+                    .disabled(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            .navigationTitle("Search")
-            .navigationDestination(isPresented: $showingNewNote) {
-                NoteDetailView(noteId: newNoteId ?? "", editFirst: true)
-            }
-        }
-    }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(DS.surface)
+            .overlay(RoundedRectangle(cornerRadius: DS.Radius.focusRing).stroke(DS.hairline, lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: DS.Radius.focusRing))
 
-    /// Tapping a prefix chip scopes the search: replaces any existing
-    /// modifier with `prefix: <term>` and reruns.
-    private func applyPrefix(_ prefix: String) {
-        let term = parseModifier(query.trimmingCharacters(in: .whitespacesAndNewlines)).term
-        query = term.isEmpty ? "\(prefix): " : "\(prefix): \(term)"
-        run()
-    }
-
-    private func createNoteFromSearch() {
-        let title = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        Task {
-            do {
-                let created = try await state.client.createNote(title: title.isEmpty ? nil : title)
-                guard let id = created._id else { self.error = "Create returned no id."; return }
-                newNoteId = id; showingNewNote = true
-            } catch { self.error = "Create note failed: \(describe(error))" }
+            Text("Search everything, or paste a nick like n123456. Prefix with auth:, work:, idea:, pile: or note: to search one kind.")
+                .font(DS.ui(12)).foregroundStyle(DS.muted)
+                .textSelection(.enabled)
+            Spacer()
         }
-    }
-
-    private func scheduleRun() {
-        searchTask?.cancel()
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard q.count >= 2 else { return }
-        searchTask = Task {
-            try? await Task.sleep(nanoseconds: 300_000_000)
-            if Task.isCancelled { return }
-            await MainActor.run { run() }
-        }
+        .padding(.horizontal, DS.Space.contentMargin)
+        .padding(.vertical, DS.Space.md)
+        .navigationTitle("Search")
+        .keyboardTextInput(fieldFocused)
+        .task { fieldFocused = true }
     }
 
     /// Split a leading `auth:`/`note:`/… modifier off the query.
@@ -157,172 +63,329 @@ struct SearchView: View {
         return (nil, q)
     }
 
-    /// The quick bar's `find` hands its text over here.
-    private func consumePendingFind() {
-        guard let f = state.pendingFind, !f.isEmpty else { return }
-        state.pendingFind = nil
-        query = f
-        run()
+    /// The find category a typed modifier names (nil = unified).
+    private func category(for modifier: String?) -> String? {
+        switch modifier {
+        case "auth": return "auth"
+        case "work", "read": return "work"
+        case "idea": return "idea"
+        case "pile": return "pile"
+        case "note": return "notes"
+        default: return nil
+        }
     }
 
-    private func run(loadMore: Bool = false) {
+    private func submit() {
         let raw = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else { return }
         let (modifier, term) = parseModifier(raw)
-        searching = true; hasSearched = true
-        searchGen += 1
-        let gen = searchGen
-        Task {
-            defer { Task { @MainActor in searching = false } }
-            if !loadMore, isNick(term) {
-                do {
-                    if let found = try await state.client.nickLookup(term) {
-                        await MainActor.run { applyNick(found) }
-                        if nickNote.isEmpty && nickPileId == nil && nickWorkId == nil && nickIdeaId == nil && nickAuthorId == nil {
-                            Task { await self.loadNickNotes(term) }
-                        }
-                        return
-                    } else {
-                        await MainActor.run { nickInfo = "Nick not found."; items = [] }
-                        return
-                    }
-                } catch {
-                    await MainActor.run { self.error = "Nick lookup failed: \(describe(error))" }
-                    return
-                }
-            }
-            do {
-                let limit = loadMore ? fetchedLimit + 50 : 50
-                var rows = try await state.client.unifiedSearch(query: term, limit: limit)
-                if let modifier, modifier != "find" {
-                    let wanted = modifier == "auth" ? ["auth", "author"] : [modifier]
-                    rows = rows.filter { wanted.contains($0.type ?? "") }
-                    // Exact-name open: jump straight to the entity when a
-                    // row's name matches the term exactly.
-                    if let exact = rows.first(where: { $0.displayName.lowercased() == term.lowercased() }) {
-                        rows = [exact]
-                    }
-                }
-                await MainActor.run {
-                    guard gen == searchGen else { return }
-                    items = rows; fetchedLimit = limit
-                    if !loadMore { displayLimit = 20 }
-                    nickNote = []; nickPileId = nil; nickInfo = nil; error = nil
-                }
-            } catch {
-                await MainActor.run { self.error = "Search failed: \(describe(error))" }
-            }
-        }
-    }
-
-    private func loadNickNotes(_ nick: String) async {
-        do {
-            let rows = try await state.client.noteByNick(nick)
-            await MainActor.run { nickNote = rows }
-        } catch { await MainActor.run { self.error = "Nick notes failed: \(describe(error))" } }
-    }
-
-    private func applyNick(_ found: NickLookup) {
-        nickNote = []; nickPileId = nil; nickWorkId = nil; nickIdeaId = nil; nickAuthorId = nil; items = []
-        if found.retired == true || found.state == "retired" {
-            nickInfo = found.name.map { "This nick was retired — “\($0)” was deleted." } ?? "This nick was retired."
+        guard !term.isEmpty else { return }
+        if modifier == nil && isNickShape(term) {
+            router.push(.noteByNick(term))
             return
         }
-        if found.state == "alias", let from = found.mergedFrom {
-            nickInfo = "Merged — forwarded from \(from)."
-        } else { nickInfo = nil }
-        nickPileId = found.pile; nickWorkId = found.work; nickIdeaId = found.idea; nickAuthorId = found.auth
-        if found.note != nil {
-            // Note nicks resolve through noteByNick in loadNickNotes.
-            nickInfo = nickInfo ?? nil
-        } else if found.pile == nil && found.work == nil && found.idea == nil && found.auth == nil && found.note == nil {
-            nickInfo = "Nick not found."
+        openFind(query: term, category: category(for: modifier))
+    }
+
+    /// The router's `find` route (QuickBar, deep links) lands
+    /// here: show the query in the field and open its page.
+    private func consumeFindRequest() {
+        guard let request = router.findRequest else { return }
+        router.findRequest = nil
+        query = request.category.map { "\($0): \(request.query)" } ?? request.query
+        openFind(query: request.query, category: request.category)
+    }
+
+    private func openFind(query: String, category: String?) {
+        let route = Route.find(query: query, category: category)
+        if router.currentStack.last == route { return }
+        router.push(route)
+    }
+}
+
+// MARK: - Find (web /find/:search/:category?)
+
+/// One find, as a route value (query + category, no editable
+/// field — a new search is a new route). The unified page (no
+/// category) runs the unified search at 50 with replace-paging
+/// at 20, `[`/`]` page keys, `v` into the tag-notes category, and
+/// keyboard focus on the first result. Category pages reuse the
+/// shared lists: notes as a taggable NoteList (unified search at
+/// 200), works/ideas/authors as browse lists with counts, piles
+/// as a plain browse list.
+struct FindView: View {
+    @EnvironmentObject var state: AppState
+    @EnvironmentObject var router: AppRouter
+    let query: String
+    var category: String? = nil
+
+    private static let pageSize = 20
+
+    @State private var results: [UnifiedSearchItem]? = nil
+    @State private var page = 1
+    @State private var loadError: String? = nil
+    @FocusState private var focusedRow: String?
+    @AppStorage("notesViewMode") private var storedMode = "full"
+
+    @State private var works: [Work]? = nil
+    @State private var authors: [Author]? = nil
+    @State private var ideas: [Idea]? = nil
+    @State private var piles: [Pile]? = nil
+
+    /// Web only branches on the five category literals; any other
+    /// category falls through to the unified page.
+    private var isUnified: Bool {
+        guard let category else { return true }
+        return !["notes", "work", "idea", "auth", "pile"].contains(category)
+    }
+
+    private var categorySubtitle: String? {
+        switch category {
+        case "notes": return "Notes"
+        case "work": return "Works"
+        case "idea": return "Ideas"
+        case "auth": return "Authors"
+        case "pile": return "Piles"
+        default: return nil
         }
     }
 
-    private func highlighted(_ value: String, font: Font) -> Text {
-        let term = parseModifier(query.trimmingCharacters(in: .whitespacesAndNewlines)).term
-        var attributed = AttributedString(value)
-        if !term.isEmpty {
-            var searchRange = attributed.startIndex..<attributed.endIndex
-            while let range = attributed[searchRange].range(of: term, options: .caseInsensitive) {
-                attributed[range].backgroundColor = DS.accentSoft
-                searchRange = range.upperBound..<attributed.endIndex
+    var body: some View {
+        Group {
+            if isUnified {
+                unifiedBody
+            } else if category == "notes" {
+                notesCategoryBody
+            } else {
+                entityCategoryBody
             }
         }
-        return Text(attributed).font(font)
+        .navigationTitle("Find: \(query)")
+        // Web Find registers its keys in the entity-page scope:
+        // [ / ] page, v opens the tag-notes category (unified
+        // page only, and only when a note is among the results).
+        .keyboardScope(.entityPage, isActive: isUnified) { chord in
+            guard results != nil else { return false }
+            if chord == .plain("[") { setPage(page - 1); return true }
+            if chord == .plain("]") { setPage(page + 1); return true }
+            if chord == .plain("v") && hasNotes {
+                router.push(.find(query: query, category: "notes"))
+                return true
+            }
+            return false
+        }
+    }
+
+    // MARK: headers
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: DS.Space.xxs) {
+            Text(query)
+                .font(DS.pageTitle())
+                .foregroundStyle(DS.ink)
+                .textSelection(.enabled)
+            if let categorySubtitle {
+                Text(categorySubtitle)
+                    .font(DS.ui(DS.FontSize.xl)).foregroundStyle(DS.muted)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, DS.Space.contentMargin)
+        .padding(.top, DS.Space.md)
+        .padding(.bottom, DS.Space.sm)
+    }
+
+    // MARK: unified page
+
+    private var totalPages: Int {
+        guard let results, !results.isEmpty else { return 0 }
+        return Int(ceil(Double(results.count) / Double(Self.pageSize)))
+    }
+
+    private var pageItems: [UnifiedSearchItem] {
+        guard let results else { return [] }
+        let start = (page - 1) * Self.pageSize
+        guard start < results.count else { return [] }
+        return Array(results[start..<min(start + Self.pageSize, results.count)])
+    }
+
+    private var hasNotes: Bool {
+        results?.contains { $0.type == "note" } == true
+    }
+
+    private var unifiedBody: some View {
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                header
+                if results == nil && loadError == nil {
+                    LoadStateView(state: .loading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, DS.Space.contentMargin)
+                        .padding(.vertical, DS.Space.sm)
+                }
+                if let loadError {
+                    LoadStateView(state: .error(loadError), retry: { Task { await loadUnified() } })
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, DS.Space.contentMargin)
+                        .padding(.vertical, DS.Space.sm)
+                }
+                if let results {
+                    if results.isEmpty {
+                        Text("No results for \"\(query)\"")
+                            .font(DS.ui(13)).foregroundStyle(DS.muted)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, DS.Space.contentMargin)
+                            .padding(.vertical, DS.Space.sm)
+                    } else {
+                        if hasNotes {
+                            HStack {
+                                DSButton(title: "Tag notes in these results", shortcut: "v") {
+                                    router.push(.find(query: query, category: "notes"))
+                                }
+                                Spacer()
+                            }
+                            .padding(.horizontal, DS.Space.contentMargin)
+                            .padding(.bottom, DS.Space.sm)
+                        }
+                        ForEach(pageItems, id: \.stableId) { entry in
+                            resultRow(entry)
+                        }
+                        if totalPages > 1 { pager }
+                    }
+                }
+            }
+        }
+        .task { await loadUnified() }
+    }
+
+    private var pager: some View {
+        HStack(spacing: DS.Space.md) {
+            DSIconButton(systemImage: "chevron.left", label: "Previous page", shortcut: "[") {
+                setPage(page - 1)
+            }
+            .disabled(page == 1)
+            Text("p. \(page) of \(totalPages)")
+                .font(DS.ui(12)).foregroundStyle(DS.muted).tabularDigits()
+            DSIconButton(systemImage: "chevron.right", label: "Next page", shortcut: "]") {
+                setPage(page + 1)
+            }
+            .disabled(page == totalPages)
+            Spacer()
+        }
+        .padding(.horizontal, DS.Space.contentMargin)
+        .padding(.vertical, DS.Space.sm)
+    }
+
+    private func setPage(_ newPage: Int) {
+        guard totalPages > 0 else { return }
+        let clamped = min(max(1, newPage), totalPages)
+        guard clamped != page else { return }
+        page = clamped
+        focusFirstResult()
+    }
+
+    /// Web focuses the first result link whenever results arrive
+    /// or the page turns (#310): keyboard work starts there.
+    private func focusFirstResult() {
+        focusedRow = pageItems.first.map(rowId)
+    }
+
+    private func rowId(_ entry: UnifiedSearchItem) -> String { entry.stableId }
+
+    private func loadUnified() async {
+        loadError = nil
+        do {
+            let rows = try await state.client.unifiedSearch(query: query, limit: 50)
+            results = rows
+            page = 1
+            focusFirstResult()
+        } catch {
+            loadError = "Search failed: \(describe(error))"
+        }
     }
 
     @ViewBuilder
-    private func searchRow(_ item: UnifiedSearchItem) -> some View {
-        let label = HStack(alignment: .top, spacing: 8) {
-            Image(systemName: typeIcon(item.type))
-                .font(DS.ui(13)).foregroundStyle(DS.muted)
-                .frame(width: 16, height: 16)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    highlighted(item.displayName, font: DS.noteTitle())
+    private func resultRow(_ entry: UnifiedSearchItem) -> some View {
+        if entry.type == "note", let note = entry.note, let id = note._id {
+            HairlineRow(isSelected: focusedRow == rowId(entry)) {
+                router.push(.note(id: id, editFirst: false))
+            } content: {
+                NoteResultRow(note: note, highlight: query, semantic: entry.item?._semantic == true)
+            }
+            .focusable()
+            .focused($focusedRow, equals: rowId(entry))
+            .onKeyPress(.return) { router.push(.note(id: id, editFirst: false)); return .handled }
+        } else if let id = entry.itemId, let route = route(for: entry.type, id: id) {
+            HairlineRow(isSelected: focusedRow == rowId(entry)) {
+                router.push(route)
+            } content: {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: typeIcon(entry.type))
+                        .font(DS.ui(13)).foregroundStyle(DS.muted)
+                        .frame(width: 16, height: 16)
+                    entityLine(entry)
+                        .font(DS.reading(DS.FontSize.lg))
                         .foregroundStyle(DS.ink)
                         .lineLimit(1)
-                    if item.item?._semantic == true {
-                        Text("~").font(DS.ui(11, weight: .semibold)).foregroundStyle(DS.accent)
-                            .help("Semantic match")
-                    }
-                }
-                if item.type == "work", let it = item.item,
-                   !(it.authors ?? []).isEmpty || it.year != nil {
-                    Text([(it.authors ?? []).compactMap(\.name).joined(separator: ", "),
-                          it.year.map(String.init) ?? ""]
-                        .filter { !$0.isEmpty }.joined(separator: " · "))
-                        .font(DS.ui(12)).foregroundStyle(DS.muted).lineLimit(1)
-                }
-                if let snippet = snippet(for: item) {
-                    highlighted(snippet, font: DS.reading(12))
-                        .foregroundStyle(DS.muted)
-                        .lineSpacing(3)
-                        .lineLimit(2)
-                        .padding(.leading, 24)
-                }
-            }
-        }
-        if let id = item.itemId {
-            HStack {
-                Group {
-                    switch item.type {
-                    case "note": NavigationLink { NoteDetailView(noteId: id) } label: { label }
-                    case "work": NavigationLink { WorkDetailView(workId: id) } label: { label }
-                    case "pile": NavigationLink { PileDetailView(pileId: id) } label: { label }
-                    case "idea": NavigationLink { IdeaDetailView(ideaId: id) } label: { label }
-                    case "auth", "author": NavigationLink { AuthorDetailView(authorId: id) } label: { label }
-                    default: label
-                    }
-                }
-                Spacer()
-                if let type = item.type {
-                    Button {
-                        if state.pins.contains(where: { $0.type == type && $0.id == id }) {
-                            state.queueUnpin(type: type, id: id)
-                        } else {
-                            state.queuePin(type: type, id: id, label: item.displayName, href: nil)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if let type = entry.type {
+                        StarButton(
+                            starred: state.pins.contains(where: { $0.type == type && $0.id == id }),
+                            variant: .compact, showLabel: false
+                        ) {
+                            if state.pins.contains(where: { $0.type == type && $0.id == id }) {
+                                state.queueUnpin(type: type, id: id)
+                            } else {
+                                state.queuePin(type: type, id: id, label: entry.displayName, href: route.path)
+                            }
                         }
-                    } label: {
-                        Image(systemName: state.pins.contains(where: { $0.type == type && $0.id == id }) ? "star.fill" : "star")
                     }
                 }
             }
-        } else { label }
+            .wornBackground(openCount: entry.item?.openCount)
+            .focusable()
+            .focused($focusedRow, equals: rowId(entry))
+            .onKeyPress(.return) { router.push(route); return .handled }
+        }
     }
 
-    private func snippet(for item: UnifiedSearchItem) -> String? {
-        let body = item.item?.text ?? item.item?.take
-        guard let body, !body.isEmpty else { return item.displayName.isEmpty ? "(empty note)" : nil }
-        let term = parseModifier(query.trimmingCharacters(in: .whitespacesAndNewlines)).term
-        if let range = body.lowercased().range(of: term.lowercased()), !term.isEmpty {
-            let start = body.index(range.lowerBound, offsetBy: -40, limitedBy: body.startIndex) ?? body.startIndex
-            let end = body.index(range.upperBound, offsetBy: 60, limitedBy: body.endIndex) ?? body.endIndex
-            return "…\(body[start..<end])…"
+    /// Web UnifiedResult's one-liners: works read
+    /// "Authors, *Title* year"; the rest are their name. The first
+    /// query match in each piece is marked.
+    private func entityLine(_ entry: UnifiedSearchItem) -> Text {
+        guard let item = entry.item else { return Text(entry.displayName) }
+        if entry.type == "work" {
+            var line = Text("")
+            let authors = joinAuthorNames(item.authors)
+            if !authors.isEmpty { line = highlighted(authors) + Text(", ") }
+            line = line + highlighted(item.name ?? "").italic()
+            if let year = item.year { line = line + Text(" \(formatYear(year))") }
+            return line
         }
-        return String(body.prefix(120))
+        return highlighted(item.name ?? entry.displayName)
+    }
+
+    /// Web `highlight()`: the first case-insensitive match gets
+    /// the accent-soft mark; the rest is plain.
+    private func highlighted(_ value: String) -> Text {
+        guard !query.isEmpty,
+              let range = value.range(of: query, options: .caseInsensitive)
+        else { return Text(value) }
+        var marked = AttributedString(String(value[range]))
+        marked.backgroundColor = DS.accentSoft
+        return Text(String(value[..<range.lowerBound])) + Text(marked)
+            + Text(String(value[range.upperBound...]))
+    }
+
+    private func route(for type: String?, id: String) -> Route? {
+        switch type {
+        case "note": return .note(id: id, editFirst: false)
+        case "work": return .work(id: id)
+        case "pile": return .pile(id: id)
+        case "idea": return .idea(id: id)
+        case "auth", "author": return .author(id: id)
+        default: return nil
+        }
     }
 
     private func typeIcon(_ type: String?) -> String {
@@ -336,15 +399,90 @@ struct SearchView: View {
         }
     }
 
-    private func isNick(_ s: String) -> Bool {
-        s.range(of: "^[nwipa][0-9]{6}$", options: .regularExpression) != nil
+    // MARK: notes category (tag notes)
+
+    /// Tagging needs the select circles: keep the chosen view
+    /// when it has them, else slim (web #155/#319).
+    private var tagViewMode: NoteViewMode {
+        let current = NoteViewMode(rawValue: storedMode) ?? .full
+        return current.isCompact ? current : .slim
+    }
+
+    private var notesCategoryBody: some View {
+        VStack(spacing: 0) {
+            header
+            Text("Select notes (click the circles, or Select All), then add an idea, work, author or pile to all of them.")
+                .font(DS.ui(12)).foregroundStyle(DS.muted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, DS.Space.contentMargin)
+                .padding(.bottom, DS.Space.sm)
+            NoteListView(
+                fetchPage: { _ in
+                    let rows = try await state.client.unifiedSearch(query: query, limit: 200)
+                    return (rows.compactMap(\.note), nil)
+                },
+                noPaging: true,
+                forcedMode: tagViewMode,
+                highlight: query
+            )
+            .id("notes-all-" + query)
+        }
+    }
+
+    // MARK: entity categories
+
+    private var entityCategoryBody: some View {
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                header
+                if let loadError {
+                    LoadStateView(state: .error(loadError), retry: { Task { await loadCategory() } })
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, DS.Space.contentMargin)
+                        .padding(.vertical, DS.Space.sm)
+                } else if category == "work" {
+                    if works == nil { loadingRow }
+                    WorkBrowseList(works: works) { router.push(.work(id: $0)) }
+                } else if category == "idea" {
+                    if ideas == nil { loadingRow }
+                    IdeaBrowseList(ideas: ideas) { router.push(.idea(id: $0)) }
+                } else if category == "auth" {
+                    if authors == nil { loadingRow }
+                    AuthorBrowseList(authors: authors) { router.push(.author(id: $0)) }
+                } else if category == "pile" {
+                    if piles == nil { loadingRow }
+                    PileBrowseList(piles: piles) { router.push(.pile(id: $0)) }
+                }
+            }
+        }
+        .task { await loadCategory() }
+    }
+
+    private var loadingRow: some View {
+        LoadStateView(state: .loading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, DS.Space.contentMargin)
+            .padding(.vertical, DS.Space.sm)
+    }
+
+    /// Web category lists: suggestions with counts for
+    /// work/idea/auth, plain suggestions for piles.
+    private func loadCategory() async {
+        loadError = nil
+        do {
+            switch category {
+            case "work": works = try await state.client.autocompleteWorksWithCounts(query)
+            case "idea": ideas = try await state.client.autocompleteIdeasWithCounts(query)
+            case "auth": authors = try await state.client.autocompleteAuthorsWithCounts(query)
+            case "pile": piles = try await state.client.autocompletePiles(query)
+            default: break
+            }
+        } catch {
+            loadError = "Search failed: \(describe(error))"
+        }
     }
 }
 
 private extension UnifiedSearchItem {
     var stableId: String { "\((type ?? "?")):\(itemId ?? displayName)" }
-}
-
-private extension Note {
-    var stableId: String { _id ?? ["n", title, text].compactMap { $0 }.joined(separator: "|") }
 }
