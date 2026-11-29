@@ -1,106 +1,198 @@
 import SwiftUI
 import CommonplaceKit
 import PhotosUI
+import UniformTypeIdentifiers
 
-/// Read page (web /read/:id): a work's notes in reverse order, paged,
-/// with a Quick Photo Note per image.
+/// Read page (web /read/:id, plan U9): the citation header —
+/// linked first author, italic linked work, YearUrlCombo —
+/// over the shared NoteListView in RESULT mode (web forces
+/// RESULT there), the work's notes in reverse order,
+/// replace-paged at 500. Add Note is Ctrl+N; each uploaded
+/// image becomes one "Quick Photo Note — <date>" note.
 struct ReadView: View {
     @EnvironmentObject var state: AppState
+    @EnvironmentObject var router: AppRouter
     let workId: String
     let title: String
-    @State private var notes: [Note] = []
     @State private var error: String?
     @State private var photoItems: [PhotosPickerItem] = []
+    @State private var showUploader = false
+    @State private var uploading = false
+    @State private var uploadDone = 0
+    @State private var uploadTotal = 0
     @State private var work: Work?
     @State private var nick: String?
-    @State private var loaded = false
+    @State private var didRecordOpen = false
+    /// Remounts the list after photo notes are created.
+    @State private var listGeneration = 0
 
     var body: some View {
-        List {
-            if let error { Text(error).font(DS.ui(12)).foregroundStyle(DS.danger) }
-            Section {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(work?.name ?? title)
-                        .font(DS.serif(20, weight: .semibold)).italic().foregroundStyle(DS.ink)
-                    HStack(spacing: 6) {
-                        if let authors = work?.authors, !authors.isEmpty {
-                            Text(authors.compactMap(\.name).joined(separator: ", "))
-                        }
-                        if let year = work?.year { Text(String(year)) }
-                        if let url = work?.url, !url.isEmpty { Text(url) }
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: DS.Space.sm) {
+                if let error { Text(error).font(DS.ui(DS.FontSize.sm)).foregroundStyle(DS.danger) }
+                // Web WorkCitationSpan + YearUrlCombo at title
+                // size: first author only, work in italics.
+                HStack(spacing: 0) {
+                    if let first = work?.authors?.first {
+                        AuthorLinks(authors: [first])
+                        Text(", ")
                     }
-                    .font(DS.ui(12)).foregroundStyle(DS.muted)
+                    Button { router.push(.work(id: workId)) } label: {
+                        Text(work?.name ?? title).italic()
+                    }
+                    .buttonStyle(DSButtonStyle(size: .labelOnly))
+                    YearUrlCombo(year: work?.year, url: work?.url)
+                }
+                .font(DS.pageTitle())
+                .foregroundStyle(DS.ink)
+                .textSelection(.enabled)
+                HStack(spacing: DS.Space.sm) {
+                    DSButton(title: "Add Note", shortcut: "Ctrl+N") { addNote() }
+                    DSButton(title: uploading ? uploadingLabel(done: uploadDone, total: uploadTotal) : "Upload Images") {
+                        showUploader = true
+                    }
+                    .disabled(uploading)
                     if let nick { CopyNickButton(nick: nick) }
-                    Text("\(notes.count) notes").font(DS.ui(11)).foregroundStyle(DS.muted)
-                    HStack(spacing: 6) {
-                        PhotosPicker(selection: $photoItems, matching: .images) {
-                            DSButtonLabel(title: "Add photo notes")
-                        }
-                        .buttonStyle(.plain)
-                        .onChange(of: photoItems) { uploadPhotoNotes() }
-                        Spacer()
-                    }
+                    Spacer()
                 }
             }
-            .listRowSeparator(.hidden)
-            if !loaded {
-                LoadingBlock()
-            } else if notes.isEmpty && error == nil {
-                Text("No notes yet.").font(DS.ui(13)).italic().foregroundStyle(DS.muted)
-            }
-            ForEach(notes, id: \.stableId) { n in
-                NavigationLink { NoteDetailView(noteId: n._id ?? "") } label: { NoteFlowRow(note: n) }
-            }
-            if notes.count >= 500 { DSButton(title: "Load more") { loadMore() } }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, DS.Space.contentMargin)
+            .padding(.vertical, DS.Space.md)
+            NoteListView(
+                fetchPage: { page in
+                    let r = try await state.client.workNotesPaged(
+                        id: workId,
+                        skip: (page - 1) * entityNotesPageSize, limit: entityNotesPageSize,
+                        reverse: true)
+                    return (r.value, r.total)
+                },
+                pageSize: entityNotesPageSize,
+                forcedMode: .result
+            )
+            .id(listGeneration)
         }
-        .listStyle(.plain)
-        .navigationTitle("Read")
-        .refreshable { load() }
-        .task { load() }
+        .navigationTitle(work.map { titleWithNick($0.name ?? title, nick: nick) } ?? "Read")
+        .keyboardShortcuts(.entityPage, actions: [
+            ShortcutID.entityNewNote: addNote
+        ])
+        #if os(iOS)
+        .photosPicker(isPresented: $showUploader, selection: $photoItems, matching: .images)
+        .onChange(of: photoItems) { uploadPickedPhotos() }
+        #else
+        .fileImporter(isPresented: $showUploader, allowedContentTypes: [.image],
+                      allowsMultipleSelection: true) { result in
+            handleFileImport(result)
+        }
+        #endif
+        .onDrop(of: [.image], isTargeted: nil) { providers in
+            loadDroppedImages(providers)
+            return !providers.isEmpty
+        }
+        .task { loadWork() }
     }
 
-    private func load() {
+    /// Header only; the list loads its own notes (a list failure
+    /// no longer blanks the header, plan §2.6). Opening the Read
+    /// page records an opening of the work, best-effort silent.
+    private func loadWork() {
         Task {
             do {
-                async let w = state.client.work(id: workId)
-                async let nn = state.client.workNotes(id: workId, skip: 0, limit: 500, reverse: true)
-                work = try await w
-                notes = try await nn
+                work = try await state.client.work(id: workId)
                 nick = await state.nick(type: "work", id: workId)
-                loaded = true
+                if !didRecordOpen {
+                    didRecordOpen = true
+                    await state.recordOpened(workId: workId)
+                }
             } catch { self.error = "Load failed: \(describe(error))" }
         }
     }
 
-    private func loadMore() {
+    private func addNote() {
         Task {
             do {
-                let more = try await state.client.workNotes(id: workId, skip: notes.count, limit: 500, reverse: true)
-                notes += more
-            } catch { self.error = "Load more failed: \(describe(error))" }
+                let created = try await state.client.createNote(work: workId)
+                guard let id = created._id else { self.error = "Create returned no id."; return }
+                router.push(.note(id: id, editFirst: true))
+            } catch { self.error = "Add note failed: \(describe(error))" }
         }
     }
 
-    private func uploadPhotoNotes() {
+    private func uploadPickedPhotos() {
         guard !photoItems.isEmpty else { return }
         let items = photoItems
         photoItems = []
         Task {
-            do {
-                for item in items {
-                    if let data = try await item.loadTransferable(type: Data.self), !data.isEmpty {
-                        let created = try await state.client.createNote(work: workId)
-                        if let id = created._id {
-                            try await state.client.uploadNoteImage(noteId: id, data: data)
-                        }
-                    }
+            var files: [(data: Data, name: String)] = []
+            for item in items {
+                if let data = try? await item.loadTransferable(type: Data.self), !data.isEmpty {
+                    files.append((data, "photo.jpg"))
                 }
-                load()
-            } catch { self.error = "Photo notes failed: \(describe(error))" }
+            }
+            await createQuickPhotoNotes(files)
         }
     }
-}
 
-private extension Note {
-    var stableId: String { _id ?? ["n", title, text].compactMap { $0 }.joined(separator: "|") }
+    #if os(macOS)
+    private func handleFileImport(_ result: Result<[URL], Error>) {
+        guard case .success(let urls) = result, !urls.isEmpty else { return }
+        var files: [(data: Data, name: String)] = []
+        for url in urls {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            if let data = try? Data(contentsOf: url), !data.isEmpty {
+                files.append((data, url.lastPathComponent))
+            }
+        }
+        Task { await createQuickPhotoNotes(files) }
+    }
+    #endif
+
+    private func loadDroppedImages(_ providers: [NSItemProvider]) {
+        guard !uploading else { return }
+        Task {
+            var files: [(data: Data, name: String)] = []
+            for provider in providers {
+                let item: NSSecureCoding? = await withCheckedContinuation { continuation in
+                    provider.loadItem(forTypeIdentifier: UTType.image.identifier, options: nil) { item, _ in
+                        continuation.resume(returning: item)
+                    }
+                }
+                if let data = item as? Data, !data.isEmpty {
+                    files.append((data, "photo.jpg"))
+                } else if let url = item as? URL,
+                          let data = try? Data(contentsOf: url), !data.isEmpty {
+                    files.append((data, url.lastPathComponent))
+                }
+            }
+            await createQuickPhotoNotes(files)
+        }
+    }
+
+    /// One Quick Photo Note per image, titled at creation time
+    /// (web createNotesWithImagesForWork); the upload reads the
+    /// image into the note's text. The list remounts at the end
+    /// so the new notes show (web reloads the page).
+    private func createQuickPhotoNotes(_ files: [(data: Data, name: String)]) async {
+        guard !files.isEmpty, !uploading else { return }
+        uploading = true
+        uploadTotal = files.count
+        uploadDone = 0
+        for file in files {
+            do {
+                let created = try await state.client.createNote(
+                    title: quickPhotoNoteTitle(Date()), work: workId)
+                if let id = created._id {
+                    try await state.client.uploadNoteImage(noteId: id, data: file.data, filename: file.name)
+                }
+            } catch {
+                self.error = "Photo note failed: \(describe(error))"
+            }
+            uploadDone += 1
+        }
+        uploading = false
+        uploadDone = 0
+        uploadTotal = 0
+        listGeneration += 1
+    }
 }

@@ -1,20 +1,29 @@
 import SwiftUI
 import CommonplaceKit
+import PhotosUI
+import UniformTypeIdentifiers
 
 // Works, authors, and ideas: recent lists with search, plus detail pages
 // with their notes (and works, for authors/ideas). Mirrors the web entity
 // pages at the speed-first level: one tap from search or More tab.
 
-/// Web Missing page: say the deleted record's name when its retired
-/// nick kept one, forward to the record it was merged into, else
-/// plainly "does not exist".
+/// Web Missing page (plan U9): centered in a 480pt measure a
+/// short way down the page (web: max-width 480, margin 15vh),
+/// saying the deleted record's name when its retired nick kept
+/// one, with a "Go home" link. Callers render this only on a
+/// real 404 (plan §2.6); while the former-nick lookup runs the
+/// page stays blank (no flicker of the wrong message), and a
+/// record merged into another auto-forwards to it with replace,
+/// so Back never lands here.
 struct MissingEntityView: View {
     @EnvironmentObject var state: AppState
-    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject var router: AppRouter
     let type: String
     let id: String
-    @State private var name: String?
-    @State private var forwardId: String?
+
+    private enum Phase { case resolving, gone(String?) }
+    @State private var phase: Phase = .resolving
+    @State private var homeSection: SectionID = .notes
 
     private var label: String {
         switch type {
@@ -27,70 +36,83 @@ struct MissingEntityView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(name.map { "\(label) “\($0)” was deleted" } ?? "\(label) does not exist")
-                .font(DS.ui(16, weight: .semibold)).foregroundStyle(DS.ink)
-            Text(name == nil ? "It may have been deleted." : "It is no longer here.")
-                .font(DS.ui(13)).foregroundStyle(DS.muted)
-            if let forwardId {
-                NavigationLink { forwardDestination(forwardId) } label: {
-                    Text("Open the record it was merged into")
+        // ~15vh down the page; a fixed offset (not a geometry
+        // read) so hosts that embed this in a list get the same
+        // calm placement instead of a feedback-sized row.
+        VStack(spacing: DS.Space.md) {
+            Spacer().frame(height: 120)
+            if case .gone(let name) = phase {
+                    Text(name.map { "\(label) “\($0)” was deleted" } ?? "\(label) does not exist")
+                        .font(DS.ui(DS.FontSize.xl, weight: .semibold))
+                        .foregroundStyle(DS.ink)
+                        .multilineTextAlignment(.center)
+                        .textSelection(.enabled)
+                    HStack(spacing: DS.Space.xs) {
+                        Text(name == nil ? "It may have been deleted." : "It is no longer here.")
+                            .foregroundStyle(DS.muted)
+                        Button("Go home") { goHome() }
+                            .buttonStyle(DSButtonStyle(size: .labelOnly))
+                            .foregroundStyle(DS.accent)
+                    }
+                    .font(DS.ui(DS.FontSize.md))
                 }
             }
-            DSButton(title: "Go back") { dismiss() }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: 480)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, DS.Space.mainPad)
+        .navigationTitle("\(label) does not exist")
         .task {
-            guard let former = try? await state.client.formerLookup(type: type, id: id) else { return }
-            name = former.name
-            if former.state == "alias" {
-                forwardId = former.note ?? former.work ?? former.idea ?? former.pile ?? former.auth
+            homeSection = router.section
+            let former = try? await state.client.formerLookup(type: type, id: id)
+            switch formerOutcome(former ?? nil, type: type) {
+            case .forward(let fid):
+                router.replaceTop(with: forwardRoute(fid), in: homeSection)
+            case .gone(let name):
+                phase = .gone(name)
             }
         }
     }
 
-    @ViewBuilder
-    private func forwardDestination(_ fid: String) -> some View {
+    private func forwardRoute(_ fid: String) -> Route {
         switch type {
-        case "work": WorkDetailView(workId: fid)
-        case "idea": IdeaDetailView(ideaId: fid)
-        case "pile": PileDetailView(pileId: fid)
-        case "auth": AuthorDetailView(authorId: fid)
-        default: NoteDetailView(noteId: fid)
+        case "work": return .work(id: fid)
+        case "idea": return .idea(id: fid)
+        case "pile": return .pile(id: fid)
+        case "auth": return .author(id: fid)
+        default: return .note(id: fid, editFirst: false)
         }
+    }
+
+    private func goHome() {
+        router.stacks[router.section] = []
+        router.section = .notes
     }
 }
 
+/// Works search/recent screen: owns loading + search and hands
+/// rows to the dumb WorkBrowseList (plan U9).
 struct WorksListView: View {
     @EnvironmentObject var state: AppState
-    @State private var works: [Work] = []
+    @EnvironmentObject var router: AppRouter
+    @State private var works: [Work]? = nil
     @State private var query = ""
     @State private var searchTask: Task<Void, Never>?
     @State private var error: String?
 
     var body: some View {
-        List {
-            if let error { Text(error).font(DS.ui(12)).foregroundStyle(DS.danger) }
-            Section {
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 8) {
+                if let error { Text(error).font(DS.ui(12)).foregroundStyle(DS.danger) }
                 TextField("Search works", text: $query)
                     .font(DS.ui(14))
                     .onChange(of: query) { scheduleSearch() }
             }
-            .listRowSeparator(.hidden)
-            ForEach(works, id: \.stableId) { w in
-                NavigationLink { WorkDetailView(workId: w._id ?? "") } label: {
-                    EntityListRow(
-                        name: w.name ?? "(unnamed)",
-                        meta: [w.year.map(String.init), w.note_count.map { "\($0) notes" }].compactMap { $0 },
-                        italicName: true
-                    )
-                }
+            .padding(.horizontal, DS.Space.contentMargin)
+            .padding(.vertical, DS.Space.md)
+            ScrollView {
+                WorkBrowseList(works: works) { router.push(.work(id: $0)) }
             }
-            .listRowSeparator(.hidden)
-            .listRowInsets(.standardRow)
         }
-        .listStyle(.plain)
-        .listSectionSeparator(.hidden)
         .navigationTitle("Works")
         .task { do { works = try await state.client.recentWorks() } catch { self.error = "Load failed: \(describe(error))" } }
     }
@@ -116,35 +138,29 @@ struct WorksListView: View {
     }
 }
 
+/// Authors search/recent screen over the dumb AuthorBrowseList.
 struct AuthorsListView: View {
     @EnvironmentObject var state: AppState
-    @State private var authors: [Author] = []
+    @EnvironmentObject var router: AppRouter
+    @State private var authors: [Author]? = nil
     @State private var query = ""
     @State private var searchTask: Task<Void, Never>?
     @State private var error: String?
 
     var body: some View {
-        List {
-            if let error { Text(error).font(DS.ui(12)).foregroundStyle(DS.danger) }
-            Section {
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 8) {
+                if let error { Text(error).font(DS.ui(12)).foregroundStyle(DS.danger) }
                 TextField("Search authors", text: $query)
                     .font(DS.ui(14))
                     .onChange(of: query) { scheduleSearch() }
             }
-            .listRowSeparator(.hidden)
-            ForEach(authors, id: \.stableId) { a in
-                NavigationLink { AuthorDetailView(authorId: a._id ?? "") } label: {
-                    EntityListRow(
-                        name: a.name ?? "(unnamed)",
-                        meta: [a.note_count.map { "\($0) notes" }, a.work_count.map { "\($0) works" }].compactMap { $0 }
-                    )
-                }
+            .padding(.horizontal, DS.Space.contentMargin)
+            .padding(.vertical, DS.Space.md)
+            ScrollView {
+                AuthorBrowseList(authors: authors) { router.push(.author(id: $0)) }
             }
-            .listRowSeparator(.hidden)
-            .listRowInsets(.standardRow)
         }
-        .listStyle(.plain)
-        .listSectionSeparator(.hidden)
         .navigationTitle("Authors")
         .task { do { authors = try await state.client.recentAuthors() } catch { self.error = "Load failed: \(describe(error))" } }
     }
@@ -170,35 +186,29 @@ struct AuthorsListView: View {
     }
 }
 
+/// Ideas search/recent screen over the dumb IdeaBrowseList.
 struct IdeasListView: View {
     @EnvironmentObject var state: AppState
-    @State private var ideas: [Idea] = []
+    @EnvironmentObject var router: AppRouter
+    @State private var ideas: [Idea]? = nil
     @State private var query = ""
     @State private var searchTask: Task<Void, Never>?
     @State private var error: String?
 
     var body: some View {
-        List {
-            if let error { Text(error).font(DS.ui(12)).foregroundStyle(DS.danger) }
-            Section {
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 8) {
+                if let error { Text(error).font(DS.ui(12)).foregroundStyle(DS.danger) }
                 TextField("Search ideas", text: $query)
                     .font(DS.ui(14))
                     .onChange(of: query) { scheduleSearch() }
             }
-            .listRowSeparator(.hidden)
-            ForEach(ideas, id: \.stableId) { i in
-                NavigationLink { IdeaDetailView(ideaId: i._id ?? "") } label: {
-                    EntityListRow(
-                        name: i.name ?? "(unnamed)",
-                        meta: [i.note_count.map { "\($0) notes" }].compactMap { $0 }
-                    )
-                }
+            .padding(.horizontal, DS.Space.contentMargin)
+            .padding(.vertical, DS.Space.md)
+            ScrollView {
+                IdeaBrowseList(ideas: ideas) { router.push(.idea(id: $0)) }
             }
-            .listRowSeparator(.hidden)
-            .listRowInsets(.standardRow)
         }
-        .listStyle(.plain)
-        .listSectionSeparator(.hidden)
         .navigationTitle("Ideas")
         .task { do { ideas = try await state.client.recentIdeas() } catch { self.error = "Load failed: \(describe(error))" } }
     }
@@ -224,27 +234,142 @@ struct IdeasListView: View {
     }
 }
 
-private func editLabel(_ text: String) -> some View {
-    DSLabel(text: text)
-}
-
-struct WorkDetailView: View {
+/// Recent items of one type (web `/recent/:type`, the stats
+/// counts' destination): hairline rows over the stats/recent APIs.
+struct RecentListView: View {
     @EnvironmentObject var state: AppState
-    let workId: String
-    @State private var work: Work?
+    @EnvironmentObject var router: AppRouter
+    let type: String
     @State private var notes: [Note] = []
+    @State private var works: [Work] = []
+    @State private var authors: [Author] = []
+    @State private var ideas: [Idea] = []
+    @State private var piles: [Pile] = []
     @State private var loaded = false
     @State private var error: String?
-    @State private var editing = false
-    @State private var editName = ""
-    @State private var editYear = ""
-    @State private var editURL = ""
-    @State private var editOriginal = ""
-    @State private var editCitation = ""
-    @State private var editSummary = ""
-    @State private var authorOpts: [PickOption] = []
-    @State private var editorOpts: [PickOption] = []
-    @State private var translatorOpts: [PickOption] = []
+
+    /// Web RecentItems page titles.
+    private var title: String {
+        switch type {
+        case "works": return "Recent Works"
+        case "authors": return "Recent Authors"
+        case "ideas": return "Recent Ideas"
+        case "piles": return "Recent Piles"
+        default: return "Recent Notes"
+        }
+    }
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                if let error {
+                    Text(error).font(DS.ui(DS.FontSize.sm)).foregroundStyle(DS.danger)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, DS.Space.contentMargin)
+                        .padding(.vertical, DS.Space.sm)
+                }
+                if !loaded {
+                    LoadingBlock().padding(.horizontal, DS.Space.contentMargin)
+                }
+            }
+            // Rows come from the same dumb browse lists as the
+            // search screens (plan U9); until the fetch lands
+            // they get nil and render nothing, like the web's.
+            switch type {
+            case "works":
+                WorkBrowseList(works: loaded ? works : nil) { router.push(.work(id: $0)) }
+            case "authors":
+                AuthorBrowseList(authors: loaded ? authors : nil) { router.push(.author(id: $0)) }
+            case "ideas":
+                IdeaBrowseList(ideas: loaded ? ideas : nil) { router.push(.idea(id: $0)) }
+            case "piles":
+                PileBrowseList(piles: loaded ? piles : nil) { router.push(.pile(id: $0)) }
+            default:
+                LazyVStack(spacing: 0) {
+                    if loaded && notes.isEmpty && error == nil {
+                        BrowseEmptyRow(text: "No notes found.")
+                    }
+                    ForEach(notes, id: \.stableId) { n in
+                        HairlineRow {
+                            if let id = n._id { router.push(.note(id: id, editFirst: false)) }
+                        } content: { NoteRow(note: n) }
+                    }
+                }
+            }
+        }
+        .refreshable { await load() }
+        .navigationTitle(title)
+        .task { await load() }
+    }
+
+    private func load() async {
+        do {
+            switch type {
+            case "works": works = try await state.client.recentWorks()
+            case "authors": authors = try await state.client.recentAuthors()
+            case "ideas": ideas = try await state.client.recentIdeas()
+            case "piles": piles = try await state.client.recentPilesList()
+            default: notes = try await state.client.recentItemsNotes()
+            }
+        } catch {
+            self.error = "Load failed: \(describe(error))"
+        }
+        loaded = true
+    }
+}
+
+/// After a delete the web navigates to '/'; natively the page
+/// dismisses to its section home (plan U9: native dialog kept,
+/// dismiss to home).
+@MainActor
+func dismissToHome(router: AppRouter) {
+    router.stacks[router.section] = []
+}
+
+/// One "Web" link per entity page (native extra). KEPT in U9:
+/// removing it is a pending user decision (§6.4) — flagged in
+/// the unit report, not silently dropped.
+struct EntityWebButton: View {
+    let url: URL?
+    var body: some View {
+        if let url {
+            Link(destination: url) {
+                HStack(spacing: DS.Space.xs) {
+                    Text("Web")
+                    Image(systemName: "arrow.up.forward.square").font(DS.ui(DS.FontSize.xs))
+                }
+            }
+            .buttonStyle(DSButtonStyle())
+            .help("Open this page on the website")
+        }
+    }
+}
+
+/// Work page (web Work.tsx, plan U9): staged scalar editing via
+/// the shared EntityEditor; Piles/Ideas/Upload/Import/Read as
+/// separate modes (Kit WorkPageMode) so Cancel never lies about
+/// the immediate modes' changes.
+struct WorkDetailView: View {
+    @EnvironmentObject var state: AppState
+    @EnvironmentObject var router: AppRouter
+    let workId: String
+    @State private var work: Work?
+    @State private var editor = EntityEditor<WorkDraft>(empty: WorkDraft())
+    @State private var mode: WorkPageMode = .viewing
+    @State private var notes: [Note] = []
+    @State private var missing = false
+    @State private var loaded = false
+    @State private var error: String?
+    @State private var notesError: String?
+    private enum Field: Hashable {
+        case title, original, citation, url, year, summary, importText
+    }
+    @FocusState private var focusedField: Field?
+    @State private var authorFocusTick = 0
+    @State private var editorFocusTick = 0
+    @State private var translatorFocusTick = 0
+    @State private var pileFocusTick = 0
+    @State private var ideaFocusTick = 0
     @State private var pileSel: [PickOption] = []
     @State private var ideaSel: [PickOption] = []
     @State private var confirmingDelete = false
@@ -253,166 +378,91 @@ struct WorkDetailView: View {
     @State private var showingNewNote = false
     @State private var nick: String?
     @State private var summaryOpen = false
-    @State private var showingRead = false
     @State private var didRecordOpen = false
-    @State private var showingAuthor = false
-    @State private var notesOnly = false
+    @State private var photoItems: [PhotosPickerItem] = []
+    @State private var showUploader = false
+    @State private var uploading = false
+    @State private var uploadDone = 0
+    @State private var uploadTotal = 0
     @Environment(\.dismiss) private var dismiss
+
+    private static let fieldChain = FormFocusChain<Field>(
+        order: [.title, .original, .citation, .url, .year, .summary])
 
     var body: some View {
         List {
-            if let error { Text(error).font(DS.ui(12)).foregroundStyle(DS.danger) }
-            if let w = work {
+            if let error { Text(error).font(DS.ui(DS.FontSize.sm)).foregroundStyle(DS.danger) }
+            if missing {
+                MissingEntityView(type: "work", id: workId)
+                    .listRowSeparator(.hidden)
+            } else if let w = work {
                 Section {
-                    if editing {
-                        editLabel("Name")
-                        TextField("Name", text: $editName).dsInput().font(DS.ui(14))
-                        editLabel("Year")
-                        TextField("Year", text: $editYear).dsInput().font(DS.ui(13))
-                        editLabel("URL")
-                        TextField("URL", text: $editURL).dsInput().font(DS.mono(13))
-                        editLabel("Original title")
-                        TextField("Original title", text: $editOriginal).dsInput().font(DS.ui(14))
-                        editLabel("Authors")
-                        PillEditor(
-                            placeholder: "Add an author…", tint: DS.accentSoft, selected: $authorOpts,
-                            load: { q in ((try? await state.client.autocompleteAuthors(q)) ?? []).compactMap { a in a._id.map { PickOption(id: $0, name: a.name ?? "") } } },
-                            onAdd: { authorOpts.append($0) },
-                            onRemove: { opt in authorOpts.removeAll { $0.id == opt.id } },
-                            onCreateNew: { name in Task { if let a = try? await state.client.createAuthor(name: name), let id = a._id { await MainActor.run { authorOpts.append(PickOption(id: id, name: name)) } } } }
-                        )
-                        editLabel("Editors")
-                        PillEditor(
-                            placeholder: "Add an editor…", tint: DS.accentSoft, selected: $editorOpts,
-                            load: { q in ((try? await state.client.autocompleteAuthors(q)) ?? []).compactMap { a in a._id.map { PickOption(id: $0, name: a.name ?? "") } } },
-                            onAdd: { editorOpts.append($0) },
-                            onRemove: { opt in editorOpts.removeAll { $0.id == opt.id } },
-                            onCreateNew: { name in Task { if let a = try? await state.client.createAuthor(name: name), let id = a._id { await MainActor.run { editorOpts.append(PickOption(id: id, name: name)) } } } }
-                        )
-                        editLabel("Translators")
-                        PillEditor(
-                            placeholder: "Add a translator…", tint: DS.accentSoft, selected: $translatorOpts,
-                            load: { q in ((try? await state.client.autocompleteAuthors(q)) ?? []).compactMap { a in a._id.map { PickOption(id: $0, name: a.name ?? "") } } },
-                            onAdd: { translatorOpts.append($0) },
-                            onRemove: { opt in translatorOpts.removeAll { $0.id == opt.id } },
-                            onCreateNew: { name in Task { if let a = try? await state.client.createAuthor(name: name), let id = a._id { await MainActor.run { translatorOpts.append(PickOption(id: id, name: name)) } } } }
-                        )
-                        editLabel("Citation information")
-                        TextField("Citation information", text: $editCitation, axis: .vertical).dsInput().font(DS.reading(13))
-                        editLabel("Summary")
-                        TextField("Summary", text: $editSummary, axis: .vertical).dsInput().font(DS.reading(14))
-                        HStack(spacing: 6) {
-                            DSButton(title: "Done") { saveEdit() }
-                            DSButton(title: "Cancel") { editing = false }
-                            Spacer()
-                        }
+                    if mode == .editing {
+                        editFormFields
                     } else {
-                        EntityPageHeader(
-                            name: w.name ?? "(unnamed)",
-                            italicName: true,
-                            byline: w.year.map(String.init),
-                            nick: nick
-                        ) {
-                            DSButton(title: starred ? "Starred" : "Star", selected: starred) { toggleStar() }
-                            DSButton(title: "Edit") { beginEditing() }
-                            DSButton(title: "Add Note") { addNoteForWork() }
-                            NavigationLink { ReadView(workId: workId, title: w.name ?? "Read") } label: {
-                                DSButtonLabel(title: "Read")
-                            }
-                            .buttonStyle(.plain)
-                            OpenInWebButton(path: "work/\(workId)")
-                            DSButton(title: "Delete") { confirmingDelete = true }
-                        }
-                        .confirmationDialog("Delete this work?", isPresented: $confirmingDelete) {
-                            Button("Delete", role: .destructive) { deleteWork() }
-                        }
-                        if let u = w.url, !u.isEmpty { Text(u).font(DS.ui(11)).foregroundStyle(DS.muted) }
-                        if let eds = w.editors, !eds.isEmpty {
-                            Text("Edited by \(eds.compactMap(\.name).joined(separator: ", "))").font(DS.ui(12)).foregroundStyle(DS.muted)
-                        }
-                        if let trs = w.translators, !trs.isEmpty {
-                            Text("Translated by \(trs.compactMap(\.name).joined(separator: ", "))").font(DS.ui(12)).foregroundStyle(DS.muted)
-                        }
-                        if let original = w.original_name, !original.isEmpty {
-                            Text(original).font(DS.ui(12)).italic().foregroundStyle(DS.muted)
-                        }
-                        if (w.citation_information?.isEmpty == false) || (w.summary?.isEmpty == false) {
-                            DisclosureGroup(isExpanded: $summaryOpen) {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    if let cit = w.citation_information, !cit.isEmpty { Text(cit).font(DS.ui(12)).foregroundStyle(DS.muted) }
-                                    if let sum = w.summary, !sum.isEmpty { NoteText(text: sum, size: 13.5) }
-                                }
-                                .padding(.top, 4)
-                            } label: {
-                                DSLabel(text: "Summary")
-                            }
-                        }
-                    }
-                    if let authors = w.authors, !authors.isEmpty {
-                        Text(authors.compactMap(\.name).joined(separator: ", "))
-                            .font(DS.serif(13)).foregroundStyle(DS.muted)
+                        workHeader(w)
                     }
                 }
                 .listRowSeparator(.hidden)
-                if editing {
-                    Section("Piles") {
-                        PillEditor(
-                            placeholder: "Add a pile…", tint: DS.pileSoft, selected: $pileSel,
-                            load: { q in ((try? await state.client.autocompletePiles(q)) ?? []).compactMap { p in p._id.map { PickOption(id: $0, name: p.name ?? "") } } },
-                            onAdd: { opt in pileSel.append(opt); Task { _ = try? await state.client.addPileToWork(workId: workId, pileId: opt.id); await load() } },
-                            onRemove: { opt in pileSel.removeAll { $0.id == opt.id }; Task { _ = try? await state.client.removePileFromWork(workId: workId, pileId: opt.id); await load() } },
-                            onCreateNew: { name in Task { _ = try? await state.client.createPileForWork(workId: workId, name: name); await load() } }
-                        )
+                // Piles/Ideas are their own immediate modes (web
+                // editPiles/editIdeas beside the header), never a
+                // corner of the scalar edit — so leaving them with
+                // Done/Esc keeps their changes and Cancel of the
+                // scalar draft cannot pretend otherwise.
+                if mode == .editPiles {
+                    Section {
+                        pilesModeEditor
+                        modeDoneRow
                     }
-                    Section("Ideas") {
-                        PillEditor(
-                            placeholder: "Add an idea…", tint: DS.accentSoft, selected: $ideaSel,
-                            load: { q in ((try? await state.client.autocompleteIdeas(q)) ?? []).compactMap { i in i._id.map { PickOption(id: $0, name: i.name ?? "") } } },
-                            onAdd: { opt in ideaSel.append(opt); Task { _ = try? await state.client.addIdeaToWork(workId: workId, ideaId: opt.id); await load() } },
-                            onRemove: { opt in ideaSel.removeAll { $0.id == opt.id }; Task { _ = try? await state.client.removeIdeaFromWork(workId: workId, ideaId: opt.id); await load() } },
-                            onCreateNew: { name in Task { _ = try? await state.client.createIdeaForWork(workId: workId, name: name); await load() } }
-                        )
+                    .listRowSeparator(.hidden)
+                }
+                if mode == .editIdeas {
+                    Section {
+                        ideasModeEditor
+                        modeDoneRow
                     }
-                } else {
-                    // Read mode: linked piles/ideas as web-format chips.
-                    // `v` hides them for a notes-only view (web parity).
-                    if !notesOnly {
+                    .listRowSeparator(.hidden)
+                }
+                if mode == .viewing, !(w.piles ?? []).isEmpty || !(w.ideas ?? []).isEmpty {
                     Section {
                         FlowLayout(spacing: 4) {
                             ForEach(w.piles ?? [], id: \.id) { p in
-                                NavigationLink { PileDetailView(pileId: p.id) } label: {
-                                    NoteTag(name: p.name ?? "", color: DS.pile, tint: DS.pileSoft)
-                                }.buttonStyle(.plain)
+                                Tag(kind: .pile, name: p.name ?? "") { router.push(.pile(id: p.id)) }
                             }
                             ForEach(w.ideas ?? [], id: \.id) { i in
-                                NavigationLink { IdeaDetailView(ideaId: i.id) } label: {
-                                    NoteTag(name: i.name ?? "", color: DS.accent, tint: DS.accentSoft)
-                                }.buttonStyle(.plain)
+                                Tag(kind: .idea, name: i.name ?? "") { router.push(.idea(id: i.id)) }
                             }
                         }
                     }
                     .listRowSeparator(.hidden)
-                    }
                 }
-                Section {
-                    ForEach(notes, id: \.stableId) { n in
-                        NavigationLink { NoteDetailView(noteId: n._id ?? "") } label: { NoteFlowRow(note: n) }
-                    }
-                    .listRowSeparator(.hidden)
-                    if notes.count >= 500 { DSButton(title: "Load more") { Task { await loadMoreNotes() } } }
-                }
-                if editing {
-                    // Import lives with the other edit tools, not
-                    // stranded under the notes list.
+                // Import is standalone (web importMode): it
+                // replaces the note list until Done/Ctrl+Enter.
+                if mode == .importing {
+                    importSection
+                } else {
                     Section {
-                        TextField("Paste notes to import…", text: $importText, axis: .vertical)
-                        DSButton(title: "Import notes") { importForWork() }
-                            .disabled(importText.isEmpty)
-                            .opacity(importText.isEmpty ? 0.5 : 1)
+                        if let notesError {
+                            HStack(spacing: DS.Space.sm) {
+                                Text(notesError).font(DS.ui(DS.FontSize.sm)).foregroundStyle(DS.danger)
+                                DSButton(title: "Retry") { Task { await loadNotes() } }
+                            }
+                        }
+                        ForEach(notes, id: \.stableId) { n in
+                            NavigationLink { NoteDetailView(noteId: n._id ?? "") } label: { NoteFlowRow(note: n, hideCitation: true) }
+                        }
+                        .listRowSeparator(.hidden)
+                        if notes.count >= 500 { DSButton(title: "Load more") { Task { await loadMoreNotes() } } }
                     }
                 }
             } else if loaded {
-                MissingEntityView(type: "work", id: workId)
+                // A non-404 load failure is not "missing": say so
+                // and offer the retry (plan §2.6).
+                Section {
+                    Text(error ?? "Load failed.").font(DS.ui(DS.FontSize.md)).foregroundStyle(DS.danger)
+                    DSButton(title: "Retry") { Task { await load() } }
+                }
+                .listRowSeparator(.hidden)
             } else {
                 LoadingBlock()
             }
@@ -422,50 +472,76 @@ struct WorkDetailView: View {
         .navigationDestination(isPresented: $showingNewNote) {
             NoteDetailView(noteId: newNoteId ?? "", editFirst: true)
         }
-        .navigationDestination(isPresented: $showingRead) {
-            ReadView(workId: workId, title: work?.name ?? "Read")
-        }
-        .navigationDestination(isPresented: $showingAuthor) {
-            if let aid = work?.authors?.first?.id { AuthorDetailView(authorId: aid) }
-        }
         .background {
-            EntityShortcutButtons(
-                editing: editing,
-                onEdit: beginEditing, onSave: saveEdit,
-                onExitEdit: { editing = false },
+            EntityKeyboardScope(
+                editing: mode.keyboardIsEditing,
+                onEdit: { enterMode(.editing) }, onSave: saveEdit,
+                onExitEdit: exitMode,
                 onToggleStar: toggleStar,
                 onDelete: { confirmingDelete = true },
                 onNewNote: addNoteForWork,
-                onEditPiles: beginEditing, onEditIdeas: beginEditing,
-                onViewNotes: { notesOnly.toggle() },
-                onRead: { showingRead = true },
-                onImport: beginEditing,
-                onBack: { showingAuthor = work?.authors?.first != nil }
+                onEditPiles: { enterMode(.editPiles) }, onEditIdeas: { enterMode(.editIdeas) },
+                onRead: { router.push(.read(workId: workId)) },
+                onImport: { enterMode(mode == .importing ? .viewing : .importing) },
+                onUploadImages: { showUploader = true },
+                onImportDone: importForWork
             )
         }
-        .navigationTitle("Work")
+        .keyboardTextInput(focusedField != nil)
+        #if os(iOS)
+        .photosPicker(isPresented: $showUploader, selection: $photoItems, matching: .images)
+        .onChange(of: photoItems) { uploadPickedPhotos() }
+        #else
+        .fileImporter(isPresented: $showUploader, allowedContentTypes: [.image],
+                      allowsMultipleSelection: true) { result in
+            handleFileImport(result)
+        }
+        #endif
+        .onDrop(of: [.image], isTargeted: nil) { providers in
+            loadDroppedImages(providers)
+            return !providers.isEmpty
+        }
+        .navigationTitle(work.map { titleWithNick($0.name ?? "Work", nick: nick) } ?? "Work")
         .task { await load() }
+        .onChange(of: mode) { focusModeField() }
     }
 
-    private func beginEditing() {
-        guard let w = work else { return }
-        editName = w.name ?? ""; editYear = w.year.map(String.init) ?? ""; editURL = w.url ?? ""
-        editOriginal = w.original_name ?? ""; editCitation = w.citation_information ?? ""; editSummary = w.summary ?? ""
-        authorOpts = (w.authors ?? []).map { PickOption(id: $0.id, name: $0.name ?? "") }
-        editorOpts = (w.editors ?? []).map { PickOption(id: $0.id, name: $0.name ?? "") }
-        translatorOpts = (w.translators ?? []).map { PickOption(id: $0.id, name: $0.name ?? "") }
-        editing = true
+    // MARK: Modes
+
+    private func enterMode(_ newMode: WorkPageMode) {
+        if newMode == .editing { editor.begin() }
+        if newMode == .editPiles || newMode == .editIdeas { syncSelections() }
+        mode = newMode
+    }
+
+    /// Leaves any mode (web handleFinishEditing): an unsaved
+    /// scalar draft is dropped; piles/ideas already saved per
+    /// action stay saved.
+    private func exitMode() {
+        if mode == .editing { editor.cancel() }
+        mode = .viewing
+    }
+
+    private func focusModeField() {
+        switch mode {
+        case .editing: focusedField = .title
+        case .editPiles: pileFocusTick += 1
+        case .editIdeas: ideaFocusTick += 1
+        case .viewing, .importing: focusedField = nil
+        }
     }
 
     private func loadMoreNotes() async {
         do { notes += try await state.client.workNotes(id: workId, skip: notes.count, limit: 500) }
-        catch { self.error = "Load more failed: \(describe(error))" }
+        catch { self.notesError = "Load more failed: \(describe(error))" }
     }
 
     private func deleteWork() {
         Task {
-            do { try await state.client.deleteWork(id: workId); dismiss() }
-            catch { self.error = "Delete failed: \(describe(error))" }
+            do {
+                try await state.client.deleteWork(id: workId)
+                dismissToHome(router: router)
+            } catch { self.error = "Delete failed: \(describe(error))" }
         }
     }
 
@@ -480,123 +556,521 @@ struct WorkDetailView: View {
     }
 
     private func importForWork() {
+        guard mode == .importing else { return }
+        let text = importText
         Task {
-            do { try await state.client.importNotesForWork(workId: workId, notesText: importText); importText = ""; await load() }
-            catch { self.error = "Import failed: \(describe(error))" }
+            do {
+                try await state.client.importNotesForWork(workId: workId, notesText: text)
+                importText = ""
+                mode = .viewing
+                await loadNotes()
+            } catch { self.error = "Import failed — still importing: \(describe(error))" }
         }
     }
 
     private var starred: Bool { state.pins.contains { $0.type == "work" && $0.id == workId } }
 
+    /// One edited-fields-only PUT (plan §2.6); on failure the
+    /// page stays in edit mode with the draft intact. The
+    /// server's stale echo is ignored — the draft becomes the
+    /// saved record locally (web setSaved(values)).
     private func saveEdit() {
-        guard var w = work else { return }
-        w.name = editName
-        w.year = Int(editYear)
-        w.url = editURL.isEmpty ? nil : editURL
-        w.original_name = editOriginal.isEmpty ? nil : editOriginal
-        w.citation_information = editCitation.isEmpty ? nil : editCitation
-        w.summary = editSummary.isEmpty ? nil : editSummary
-        w.authors = authorOpts.map { PopulatedRef(id: $0.id, name: $0.name) }
-        w.editors = editorOpts.map { PopulatedRef(id: $0.id, name: $0.name) }
-        w.translators = translatorOpts.map { PopulatedRef(id: $0.id, name: $0.name) }
+        guard mode == .editing, let current = work else { return }
+        let draft = editor.values
+        let body = draft.updateBody(comparedTo: editor.saved)
         Task {
             do {
-                work = try await state.client.updateWork(id: workId, w)
-                editing = false
-            } catch { self.error = "Save failed — retry." }
+                try await state.client.updateWork(id: workId, body: body)
+                work = draft.applied(to: current)
+                editor.markSaved()
+                mode = .viewing
+                error = nil
+            } catch { self.error = "Save failed — still editing: \(describe(error))" }
         }
     }
 
+    /// Header and list loads are decoupled (plan §2.6): only a
+    /// 404 from the work fetch renders Missing; a notes failure
+    /// leaves the header standing with its own retry.
     private func load() async {
         do {
-            async let w = state.client.work(id: workId)
-            async let n = state.client.workNotes(id: workId)
-            let (ww, nn) = try await (w, n)
-            work = ww; notes = nn; loaded = true
+            let w = try await state.client.work(id: workId)
+            work = w
+            editor.load(WorkDraft(w))
+            syncSelections()
+            loaded = true
+            missing = false
+            error = nil
             nick = await state.nick(type: "work", id: workId)
-            pileSel = (ww.piles ?? []).map { PickOption(id: $0.id, name: $0.name ?? "") }
-            ideaSel = (ww.ideas ?? []).map { PickOption(id: $0.id, name: $0.name ?? "") }
             if !didRecordOpen {
                 didRecordOpen = true
-                do { _ = try await state.client.recordWorkOpened(id: workId) }
-                catch { self.error = "Opened-count failed: \(describe(error))" }
+                // Best-effort and silent (plan §2.6).
+                await state.recordOpened(workId: workId)
             }
-        } catch { self.error = "Load failed: \(describe(error))"; loaded = true }
+        } catch {
+            loaded = true
+            if isNotFoundError(error) { missing = true }
+            else { self.error = "Load failed: \(describe(error))" }
+            return
+        }
+        await loadNotes()
+    }
+
+    private func loadNotes() async {
+        do {
+            notes = try await state.client.workNotes(id: workId)
+            notesError = nil
+        } catch {
+            notesError = "Notes failed to load: \(describe(error))"
+        }
+    }
+
+    private func syncSelections() {
+        pileSel = (work?.piles ?? []).map { PickOption(id: $0.id, name: $0.name ?? "") }
+        ideaSel = (work?.ideas ?? []).map { PickOption(id: $0.id, name: $0.name ?? "") }
+    }
+
+    /// After an immediate piles/ideas change the web refetches
+    /// the work; a failure refetches too, resyncing the chips
+    /// to the server instead of trusting the optimistic edit.
+    private func refreshWork() {
+        Task {
+            if let w = try? await state.client.work(id: workId) {
+                work = w
+                if mode != .editing { editor.load(WorkDraft(w)) }
+                syncSelections()
+            }
+        }
     }
 
     private func toggleStar() {
         if starred { state.queueUnpin(type: "work", id: workId) }
         else { state.queuePin(type: "work", id: workId, label: work?.name, href: "/work/\(workId)") }
     }
+
+    // MARK: Subviews
+
+    /// Citation-style title column + the web's two button rows.
+    @ViewBuilder
+    private func workHeader(_ w: Work) -> some View {
+        EntityPageHeader(nick: nick) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 0) {
+                    Text(editor.values.name).italic()
+                    YearUrlCombo(year: w.year, url: w.url)
+                }
+                .font(DS.pageTitle())
+                .foregroundStyle(DS.ink)
+                .textSelection(.enabled)
+                if !editor.values.originalName.isEmpty {
+                    Text(editor.values.originalName)
+                        .font(DS.ui(DS.FontSize.byline)).italic()
+                        .foregroundStyle(DS.ink.opacity(0.7))
+                        .textSelection(.enabled)
+                }
+                if !editor.values.authors.isEmpty {
+                    AuthorLinks(authors: editor.values.authors)
+                        .font(DS.ui(DS.FontSize.byline))
+                        .foregroundStyle(DS.ink.opacity(0.8))
+                }
+                if !editor.values.editors.isEmpty {
+                    HStack(spacing: 0) {
+                        Text("Edited by ")
+                        AuthorLinks(authors: editor.values.editors)
+                    }
+                    .font(DS.ui(DS.FontSize.sm))
+                    .foregroundStyle(DS.ink.opacity(0.8))
+                }
+                if !editor.values.translators.isEmpty {
+                    HStack(spacing: 0) {
+                        Text("Translated by ")
+                        AuthorLinks(authors: editor.values.translators)
+                    }
+                    .font(DS.ui(DS.FontSize.sm))
+                    .foregroundStyle(DS.ink.opacity(0.8))
+                }
+            }
+        } actions: {
+            VStack(alignment: .trailing, spacing: DS.Space.xs) {
+                HStack(spacing: DS.Space.sm) {
+                    StarButton(starred: starred, shortcut: "Ctrl+S") { toggleStar() }
+                    DSButton(title: "Edit", shortcut: "Ctrl+E") { enterMode(.editing) }
+                    DSButton(title: "Piles", shortcut: "Ctrl+P") { enterMode(.editPiles) }
+                    DSButton(title: "Ideas", shortcut: "Ctrl+T") { enterMode(.editIdeas) }
+                    DSButton(title: "Delete", shortcut: "#") { confirmingDelete = true }
+                }
+                HStack(spacing: DS.Space.sm) {
+                    DSButton(title: "Read", shortcut: "r") { router.push(.read(workId: workId)) }
+                    DSButton(title: "Add Note", shortcut: "Ctrl+N") { addNoteForWork() }
+                    DSButton(title: uploading ? uploadingLabel(done: uploadDone, total: uploadTotal) : "Upload Images",
+                             shortcut: "Ctrl+U") { showUploader = true }
+                        .disabled(uploading)
+                    DSButton(title: "Import", shortcut: "i") {
+                        enterMode(mode == .importing ? .viewing : .importing)
+                    }
+                    EntityWebButton(url: state.webURL(path: "work/\(workId)"))
+                }
+            }
+        }
+        .confirmationDialog("Do you want to permanently delete '\(editor.values.name)'?",
+                            isPresented: $confirmingDelete) {
+            Button("Delete", role: .destructive) { deleteWork() }
+            Button("Cancel", role: .cancel) {}
+        }
+        // Summary stays a native DisclosureGroup (plan U9
+        // native-keep), closed by default like web <details>.
+        if (w.citation_information?.isEmpty == false) || (w.summary?.isEmpty == false) {
+            DisclosureGroup(isExpanded: $summaryOpen) {
+                VStack(alignment: .leading, spacing: DS.Space.sm) {
+                    if let cit = w.citation_information, !cit.isEmpty {
+                        Text(cit).font(DS.ui(DS.FontSize.sm)).foregroundStyle(DS.muted).textSelection(.enabled)
+                    }
+                    if let sum = w.summary, !sum.isEmpty {
+                        NoteText(text: sum, size: DS.FontSize.md, rewriteNicks: true)
+                    }
+                }
+                .padding(.top, DS.Space.xs)
+            } label: {
+                DSLabel(text: "Summary", variant: .topLevel)
+            }
+        }
+    }
+
+    /// Web field order at top-level (20px) input size:
+    /// Title / Original / Authors / Editors / Translators /
+    /// Citation / URL / Year / Summary, Title autofocused.
+    @ViewBuilder
+    private var editFormFields: some View {
+        DSLabel(text: "Title", variant: .topLevel)
+        TextField("Title", text: $editor.values.name)
+            .dsInput(.topLevel, focused: $focusedField, equals: .title)
+            .onTabKey { backward in
+                if backward { FormFocus.move($focusedField, chain: Self.fieldChain, backward: true) }
+                else { focusedField = .original }
+            }
+        DSLabel(text: "Original title (if Title is a translation)", variant: .topLevel)
+        TextField("Original title", text: $editor.values.originalName)
+            .dsInput(.topLevel, focused: $focusedField, equals: .original)
+            .onTabKey { backward in
+                if backward { focusedField = .title } else { authorFocusTick += 1 }
+            }
+        DSLabel(text: "Authors", variant: .topLevel)
+        authorPills(
+            label: "Add an author…",
+            binding: draftBinding(\.authors),
+            focusTick: $authorFocusTick,
+            onTab: { backward in
+                if backward { focusedField = .original } else { editorFocusTick += 1 }
+            })
+        DSLabel(text: "Editors", variant: .topLevel)
+        authorPills(
+            label: "Add an editor…",
+            binding: draftBinding(\.editors),
+            focusTick: $editorFocusTick,
+            onTab: { backward in
+                if backward { authorFocusTick += 1 } else { translatorFocusTick += 1 }
+            })
+        DSLabel(text: "Translators", variant: .topLevel)
+        authorPills(
+            label: "Add a translator…",
+            binding: draftBinding(\.translators),
+            focusTick: $translatorFocusTick,
+            onTab: { backward in
+                if backward { editorFocusTick += 1 } else { focusedField = .citation }
+            })
+        DSLabel(text: "Citation Information", variant: .topLevel)
+        TextField("Citation Information", text: $editor.values.citationInformation, axis: .vertical)
+            .dsInput(.topLevel, focused: $focusedField, equals: .citation)
+            .onTabKey { backward in
+                if backward { translatorFocusTick += 1 }
+                else { FormFocus.move($focusedField, chain: Self.fieldChain, backward: false) }
+            }
+        DSLabel(text: "URL", variant: .topLevel)
+        TextField("URL", text: $editor.values.url)
+            .dsInput(.topLevel, focused: $focusedField, equals: .url)
+            .onTabKey { FormFocus.move($focusedField, chain: Self.fieldChain, backward: $0) }
+        DSLabel(text: "Year", variant: .topLevel)
+        TextField("Year", text: $editor.values.yearText)
+            .dsInput(.topLevel, focused: $focusedField, equals: .year)
+            .onTabKey { FormFocus.move($focusedField, chain: Self.fieldChain, backward: $0) }
+        DSLabel(text: "Summary", variant: .topLevel)
+        TextField("Summary", text: $editor.values.summary, axis: .vertical)
+            .dsInput(.topLevel, focused: $focusedField, equals: .summary)
+            .onTabKey { FormFocus.move($focusedField, chain: Self.fieldChain, backward: $0) }
+        EntityEditActions(onDone: saveEdit, onCancel: exitMode)
+    }
+
+    private func draftBinding(_ keyPath: WritableKeyPath<WorkDraft, [PopulatedRef]>) -> Binding<[PickOption]> {
+        Binding(
+            get: { editor.values[keyPath: keyPath].map { PickOption(id: $0.id, name: $0.name ?? "") } },
+            set: { opts in
+                var values = editor.values
+                values[keyPath: keyPath] = opts.map { PopulatedRef(id: $0.id, name: $0.name) }
+                editor.values = values
+            })
+    }
+
+    /// Staged author-credit editor: picks wait in the draft;
+    /// creating a name creates the author record at once (its
+    /// id is then staged like any pick), as on web.
+    private func authorPills(label: String, binding: Binding<[PickOption]>,
+                             focusTick: Binding<Int>, onTab: @escaping (Bool) -> Void) -> some View {
+        PillEditor(
+            placeholder: label, tint: DS.accentSoft, selected: binding,
+            load: { q in ((try? await state.client.autocompleteAuthors(q)) ?? []).compactMap { a in a._id.map { PickOption(id: $0, name: a.name ?? "", subtitle: yearsLabel(a)) } } },
+            onAdd: { opt in binding.wrappedValue += [opt] },
+            onRemove: { opt in binding.wrappedValue.removeAll { $0.id == opt.id } },
+            onCreateNew: { name in
+                Task {
+                    if let a = try? await state.client.createAuthor(name: name), let id = a._id {
+                        await MainActor.run { binding.wrappedValue += [PickOption(id: id, name: name)] }
+                    }
+                }
+            },
+            focusSignal: focusTick,
+            onTab: onTab,
+            onExit: exitMode
+        )
+    }
+
+    private var pilesModeEditor: some View {
+        PillEditor(
+            placeholder: "Add a pile…", tint: DS.pileSoft, selected: $pileSel,
+            load: { q in ((try? await state.client.autocompletePiles(q)) ?? []).compactMap { p in p._id.map { PickOption(id: $0, name: p.name ?? "", subtitle: yearsLabel(p)) } } },
+            onAdd: { opt in
+                pileSel.append(opt)
+                Task { _ = try? await state.client.addPileToWork(workId: workId, pileId: opt.id); refreshWork() }
+            },
+            onRemove: { opt in
+                pileSel.removeAll { $0.id == opt.id }
+                Task { _ = try? await state.client.removePileFromWork(workId: workId, pileId: opt.id); refreshWork() }
+            },
+            onCreateNew: { name in
+                Task { _ = try? await state.client.createPileForWork(workId: workId, name: name); refreshWork() }
+            },
+            focusSignal: $pileFocusTick,
+            pileLabels: true,
+            onExit: exitMode
+        )
+    }
+
+    private var ideasModeEditor: some View {
+        PillEditor(
+            placeholder: "Add an idea…", tint: DS.accentSoft, selected: $ideaSel,
+            load: { q in ((try? await state.client.autocompleteIdeas(q)) ?? []).compactMap { i in i._id.map { PickOption(id: $0, name: i.name ?? "", subtitle: yearsLabel(i)) } } },
+            onAdd: { opt in
+                ideaSel.append(opt)
+                Task { _ = try? await state.client.addIdeaToWork(workId: workId, ideaId: opt.id); refreshWork() }
+            },
+            onRemove: { opt in
+                ideaSel.removeAll { $0.id == opt.id }
+                Task { _ = try? await state.client.removeIdeaFromWork(workId: workId, ideaId: opt.id); refreshWork() }
+            },
+            onCreateNew: { name in
+                Task { _ = try? await state.client.createIdeaForWork(workId: workId, name: name); refreshWork() }
+            },
+            focusSignal: $ideaFocusTick,
+            onExit: exitMode
+        )
+    }
+
+    /// Visible Done for the immediate modes (Esc also leaves).
+    private var modeDoneRow: some View {
+        HStack {
+            Spacer()
+            DSButton(title: "Done", shortcut: "Esc") { exitMode() }
+        }
+    }
+
+    private var importSection: some View {
+        Section {
+            DSLabel(text: "Import Notes", variant: .topLevel)
+            TextField("Import Notes", text: $importText, axis: .vertical)
+                .dsInput(.topLevel, focused: $focusedField, equals: .importText)
+            HStack(spacing: DS.Space.sm) {
+                DSButton(title: "Done", shortcut: "Ctrl+Enter") { importForWork() }
+                    .disabled(importText.isEmpty)
+                DSButton(title: "Cancel", shortcut: "Esc") { exitMode() }
+                Spacer()
+            }
+        }
+        .listRowSeparator(.hidden)
+    }
+
+    // MARK: Image upload (one note per image, web createNotesForWorkFromImages)
+
+    private func uploadPickedPhotos() {
+        guard !photoItems.isEmpty else { return }
+        let items = photoItems
+        photoItems = []
+        Task {
+            var files: [(data: Data, name: String)] = []
+            for item in items {
+                if let data = try? await item.loadTransferable(type: Data.self), !data.isEmpty {
+                    files.append((data, "photo.jpg"))
+                }
+            }
+            await createNotesFromImages(files)
+        }
+    }
+
+    #if os(macOS)
+    private func handleFileImport(_ result: Result<[URL], Error>) {
+        guard case .success(let urls) = result, !urls.isEmpty else { return }
+        var files: [(data: Data, name: String)] = []
+        for url in urls {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            if let data = try? Data(contentsOf: url), !data.isEmpty {
+                files.append((data, url.lastPathComponent))
+            }
+        }
+        Task { await createNotesFromImages(files) }
+    }
+    #endif
+
+    private func loadDroppedImages(_ providers: [NSItemProvider]) {
+        guard mode == .viewing, !uploading else { return }
+        Task {
+            var files: [(data: Data, name: String)] = []
+            for provider in providers {
+                let item: NSSecureCoding? = await withCheckedContinuation { continuation in
+                    provider.loadItem(forTypeIdentifier: UTType.image.identifier, options: nil) { item, _ in
+                        continuation.resume(returning: item)
+                    }
+                }
+                if let data = item as? Data, !data.isEmpty {
+                    files.append((data, "photo.jpg"))
+                } else if let url = item as? URL,
+                          let data = try? Data(contentsOf: url), !data.isEmpty {
+                    files.append((data, url.lastPathComponent))
+                }
+            }
+            await createNotesFromImages(files)
+        }
+    }
+
+    /// Sequential (web order): create a note for the work, then
+    /// upload the image into it (the server auto-OCRs it into
+    /// the note text); the Upload button counts "Uploading n/m".
+    private func createNotesFromImages(_ files: [(data: Data, name: String)]) async {
+        guard !files.isEmpty, !uploading else { return }
+        uploading = true
+        uploadTotal = files.count
+        uploadDone = 0
+        for file in files {
+            do {
+                let created = try await state.client.createNote(work: workId)
+                if let id = created._id {
+                    try await state.client.uploadNoteImage(noteId: id, data: file.data, filename: file.name)
+                }
+            } catch {
+                self.error = "Photo note failed: \(describe(error))"
+            }
+            uploadDone += 1
+        }
+        uploading = false
+        uploadDone = 0
+        uploadTotal = 0
+        await loadNotes()
+    }
 }
 
+/// Author page (web Author.tsx, plan U9): staged editing via
+/// the shared EntityEditor; author-only notes exclude notes
+/// whose work is already listed above, with "N more" when the
+/// first page did not reach them all.
 struct AuthorDetailView: View {
     @EnvironmentObject var state: AppState
+    @EnvironmentObject var router: AppRouter
     let authorId: String
     @State private var author: Author?
+    @State private var editor = EntityEditor<AuthorDraft>(empty: AuthorDraft())
     @State private var works: [Work] = []
-    @State private var notes: [Note] = []
+    @State private var authorNotes: [Note] = []
+    @State private var unfetchedNotes = 0
     @State private var editedWorks: [Work] = []
     @State private var translatedWorks: [Work] = []
     @State private var notesAbout: [Note] = []
+    @State private var notesAboutTotal = 0
+    @State private var missing = false
     @State private var loaded = false
     @State private var error: String?
-    @State private var editing = false
-    @State private var editName = ""
-    @State private var editBirth = ""
-    @State private var editUsernames = ""
-    @State private var editDeath = ""
+    private enum Field: Hashable { case name, birth, death, usernames }
+    @FocusState private var focusedField: Field?
     @State private var confirmingDelete = false
     @State private var nick: String?
-    @State private var notesOnly = false
     @Environment(\.dismiss) private var dismiss
+
+    private static let fieldChain = FormFocusChain<Field>(
+        order: [.name, .birth, .death, .usernames])
+
+    /// Notes by this author that are not already reachable via
+    /// the works section (Kit authorOnlyNotes, web rule).
+    private var authorOnly: [Note] {
+        authorOnlyNotes(authorNotes, workIds: Set(works.compactMap(\._id)))
+    }
 
     var body: some View {
         List {
-            if let error { Text(error).font(DS.ui(12)).foregroundStyle(DS.danger) }
-            if let a = author {
+            if let error { Text(error).font(DS.ui(DS.FontSize.sm)).foregroundStyle(DS.danger) }
+            if missing {
+                MissingEntityView(type: "auth", id: authorId)
+                    .listRowSeparator(.hidden)
+            } else if let a = author {
                 Section {
-                    if editing {
-                        editLabel("Name")
-                        TextField("Name", text: $editName).dsInput().font(DS.ui(14))
-                        editLabel("Birth year")
-                        TextField("Birth year", text: $editBirth).dsInput().font(DS.ui(13))
-                        DSLabel(text: "Usernames")
-                        TextField("Usernames (comma separated)", text: $editUsernames).dsInput().font(DS.ui(13))
-                        editLabel("Death year")
-                        TextField("Death year", text: $editDeath).dsInput().font(DS.ui(13))
-                        HStack(spacing: 6) {
-                            DSButton(title: "Done") { saveEdit() }
-                            DSButton(title: "Cancel") { editing = false }
-                            Spacer()
-                        }
+                    if editor.editing {
+                        // Web order: Name / Birth Year / Death
+                        // Year / Usernames at top-level size.
+                        DSLabel(text: "Name", variant: .topLevel)
+                        TextField("Name", text: $editor.values.name)
+                            .dsInput(.topLevel, focused: $focusedField, equals: .name)
+                            .onTabKey { FormFocus.move($focusedField, chain: Self.fieldChain, backward: $0) }
+                        DSLabel(text: "Birth Year", variant: .topLevel)
+                        TextField("Birth Year", text: $editor.values.birthYearText)
+                            .dsInput(.topLevel, focused: $focusedField, equals: .birth)
+                            .onTabKey { FormFocus.move($focusedField, chain: Self.fieldChain, backward: $0) }
+                        DSLabel(text: "Death Year", variant: .topLevel)
+                        TextField("Death Year", text: $editor.values.deathYearText)
+                            .dsInput(.topLevel, focused: $focusedField, equals: .death)
+                            .onTabKey { FormFocus.move($focusedField, chain: Self.fieldChain, backward: $0) }
+                        DSLabel(text: "Usernames", variant: .topLevel)
+                        TextField("Usernames", text: $editor.values.usernamesText)
+                            .dsInput(.topLevel, focused: $focusedField, equals: .usernames)
+                            .onTabKey { FormFocus.move($focusedField, chain: Self.fieldChain, backward: $0) }
+                        EntityEditActions(onDone: saveEdit, onCancel: { editor.cancel() })
                     } else {
                         EntityPageHeader(
                             name: a.name ?? "(unnamed)",
                             byline: (a.birth_year != nil || a.death_year != nil)
-                                ? [a.birth_year.map { "b. \($0)" }, a.death_year.map { "d. \($0)" }]
+                                ? [a.birth_year.map { "b. " + formatYear($0) }, a.death_year.map { "d. " + formatYear($0) }]
                                     .compactMap { $0 }.joined(separator: " • ")
                                 : nil,
+                            secondary: (a.usernames?.isEmpty == false)
+                                ? usernamesDisplay(a.usernames ?? []) : nil,
                             nick: nick
                         ) {
-                            DSButton(title: starred ? "Starred" : "Star", selected: starred) { toggleStar() }
-                            DSButton(title: "Edit") { beginEditing() }
-                            OpenInWebButton(path: "auth/\(authorId)")
-                            DSButton(title: "Delete") { confirmingDelete = true }
+                            HStack(spacing: DS.Space.sm) {
+                                StarButton(starred: starred, shortcut: "Ctrl+S") { toggleStar() }
+                                DSButton(title: "Edit", shortcut: "Ctrl+E") { beginEditing() }
+                                DSButton(title: "Show Notes", shortcut: "v") {
+                                    router.push(.authorNotes(id: authorId))
+                                }
+                                EntityWebButton(url: state.webURL(path: "auth/\(authorId)"))
+                                DSButton(title: "Delete", shortcut: "#") { confirmingDelete = true }
+                            }
                         }
-                        .confirmationDialog("Delete this author?", isPresented: $confirmingDelete) {
+                        .confirmationDialog("Do you want to permanently delete '\(a.name ?? "")'?",
+                                            isPresented: $confirmingDelete) {
                             Button("Delete", role: .destructive) { deleteAuthor() }
-                        }
-                        if let names = a.usernames, !names.isEmpty {
-                            Text(names.map { "@\($0)" }.joined(separator: "  "))
-                                .font(DS.ui(12)).foregroundStyle(DS.muted)
+                            Button("Cancel", role: .cancel) {}
                         }
                     }
                 }
                 .listRowSeparator(.hidden)
-                // No "Works" heading: the web lists the works directly
-                // under the header, in citation form. `v` hides them.
-                if !notesOnly {
+                // No "Works" heading: the web lists the works
+                // directly under the header, in citation form;
+                // Edited/Translated group under their headings.
                 Section {
                     ForEach(works, id: \.stableId) { w in
                         NavigationLink { WorkDetailView(workId: w._id ?? "") } label: {
@@ -622,30 +1096,46 @@ struct AuthorDetailView: View {
                         }
                     }
                 }
-                }
-                if !notesAbout.isEmpty {
-                    Section(header: Text("Notes about \(a.name ?? "this author") — showing \(notesAbout.count)")) {
-                        ForEach(notesAbout, id: \.stableId) { n in
-                            NavigationLink { NoteDetailView(noteId: n._id ?? "") } label: { NoteFlowRow(note: n) }
+                // Author-only notes (web order: before Notes
+                // about, no heading), in result form.
+                if !authorOnly.isEmpty {
+                    Section {
+                        ForEach(authorOnly, id: \.stableId) { n in
+                            NavigationLink { NoteDetailView(noteId: n._id ?? "") } label: { NoteResultRow(note: n) }
                         }
                         .listRowSeparator(.hidden)
                     }
                 }
-                Section {
-                    NavigationLink { AuthorAllNotesView(authorId: authorId, authorName: a.name ?? "Author") } label: {
-                        Text("See all notes").font(DS.ui(13)).foregroundStyle(DS.accent)
+                if !notesAbout.isEmpty {
+                    Section(header: Text(notesAboutTotal > notesAbout.count
+                        ? "Notes about \(a.name ?? "this author") (showing \(groupedCount(notesAbout.count)) of \(groupedCount(notesAboutTotal)))"
+                        : "Notes about \(a.name ?? "this author")")) {
+                        ForEach(notesAbout, id: \.stableId) { n in
+                            NavigationLink { NoteDetailView(noteId: n._id ?? "") } label: { NoteResultRow(note: n) }
+                        }
+                        .listRowSeparator(.hidden)
                     }
                 }
-                .listRowSeparator(.hidden)
-                Section(header: Text("Notes — showing \(notes.count) of \(a.note_count ?? notes.count)")) {
-                    ForEach(notes, id: \.stableId) { n in
-                        NavigationLink { NoteDetailView(noteId: n._id ?? "") } label: { NoteRow(note: n) }
+                if unfetchedNotes > 0 {
+                    Section {
+                        HStack(spacing: DS.Space.xs) {
+                            Text("\(groupedCount(unfetchedNotes)) more notes not shown.")
+                                .foregroundStyle(DS.muted)
+                            Button("See all notes") { router.push(.authorNotes(id: authorId)) }
+                                .buttonStyle(DSButtonStyle(size: .labelOnly))
+                                .foregroundStyle(DS.accent)
+                        }
+                        .font(DS.ui(DS.FontSize.md))
+                        .frame(maxWidth: .infinity, alignment: .center)
                     }
                     .listRowSeparator(.hidden)
-                    if notes.count >= 500 { DSButton(title: "Load more") { Task { await loadMoreNotes() } } }
                 }
             } else if loaded {
-                MissingEntityView(type: "auth", id: authorId)
+                Section {
+                    Text(error ?? "Load failed.").font(DS.ui(DS.FontSize.md)).foregroundStyle(DS.danger)
+                    DSButton(title: "Retry") { Task { await load() } }
+                }
+                .listRowSeparator(.hidden)
             } else {
                 LoadingBlock()
             }
@@ -653,68 +1143,83 @@ struct AuthorDetailView: View {
         .listStyle(.plain)
         .listSectionSeparator(.hidden)
         .background {
-            EntityShortcutButtons(
-                editing: editing,
+            EntityKeyboardScope(
+                editing: editor.editing,
                 onEdit: beginEditing, onSave: saveEdit,
-                onExitEdit: { editing = false },
+                onExitEdit: { editor.cancel() },
                 onToggleStar: toggleStar,
                 onDelete: { confirmingDelete = true },
-                onViewNotes: { notesOnly.toggle() }
+                // `v` is a real route (web /auth/:id/notes), never
+                // a local hide (plan §2.5).
+                onViewNotes: { router.push(.authorNotes(id: authorId)) }
             )
         }
-        .navigationTitle("Author")
+        .keyboardTextInput(focusedField != nil)
+        .navigationTitle(author.map { titleWithNick($0.name ?? "Author", nick: nick) } ?? "Author")
         .task { await load() }
+        .onChange(of: editor.editing) { if editor.editing { focusedField = .name } }
     }
 
     private func beginEditing() {
-        guard let a = author else { return }
-        editName = a.name ?? ""
-        editUsernames = (a.usernames ?? []).joined(separator: ", ")
-        editBirth = a.birth_year.map(String.init) ?? ""
-        editDeath = a.death_year.map(String.init) ?? ""
-        editing = true
+        editor.begin()
     }
 
     private var starred: Bool { state.pins.contains { $0.type == "auth" && $0.id == authorId } }
 
     private func saveEdit() {
-        guard var a = author else { return }
-        a.name = editName
-        a.usernames = editUsernames.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        a.birth_year = Int(editBirth)
-        a.death_year = Int(editDeath)
+        guard editor.editing, let current = author else { return }
+        let draft = editor.values
+        let body = draft.updateBody(comparedTo: editor.saved)
         Task {
-            do { author = try await state.client.updateAuthor(id: authorId, a); editing = false }
-            catch { self.error = "Save failed — retry." }
+            do {
+                try await state.client.updateAuthor(id: authorId, body: body)
+                author = draft.applied(to: current)
+                editor.markSaved()
+                error = nil
+            } catch { self.error = "Save failed — still editing: \(describe(error))" }
         }
-    }
-
-    private func loadMoreNotes() async {
-        do { notes += try await state.client.authorNotes(id: authorId, skip: notes.count, limit: 500) }
-        catch { self.error = "Load more failed: \(describe(error))" }
     }
 
     private func deleteAuthor() {
         Task {
-            do { try await state.client.deleteAuthor(id: authorId); dismiss() }
-            catch { self.error = "Delete failed: \(describe(error))" }
+            do {
+                try await state.client.deleteAuthor(id: authorId)
+                dismissToHome(router: router)
+            } catch { self.error = "Delete failed: \(describe(error))" }
         }
     }
 
+    /// The author fetch gates Missing (404 only); works, notes,
+    /// credits and notes-about load independently behind it so
+    /// one failing list cannot blank the page (plan §2.6).
     private func load() async {
         do {
-            async let a = state.client.author(id: authorId)
-            async let w = state.client.authorWorks(id: authorId)
-            async let n = state.client.authorNotes(id: authorId)
-            let (aa, ww, nn) = try await (a, w, n)
-            author = aa; works = ww; notes = nn; loaded = true
-            nick = await state.nick(type: "auth", id: authorId)
-            if let credits = try? await state.client.authorCredits(id: authorId) {
-                editedWorks = credits.edited ?? []
-                translatedWorks = credits.translated ?? []
-            }
-            notesAbout = (try? await state.client.notesAboutAuthor(id: authorId)) ?? []
-        } catch { self.error = "Load failed: \(describe(error))"; loaded = true }
+            let a = try await state.client.author(id: authorId)
+            author = a
+            editor.load(AuthorDraft(a))
+            loaded = true
+            missing = false
+            error = nil
+        } catch {
+            loaded = true
+            if isNotFoundError(error) { missing = true }
+            else { self.error = "Load failed: \(describe(error))" }
+            return
+        }
+        nick = await state.nick(type: "auth", id: authorId)
+        works = (try? await state.client.authorWorks(id: authorId)) ?? []
+        if let page = try? await state.client.authorNotesPaged(id: authorId) {
+            authorNotes = page.value
+            unfetchedNotes = unfetchedCount(total: page.total, fetched: page.value.count)
+        }
+        if let credits = try? await state.client.authorCredits(id: authorId) {
+            editedWorks = credits.edited ?? []
+            translatedWorks = credits.translated ?? []
+        }
+        if let about = try? await state.client.notesAboutAuthorPaged(id: authorId) {
+            notesAbout = about.value
+            notesAboutTotal = about.total ?? about.value.count
+        }
     }
 
     private func toggleStar() {
@@ -723,123 +1228,124 @@ struct AuthorDetailView: View {
     }
 }
 
-/// Every note by or on works by this author (web AuthorNotes),
-/// grouped by work where there is one.
+/// Every note by or on works by this author (web AuthorNotes,
+/// the `authorNotes` route): one ungrouped list, replace-paged
+/// at 500 — the web page passes `useGroupings` nowhere live,
+/// so the old by-work grouping is gone (plan U7).
 struct AuthorAllNotesView: View {
     @EnvironmentObject var state: AppState
     let authorId: String
+    /// Call sites that already loaded the author pass the name;
+    /// route-driven arrivals fetch it for the title.
     let authorName: String
-    @State private var notes: [Note] = []
-    @State private var loaded = false
-    @State private var error: String?
+    @State private var fetchedName = ""
 
-    private var groups: [(work: String, notes: [Note])] {
-        var order: [String] = []
-        var byWork: [String: [Note]] = [:]
-        for n in notes {
-            let key = n.work?.name ?? "No work"
-            if byWork[key] == nil { order.append(key) }
-            byWork[key, default: []].append(n)
-        }
-        return order.map { ($0, byWork[$0] ?? []) }
+    private var displayName: String {
+        authorName.isEmpty ? fetchedName : authorName
     }
 
     var body: some View {
-        List {
-            if let error { Text(error).font(DS.ui(12)).foregroundStyle(DS.danger) }
-            if !loaded { LoadingBlock() }
-            ForEach(groups, id: \.work) { group in
-                Section(group.work) {
-                    ForEach(group.notes, id: \.stableId) { n in
-                        NavigationLink { NoteDetailView(noteId: n._id ?? "") } label: { NoteFlowRow(note: n) }
-                    }
-                    .listRowSeparator(.hidden)
-                }
-                .listRowInsets(.standardRow)
-            }
-        }
-        .listStyle(.plain)
-        .listSectionSeparator(.hidden)
-        .navigationTitle("All notes")
+        NoteListView(
+            fetchPage: { page in
+                let r = try await state.client.authorAllNotesPaged(
+                    id: authorId,
+                    skip: (page - 1) * entityNotesPageSize, limit: entityNotesPageSize)
+                return (r.value, r.total)
+            },
+            pageSize: entityNotesPageSize
+        )
+        .navigationTitle(displayName.isEmpty ? "All notes" : "\(displayName) - Notes")
         .task {
-            do { notes = try await state.client.authorAllNotes(id: authorId) }
-            catch { self.error = "Load failed: \(describe(error))" }
-            loaded = true
+            if authorName.isEmpty {
+                fetchedName = (try? await state.client.author(id: authorId))?.name ?? ""
+            }
         }
     }
 }
 
+/// Idea page (web Idea.tsx, plan U9): staged editing via the
+/// shared EntityEditor; the person checkbox stays a native
+/// Toggle; the overview is collapsible and open by default.
 struct IdeaDetailView: View {
     @EnvironmentObject var state: AppState
+    @EnvironmentObject var router: AppRouter
     let ideaId: String
     @State private var idea: Idea?
+    @State private var editor = EntityEditor<IdeaDraft>(empty: IdeaDraft())
     @State private var works: [Work] = []
     @State private var notes: [Note] = []
+    @State private var missing = false
     @State private var loaded = false
     @State private var error: String?
-    @State private var editing = false
-    @State private var editName = ""
-    @State private var editStart = ""
-    @State private var editEnd = ""
-    @State private var editPerson = false
-    @State private var editText = ""
-    @State private var showingNarrow = false
+    private enum Field: Hashable { case name, start, end, overview }
+    @FocusState private var focusedField: Field?
     @State private var confirmingDelete = false
     @State private var newNoteId: String?
     @State private var showingNewNote = false
     @State private var nick: String?
-    @State private var notesOnly = false
     @Environment(\.dismiss) private var dismiss
+
+    private static let fieldChain = FormFocusChain<Field>(
+        order: [.name, .start, .end, .overview])
 
     var body: some View {
         List {
-            if let error { Text(error).font(DS.ui(12)).foregroundStyle(DS.danger) }
-            if let i = idea {
+            if let error { Text(error).font(DS.ui(DS.FontSize.sm)).foregroundStyle(DS.danger) }
+            if missing {
+                MissingEntityView(type: "idea", id: ideaId)
+                    .listRowSeparator(.hidden)
+            } else if let i = idea {
                 Section {
-                    if editing {
-                        editLabel("Name")
-                        TextField("Name", text: $editName).dsInput().font(DS.ui(14))
-                        editLabel("Start year")
-                        TextField("Start year", text: $editStart).dsInput().font(DS.ui(13))
-                        editLabel("End year")
-                        TextField("End year", text: $editEnd).dsInput().font(DS.ui(13))
-                        Toggle("This idea is a person", isOn: $editPerson).font(DS.ui(13))
-                        editLabel("Overview")
-                        TextField("Overview", text: $editText, axis: .vertical).dsInput().font(DS.reading(14))
-                        HStack(spacing: 6) {
-                            DSButton(title: "Done") { saveEdit() }
-                            DSButton(title: "Cancel") { editing = false }
-                            Spacer()
-                        }
+                    if editor.editing {
+                        DSLabel(text: "Name", variant: .topLevel)
+                        TextField("Name", text: $editor.values.name)
+                            .dsInput(.topLevel, focused: $focusedField, equals: .name)
+                            .onTabKey { FormFocus.move($focusedField, chain: Self.fieldChain, backward: $0) }
+                        DSLabel(text: "Start Year", variant: .topLevel)
+                        TextField("Start Year", text: $editor.values.startYearText)
+                            .dsInput(.topLevel, focused: $focusedField, equals: .start)
+                            .onTabKey { FormFocus.move($focusedField, chain: Self.fieldChain, backward: $0) }
+                        DSLabel(text: "End Year", variant: .topLevel)
+                        TextField("End Year", text: $editor.values.endYearText)
+                            .dsInput(.topLevel, focused: $focusedField, equals: .end)
+                            .onTabKey { FormFocus.move($focusedField, chain: Self.fieldChain, backward: $0) }
+                        // Native-keep: the web checkbox as a Toggle.
+                        Toggle("This idea is a person", isOn: $editor.values.person)
+                            .font(DS.ui(DS.FontSize.md))
+                        DSLabel(text: "Overview", variant: .topLevel)
+                        TextField("Overview", text: $editor.values.text, axis: .vertical)
+                            .dsInput(.topLevel, focused: $focusedField, equals: .overview)
+                            .onTabKey { FormFocus.move($focusedField, chain: Self.fieldChain, backward: $0) }
+                        EntityEditActions(onDone: saveEdit, onCancel: { editor.cancel() })
                     } else {
-                        // Web entity-page-header: title left, quiet
-                        // bordered toolbar buttons top-right, nick under.
                         EntityPageHeader(
                             name: i.name ?? "(unnamed)",
-                            byline: [i.person == true ? "Person" : nil,
-                                     i.start_year.map(String.init), i.end_year.map(String.init)]
+                            byline: [i.person == true ? "Person" : nil, yearsLabel(i)]
                                 .compactMap { $0 }.joined(separator: " • "),
                             nick: nick
                         ) {
-                            DSButton(title: starred ? "Starred" : "Star", selected: starred) { toggleStar() }
-                            DSButton(title: "Edit") { beginEditing() }
-                            DSButton(title: "Add Note") { addNoteForIdea() }
-                            NavigationLink { NotesView(initialIdea: PickOption(id: ideaId, name: i.name ?? "Idea")) } label: { DSButtonLabel(title: "Narrow") }.buttonStyle(.plain)
-                            OpenInWebButton(path: "idea/\(ideaId)")
-                            DSButton(title: "Delete") { confirmingDelete = true }
+                            HStack(spacing: DS.Space.sm) {
+                                StarButton(starred: starred, shortcut: "Ctrl+S") { toggleStar() }
+                                DSButton(title: "Edit", shortcut: "Ctrl+E") { beginEditing() }
+                                DSButton(title: "Add Note", shortcut: "Ctrl+N") { addNoteForIdea() }
+                                DSButton(title: "Narrow", shortcut: "f") {
+                                    router.navigateFilter(piles: [], ideas: [PickOption(id: ideaId, name: i.name ?? "Idea")])
+                                }
+                                EntityWebButton(url: state.webURL(path: "idea/\(ideaId)"))
+                                DSButton(title: "Delete", shortcut: "#") { confirmingDelete = true }
+                            }
                         }
-                        .confirmationDialog("Delete this idea?", isPresented: $confirmingDelete) {
+                        .confirmationDialog("Do you want to permanently delete '\(i.name ?? "")'?",
+                                            isPresented: $confirmingDelete) {
                             Button("Delete", role: .destructive) { deleteIdea() }
+                            Button("Cancel", role: .cancel) {}
                         }
-                        if let t = i.text, !t.isEmpty {
-                            DSLabel(text: "Overview")
-                            NoteText(text: t, size: 14.5)
-                                .foregroundStyle(DS.ink)
-                        }
+                        EntityOverviewView(text: i.text)
                     }
                 }
                 .listRowSeparator(.hidden)
-                if !works.isEmpty && !notesOnly {
+                // Web WorkList hideWhenEmpty on the idea page.
+                if !works.isEmpty {
                     Section {
                         ForEach(works, id: \.stableId) { w in
                             NavigationLink { WorkDetailView(workId: w._id ?? "") } label: {
@@ -857,11 +1363,12 @@ struct IdeaDetailView: View {
                 .navigationDestination(isPresented: $showingNewNote) {
                     NoteDetailView(noteId: newNoteId ?? "", editFirst: true)
                 }
-                .navigationDestination(isPresented: $showingNarrow) {
-                    NotesView(initialIdea: PickOption(id: ideaId, name: idea?.name ?? "Idea"))
-                }
             } else if loaded {
-                MissingEntityView(type: "idea", id: ideaId)
+                Section {
+                    Text(error ?? "Load failed.").font(DS.ui(DS.FontSize.md)).foregroundStyle(DS.danger)
+                    DSButton(title: "Retry") { Task { await load() } }
+                }
+                .listRowSeparator(.hidden)
             } else {
                 LoadingBlock()
             }
@@ -869,42 +1376,51 @@ struct IdeaDetailView: View {
         .listStyle(.plain)
         .listSectionSeparator(.hidden)
         .background {
-            EntityShortcutButtons(
-                editing: editing,
+            EntityKeyboardScope(
+                editing: editor.editing,
                 onEdit: beginEditing, onSave: saveEdit,
-                onExitEdit: { editing = false },
+                onExitEdit: { editor.cancel() },
                 onToggleStar: toggleStar,
                 onDelete: { confirmingDelete = true },
                 onNewNote: addNoteForIdea,
-                onViewNotes: { notesOnly.toggle() },
-                onNarrow: { showingNarrow = true }
+                onNarrow: {
+                    router.navigateFilter(piles: [], ideas: [PickOption(id: ideaId, name: idea?.name ?? "Idea")])
+                }
             )
         }
-        .navigationTitle("Idea")
+        .keyboardTextInput(focusedField != nil)
+        .navigationTitle(idea.map { titleWithNick($0.name ?? "Idea", nick: nick) } ?? "Idea")
         .task { await load() }
+        .onChange(of: editor.editing) { if editor.editing { focusedField = .name } }
     }
 
     private func beginEditing() {
-        guard let i = idea else { return }
-        editName = i.name ?? ""; editStart = i.start_year.map(String.init) ?? ""
-        editEnd = i.end_year.map(String.init) ?? ""; editPerson = i.person ?? false
-        editText = i.text ?? ""
-        editing = true
+        editor.begin()
     }
 
     private var starred: Bool { state.pins.contains { $0.type == "idea" && $0.id == ideaId } }
 
     private func saveEdit() {
-        guard var i = idea else { return }
-        i.name = editName; i.start_year = Int(editStart); i.end_year = Int(editEnd); i.person = editPerson; i.text = editText
+        guard editor.editing, let current = idea else { return }
+        let draft = editor.values
+        let body = draft.updateBody(comparedTo: editor.saved)
         Task {
-            do { idea = try await state.client.updateIdea(id: ideaId, i); editing = false }
-            catch { self.error = "Save failed: \(describe(error))" }
+            do {
+                try await state.client.updateIdea(id: ideaId, body: body)
+                idea = draft.applied(to: current)
+                editor.markSaved()
+                error = nil
+            } catch { self.error = "Save failed — still editing: \(describe(error))" }
         }
     }
 
     private func deleteIdea() {
-        Task { do { try await state.client.deleteIdea(id: ideaId); dismiss() } catch { self.error = "Delete failed: \(describe(error))" } }
+        Task {
+            do {
+                try await state.client.deleteIdea(id: ideaId)
+                dismissToHome(router: router)
+            } catch { self.error = "Delete failed: \(describe(error))" }
+        }
     }
 
     private func loadMoreNotes() async {
@@ -923,15 +1439,25 @@ struct IdeaDetailView: View {
         }
     }
 
+    /// The idea fetch gates Missing (404 only); works and
+    /// notes load independently behind it (plan §2.6).
     private func load() async {
         do {
-            async let i = state.client.idea(id: ideaId)
-            async let w = state.client.ideaWorks(id: ideaId)
-            async let n = state.client.ideaNotes(id: ideaId)
-            let (ii, ww, nn) = try await (i, w, n)
-            idea = ii; works = ww; notes = nn; loaded = true
-            nick = await state.nick(type: "idea", id: ideaId)
-        } catch { self.error = "Load failed: \(describe(error))"; loaded = true }
+            let i = try await state.client.idea(id: ideaId)
+            idea = i
+            editor.load(IdeaDraft(i))
+            loaded = true
+            missing = false
+            error = nil
+        } catch {
+            loaded = true
+            if isNotFoundError(error) { missing = true }
+            else { self.error = "Load failed: \(describe(error))" }
+            return
+        }
+        nick = await state.nick(type: "idea", id: ideaId)
+        works = (try? await state.client.ideaWorks(id: ideaId)) ?? []
+        notes = (try? await state.client.ideaNotes(id: ideaId)) ?? []
     }
 
     private func toggleStar() {

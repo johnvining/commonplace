@@ -1,49 +1,54 @@
 import SwiftUI
 import CommonplaceKit
 
-/// All piles (mirrors /piles).
+/// All piles (web PileHome: `getAllPiles`, title "Piles", just
+/// the list). ScrollView + hairline rows (U5); the shell provides
+/// the stack, a row tap pushes the pile route. This screen owns
+/// loading; rows come from the dumb PileBrowseList (plan U9).
+/// Web PileHome has no search/create — the native extras live in
+/// the shell chrome instead of the page (`.searchable` + a
+/// toolbar create prompt), kept as a flagged §6.4 decision (U10).
 struct PileListView: View {
     @EnvironmentObject var state: AppState
-    @State private var piles: [Pile] = []
+    @EnvironmentObject var router: AppRouter
+    @State private var piles: [Pile]? = nil
     @State private var error: String?
     @State private var query = ""
     @State private var searchTask: Task<Void, Never>?
+    @State private var showingCreate = false
     @State private var newName = ""
-    @State private var newPileId: String?
-    @State private var showingNew = false
 
     var body: some View {
-        NavigationStack {
-            List {
-                if let error { Text(error).font(DS.ui(12)).foregroundStyle(DS.danger) }
-                Section {
-                    TextField("Search piles", text: $query)
-                        .font(DS.ui(14))
-                        .onChange(of: query) { scheduleSearch() }
-                    HStack {
-                        TextField("New pile name", text: $newName)
-                            .font(DS.ui(14))
-                        Button("Create") { create() }.disabled(newName.trimmingCharacters(in: .whitespaces).isEmpty)
-                    }
+        ScrollView {
+            VStack(spacing: 0) {
+                if let error {
+                    Text(error).font(DS.ui(12)).foregroundStyle(DS.danger)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, DS.Space.contentMargin)
+                        .padding(.vertical, DS.Space.sm)
                 }
-                .listRowSeparator(.hidden)
-                ForEach(piles, id: \.stableId) { p in
-                    NavigationLink { PileDetailView(pileId: p._id ?? "") } label: {
-                        EntityListRow(
-                            name: p.name ?? "(unnamed)",
-                            meta: [p.note_count.map { "\($0) notes" }, p.work_count.map { "\($0) works" }].compactMap { $0 }
-                        )
-                    }
-                }
-                .listRowSeparator(.hidden)
+                PileBrowseList(piles: piles) { router.push(.pile(id: $0)) }
             }
-            .refreshable { load() }
-            .navigationTitle("Piles")
-            .navigationDestination(isPresented: $showingNew) {
-                PileDetailView(pileId: newPileId ?? "")
-            }
-            .task { load() }
         }
+        .refreshable { load() }
+        .navigationTitle("Piles")
+        .searchable(text: $query, prompt: "Search piles")
+        .onChange(of: query) { scheduleSearch() }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button { newName = ""; showingCreate = true } label: {
+                    Image(systemName: "plus")
+                }
+                .help("New pile")
+                .accessibilityLabel("New pile")
+            }
+        }
+        .alert("New Pile", isPresented: $showingCreate) {
+            TextField("Pile name", text: $newName)
+            Button("Create") { create() }
+            Button("Cancel", role: .cancel) {}
+        }
+        .task { load() }
     }
 
     private func scheduleSearch() {
@@ -75,7 +80,10 @@ struct PileListView: View {
         Task {
             do {
                 let pile = try await state.client.createPile(name: name)
-                await MainActor.run { newName = ""; newPileId = pile._id; showingNew = pile._id != nil }
+                await MainActor.run {
+                    newName = ""
+                    if let id = pile._id { router.push(.pile(id: id)) }
+                }
                 load()
             } catch {
                 await MainActor.run { self.error = "Create failed — retry." }
@@ -92,8 +100,4 @@ struct PileListView: View {
             }
         }
     }
-}
-
-private extension Pile {
-    var stableId: String { _id ?? ["p", name].compactMap { $0 }.joined(separator: "|") }
 }

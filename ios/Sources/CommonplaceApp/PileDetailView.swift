@@ -1,106 +1,137 @@
 import SwiftUI
 import CommonplaceKit
 
-/// One pile: header, time-on-pile totals with Time-log link, works + notes
-/// (mirrors site/Pile.tsx).
+/// One pile (web Pile.tsx, plan U9): header, collapsible
+/// overview, the boxed time-on-pile line (reading + writing,
+/// hidden while editing), works then notes. Staged editing via
+/// the shared EntityEditor. The `pileNotes` route is the same
+/// page with the works section replaced by the full note list,
+/// and View notes / View all move between the two routes.
 struct PileDetailView: View {
     @EnvironmentObject var state: AppState
+    @EnvironmentObject var router: AppRouter
     let pileId: String
+    /// The `pileNotes` route (web Pile with showNotes): same page,
+    /// works section hidden from the start.
+    var startNotesOnly: Bool = false
     @State private var pile: Pile?
+    @State private var editor = EntityEditor<PileDraft>(empty: PileDraft())
     @State private var notes: [Note] = []
     @State private var works: [Work] = []
+    @State private var worksLoaded = false
     @State private var timeTotals: (total: Int, reading: Int, writing: Int, count: Int)?
+    @State private var missing = false
+    @State private var loaded = false
     @State private var error: String?
-    @State private var newName = ""
-    @State private var newStart = ""
-    @State private var newEnd = ""
-    @State private var newText = ""
-    @State private var editing = false
+    private enum Field: Hashable { case name, start, end, overview }
+    @FocusState private var focusedField: Field?
     @State private var confirmingDelete = false
     @State private var newNoteId: String?
     @State private var showingNewNote = false
-    @State private var showingNarrow = false
     @State private var notesOnly = false
     @State private var nick: String?
-    @State private var loaded = false
     @Environment(\.dismiss) private var dismiss
+
+    private static let fieldChain = FormFocusChain<Field>(
+        order: [.name, .start, .end, .overview])
 
     var body: some View {
         List {
-            if let error { Text(error).font(DS.ui(12)).foregroundStyle(DS.danger) }
-            if loaded && pile == nil {
+            if let error { Text(error).font(DS.ui(DS.FontSize.sm)).foregroundStyle(DS.danger) }
+            if missing {
                 MissingEntityView(type: "pile", id: pileId)
-            }
-            if pile != nil {
+                    .listRowSeparator(.hidden)
+            } else if pile != nil {
             Section {
-                if editing {
-                    DSLabel(text: "Name")
-                    TextField("Name", text: $newName)
-                        .dsInput()
-                        .font(DS.ui(14))
-                    DSLabel(text: "Start year")
-                    TextField("Start year", text: $newStart).dsInput().font(DS.ui(13))
-                    DSLabel(text: "End year")
-                    TextField("End year", text: $newEnd).dsInput().font(DS.ui(13))
-                    DSLabel(text: "Overview")
-                    TextField("Overview", text: $newText, axis: .vertical).dsInput().font(DS.reading(14))
-                    HStack(spacing: 6) {
-                        DSButton(title: "Done") { saveName() }
-                        DSButton(title: "Cancel") { editing = false }
-                        Spacer()
-                    }
+                if editor.editing {
+                    DSLabel(text: "Name", variant: .topLevel)
+                    TextField("Name", text: $editor.values.name)
+                        .dsInput(.topLevel, focused: $focusedField, equals: .name)
+                        .onTabKey { FormFocus.move($focusedField, chain: Self.fieldChain, backward: $0) }
+                    DSLabel(text: "Start Year", variant: .topLevel)
+                    TextField("Start Year", text: $editor.values.startYearText)
+                        .dsInput(.topLevel, focused: $focusedField, equals: .start)
+                        .onTabKey { FormFocus.move($focusedField, chain: Self.fieldChain, backward: $0) }
+                    DSLabel(text: "End Year", variant: .topLevel)
+                    TextField("End Year", text: $editor.values.endYearText)
+                        .dsInput(.topLevel, focused: $focusedField, equals: .end)
+                        .onTabKey { FormFocus.move($focusedField, chain: Self.fieldChain, backward: $0) }
+                    DSLabel(text: "Overview", variant: .topLevel)
+                    TextField("Overview", text: $editor.values.text, axis: .vertical)
+                        .dsInput(.topLevel, focused: $focusedField, equals: .overview)
+                        .onTabKey { FormFocus.move($focusedField, chain: Self.fieldChain, backward: $0) }
+                    EntityEditActions(onDone: saveEdit, onCancel: { editor.cancel() })
                 } else {
                     // Web entity header: title + nick left, standard
                     // buttons top-right, nothing at the bottom.
                     EntityPageHeader(
                         name: pile?.name ?? "",
-                        byline: [pile?.start_year.map(String.init), pile?.end_year.map(String.init)]
-                            .compactMap { $0 }.joined(separator: " • "),
+                        byline: pile.flatMap { yearsLabel($0) },
                         nick: nick,
                         splitPilePrefix: true
                     ) {
-                        DSButton(title: starred ? "Starred" : "Star", selected: starred) { toggleStar() }
-                        DSButton(title: "Edit") {
-                            newName = pile?.name ?? ""
-                            newStart = pile?.start_year.map(String.init) ?? ""
-                            newEnd = pile?.end_year.map(String.init) ?? ""
-                            newText = pile?.text ?? ""
-                            editing = true
+                        HStack(spacing: DS.Space.sm) {
+                            StarButton(starred: starred, shortcut: "Ctrl+S") { toggleStar() }
+                            DSButton(title: "Edit", shortcut: "Ctrl+E") { editor.begin() }
+                            DSButton(title: notesOnly ? "View all" : "View notes", shortcut: "v") {
+                                toggleNotesRoute()
+                            }
+                            DSButton(title: "Add Note", shortcut: "Ctrl+N") { addNote() }
+                            DSButton(title: "Narrow", shortcut: "f") {
+                                router.navigateFilter(
+                                    piles: [PickOption(id: pileId, name: pile?.name ?? "Pile")],
+                                    ideas: []
+                                )
+                            }
+                            EntityWebButton(url: state.webURL(path: "pile/\(pileId)"))
+                            DSButton(title: "Delete", shortcut: "#") { confirmingDelete = true }
                         }
-                        DSButton(title: "Add Note") { addNote() }
-                        NavigationLink {
-                            NotesView(initialPile: PickOption(id: pileId, name: pile?.name ?? "Pile"))
-                        } label: {
-                            DSButtonLabel(title: "Narrow")
-                        }
-                        .buttonStyle(.plain)
-                        OpenInWebButton(path: "pile/\(pileId)")
-                        DSButton(title: "Delete") { confirmingDelete = true }
                     }
-                    .confirmationDialog("Delete this pile?", isPresented: $confirmingDelete) {
+                    .confirmationDialog("Do you want to permanently delete '\(pile?.name ?? "")'?",
+                                        isPresented: $confirmingDelete) {
                         Button("Delete", role: .destructive) { deletePile() }
+                        Button("Cancel", role: .cancel) {}
                     }
                 }
-                // One quiet line, only when there is time (web parity).
-                if let t = timeTotals, t.count > 0 {
-                    HStack(spacing: 6) {
+                if !editor.editing {
+                    EntityOverviewView(text: pile?.text)
+                }
+                // Boxed (web .time-pile-summary), only when there
+                // is time, and never while editing.
+                if !editor.editing, let t = timeTotals, t.count > 0 {
+                    HStack(spacing: DS.Space.sm) {
                         Text("Time on this pile: \(formatMinutes(t.reading)) reading + \(formatMinutes(t.writing)) writing = \(formatMinutes(t.total)) total (\(t.count) \(t.count == 1 ? "entry" : "entries"))")
-                            .font(DS.ui(12)).foregroundStyle(DS.muted)
+                            .font(DS.ui(DS.FontSize.sm)).foregroundStyle(DS.muted)
+                        Text("·").foregroundStyle(DS.muted)
                         NavigationLink { TimeView(preselectSubject: TimeSubjectKey.pileKey(pileId: pileId)) } label: {
-                            Text("Open in Time log").font(DS.ui(12)).foregroundStyle(DS.accent)
+                            Text("Open in Time log").font(DS.ui(DS.FontSize.sm)).foregroundStyle(DS.accent)
                         }
                         .buttonStyle(.plain)
                     }
-                }
-                if !editing, let overview = pile?.text, !overview.isEmpty {
-                    DSLabel(text: "Overview")
-                    NoteText(text: overview, size: 14.5)
+                    .padding(.horizontal, DS.Space.xl)
+                    .padding(.vertical, DS.Space.md)
+                    .background(DS.surface)
+                    .overlay(RoundedRectangle(cornerRadius: DS.Radius.focusRing).stroke(DS.hairline, lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: DS.Radius.focusRing))
                 }
             }
             .listRowSeparator(.hidden)
-            }
-            if pile != nil && !works.isEmpty && !notesOnly {
+            } else if loaded {
                 Section {
+                    Text(error ?? "Load failed.").font(DS.ui(DS.FontSize.md)).foregroundStyle(DS.danger)
+                    DSButton(title: "Retry") { load() }
+                }
+                .listRowSeparator(.hidden)
+            } else {
+                LoadingBlock()
+            }
+            if pile != nil && !notesOnly {
+                Section {
+                    // Web WorkList (not hideWhenEmpty on Pile).
+                    if worksLoaded && works.isEmpty {
+                        Text("No works found.")
+                            .font(DS.ui(DS.FontSize.md)).italic().foregroundStyle(DS.muted)
+                    }
                     ForEach(works, id: \.stableId) { w in
                         NavigationLink { WorkDetailView(workId: w._id ?? "") } label: {
                             WorkListRow(work: w)
@@ -109,6 +140,7 @@ struct PileDetailView: View {
                     .listRowSeparator(.hidden)
                 }
             }
+            if pile != nil {
             Section {
                 ForEach(notes, id: \.stableId) { n in
                     NavigationLink { NoteDetailView(noteId: n._id ?? "") } label: {
@@ -120,74 +152,96 @@ struct PileDetailView: View {
             .navigationDestination(isPresented: $showingNewNote) {
                 NoteDetailView(noteId: newNoteId ?? "", editFirst: true)
             }
-            .navigationDestination(isPresented: $showingNarrow) {
-                NotesView(initialPile: PickOption(id: pileId, name: pile?.name ?? "Pile"))
             }
         }
         .listStyle(.plain)
         .listSectionSeparator(.hidden)
         .background {
-            EntityShortcutButtons(
-                editing: editing,
-                onEdit: {
-                    newName = pile?.name ?? ""
-                    newStart = pile?.start_year.map(String.init) ?? ""
-                    newEnd = pile?.end_year.map(String.init) ?? ""
-                    newText = pile?.text ?? ""
-                    editing = true
-                },
-                onSave: saveName,
-                onExitEdit: { editing = false },
+            EntityKeyboardScope(
+                editing: editor.editing,
+                onEdit: { editor.begin() },
+                onSave: saveEdit,
+                onExitEdit: { editor.cancel() },
                 onToggleStar: toggleStar,
                 onDelete: { confirmingDelete = true },
                 onNewNote: addNote,
-                onViewNotes: { notesOnly.toggle() },
-                onNarrow: { showingNarrow = true }
+                // `v` is a real route (web /pile/:id/notes and back).
+                onViewNotes: toggleNotesRoute,
+                onNarrow: {
+                    router.navigateFilter(
+                        piles: [PickOption(id: pileId, name: pile?.name ?? "Pile")],
+                        ideas: []
+                    )
+                }
             )
         }
-        .navigationTitle("Pile")
-        .task { load() }
+        .keyboardTextInput(focusedField != nil)
+        .navigationTitle(pile.map { titleWithNick($0.name ?? "Pile", nick: nick) } ?? "Pile")
+        .task {
+            if startNotesOnly { notesOnly = true }
+            load()
+        }
+        .onChange(of: editor.editing) { if editor.editing { focusedField = .name } }
     }
 
     private var starred: Bool {
         state.pins.contains { $0.type == "pile" && $0.id == pileId }
     }
 
+    private func toggleNotesRoute() {
+        router.push(startNotesOnly ? .pile(id: pileId) : .pileNotes(id: pileId))
+    }
+
+    /// The pile fetch gates Missing (404 only); works, notes
+    /// and time totals load independently behind it — a failure
+    /// there must not take down the whole pile page (#403).
     private func load() {
         Task {
             do {
-                async let p = state.client.pile(id: pileId)
-                async let n = state.client.pileNotes(id: pileId)
-                async let w = state.client.pileWorks(id: pileId)
-                let (pp, nn, ww) = try await (p, n, w)
-                await MainActor.run { pile = pp; notes = nn; works = ww; loaded = true }
-                let fetched = await state.nick(type: "pile", id: pileId)
-                await MainActor.run { nick = fetched }
-                // Time totals are decoration: a failure there must not
-                // take down the whole pile page (#403).
-                let tt = (try? await state.client.listTimeEntries(pile: pileId, limit: 1000)) ?? []
-                let r = tt.filter { $0.kind == "reading" }.reduce(0) { $0 + ($1.minutes ?? 0) }
-                let wr = tt.filter { $0.kind == "writing" }.reduce(0) { $0 + ($1.minutes ?? 0) }
+                let p = try await state.client.pile(id: pileId)
                 await MainActor.run {
-                    pile = pp; notes = nn; works = ww; loaded = true
-                    timeTotals = (tt.reduce(0) { $0 + ($1.minutes ?? 0) }, r, wr, tt.count)
+                    pile = p
+                    editor.load(PileDraft(p))
+                    loaded = true
+                    missing = false
+                    error = nil
                 }
             } catch {
-                await MainActor.run { self.error = "Load failed: \(describe(error))"; loaded = true }
+                await MainActor.run {
+                    loaded = true
+                    if isNotFoundError(error) { missing = true }
+                    else { self.error = "Load failed: \(describe(error))" }
+                }
+                return
+            }
+            let fetched = await state.nick(type: "pile", id: pileId)
+            await MainActor.run { nick = fetched }
+            if let w = try? await state.client.pileWorks(id: pileId) {
+                await MainActor.run { works = w; worksLoaded = true }
+            }
+            if let n = try? await state.client.pileNotes(id: pileId) {
+                await MainActor.run { notes = n }
+            }
+            let tt = (try? await state.client.listTimeEntries(pile: pileId, limit: 1000)) ?? []
+            let totals = pileTimeTotals(tt)
+            await MainActor.run {
+                timeTotals = (totals.total, totals.reading, totals.writing, totals.count)
             }
         }
     }
 
-    private func saveName() {
+    private func saveEdit() {
+        guard editor.editing, let current = pile else { return }
+        let draft = editor.values
+        let body = draft.updateBody(comparedTo: editor.saved)
         Task {
-            var update = Pile()
-            update.name = newName
-            update.start_year = Int(newStart)
-            update.end_year = Int(newEnd)
-            update.text = newText
             do {
-                let saved = try await state.client.updatePile(id: pileId, update)
-                await MainActor.run { pile = saved; editing = false }
+                try await state.client.updatePile(id: pileId, body: body)
+                await MainActor.run {
+                    pile = draft.applied(to: current)
+                    editor.markSaved()
+                    error = nil
+                }
             } catch {
                 await MainActor.run { self.error = "Save failed — still editing: \(describe(error))" }
             }
@@ -218,7 +272,7 @@ struct PileDetailView: View {
         Task {
             do {
                 try await state.client.deletePile(id: pileId)
-                await MainActor.run { dismiss() }
+                dismissToHome(router: router)
             } catch {
                 await MainActor.run { self.error = "Delete failed — retry." }
             }
