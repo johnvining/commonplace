@@ -144,7 +144,6 @@ Implemented and awaiting check-off runs above; these are still open:
 - [ ] Runtime keyboard probe: plain keys vs typing contexts, duplicate winners
 - [ ] Note detail: staged one-save model; image reader + fullscreen lightbox; block markdown
 - [ ] Entities: 24px byline, two-row Work header editors, Missing/alias pages, ResultWork meta
-- [ ] Find: tag-results mode, search-row citations
-- [ ] Time: cards visuals (List vs web cards)
-- [ ] Flip: edit-in-place mode; File inline filing; Recent pages; standalone Filter section
+- [ ] Find: tag-results mode
+- [ ] Flip: edit-in-place mode; File inline filing; Recent pages
 - [ ] Devices: iPad pass, menu-bar run, widgets/Live Activity, deep-link click-through
