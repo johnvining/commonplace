@@ -992,13 +992,15 @@ struct NoteText: View {
     }
 
     private var parsed: AttributedString {
-        let key = text as NSString
+        // Full markdown (lists/headings/paragraphs), keyed apart from
+        // the inline-only flow rendering used in list rows.
+        let key = ("full:" + text) as NSString
         if let hit = FlowTextCache.shared.object(forKey: key) as? FlowTextBox {
             return hit.value
         }
         let value = (try? AttributedString(
             markdown: text,
-            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+            options: .init(interpretedSyntax: .full)
         )) ?? AttributedString(text)
         FlowTextCache.shared.setObject(FlowTextBox(value), forKey: key)
         return value

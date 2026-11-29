@@ -31,6 +31,7 @@ struct NoteDetailView: View {
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var uploading = false
     @State private var lightboxIndex: Int?
+    @State private var showFullscreenImage = false
     @State private var ocrResult: String?
     @State private var suggestedTitle: String?
     @State private var fewerFields = false
@@ -336,6 +337,11 @@ struct NoteDetailView: View {
             #endif
         }
         .background { noteShortcutButtons }
+        #if os(iOS)
+        .fullScreenCover(isPresented: $showFullscreenImage) { fullscreenImageView }
+        #else
+        .sheet(isPresented: $showFullscreenImage) { fullscreenImageView }
+        #endif
         .onChange(of: editing) { nowEditing in
             // Entering edit mode lands in Title, ready to type (web
             // edit form focus), instead of leaving focus nowhere.
@@ -395,6 +401,8 @@ struct NoteDetailView: View {
             VStack(spacing: 6) {
                 NoteImageView(data: imageDatas[idx], contentMode: .fit)
                     .frame(maxHeight: 420)
+                    .onTapGesture { showFullscreenImage = true }
+                    .help("View fullscreen")
                 HStack(spacing: 6) {
                     DSButton(title: "‹ Prev") { lightboxIndex = max(0, idx - 1) }.disabled(idx == 0).opacity(idx == 0 ? 0.5 : 1)
                     Text("\(idx + 1) / \(imageDatas.count)").font(DS.ui(11)).foregroundStyle(DS.muted)
@@ -402,6 +410,43 @@ struct NoteDetailView: View {
                     DSButton(title: "Close") { lightboxIndex = nil }
                 }
             }
+        }
+    }
+
+    /// Web fullscreen lightbox: black backdrop, image fit, tap/Esc out.
+    @ViewBuilder
+    private var fullscreenImageView: some View {
+        if let idx = lightboxIndex, imageDatas.indices.contains(idx) {
+            ZStack(alignment: .topTrailing) {
+                Color.black.ignoresSafeArea()
+                NoteImageView(data: imageDatas[idx], contentMode: .fit)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .onTapGesture { showFullscreenImage = false }
+                VStack(spacing: 8) {
+                    HStack {
+                        Spacer()
+                        Button { showFullscreenImage = false } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 22)).foregroundStyle(.white.opacity(0.9))
+                        }
+                        .buttonStyle(.plain)
+                        .keyboardShortcut(.escape)
+                        .help("Close")
+                    }
+                    Spacer()
+                    HStack(spacing: 6) {
+                        DSButton(title: "‹ Prev") { lightboxIndex = max(0, idx - 1) }
+                            .disabled(idx == 0).opacity(idx == 0 ? 0.5 : 1)
+                        Text("\(idx + 1) / \(imageDatas.count)").font(DS.ui(11)).foregroundStyle(.white.opacity(0.8))
+                        DSButton(title: "Next ›") { lightboxIndex = min(imageDatas.count - 1, idx + 1) }
+                            .disabled(idx >= imageDatas.count - 1).opacity(idx >= imageDatas.count - 1 ? 0.5 : 1)
+                    }
+                }
+                .padding(16)
+            }
+            #if os(macOS)
+            .frame(minWidth: 640, minHeight: 480)
+            #endif
         }
     }
 
