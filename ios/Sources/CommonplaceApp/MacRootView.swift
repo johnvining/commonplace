@@ -68,8 +68,9 @@ struct MacRootView: View {
 
     private func sidebarRow(_ s: (id: String, label: String, icon: String)) -> some View {
         HStack(spacing: 6) {
-            Label(s.label, systemImage: s.icon)
-            Spacer()
+            Image(systemName: s.icon).frame(width: 16)
+            Text(s.label).lineLimit(1).truncationMode(.tail)
+            Spacer(minLength: 4)
             // Grey total beside countable sections.
             if let count = sectionCount(s.id) {
                 Text("\(count)")

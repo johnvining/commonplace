@@ -552,7 +552,7 @@ struct NoteDetailView: View {
     /// The reading card (extracted so the List body type-checks).
     private func readingCard(note: Note) -> some View {
     HStack(alignment: .top, spacing: 12) {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             if !imageDatas.isEmpty {
                 // Web image row: every image once,
                 // small — never a giant cropped hero.

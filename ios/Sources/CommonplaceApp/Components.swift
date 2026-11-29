@@ -386,7 +386,7 @@ struct EntityListRow: View {
     var italicName: Bool = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 3) {
             Text(name)
                 .font(DS.ui(14))
                 .italic(italicName)
@@ -1008,23 +1008,38 @@ struct PillEditor: View {
 struct NoteText: View {
     let text: String
     var size: CGFloat = 15
+
     var body: some View {
-        Text(parsed)
-            .font(DS.reading(size))
-            .lineSpacing(5)
+        // Paragraphs of inline markdown. One full-markdown
+        // AttributedString in a List row could vanish when the row
+        // was clicked/highlighted; per-paragraph inline rendering is
+        // stable and looks the same.
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(paragraphs.enumerated()), id: \.offset) { _, paragraph in
+                Text(inline(paragraph))
+                    .font(DS.reading(size))
+                    .foregroundStyle(DS.ink)
+                    .lineSpacing(5)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
     }
 
-    private var parsed: AttributedString {
-        // Full markdown (lists/headings/paragraphs), keyed apart from
-        // the inline-only flow rendering used in list rows.
-        let key = ("full:" + text) as NSString
+    private var paragraphs: [String] {
+        text.components(separatedBy: "\n\n")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    private func inline(_ paragraph: String) -> AttributedString {
+        let key = ("inline:" + paragraph) as NSString
         if let hit = FlowTextCache.shared.object(forKey: key) as? FlowTextBox {
             return hit.value
         }
         let value = (try? AttributedString(
-            markdown: text,
-            options: .init(interpretedSyntax: .full)
-        )) ?? AttributedString(text)
+            markdown: paragraph,
+            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        )) ?? AttributedString(paragraph)
         FlowTextCache.shared.setObject(FlowTextBox(value), forKey: key)
         return value
     }

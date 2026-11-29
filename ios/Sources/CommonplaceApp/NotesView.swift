@@ -647,7 +647,7 @@ struct NoteFlowRow: View {
     let note: Note
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 8) {
             NoteFlowText(note: note, lines: 4)
             if (note.ideas?.isEmpty == false) || (note.piles?.isEmpty == false) {
                 NoteTagRow(note: note)
@@ -685,7 +685,9 @@ struct NoteRow: View {
     var full: Bool = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        // Breathing room between text, status and tags (was 2pt and
+        // read as one block); slim stays denser than full.
+        VStack(alignment: .leading, spacing: full ? 9 : 4) {
             HStack(alignment: .top, spacing: 6) {
                 // Worn marker: LEFT 4px amber stripe, web wornClass.
                 if (note.openCount ?? 0) >= 5 {
