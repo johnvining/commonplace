@@ -17,3 +17,9 @@ server/src/config/prodconfig.js
 site/.env.development
 site/.env.production
 server/.env
+
+# Parity harness generated output (U15)
+/site/test-results/
+/site/e2e/.auth/
+/parity/diffs/
+/parity/diff-results.json

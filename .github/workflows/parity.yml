@@ -1,0 +1,65 @@
+# Parity harness (U15, plan §4/§5) — macOS runner.
+# Layer order: existing gates -> seed -> web first slice ->
+# Mac UI-test compile -> diff -> workflow gate.
+# Full XCUITest *runs* (Mac host + simulators) stay manual
+# until runtime cost is measured; see parity/HARNESS.md.
+name: parity
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  parity:
+    runs-on: macos-14
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install server + site dependencies
+        run: |
+          (cd server && npm ci)
+          (cd site && npm ci)
+
+      - name: Layer 0 + 1 — existing gates and seed build
+        run: |
+          (cd server && npm run build && npm test)
+          (cd site && npm run typecheck && npm test)
+          ios/build.sh test
+
+      - name: Native builds
+        run: ios/build.sh all
+
+      - name: Layer 2 — Playwright first slice (web vs seed)
+        run: |
+          (cd site && npx playwright install --with-deps chromium)
+          (cd site && npx playwright test -g @slice)
+
+      - name: Layer 3 — Mac UI tests compile
+        run: |
+          xcodebuild build-for-testing \
+            -project ios/Commonplace.xcodeproj -scheme ParityMac \
+            -destination 'platform=macOS' \
+            -derivedDataPath ios/DerivedData CODE_SIGNING_ALLOWED=NO
+
+      - name: Layer 4 — pixel diff over available shots
+        run: node parity/diff.mjs
+
+      - name: Layer 6 — ticked boxes need fresh evidence
+        run: node scripts/check-workflows.mjs
+
+      - name: Upload parity artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: parity-artifacts
+          path: |
+            parity/shots/
+            parity/diff-results.json
+            parity/results/
+            site/test-results/
+          if-no-files-found: ignore
