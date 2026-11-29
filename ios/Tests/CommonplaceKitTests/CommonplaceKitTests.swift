@@ -92,13 +92,85 @@ final class SubjectKeyTests: XCTestCase {
     }
 }
 
+final class TimeSubjectServiceTests: XCTestCase {
+    private let pileHex = "0123456789abcdef01234567"
+    private let workHex = "fedcba9876543210fedcba98"
+
+    func testResolvePrefersRecentsThenPinThenSlug() {
+        let recents = [RecentSubject(key: "title:deep work", title: "Deep Work")]
+        XCTAssertEqual(resolveTimeSubject(key: "title:deep work", recents: recents)?.title, "Deep Work")
+        XCTAssertEqual(resolveTimeSubject(key: "title:deep work", pinLabel: "Pinned")?.title, "Pinned")
+        XCTAssertEqual(resolveTimeSubject(key: "title:deep work")?.title, "deep work")
+    }
+
+    func testResolveValidates24HexIds() {
+        XCTAssertEqual(resolveTimeSubject(key: "pile:\(pileHex)")?.pileId, pileHex)
+        XCTAssertEqual(resolveTimeSubject(key: "work:\(workHex)")?.workId, workHex)
+        XCTAssertNil(resolveTimeSubject(key: "pile:abc123"))
+        XCTAssertNil(resolveTimeSubject(key: "work:not-hex-at-all-xxxxxxxxxx"))
+        XCTAssertNil(resolveTimeSubject(key: ""))
+    }
+
+    func testLabelNeverLeaksRawKey() {
+        XCTAssertEqual(timeSubjectLabel(key: "pile:\(pileHex)"), "Pile")
+        XCTAssertEqual(timeSubjectLabel(key: "work:\(workHex)"), "Work")
+        let recents = [RecentSubject(key: "pile:\(pileHex)", title: "Notes",
+                                     pile: .init(id: pileHex, name: "Reading Pile"))]
+        XCTAssertEqual(timeSubjectLabel(key: "pile:\(pileHex)", recents: recents),
+                       "Reading Pile — Notes")
+    }
+
+    func testEntrySubjectKeyPileWinsAndUntitledFallback() throws {
+        let json = #"{"_id":"t1","title":"Draft","pile":"\#(pileHex)"}"#
+        let entry = try APIClient.makeDecoder().decode(TimeEntry.self, from: Data(json.utf8))
+        XCTAssertEqual(timeSubjectKey(for: entry).key, "pile:\(pileHex)")
+        var bare = TimeEntry()
+        bare.title = "  "
+        XCTAssertEqual(timeSubjectKey(for: bare).label, "Untitled")
+        XCTAssertEqual(timeSubjectKey(for: bare).key, "title:untitled")
+    }
+
+    func testOrderedValidation() {
+        XCTAssertEqual(timeEntryValidationError(title: "", pileId: nil, workId: nil, minutesText: "", date: ""),
+                       "Give the entry a title, a pile, or a work.")
+        XCTAssertEqual(timeEntryValidationError(title: "X", pileId: nil, workId: nil, minutesText: "0", date: ""),
+                       "Minutes must be a whole number of at least 1.")
+        XCTAssertEqual(timeEntryValidationError(title: "X", pileId: nil, workId: nil, minutesText: "30", date: ""),
+                       "Pick the day this time belongs to.")
+        XCTAssertNil(timeEntryValidationError(title: "X", pileId: nil, workId: nil, minutesText: "30", date: "2026-01-01"))
+    }
+
+    func testExplicitNullClearsEncode() throws {
+        let body = TimeEntryBody(pileIsNull: true, titleIsNull: true, workIsNull: true, kind: "reading", minutes: 5)
+        let object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(body)) as? [String: Any]
+        XCTAssertTrue(object?["title"] is NSNull)
+        XCTAssertTrue(object?["pile"] is NSNull)
+        XCTAssertTrue(object?["work"] is NSNull)
+    }
+
+    func testLocalDayParseStaysOnTheDay() {
+        let date = parseLocalDay("2026-11-25")!
+        XCTAssertEqual(localDayString(date), "2026-11-25")
+        XCTAssertNil(parseLocalDay("2026-13-01"))
+        XCTAssertNil(parseLocalDay("bogus"))
+    }
+
+    func testReadingPercent() {
+        XCTAssertEqual(timeReadingPercent(total: 0, reading: 0), 0)
+        XCTAssertEqual(timeReadingPercent(total: 3, reading: 1), 33)
+        XCTAssertEqual(timeReadingPercent(total: 200, reading: 150), 75)
+    }
+}
+
 final class NoteStatusDecodingTests: XCTestCase {
     func testNoteReviewFieldsDecodeTolerantly() throws {
         let json = """
         {"_id":"n1","title":"T","reviewedAt":"2026-11-20T10:00:00Z","reviewDueAt":"2026-11-27T10:00:00Z","lastOpenedAt":"2026-11-24T10:00:00Z","titleSource":"ai","embeddingHash":"abc","embeddingStale":true,"people":[{"_id":"a1","name":"Ada"}]}
         """
+        // `titleSource` was removed server-side (server/test/note.openai.test.js:
+        // it now 400s on write and is never emitted); decoding must simply
+        // tolerate the unknown key rather than surface it as a model field.
         let note = try APIClient.makeDecoder().decode(Note.self, from: Data(json.utf8))
-        XCTAssertEqual(note.titleSource, "ai")
         XCTAssertEqual(note.embeddingHash, "abc")
         XCTAssertEqual(note.embeddingStale, true)
         XCTAssertNotNil(note.reviewedAt)
@@ -172,6 +244,387 @@ final class TimerStateTests: XCTestCase {
     }
 }
 
+final class YearsLabelTests: XCTestCase {
+    // Web site/utils.ts formatYear/yearsLabel (plan U3): BC years,
+    // author b./d. forms, idea/pile ranges. The dash is U+2013.
+    func testFormatYear() {
+        XCTAssertEqual(formatYear(2020), "2020")
+        XCTAssertEqual(formatYear(0), "0")
+        XCTAssertEqual(formatYear(-384), "384 BC")
+    }
+
+    func testAuthorYears() {
+        XCTAssertEqual(yearsLabel(birthYear: 1924, deathYear: 2020), "1924\u{2013}2020")
+        XCTAssertEqual(yearsLabel(birthYear: 1962, deathYear: nil), "b. 1962")
+        XCTAssertEqual(yearsLabel(birthYear: nil, deathYear: 1980), "d. 1980")
+        XCTAssertNil(yearsLabel(birthYear: nil, deathYear: nil))
+        XCTAssertEqual(yearsLabel(birthYear: -384, deathYear: -322), "384 BC\u{2013}322 BC")
+        XCTAssertEqual(yearsLabel(birthYear: -384, deathYear: nil), "b. 384 BC")
+    }
+
+    func testRangeYears() {
+        XCTAssertEqual(yearsLabel(startYear: 1947, endYear: 1991), "1947\u{2013}1991")
+        XCTAssertEqual(yearsLabel(startYear: 1947, endYear: nil), "1947\u{2013}")
+        XCTAssertEqual(yearsLabel(startYear: nil, endYear: 1991), "\u{2013}1991")
+        XCTAssertEqual(yearsLabel(startYear: 1783, endYear: 1783), "1783")
+        XCTAssertNil(yearsLabel(startYear: nil, endYear: nil))
+        XCTAssertEqual(yearsLabel(startYear: -500, endYear: -400), "500 BC\u{2013}400 BC")
+    }
+
+    func testModelOverloads() {
+        var author = Author()
+        author.birth_year = 1924
+        author.death_year = 2020
+        XCTAssertEqual(yearsLabel(author), "1924\u{2013}2020")
+        var idea = Idea()
+        idea.start_year = 1783
+        idea.end_year = 1783
+        XCTAssertEqual(yearsLabel(idea), "1783")
+        var pile = Pile()
+        XCTAssertNil(yearsLabel(pile))
+        pile.start_year = -384
+        XCTAssertEqual(yearsLabel(pile), "384 BC\u{2013}")
+    }
+}
+
+final class KeyboardResolverTests: XCTestCase {
+    // Plan §2.7/U4, mirroring site/KeyboardContext.tsx: priorities
+    // autocomplete 0 > search/note-edit 1 > note-selected 2 >
+    // note-list 4 > flip 5 > entity-edit 6 > entity-page 7 > global 10.
+    func testScopePrioritiesMatchWeb() {
+        XCTAssertEqual(KeyboardScopeID.autocomplete.priority, 0)
+        XCTAssertEqual(KeyboardScopeID.searchBar.priority, 1)
+        XCTAssertEqual(KeyboardScopeID.noteEdit.priority, 1)
+        XCTAssertEqual(KeyboardScopeID.noteEditIdeas.priority, 1)
+        XCTAssertEqual(KeyboardScopeID.noteEditPiles.priority, 1)
+        XCTAssertEqual(KeyboardScopeID.noteEditLinks.priority, 1)
+        XCTAssertEqual(KeyboardScopeID.noteSelected.priority, 2)
+        XCTAssertEqual(KeyboardScopeID.noteList.priority, 4)
+        XCTAssertEqual(KeyboardScopeID.flip.priority, 5)
+        XCTAssertEqual(KeyboardScopeID.entityEdit.priority, 6)
+        XCTAssertEqual(KeyboardScopeID.entityPage.priority, 7)
+        XCTAssertEqual(KeyboardScopeID.global.priority, 10)
+    }
+
+    func testResolvePicksHighestPriorityScope() {
+        // Ctrl+S exists in note-edit (suggest), note-list (bulk
+        // suggest), entity-page (star) and autocomplete (AI ideas):
+        // the most specific active scope wins, exactly one binding.
+        let all: Set<KeyboardScopeID> = [.global, .entityPage, .noteList, .noteEdit, .autocomplete]
+        XCTAssertEqual(
+            KeyboardResolver.resolve(chord: .ctrl("s"), activeScopes: all)?.id,
+            ShortcutID.autocompleteSuggestIdeas)
+        XCTAssertEqual(
+            KeyboardResolver.resolve(
+                chord: .ctrl("s"),
+                activeScopes: all.subtracting([.autocomplete]))?.id,
+            ShortcutID.noteEditSuggest)
+        XCTAssertEqual(
+            KeyboardResolver.resolve(
+                chord: .ctrl("s"),
+                activeScopes: all.subtracting([.autocomplete, .noteEdit]))?.id,
+            ShortcutID.noteListSuggestSelected)
+        XCTAssertEqual(
+            KeyboardResolver.resolve(chord: .ctrl("s"), activeScopes: [.global, .entityPage])?.id,
+            ShortcutID.entityStar)
+        XCTAssertNil(KeyboardResolver.resolve(chord: .ctrl("s"), activeScopes: [.global]))
+        // Plain letters fall through note-list to global.
+        XCTAssertEqual(
+            KeyboardResolver.resolve(chord: .plain("h"), activeScopes: [.noteList, .global])?.id,
+            ShortcutID.globalHome)
+        XCTAssertEqual(
+            KeyboardResolver.resolve(chord: .plain("j"), activeScopes: [.noteList, .global])?.id,
+            ShortcutID.noteListNext)
+        // Search bar outranks note-edit on the priority-1 tie (it is
+        // a modal overlay above the page).
+        XCTAssertEqual(
+            KeyboardResolver.resolve(chord: .escape, activeScopes: [.searchBar, .noteEdit, .global])?.id,
+            ShortcutID.searchClose)
+        // Flip digits do not leak into the global view-mode digits.
+        XCTAssertEqual(
+            KeyboardResolver.resolve(chord: .plain("1"), activeScopes: [.flip, .global])?.id,
+            ShortcutID.flipFast)
+        XCTAssertEqual(
+            KeyboardResolver.resolve(chord: .ctrlShift("1"), activeScopes: [.flip, .global])?.id,
+            ShortcutID.globalViewFull)
+    }
+
+    func testEscapeAliasesNormalizeToEscape() {
+        XCTAssertTrue(KeyChord(key: ".", modifiers: [.command]).isEscapeAlias)
+        XCTAssertTrue(KeyChord(key: "[", modifiers: [.control]).isEscapeAlias)
+        // Web isEscapeAlias rejects shifted/alt and mixed Cmd+Ctrl forms.
+        XCTAssertFalse(KeyChord(key: ".", modifiers: [.command, .shift]).isEscapeAlias)
+        XCTAssertFalse(KeyChord(key: ".", modifiers: [.command, .control]).isEscapeAlias)
+        XCTAssertFalse(KeyChord(key: "[", modifiers: [.control, .option]).isEscapeAlias)
+        XCTAssertFalse(KeyChord.plain(".").isEscapeAlias)
+        XCTAssertEqual(KeyChord(key: ".", modifiers: [.command]).normalized, .escape)
+        XCTAssertEqual(KeyChord(key: "[", modifiers: [.control]).normalized, .escape)
+        XCTAssertEqual(KeyChord.plain("j").normalized, .plain("j"))
+        // The alias resolves exactly like a real Escape, layering included.
+        XCTAssertEqual(
+            KeyboardResolver.resolve(
+                chord: KeyChord(key: ".", modifiers: [.command]),
+                activeScopes: [.autocomplete, .noteEdit, .global])?.id,
+            ShortcutID.autocompleteClose)
+        XCTAssertEqual(
+            KeyboardResolver.resolve(
+                chord: KeyChord(key: "[", modifiers: [.control]),
+                activeScopes: [.noteEdit, .global])?.id,
+            ShortcutID.noteEditExit)
+    }
+
+    func testInputShield() {
+        // Outside fields everything dispatches; Cmd chords never
+        // trigger note keys (only explicit Cmd bindings / aliases).
+        XCTAssertTrue(KeyboardResolver.shouldDispatch(.plain("j"), inTextInput: false))
+        XCTAssertTrue(KeyboardResolver.shouldDispatch(.ctrl("a"), inTextInput: false))
+        XCTAssertFalse(KeyboardResolver.shouldDispatch(.cmd("c"), inTextInput: false))
+        XCTAssertTrue(KeyboardResolver.shouldDispatch(.cmd("k"), inTextInput: false))
+        // Inside fields only Escape, Enter and Ctrl combos escape;
+        // plain letters always type.
+        XCTAssertFalse(KeyboardResolver.shouldDispatch(.plain("j"), inTextInput: true))
+        XCTAssertFalse(KeyboardResolver.shouldDispatch(.plain("h"), inTextInput: true))
+        XCTAssertFalse(KeyboardResolver.shouldDispatch(.shift("3"), inTextInput: true))
+        XCTAssertTrue(KeyboardResolver.shouldDispatch(.escape, inTextInput: true))
+        XCTAssertTrue(KeyboardResolver.shouldDispatch(.returnKey, inTextInput: true))
+        XCTAssertTrue(KeyboardResolver.shouldDispatch(.ctrl("a"), inTextInput: true))
+        XCTAssertTrue(KeyboardResolver.shouldDispatch(.ctrlShift("1"), inTextInput: true))
+        XCTAssertTrue(KeyboardResolver.shouldDispatch(
+            KeyChord(key: ".", modifiers: [.command]), inTextInput: true))
+        XCTAssertFalse(KeyboardResolver.shouldDispatch(.cmd("k"), inTextInput: true) == false)
+        // Backspace escapes only for shortcut-allowing inputs (web
+        // data-allow-shortcuts, e.g. pill fields).
+        XCTAssertFalse(KeyboardResolver.shouldDispatch(.delete, inTextInput: true))
+        XCTAssertTrue(KeyboardResolver.shouldDispatch(
+            .delete, inTextInput: true, allowInputShortcuts: true))
+    }
+
+    func testTableHasNoDuplicateChordWithinAScope() {
+        var seen: [String: String] = [:]
+        for binding in ShortcutTable.all {
+            let key = "\(binding.scope)|\(binding.chord)"
+            XCTAssertNil(seen[key], "duplicate chord in scope: \(binding.id) vs \(seen[key] ?? "")")
+            seen[key] = binding.id
+        }
+        // Ids are unique too (help rows and action maps key on them).
+        XCTAssertEqual(Set(ShortcutTable.all.map(\.id)).count, ShortcutTable.all.count)
+    }
+
+    func testHelpSectionsAreMutuallyExclusiveLikeWeb() {
+        // Global always; Selecting vs Full never both (web HelpOverlay).
+        let selecting = HelpModel.sections(
+            activeScopes: [.global, .noteList], viewModeFull: false)
+        XCTAssertEqual(selecting.map(\.id), [.global, .selectingNotes])
+        let full = HelpModel.sections(
+            activeScopes: [.global, .noteList], viewModeFull: true)
+        XCTAssertEqual(full.map(\.id), [.global, .noteListFull])
+        // Search bar open hides the note-list sections entirely.
+        let searching = HelpModel.sections(
+            activeScopes: [.global, .noteList, .searchBar], viewModeFull: true)
+        XCTAssertEqual(searching.map(\.id), [.global, .searchBar])
+        // Entity + Flip + note-editing stack in web order.
+        let stacked = HelpModel.sections(
+            activeScopes: [.global, .entityEdit, .flip, .noteSelected], viewModeFull: true)
+        XCTAssertEqual(stacked.map(\.id), [.global, .entityPage, .flip, .noteEditing])
+        // Note-editing rows follow the mode: selected gets the star /
+        // nick / zoom rows, edit gets the text-tool rows, neither both.
+        let selectedRows = HelpModel.sections(
+            activeScopes: [.global, .noteSelected], viewModeFull: true)
+            .first { $0.id == .noteEditing }?.rows.map(\.id) ?? []
+        XCTAssertTrue(selectedRows.contains(ShortcutID.noteSelectedCopyNick))
+        XCTAssertFalse(selectedRows.contains(ShortcutID.noteEditFormat))
+        let editRows = HelpModel.sections(
+            activeScopes: [.global, .noteEdit], viewModeFull: true)
+            .first { $0.id == .noteEditing }?.rows.map(\.id) ?? []
+        XCTAssertTrue(editRows.contains(ShortcutID.noteEditFormat))
+        XCTAssertFalse(editRows.contains(ShortcutID.noteSelectedCopyNick))
+        // Every help row is a real table binding (help cannot lie).
+        let tableIds = Set(ShortcutTable.all.map(\.id))
+        for section in HelpModel.sections(
+            activeScopes: Set(KeyboardScopeID.allCases), viewModeFull: true) {
+            for row in section.rows {
+                XCTAssertTrue(tableIds.contains(row.id), "help row \(row.id) not in table")
+            }
+        }
+    }
+}
+
+final class FormFocusChainTests: XCTestCase {
+    private enum Field: Hashable { case title, text, take, url, page, authors }
+
+    func testClampsAtEndsByDefault() {
+        let chain = FormFocusChain<Field>(order: [.title, .text, .take])
+        XCTAssertEqual(chain.next(after: .title), .text)
+        XCTAssertEqual(chain.previous(before: .text), .title)
+        XCTAssertNil(chain.next(after: .take))
+        XCTAssertNil(chain.previous(before: .title))
+        XCTAssertNil(chain.next(after: .authors))
+    }
+
+    func testWrapsWhenAsked() {
+        let chain = FormFocusChain<Field>(order: [.title, .text, .authors], wraps: true)
+        XCTAssertEqual(chain.next(after: .authors), .title)
+        XCTAssertEqual(chain.previous(before: .title), .authors)
+    }
+
+    func testSkipsUnavailableFields() {
+        // Compact note edit: Take/URL/Page unmounted, Tab from Text
+        // must land on Authors and Shift-Tab back on Text.
+        let chain = FormFocusChain<Field>(
+            order: [.title, .text, .take, .url, .page, .authors], wraps: true)
+        let available: Set<Field> = [.title, .text, .authors]
+        XCTAssertEqual(chain.next(after: .text, available: available), .authors)
+        XCTAssertEqual(chain.previous(before: .authors, available: available), .text)
+        XCTAssertEqual(chain.next(after: .authors, available: available), .title)
+        XCTAssertNil(chain.next(after: .text, available: [.text]))
+    }
+}
+
+final class RouteTests: XCTestCase {
+    func testCommonplaceSchemeURLs() {
+        XCTAssertEqual(Route(url: URL(string: "commonplace://note/abc")!), .note(id: "abc", editFirst: false))
+        XCTAssertEqual(Route(url: URL(string: "commonplace://note/abc/edit")!), .note(id: "abc", editFirst: true))
+        XCTAssertEqual(Route(url: URL(string: "commonplace://work/w1")!), .work(id: "w1"))
+        XCTAssertEqual(Route(url: URL(string: "commonplace://read/w1")!), .read(workId: "w1"))
+        XCTAssertEqual(Route(url: URL(string: "commonplace://auth/a1")!), .author(id: "a1"))
+        XCTAssertEqual(Route(url: URL(string: "commonplace://idea/i1")!), .idea(id: "i1"))
+        XCTAssertEqual(Route(url: URL(string: "commonplace://pile/p1")!), .pile(id: "p1"))
+        XCTAssertEqual(Route(url: URL(string: "commonplace://nick/n123456")!), .noteByNick("n123456"))
+        XCTAssertEqual(Route(url: URL(string: "commonplace://time?subject=pile%3Aabc")!), .time(subject: "pile:abc"))
+        XCTAssertEqual(Route(url: URL(string: "commonplace://time")!), .time(subject: nil))
+        XCTAssertEqual(Route(url: URL(string: "commonplace://piles")!), .piles)
+        XCTAssertEqual(Route(url: URL(string: "commonplace://flip")!), .flip)
+        XCTAssertNil(Route(url: URL(string: "commonplace://bogus/x")!))
+    }
+
+    func testWebPathsMatchSiteRoutes() {
+        // Every path in site/App.tsx <Routes>.
+        XCTAssertEqual(Route(path: "/"), .notes)
+        XCTAssertEqual(Route(path: "/auth/a1"), .author(id: "a1"))
+        XCTAssertEqual(Route(path: "/auth/a1/notes"), .authorNotes(id: "a1"))
+        XCTAssertEqual(Route(path: "/file"), .files)
+        XCTAssertEqual(Route(path: "/flip"), .flip)
+        XCTAssertEqual(Route(path: "/load"), .load)
+        XCTAssertEqual(Route(path: "/maintenance"), .maintenance)
+        XCTAssertEqual(Route(path: "/filter?piles=p1,p2&ideas=i1"), .filter(pileIds: ["p1", "p2"], ideaIds: ["i1"]))
+        XCTAssertEqual(Route(path: "/find/cats"), .find(query: "cats", category: nil))
+        XCTAssertEqual(Route(path: "/find/cats/work"), .find(query: "cats", category: "work"))
+        XCTAssertEqual(Route(path: "/idea/i1"), .idea(id: "i1"))
+        XCTAssertEqual(Route(path: "/note/n1"), .note(id: "n1", editFirst: false))
+        XCTAssertEqual(Route(path: "/note/n1/edit"), .note(id: "n1", editFirst: true))
+        XCTAssertEqual(Route(path: "/nick/w654321"), .noteByNick("w654321"))
+        XCTAssertEqual(Route(path: "/p111222"), .noteByNick("p111222"))
+        XCTAssertEqual(Route(path: "/pile/p1"), .pile(id: "p1"))
+        XCTAssertEqual(Route(path: "/pile/p1/notes"), .pileNotes(id: "p1"))
+        XCTAssertEqual(Route(path: "/piles"), .piles)
+        XCTAssertEqual(Route(path: "/work/w1"), .work(id: "w1"))
+        XCTAssertEqual(Route(path: "/read/w1"), .read(workId: "w1"))
+        XCTAssertEqual(Route(path: "/recent/works"), .recent(type: "works"))
+        XCTAssertEqual(Route(path: "/time"), .time(subject: nil))
+        XCTAssertNil(Route(path: "/nope/deep/path"))
+    }
+
+    func testUniversalLinkURLsUseWebPaths() {
+        XCTAssertEqual(Route(url: URL(string: "https://example.com/note/n1/edit")!), .note(id: "n1", editFirst: true))
+        XCTAssertEqual(Route(url: URL(string: "https://example.com/find/a%20b/pile")!), .find(query: "a b", category: "pile"))
+        XCTAssertEqual(Route(url: URL(string: "http://192.168.1.5:3000/pile/p9/notes")!), .pileNotes(id: "p9"))
+    }
+
+    func testPathRoundTrips() {
+        let routes: [Route] = [
+            .notes, .note(id: "n1", editFirst: false), .note(id: "n1", editFirst: true),
+            .noteByNick("a123456"), .work(id: "w"), .read(workId: "w"), .author(id: "a"),
+            .authorNotes(id: "a"), .idea(id: "i"), .pile(id: "p"), .pileNotes(id: "p"), .piles,
+            .find(query: "a b", category: nil), .find(query: "q", category: "idea"),
+            .filter(pileIds: ["p1"], ideaIds: ["i1", "i2"]), .recent(type: "notes"),
+            .time(subject: nil), .time(subject: "title:my book"),
+            .flip, .files, .load, .maintenance, .starred, .search, .settings,
+        ]
+        for route in routes {
+            XCTAssertEqual(Route(path: route.path), route, "round trip failed for \(route.path)")
+        }
+    }
+
+    func testLegacyPendingStrings() {
+        XCTAssertEqual(Route(path: "notes"), .notes)
+        XCTAssertEqual(Route(path: "time?subject=pile:abc"), .time(subject: "pile:abc"))
+        XCTAssertEqual(Route(path: "piles"), .piles)
+        XCTAssertEqual(Route(path: "search"), .search)
+    }
+
+    func testHomeSections() {
+        XCTAssertEqual(Route.note(id: "x", editFirst: true).section, .notes)
+        XCTAssertEqual(Route.work(id: "x").section, .works)
+        XCTAssertEqual(Route.read(workId: "x").section, .works)
+        XCTAssertEqual(Route.authorNotes(id: "x").section, .authors)
+        XCTAssertEqual(Route.idea(id: "x").section, .ideas)
+        XCTAssertEqual(Route.pileNotes(id: "x").section, .piles)
+        XCTAssertEqual(Route.find(query: "q", category: nil).section, .search)
+        XCTAssertEqual(Route.filter(pileIds: [], ideaIds: []).section, .filter)
+        XCTAssertEqual(Route.recent(type: "ideas").section, .ideas)
+        XCTAssertEqual(Route.load.section, .importLoad)
+    }
+}
+
+final class NickResolutionTests: XCTestCase {
+    private func lookup(key: String? = nil, note: String? = nil, work: String? = nil,
+                        idea: String? = nil, pile: String? = nil, auth: String? = nil,
+                        retired: Bool? = nil, name: String? = nil, retiredAt: Date? = nil) -> NickLookup {
+        var l = NickLookup()
+        l.key = key; l.note = note; l.work = work; l.idea = idea; l.pile = pile
+        l.auth = auth; l.retired = retired; l.name = name; l.retiredAt = retiredAt
+        return l
+    }
+
+    func testDispatchesOnReturnedKeyFirstCharacter() {
+        XCTAssertEqual(resolveNick("n123456", lookup: lookup(key: "n123456", note: "noteId")),
+                       .resolved(.note(id: "noteId", editFirst: false)))
+        XCTAssertEqual(resolveNick("w123456", lookup: lookup(key: "w123456", work: "workId")),
+                       .resolved(.work(id: "workId")))
+        XCTAssertEqual(resolveNick("i123456", lookup: lookup(key: "i123456", idea: "ideaId")),
+                       .resolved(.idea(id: "ideaId")))
+        XCTAssertEqual(resolveNick("p123456", lookup: lookup(key: "p123456", pile: "pileId")),
+                       .resolved(.pile(id: "pileId")))
+        XCTAssertEqual(resolveNick("a123456", lookup: lookup(key: "a123456", auth: "authId")),
+                       .resolved(.author(id: "authId")))
+    }
+
+    func testRetiredNotANickInvalidNotFound() {
+        let at = Date(timeIntervalSince1970: 1_700_000_000)
+        XCTAssertEqual(resolveNick("n123456", lookup: lookup(key: "n123456", retired: true, name: "Old Note", retiredAt: at)),
+                       .retired(key: "n123456", name: "Old Note", retiredAt: at))
+        XCTAssertEqual(resolveNick("hello", lookup: nil), .notANick)
+        XCTAssertEqual(resolveNick("x123456", lookup: nil), .notANick)
+        XCTAssertEqual(resolveNick("n12345", lookup: nil), .notANick)
+        XCTAssertEqual(resolveNick("n123456", lookup: nil), .notFound)
+        // Returned key whose type letter has no matching id field.
+        XCTAssertEqual(resolveNick("n123456", lookup: lookup(key: "n123456")), .invalid)
+    }
+
+    func testNickShapeAndMessages() {
+        XCTAssertTrue(isNickShape("a000001"))
+        XCTAssertFalse(isNickShape("A000001"))
+        XCTAssertFalse(isNickShape("n12345a"))
+        XCTAssertEqual(retiredNickMessage(key: "n123456", name: nil, retiredAt: nil),
+                       "n123456 pointed to something that has since been deleted.")
+        let named = retiredNickMessage(key: "w111111", name: "Some Book", retiredAt: nil)
+        XCTAssertEqual(named, "w111111 pointed to “Some Book”, which was deleted.")
+        let dated = retiredNickMessage(key: "w111111", name: "Some Book", retiredAt: Date(timeIntervalSince1970: 1_700_000_000))
+        XCTAssertTrue(dated.hasPrefix("w111111 pointed to “Some Book”, which was deleted on "))
+    }
+
+    func testTitlesAndGroupedCounts() {
+        XCTAssertEqual(titleWithNick("My Note", nick: "n123456"), "n123456 — My Note")
+        XCTAssertEqual(titleWithNick("My Note", nick: nil), "My Note")
+        XCTAssertEqual(notePageTitle(title: "T", text: "x", nick: nil), "T")
+        XCTAssertEqual(notePageTitle(title: "", text: "body text", nick: "n000002"), "n000002 — body text")
+        XCTAssertEqual(notePageTitle(title: nil, text: nil, nick: nil), "Untitled Note")
+        XCTAssertEqual(groupedCount(999), "999")
+        XCTAssertEqual(groupedCount(1234567).filter(\.isNumber), "1234567")
+        XCTAssertNotEqual(groupedCount(1234567), "1234567")
+    }
+}
+
 final class MaintenanceDecodingTests: XCTestCase {
     /// The server sends `issue` as a number; decoding it as a string
     /// failed the whole maintenance list (#398).
@@ -184,5 +637,792 @@ final class MaintenanceDecodingTests: XCTestCase {
         XCTAssertEqual(item.issue, 51)
         XCTAssertEqual(item.title, "Trim names")
         XCTAssertEqual(item.pending, true)
+    }
+}
+
+// MARK: - U6 markdown blocks, status, worn
+
+final class MarkdownBlockTests: XCTestCase {
+    func testHeadingsListsCodeQuoteAndBreak() {
+        let blocks = markdownBlocks("""
+        # Title
+        Some *text* here.
+
+        - one
+        - two
+
+        1. first
+        2. second
+
+        > quoted line
+
+        ```
+        let x = "*not italic*"
+        ```
+
+        ---
+
+        Done.
+        """)
+        XCTAssertEqual(blocks, [
+            .heading(level: 1, text: "Title"),
+            .paragraph("Some *text* here."),
+            .bulletList(["one", "two"]),
+            .numberedList(start: 1, items: ["first", "second"]),
+            .blockquote("quoted line"),
+            .code("let x = \"*not italic*\""),
+            .thematicBreak,
+            .paragraph("Done."),
+        ])
+    }
+
+    func testTableAndSetextAndMultilineParagraph() {
+        let blocks = markdownBlocks("""
+        Heading Two
+        -----------
+
+        first line
+        second line
+
+        | A | B |
+        | --- | --- |
+        | 1 | 2 |
+        | 3 | 4 |
+        """)
+        XCTAssertEqual(blocks, [
+            .heading(level: 2, text: "Heading Two"),
+            .paragraph("first line\nsecond line"),
+            .table(header: ["A", "B"], rows: [["1", "2"], ["3", "4"]]),
+        ])
+    }
+
+    func testLiteralMarkdownCharactersSurviveInlineParse() {
+        let s = markdownInline("2 * 3 _ [brackets] and a_b_c", linksFocusable: true, rewriteNicks: false)
+        XCTAssertEqual(String(s.characters), "2 * 3 _ [brackets] and a_b_c")
+    }
+
+    func testInlineLinksStrippedWhenNotFocusable() {
+        let src = "see [the site](https://example.com) now"
+        let linked = markdownInline(src, linksFocusable: true, rewriteNicks: false)
+        XCTAssertTrue(linked.runs.contains { $0.link != nil })
+        let plain = markdownInline(src, linksFocusable: false, rewriteNicks: false)
+        XCTAssertFalse(plain.runs.contains { $0.link != nil })
+        XCTAssertEqual(String(plain.characters), "see the site now")
+    }
+
+    func testNickRewritingLinksBareNicksOnly() {
+        let s = markdownInline("see n123456 and [w999](https://example.com) and x123", linksFocusable: true, rewriteNicks: true)
+        let links = s.runs.compactMap { $0.link?.absoluteString }
+        XCTAssertEqual(links, ["commonplace://n123456", "https://example.com"])
+    }
+}
+
+final class NoteStatusTextTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+    private func daysAgo(_ d: Double) -> Date { now.addingTimeInterval(-d * 86_400) }
+
+    func testUsesServerReviewState() {
+        var n = Note()
+        n.reviewState = "unreviewed"; n.reviewedAt = daysAgo(1); n.reviewCount = 0
+        XCTAssertTrue(noteStatusText(note: n, now: now).contains("never reviewed"))
+
+        var o = Note()
+        o.reviewState = "overdue"; o.reviewedAt = daysAgo(40); o.reviewDueAt = daysAgo(20); o.reviewCount = 1
+        let overdue = noteStatusText(note: o, now: now)
+        XCTAssertTrue(overdue.contains("reviewed last month (1×)"), overdue)
+        XCTAssertTrue(overdue.contains("overdue (due 3 weeks ago)"), overdue)
+
+        var s = Note()
+        s.reviewState = "scheduled"; s.reviewedAt = daysAgo(1); s.reviewDueAt = daysAgo(-5); s.reviewCount = 2
+        XCTAssertTrue(noteStatusText(note: s, now: now).contains("due in 5 days"))
+    }
+
+    func testFallsBackToRatingCountWithoutState() {
+        var n = Note()
+        n.reviewedAt = daysAgo(1)
+        XCTAssertTrue(noteStatusText(note: n, now: now).contains("never reviewed"))
+    }
+
+    func testCreatedEditedOpenedPartsJoinInWebOrder() {
+        var n = Note()
+        n.createdAt = daysAgo(2); n.updatedAt = daysAgo(1)
+        n.reviewState = "unreviewed"
+        n.lastOpenedAt = daysAgo(0.5); n.openCount = 7
+        XCTAssertEqual(noteStatusText(note: n, now: now),
+                       "Created 2 days ago · edited yesterday · never reviewed · opened 12 hours ago (7×)")
+
+        var m = Note()
+        m.reviewState = "unreviewed"
+        XCTAssertEqual(noteStatusText(note: m, now: now), "never reviewed · never opened")
+    }
+
+    func testRelativeLabels() {
+        XCTAssertEqual(relativeTimeLabel(for: now.addingTimeInterval(-30), now: now), "just now")
+        XCTAssertEqual(relativeTimeLabel(for: daysAgo(1), now: now), "yesterday")
+        XCTAssertEqual(relativeTimeLabel(for: daysAgo(-1), now: now), "tomorrow")
+        XCTAssertEqual(relativeTimeLabel(for: daysAgo(-14), now: now), "in 2 weeks")
+        XCTAssertEqual(relativeTimeLabel(for: daysAgo(400), now: now), "last year")
+    }
+}
+
+final class WornTests: XCTestCase {
+    func testThresholdsAndTitle() {
+        XCTAssertNil(wornOpacityValue(openCount: nil))
+        XCTAssertNil(wornOpacityValue(openCount: 4))
+        XCTAssertEqual(wornOpacityValue(openCount: 5), 0.3)
+        XCTAssertEqual(wornOpacityValue(openCount: 20), 0.6)
+        XCTAssertEqual(wornOpacityValue(openCount: 50), 0.95)
+        XCTAssertNil(wornTitle(openCount: 0))
+        XCTAssertEqual(wornTitle(openCount: 1), "Opened 1 time")
+        XCTAssertEqual(wornTitle(openCount: 12), "Opened 12 times")
+    }
+}
+
+final class NoteListCoreTests: XCTestCase {
+    func testViewModeCompactSet() {
+        XCTAssertTrue(NoteViewMode.slim.isCompact)
+        XCTAssertTrue(NoteViewMode.grid.isCompact)
+        XCTAssertTrue(NoteViewMode.tile.isCompact)
+        XCTAssertFalse(NoteViewMode.full.isCompact)
+        XCTAssertFalse(NoteViewMode.result.isCompact)
+    }
+
+    func testLastPageAndPagerLabel() {
+        XCTAssertNil(noteListLastPage(total: nil, pageSize: 500))
+        XCTAssertNil(noteListLastPage(total: 10, pageSize: nil))
+        XCTAssertEqual(noteListLastPage(total: 0, pageSize: 500), 1)
+        XCTAssertEqual(noteListLastPage(total: 501, pageSize: 500), 2)
+        XCTAssertEqual(noteListPagerLabel(page: 2, lastPage: 3, total: 1400, pageLoading: false),
+                       "p. 2 of 3 · 1,400 notes")
+        XCTAssertEqual(noteListPagerLabel(page: 1, lastPage: 1, total: 4, pageLoading: false),
+                       "p. 1 of 1")
+        XCTAssertEqual(noteListPagerLabel(page: 2, lastPage: nil, total: nil, pageLoading: true),
+                       "p. …")
+        XCTAssertTrue(noteListCanPageForward(page: 1, lastPage: 2, atEnd: false, pageLoading: false))
+        XCTAssertFalse(noteListCanPageForward(page: 2, lastPage: 2, atEnd: false, pageLoading: false))
+        XCTAssertFalse(noteListCanPageForward(page: 1, lastPage: nil, atEnd: true, pageLoading: false))
+    }
+
+    func testMoveCrossesPages() {
+        func move(_ cur: Int?, _ step: Int, page: Int = 1) -> NoteListMove {
+            noteListMove(currentIndex: cur, count: 3, step: step, page: page,
+                         lastPage: 2, atEnd: false, pages: true, pageLoading: false)
+        }
+        XCTAssertEqual(move(nil, 1), .focus(0))
+        XCTAssertEqual(move(nil, -1), .focus(0))
+        XCTAssertEqual(move(0, 1), .focus(1))
+        XCTAssertEqual(move(2, 1), .nextPageFirst)
+        XCTAssertEqual(move(0, -1, page: 2), .prevPageLast)
+        XCTAssertEqual(move(0, -1, page: 1), .none)
+        XCTAssertEqual(noteListMove(currentIndex: 2, count: 3, step: 1, page: 2,
+                                    lastPage: 2, atEnd: false, pages: true, pageLoading: false),
+                       .none)
+    }
+
+    func testFetchTwice() async {
+        var attempts = 0
+        let ok: Int? = await fetchTwice {
+            attempts += 1
+            if attempts < 2 { throw APIError.transport("down") }
+            return 7
+        }
+        XCTAssertEqual(ok, 7)
+        XCTAssertEqual(attempts, 2)
+        let failed: Int? = await fetchTwice { throw APIError.transport("down") }
+        XCTAssertNil(failed)
+    }
+
+    func testPresentationFallbacks() {
+        var n = Note()
+        XCTAssertEqual(n.slimTitleChunk, "no title. ")
+        XCTAssertEqual(n.tileTitle, "no title.")
+        n.title = "Hello"
+        XCTAssertEqual(n.slimTitleChunk, "Hello. ")
+        XCTAssertEqual(n.tileTitle, "Hello.")
+        XCTAssertEqual(imageCountLabel(nil), "")
+        XCTAssertEqual(imageCountLabel(0), "")
+        XCTAssertEqual(imageCountLabel(1), "[1 image] ")
+        XCTAssertEqual(imageCountLabel(3), "[3 images] ")
+    }
+
+    func testSnippetWindowsFirstMatch() {
+        let text = String(repeating: "a", count: 100) + "NEEDLE" + String(repeating: "b", count: 100)
+        let s = NoteSnippet(text: text, query: "needle")
+        XCTAssertTrue(s.leadingEllipsis)
+        XCTAssertTrue(s.trailingEllipsis)
+        XCTAssertEqual(s.before.count, 40)
+        XCTAssertEqual(s.highlight, "NEEDLE")
+        XCTAssertEqual(s.after.count, 80)
+        let whole = NoteSnippet(text: "short", query: "absent")
+        XCTAssertEqual(whole.before, "short")
+        XCTAssertEqual(whole.highlight, "")
+    }
+
+    func testResultTextPlan() {
+        var n = Note()
+        n.title = "A title"
+        n.text = "body with needle inside"
+        let titled = NoteResultText(note: n, highlight: "needle", hasAttribution: false)
+        XCTAssertEqual(titled.primary, "A title")
+        XCTAssertEqual(titled.secondary, "body with needle inside")
+
+        var bare = Note()
+        bare.images = ["a.jpg", "b.jpg"]
+        let imageOnly = NoteResultText(note: bare, highlight: nil, hasAttribution: false)
+        XCTAssertEqual(imageOnly.fallback, "Image note (2 images)")
+
+        var empty = Note()
+        empty.ideas = [PopulatedRef(id: "i1", name: "Time")]
+        let ideaOnly = NoteResultText(note: empty, highlight: nil, hasAttribution: false)
+        XCTAssertEqual(ideaOnly.fallback, "Time")
+        XCTAssertNil(ideaOnly.ideaNames)
+    }
+}
+
+final class NoteEditCoreTests: XCTestCase {
+    func testModeScopesAndEditing() {
+        XCTAssertFalse(NoteMode.view.isEditing)
+        XCTAssertFalse(NoteMode.selected.isEditing)
+        XCTAssertTrue(NoteMode.edit.isEditing)
+        XCTAssertTrue(NoteMode.editIdeas.isEditing)
+        XCTAssertTrue(NoteMode.editPiles.isEditing)
+        XCTAssertTrue(NoteMode.editLinks.isEditing)
+        XCTAssertNil(NoteMode.view.keyboardScope)
+        XCTAssertEqual(NoteMode.selected.keyboardScope, .noteSelected)
+        XCTAssertEqual(NoteMode.edit.keyboardScope, .noteEdit)
+        XCTAssertEqual(NoteMode.editIdeas.keyboardScope, .noteEditIdeas)
+        XCTAssertEqual(NoteMode.editPiles.keyboardScope, .noteEditPiles)
+        XCTAssertEqual(NoteMode.editLinks.keyboardScope, .noteEditLinks)
+    }
+
+    func testFormatMatchesWebExactly() {
+        // Web formatMainText: newlines to spaces, then ONE
+        // non-overlapping pass of double-space to single — no trim,
+        // no full collapse (three spaces become two).
+        XCTAssertEqual(formatNoteText("a\nb  c\n\n d"), "a b c  d")
+        XCTAssertEqual(formatNoteText(" x "), " x ")
+        XCTAssertEqual(formatNoteText("a    b"), "a  b")
+        XCTAssertEqual(formatNoteText(""), "")
+    }
+
+    func testTitleNewlineCollapse() {
+        XCTAssertEqual(collapsedNoteTitle("a\n\n b \r\n c"), "a b c")
+        XCTAssertEqual(collapsedNoteTitle("a  b"), "a  b")
+        XCTAssertEqual(collapsedNoteTitle("plain"), "plain")
+    }
+
+    func testGuessYearFromURL() {
+        XCTAssertEqual(guessYearFromURL("https://x.com/2020/post", currentYear: 2026), 2020)
+        XCTAssertEqual(guessYearFromURL("https://x.com/2020", currentYear: 2026), 2020)
+        XCTAssertNil(guessYearFromURL("https://x.com/2019/2020/post", currentYear: 2026))
+        XCTAssertNil(guessYearFromURL("https://x.com/1899/post", currentYear: 2026))
+        XCTAssertEqual(guessYearFromURL("https://x.com/2027/post", currentYear: 2026), 2027)
+        XCTAssertNil(guessYearFromURL("https://x.com/2028/post", currentYear: 2026))
+        XCTAssertNil(guessYearFromURL("2020", currentYear: 2026))
+        XCTAssertNil(guessYearFromURL("https://x.com/20201/post", currentYear: 2026))
+        XCTAssertNil(guessYearFromURL("", currentYear: 2026))
+        XCTAssertNil(guessYearFromURL(nil, currentYear: 2026))
+    }
+
+    func testYearDecision() {
+        XCTAssertEqual(NoteYearDecision(field: ""), .clear)
+        XCTAssertEqual(NoteYearDecision(field: "2020"), .value(2020))
+        XCTAssertEqual(NoteYearDecision(field: "-384"), .value(-384))
+        XCTAssertEqual(NoteYearDecision(field: "2099"), .value(2099))
+        XCTAssertEqual(NoteYearDecision(field: "2100"), .omit)
+        XCTAssertEqual(NoteYearDecision(field: "-5000"), .omit)
+        XCTAssertEqual(NoteYearDecision(field: "abc"), .omit)
+    }
+
+    func testPutBodyExplicitNullsAndOmittedYear() throws {
+        func json(_ body: NotePutBody) throws -> [String: Any] {
+            let data = try JSONEncoder().encode(body)
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        }
+        let cleared = try json(NotePutBody(
+            title: "T", text: "x", take: "", urlField: "", yearField: "",
+            pageField: "", workId: nil, authorIds: [], peopleIds: ["p1"]))
+        XCTAssertTrue(cleared["url"] is NSNull)
+        XCTAssertTrue(cleared["page"] is NSNull)
+        XCTAssertTrue(cleared["year"] is NSNull)
+        XCTAssertTrue(cleared["work"] is NSNull)
+        XCTAssertEqual(cleared["title"] as? String, "T")
+        XCTAssertEqual((cleared["authors"] as? [String])?.count, 0)
+        XCTAssertEqual(cleared["people"] as? [String], ["p1"])
+
+        let filled = try json(NotePutBody(
+            title: "", text: "", take: "k", urlField: "https://x", yearField: "-384",
+            pageField: "12", workId: "w1", authorIds: ["a1"], peopleIds: []))
+        XCTAssertEqual(filled["url"] as? String, "https://x")
+        XCTAssertEqual(filled["page"] as? String, "12")
+        XCTAssertEqual(filled["year"] as? Int, -384)
+        XCTAssertEqual(filled["work"] as? String, "w1")
+
+        // Out-of-range year: web omits the key (server keeps the old year).
+        let omitted = try json(NotePutBody(
+            title: "", text: "", take: "", urlField: "", yearField: "9999",
+            pageField: "", workId: nil, authorIds: [], peopleIds: []))
+        XCTAssertNil(omitted["year"])
+    }
+
+    func testOcrMergeGuard() {
+        // Clean editor adopts the server's auto-OCR text; a typed-in
+        // draft is never overwritten (web _serverText guard).
+        XCTAssertEqual(
+            ocrAdoptedText(draft: "old", lastServer: "old", newServer: "ocr text"),
+            "ocr text")
+        XCTAssertNil(ocrAdoptedText(draft: "typed", lastServer: "old", newServer: "ocr text"))
+        XCTAssertNil(ocrAdoptedText(draft: "old", lastServer: "old", newServer: "old"))
+        XCTAssertNil(ocrAdoptedText(draft: "old", lastServer: "old", newServer: nil))
+        XCTAssertEqual(
+            ocrAdoptedText(draft: "", lastServer: "", newServer: "ocr text"),
+            "ocr text")
+    }
+
+    func testStartModeResolution() {
+        XCTAssertEqual(noteStartMode(editFirst: false, startMode: .selected), .selected)
+        XCTAssertEqual(noteStartMode(editFirst: true, startMode: .selected), .edit)
+        XCTAssertEqual(noteStartMode(editFirst: false, startMode: .editPiles), .editPiles)
+        XCTAssertEqual(noteStartMode(editFirst: true, startMode: .editIdeas), .editIdeas)
+        XCTAssertEqual(Route.note(id: "n1", editFirst: false, startMode: .edit).path, "/note/n1/edit")
+        XCTAssertEqual(Route.note(id: "n1", editFirst: false, startMode: .editIdeas).path, "/note/n1")
+    }
+
+    func testUploadingLabelAndAiTitle() {
+        XCTAssertEqual(uploadingLabel(done: 0, total: 1), "Uploading...")
+        XCTAssertEqual(uploadingLabel(done: 1, total: 3), "Uploading 1/3")
+        XCTAssertTrue(isAiTitle(origin: .suggestion, title: "Idea"))
+        XCTAssertFalse(isAiTitle(origin: .typed, title: "Idea"))
+        XCTAssertFalse(isAiTitle(origin: .saved, title: "Idea"))
+        XCTAssertFalse(isAiTitle(origin: .suggestion, title: ""))
+    }
+}
+
+// MARK: - U9 entities: EntityEditor + edited-fields-only bodies
+
+final class EntityEditCoreTests: XCTestCase {
+    private func json<E: Encodable>(_ body: E) throws -> [String: Any] {
+        let data = try JSONEncoder().encode(body)
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+
+    func testEditorLoadCancelSaveCycle() {
+        var editor = EntityEditor(empty: PileDraft())
+        editor.load(PileDraft(name: "P", startYearText: "1900"))
+        XCTAssertFalse(editor.isDirty)
+        editor.begin()
+        editor.values.name = "Changed"
+        XCTAssertTrue(editor.isDirty)
+        XCTAssertTrue(editor.editing)
+        // Cancel restores the saved values (web useEntityEditor):
+        // an abandoned edit must not ride along later.
+        editor.cancel()
+        XCTAssertEqual(editor.values.name, "P")
+        XCTAssertFalse(editor.editing)
+        editor.begin()
+        editor.values.name = "Kept"
+        editor.markSaved()
+        XCTAssertEqual(editor.saved.name, "Kept")
+        XCTAssertFalse(editor.isDirty)
+        XCTAssertFalse(editor.editing)
+    }
+
+    func testWorkBodySendsEditedFieldsOnly() throws {
+        let saved = WorkDraft(
+            name: "Old", originalName: "", authors: [PopulatedRef(id: "a1", name: "Ann")],
+            citationInformation: "", url: "https://x.test/2001/a", yearText: "2001", summary: "S")
+        var draft = saved
+        draft.name = "New"
+        draft.yearText = ""
+        draft.authors = []
+        let body = try json(draft.updateBody(comparedTo: saved))
+        XCTAssertEqual(Set(body.keys), ["name", "year", "authors"])
+        XCTAssertEqual(body["name"] as? String, "New")
+        XCTAssertTrue(body["year"] is NSNull) // cleared year clears
+        XCTAssertEqual((body["authors"] as? [String])?.count, 0)
+        // No change at all -> empty body (nothing stale echoed back).
+        XCTAssertTrue(try json(saved.updateBody(comparedTo: saved)).isEmpty)
+        // Unparseable year edit is omitted, stored year survives.
+        var badYear = saved
+        badYear.yearText = "long ago"
+        XCTAssertNil(try json(badYear.updateBody(comparedTo: saved))["year"])
+        // Editors/translators ride only when that list changed.
+        var credits = saved
+        credits.editors = [PopulatedRef(id: "e1", name: "Ed")]
+        let creditBody = try json(credits.updateBody(comparedTo: saved))
+        XCTAssertEqual(Set(creditBody.keys), ["editors"])
+        XCTAssertEqual(creditBody["editors"] as? [String], ["e1"])
+    }
+
+    func testAuthorBodyAndUsernames() throws {
+        XCTAssertEqual(parseUsernames("smith,  jones ,, "), ["smith", "jones"])
+        XCTAssertEqual(parseUsernames(""), [])
+        XCTAssertEqual(usernamesDisplay(["smith", "jones"]), "@smith, @jones")
+        XCTAssertEqual(usernamesDisplay([]), "")
+        let saved = AuthorDraft(name: "A", birthYearText: "1900", deathYearText: "", usernamesText: "a")
+        var draft = saved
+        draft.usernamesText = "a, b"
+        draft.deathYearText = "-384"
+        let body = try json(draft.updateBody(comparedTo: saved))
+        XCTAssertEqual(Set(body.keys), ["usernames", "death_year"])
+        XCTAssertEqual(body["usernames"] as? [String], ["a", "b"])
+        XCTAssertEqual(body["death_year"] as? Int, -384)
+        // Re-spaced but identical usernames are not an edit.
+        var respaced = saved
+        respaced.usernamesText = " a "
+        XCTAssertTrue(try json(respaced.updateBody(comparedTo: saved)).isEmpty)
+    }
+
+    func testAuthorOnlyNotesExcludeWorkNotes() {
+        func note(_ id: String, work: String?) -> Note {
+            var n = Note()
+            n._id = id
+            n.work = work.map { WorkRef(id: $0) }
+            return n
+        }
+        let notes = [note("1", work: "w1"), note("2", work: nil), note("3", work: "w9")]
+        let filtered = authorOnlyNotes(notes, workIds: ["w1", "w2"])
+        XCTAssertEqual(filtered.compactMap(\._id), ["2", "3"])
+        XCTAssertEqual(unfetchedCount(total: 510, fetched: 500), 10)
+        XCTAssertEqual(unfetchedCount(total: 3, fetched: 500), 0)
+        XCTAssertEqual(unfetchedCount(total: nil, fetched: 5), 0)
+    }
+
+    func testIdeaAndPileBodies() throws {
+        let savedIdea = IdeaDraft(name: "I", person: false, text: "t")
+        var idea = savedIdea
+        idea.person = true
+        let ideaBody = try json(idea.updateBody(comparedTo: savedIdea))
+        XCTAssertEqual(Set(ideaBody.keys), ["person"])
+        XCTAssertEqual(ideaBody["person"] as? Bool, true)
+
+        let savedPile = PileDraft(name: "P", startYearText: "1900")
+        var pile = savedPile
+        pile.startYearText = ""
+        pile.text = "overview"
+        let pileBody = try json(pile.updateBody(comparedTo: savedPile))
+        XCTAssertEqual(Set(pileBody.keys), ["start_year", "text"])
+        XCTAssertTrue(pileBody["start_year"] is NSNull)
+    }
+
+    func testPileTimeTotalsIsReadingPlusWriting() {
+        func entry(_ kind: String, _ minutes: Int) -> TimeEntry {
+            var e = TimeEntry()
+            e.kind = kind
+            e.minutes = minutes
+            return e
+        }
+        let totals = pileTimeTotals([entry("reading", 30), entry("writing", 12),
+                                     entry("reading", 10), entry("other", 99)])
+        XCTAssertEqual(totals.reading, 40)
+        XCTAssertEqual(totals.writing, 12)
+        XCTAssertEqual(totals.total, 52) // reading + writing only (web Pile)
+        XCTAssertEqual(totals.count, 4)
+    }
+
+    func testQuickPhotoNoteTitle() {
+        var comps = DateComponents()
+        comps.calendar = Calendar(identifier: .gregorian)
+        comps.timeZone = TimeZone(secondsFromGMT: 0)
+        comps.year = 2026; comps.month = 11; comps.day = 29
+        comps.hour = 13; comps.minute = 45; comps.second = 30
+        let title = quickPhotoNoteTitle(comps.date!)
+        XCTAssertTrue(title.hasPrefix("Quick Photo Note — "), title)
+        XCTAssertTrue(title.contains("Nov 29 2026"), title)
+        // Hour is timezone-local like web; only the shape is stable here.
+        XCTAssertTrue(title.contains(":45:30"), title)
+    }
+
+    func testFormerOutcomeAndNotFound() {
+        var alias = NickLookup()
+        alias.state = "alias"
+        alias.work = "w2"
+        XCTAssertEqual(formerOutcome(alias, type: "work"), .forward("w2"))
+        // Alias for another type does not forward this page.
+        XCTAssertEqual(formerOutcome(alias, type: "idea"), .gone(name: nil))
+        var retired = NickLookup()
+        retired.name = "Gone Work"
+        XCTAssertEqual(formerOutcome(retired, type: "work"), .gone(name: "Gone Work"))
+        XCTAssertEqual(formerOutcome(nil, type: "work"), .gone(name: nil))
+        XCTAssertTrue(isNotFoundError(APIError.notFound(message: nil)))
+        XCTAssertFalse(isNotFoundError(APIError.transport("down")))
+        XCTAssertFalse(isNotFoundError(APIError.decoding("bad")))
+    }
+
+    func testWorkPageModes() {
+        XCTAssertFalse(WorkPageMode.viewing.keyboardIsEditing)
+        XCTAssertTrue(WorkPageMode.editing.keyboardIsEditing)
+        XCTAssertTrue(WorkPageMode.editPiles.keyboardIsEditing)
+        XCTAssertTrue(WorkPageMode.editIdeas.keyboardIsEditing)
+        XCTAssertTrue(WorkPageMode.importing.keyboardIsEditing)
+    }
+
+    func testDraftsSeedAndApply() {
+        var work = Work()
+        work.name = "W"
+        work.year = -384
+        work.url = "https://x.test"
+        let draft = WorkDraft(work)
+        XCTAssertEqual(draft.yearText, "-384")
+        var edited = draft
+        edited.name = "W2"
+        edited.url = ""
+        let applied = edited.applied(to: work)
+        XCTAssertEqual(applied.name, "W2")
+        XCTAssertNil(applied.url)
+        XCTAssertEqual(applied.year, -384)
+    }
+}
+
+/// U10 QuickBar raw-text commands (web SearchBar handleExecute):
+/// direct/view commands match the field value exactly — no trim,
+/// no case folding; the entity exact test trims + folds both sides.
+final class QuickBarCoreTests: XCTestCase {
+    func testDirectCommandsAreRawExact() {
+        XCTAssertEqual(quickBarDirectRoute(rawText: "flip"), .flip)
+        XCTAssertEqual(quickBarDirectRoute(rawText: "file"), .files)
+        XCTAssertEqual(quickBarDirectRoute(rawText: "home"), .notes)
+        XCTAssertEqual(quickBarDirectRoute(rawText: "load"), .load)
+        XCTAssertEqual(quickBarDirectRoute(rawText: "maintenance"), .maintenance)
+        XCTAssertNil(quickBarDirectRoute(rawText: "Flip"))
+        XCTAssertNil(quickBarDirectRoute(rawText: "flip "))
+        XCTAssertNil(quickBarDirectRoute(rawText: " flip"))
+        XCTAssertNil(quickBarDirectRoute(rawText: ""))
+    }
+
+    func testViewCommandsAreRawExact() {
+        XCTAssertEqual(quickBarViewMode(rawText: "slim"), "slim")
+        XCTAssertEqual(quickBarViewMode(rawText: "full"), "full")
+        XCTAssertEqual(quickBarViewMode(rawText: "grid"), "grid")
+        XCTAssertEqual(quickBarViewMode(rawText: "tile"), "tile")
+        XCTAssertNil(quickBarViewMode(rawText: "Slim"))
+        XCTAssertNil(quickBarViewMode(rawText: "slim "))
+        XCTAssertNil(quickBarViewMode(rawText: "result"))
+    }
+
+    func testExactMatchTrimsAndFolds() {
+        let options = [(id: "1", name: "Meditations"), (id: "2", name: " Meditations II ")]
+        XCTAssertEqual(quickBarExactMatchId(options, text: "meditations"), "1")
+        XCTAssertEqual(quickBarExactMatchId(options, text: "  MEDITATIONS "), "1")
+        XCTAssertEqual(quickBarExactMatchId(options, text: "Meditations II"), "2")
+        XCTAssertNil(quickBarExactMatchId(options, text: "Meditation"))
+        XCTAssertNil(quickBarExactMatchId(options, text: "   "))
+        XCTAssertNil(quickBarExactMatchId([], text: "Meditations"))
+    }
+
+    /// The enriched unified-search note payload (server
+    /// `hybridSearch` populated notes) decodes into the shared
+    /// `Note` projection Find renders.
+    func testUnifiedNoteProjection() throws {
+        let json = """
+        {"type":"note","score":0.9,"item":{"_id":"n1","title":"T","text":"body",
+         "authors":[{"_id":"a1","name":"Seneca"}],
+         "work":{"_id":"w1","name":"Letters","authors":[{"_id":"a1","name":"Seneca"}]},
+         "ideas":[{"_id":"i1","name":"Stoicism"}],
+         "images":["x.jpg"],"openCount":7,"_semantic":true}}
+        """
+        let item = try JSONDecoder().decode(UnifiedSearchItem.self, from: Data(json.utf8))
+        let note = try XCTUnwrap(item.note)
+        XCTAssertEqual(note._id, "n1")
+        XCTAssertEqual(note.work?.name, "Letters")
+        XCTAssertEqual(note.work?.authors?.first?.name, "Seneca")
+        XCTAssertEqual(note.ideas?.first?.name, "Stoicism")
+        XCTAssertEqual(note.images, ["x.jpg"])
+        XCTAssertEqual(note.openCount, 7)
+        XCTAssertEqual(item.item?._semantic, true)
+
+        let workJson = #"{"type":"work","item":{"_id":"w1","name":"Letters"}}"#
+        let workItem = try JSONDecoder().decode(UnifiedSearchItem.self, from: Data(workJson.utf8))
+        XCTAssertNil(workItem.note)
+    }
+}
+
+/// U11/U13 chrome rules (ChromeCore): the web login error map, the
+/// auth-check outcome, theme labels, flip clamping, URL prepend,
+/// maintenance labels, and the toast (interceptor) rule.
+final class ChromeCoreTests: XCTestCase {
+    func testLoginErrorMap() {
+        XCTAssertEqual(loginErrorMessage(status: nil, serverMessage: nil),
+                       "Can't reach the server — check your connection and try again")
+        XCTAssertEqual(loginErrorMessage(status: 503, serverMessage: "down"),
+                       "Server unavailable — try again shortly (503)")
+        XCTAssertEqual(loginErrorMessage(status: 429, serverMessage: nil),
+                       "Too many tries — wait a minute and try again")
+        // 400 keeps the server's own text, except the one message
+        // the web normalizes; 401/403 always read the same.
+        XCTAssertEqual(loginErrorMessage(status: 400, serverMessage: "Username required"),
+                       "Username required")
+        XCTAssertEqual(loginErrorMessage(status: 400, serverMessage: "Incorrect password"),
+                       "Incorrect password")
+        XCTAssertEqual(loginErrorMessage(status: 400, serverMessage: nil), "Could not sign in")
+        XCTAssertEqual(loginErrorMessage(status: 401, serverMessage: "whatever"), "Incorrect password")
+        XCTAssertEqual(loginErrorMessage(status: 403, serverMessage: nil), "Incorrect password")
+        XCTAssertEqual(loginErrorMessage(status: 418, serverMessage: nil), "Could not sign in (418)")
+        XCTAssertEqual(loginErrorMessage(for: .serverError(status: 500, message: nil)),
+                       "Server unavailable — try again shortly (500)")
+        XCTAssertEqual(loginErrorMessage(for: .transport("offline")),
+                       "Can't reach the server — check your connection and try again")
+    }
+
+    func testAuthCheckOutcomeOnly401SignsOut() {
+        XCTAssertEqual(authCheckOutcome(for: .unauthorized(message: nil)), .signedOut)
+        XCTAssertEqual(authCheckOutcome(for: .serverError(status: 500, message: nil)), .unreachable)
+        XCTAssertEqual(authCheckOutcome(for: .forbidden(message: nil)), .unreachable)
+        XCTAssertEqual(authCheckOutcome(for: .transport("down")), .unreachable)
+        XCTAssertEqual(authCheckOutcome(for: .decoding("bad")), .unreachable)
+    }
+
+    func testThemeLabelsAndSymbols() {
+        XCTAssertEqual(themeLabel(mode: "system"), "Theme: follow system")
+        XCTAssertEqual(themeLabel(mode: "day"), "Theme: day")
+        XCTAssertEqual(themeLabel(mode: "night"), "Theme: night")
+        XCTAssertEqual(themeSymbol(mode: "day"), "sun.max")
+        XCTAssertEqual(themeSymbol(mode: "night"), "moon")
+        XCTAssertEqual(themeSymbol(mode: "system"), "circle.lefthalf.filled")
+    }
+
+    func testFlipClamping() {
+        XCTAssertEqual(flipClampedIndex(0, step: -1, deckCount: 3), 0)
+        XCTAssertEqual(flipClampedIndex(2, step: 1, deckCount: 3), 3) // past-end = Done.
+        XCTAssertEqual(flipClampedIndex(3, step: 1, deckCount: 3), 3)
+        XCTAssertEqual(flipClampedIndex(1, step: -1, deckCount: 0), 0)
+    }
+
+    func testImportURLPrepend() {
+        XCTAssertEqual(importURLLine("example.com/a"), "https://example.com/a")
+        XCTAssertEqual(importURLLine("  http://x.test  "), "http://x.test")
+        XCTAssertEqual(importURLLine("HTTPS://x.test"), "HTTPS://x.test")
+        XCTAssertNil(importURLLine("   "))
+    }
+
+    func testMaintenanceLabels() {
+        XCTAssertEqual(maintenanceLastRunLabel(status: "running", ok: nil, startedAt: "T", finishedAt: nil),
+                       "Running since T")
+        XCTAssertEqual(maintenanceLastRunLabel(status: "interrupted", ok: nil, startedAt: "T", finishedAt: nil),
+                       "Interrupted T (the server stopped mid-run)")
+        XCTAssertEqual(maintenanceLastRunLabel(status: nil, ok: true, startedAt: nil, finishedAt: "F"), "Ran F")
+        XCTAssertEqual(maintenanceLastRunLabel(status: nil, ok: false, startedAt: nil, finishedAt: nil), "Failed")
+        XCTAssertEqual(maintenanceOutputHeader(dryRun: true, status: "running"), "Dry run (running…)")
+        XCTAssertEqual(maintenanceOutputHeader(dryRun: false, status: "failed"), "Run (failed)")
+        XCTAssertEqual(maintenanceOutputHeader(dryRun: nil, status: "interrupted"),
+                       "Run (interrupted: the server stopped before it finished)")
+        XCTAssertEqual(maintenanceOutputHeader(dryRun: false, status: "done"), "Run (finished)")
+    }
+
+    func testToastRuleSuppresses401() {
+        XCTAssertNil(toastMessage(for: .unauthorized(message: "no")))
+        XCTAssertEqual(toastMessage(for: .serverError(status: 500, message: nil)), "Request failed (500)")
+        XCTAssertEqual(toastMessage(for: .clientError(status: 413, message: "too big")), "too big")
+        XCTAssertEqual(toastMessage(for: .transport("offline")), "offline")
+    }
+
+    func testMaintenanceLastRunDecodes() throws {
+        let json = """
+        {"id":"t1","title":"Fix","issue":376,"pending":false,
+         "lastRun":{"status":"done","ok":true,"finishedAt":"2026-11-27T10:00:00.000Z"}}
+        """
+        let item = try APIClient.makeDecoder().decode(MaintenanceItem.self, from: Data(json.utf8))
+        XCTAssertEqual(item.lastRun?.status, "done")
+        XCTAssertEqual(item.lastRun?.ok, true)
+        XCTAssertNotNil(item.lastRun?.finishedAt)
+    }
+}
+
+// MARK: - U14 data stores core
+
+final class DataStoresCoreTests: XCTestCase {
+    func testCancellationClassification() {
+        XCTAssertTrue(isCancellation(CancellationError()))
+        XCTAssertTrue(isCancellation(URLError(.cancelled)))
+        XCTAssertTrue(isCancellation(NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled)))
+        XCTAssertFalse(isCancellation(URLError(.notConnectedToInternet)))
+        XCTAssertFalse(isCancellation(APIError.transport("offline")))
+    }
+
+    func testUploadMIMEFromData() {
+        let jpeg = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00])
+        let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        let gif = Data("GIF89a".utf8)
+        // Bytes win over a lying filename; extension follows bytes.
+        XCTAssertEqual(uploadImageParts(data: png, filename: "photo.jpg").mime, "image/png")
+        XCTAssertEqual(uploadImageParts(data: png, filename: "photo.jpg").filename, "photo.png")
+        XCTAssertEqual(uploadImageParts(data: jpeg, filename: "scan.png").filename, "scan.jpg")
+        XCTAssertEqual(uploadImageParts(data: gif, filename: "a.jpg").mime, "image/gif")
+        // Unknown bytes fall back to the extension, then JPEG.
+        XCTAssertEqual(uploadImageParts(data: Data([0x00]), filename: "x.png").mime, "image/png")
+        XCTAssertEqual(uploadImageParts(data: Data(), filename: "x").mime, "image/jpeg")
+        XCTAssertEqual(uploadImageParts(data: Data(), filename: "x").filename, "x.jpg")
+    }
+
+    func testImageCacheKeyPrefersFilename() {
+        XCTAssertEqual(noteImageCacheKey(filename: "abc-photo.jpg", noteId: "n1", index: 2),
+                       "img:abc-photo.jpg")
+        XCTAssertEqual(noteImageCacheKey(filename: nil, noteId: "n1", index: 2), "img:n1-2")
+        XCTAssertEqual(noteImageCacheKey(filename: "", noteId: "n1", index: 1), "img:n1-1")
+    }
+
+    func testSidebarTTLStaleness() {
+        let now = Date(timeIntervalSince1970: 10_000)
+        XCTAssertTrue(sidebarCacheIsStale(fetchedAt: nil, now: now))
+        XCTAssertFalse(sidebarCacheIsStale(fetchedAt: now.addingTimeInterval(-299), now: now))
+        XCTAssertTrue(sidebarCacheIsStale(fetchedAt: now.addingTimeInterval(-300), now: now))
+        XCTAssertTrue(sidebarCacheIsStale(fetchedAt: now.addingTimeInterval(-301), now: now))
+    }
+
+    func testPinOpsOverlay() {
+        let confirmed = [PinItem(type: "note", id: "a", label: "A"),
+                         PinItem(type: "pile", id: "b", label: "B")]
+        let queue = [PinSyncOp(op: "unpin", type: "note", id: "a", at: 1),
+                     PinSyncOp(op: "pin", type: "work", id: "c", label: "C", at: 2)]
+        let out = applyPinOps(confirmed: confirmed, queue: queue)
+        XCTAssertEqual(out.map(\.id), ["c", "b"])
+        XCTAssertEqual(out.first?.pending, true)
+        XCTAssertEqual(applyPinOps(confirmed: confirmed, queue: []).map(\.id), ["a", "b"])
+    }
+
+    func testEntityCacheFreshensAndRemoves() {
+        var stale = Note(); stale._id = "n1"; stale.title = "old"
+        var other = Note(); other._id = "n2"; other.title = "two"
+        var cache = EntityCache()
+        cache.upsert([stale, other])
+        var edited = Note(); edited._id = "n1"; edited.title = "new"
+        cache.upsert(edited)
+        XCTAssertEqual(cache.freshened([stale, other]).map(\.title), ["new", "two"])
+        XCTAssertEqual(cache.note(id: "n1")?.title, "new")
+        cache.remove(noteId: "n1")
+        XCTAssertNil(cache.note(id: "n1"))
+        XCTAssertEqual(cache.freshened(stale).title, "old")
+        // Id-less notes pass through untouched.
+        var anon = Note(); anon.title = "anon"
+        XCTAssertEqual(cache.freshened(anon).title, "anon")
+    }
+
+    func testInFlightCacheSharesAndEvictsOnFailure() async {
+        let cache = InFlightCache<String>()
+        actor Counter { var n = 0; func bump() -> Int { n += 1; return n } }
+        let counter = Counter()
+        // The fetch must stay in flight long enough for the second
+        // caller to arrive; an instant fetch can finish (and be
+        // evicted, by design) before the sibling task is scheduled.
+        async let a = cache.value(for: "k") { _ = await counter.bump(); try? await Task.sleep(nanoseconds: 200_000_000); return "v1" }
+        async let b = cache.value(for: "k") { _ = await counter.bump(); try? await Task.sleep(nanoseconds: 200_000_000); return "v2" }
+        let (ra, rb) = await (a, b)
+        XCTAssertEqual(ra, rb)
+        let runs = await counter.n
+        XCTAssertEqual(runs, 1, "concurrent callers share one fetch")
+        // A nil (failed) fetch is evicted: the next call retries.
+        let failed = await cache.value(for: "f") { _ = await counter.bump(); return nil }
+        XCTAssertNil(failed)
+        let retried = await cache.value(for: "f") { _ = await counter.bump(); return "ok" }
+        XCTAssertEqual(retried, "ok")
+        let total = await counter.n
+        XCTAssertEqual(total, 3)
+    }
+
+    func testPagedCarriesTotal() {
+        let paged = Paged(value: [1, 2], total: 42)
+        XCTAssertEqual(paged.value, [1, 2])
+        XCTAssertEqual(paged.total, 42)
+        XCTAssertNil(Paged(value: "x", total: nil).total)
     }
 }

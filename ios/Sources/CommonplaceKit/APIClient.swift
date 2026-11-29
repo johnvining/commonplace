@@ -32,12 +32,65 @@ public enum APIError: Error, Equatable {
 /// - Successful JSON bodies are `{ data: <payload> }` (asyncWrapper); error
 ///   bodies are `{ message: <string> }`.
 public final class APIClient: Sendable {
+    /// The error delegate (axios-interceptor analog, plan §2.4):
+    /// every failure this client throws is reported here first, so
+    /// the app's ToastHost is the one error surface. The host app
+    /// installs it (AppState); nil in tests. Which errors toast is
+    /// `toastMessage(for:)` — 401 stays with the auth flow.
+    public static var errorReporter: (@Sendable (APIError) -> Void)?
+
+    /// Report-then-throw helper for the perform* plumbing.
+    static func reported(_ error: APIError) -> APIError {
+        errorReporter?(error)
+        return error
+    }
+
     public let baseURL: URL
     private let session: URLSession
 
-    public init(baseURL: URL, session: URLSession = .shared) {
+    /// The client's own session (U14): 30s per-request / 120s
+    /// per-resource timeouts so a hung server fails into the
+    /// Retry/toast paths instead of spinning forever.
+    /// `waitsForConnectivity` stays **false** deliberately: the
+    /// web client fails fast offline (toast + Retry, offline pin
+    /// queue), and waiting would silently stall loads and make
+    /// cancellation ambiguous. Cookies stay in the shared
+    /// storage so the `jwt` session persists across launches
+    /// and the widget snapshot can read it.
+    public static func makeSession() -> URLSession {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 30
+        config.timeoutIntervalForResource = 120
+        config.waitsForConnectivity = false
+        config.httpCookieStorage = .shared
+        config.httpShouldSetCookies = true
+        config.httpCookieAcceptPolicy = .always
+        return URLSession(configuration: config)
+    }
+
+    public init(baseURL: URL, session: URLSession? = nil) {
         self.baseURL = baseURL
-        self.session = session
+        self.session = session ?? Self.makeSession()
+    }
+
+    /// Drop every cookie stored for `baseURL`'s host (server
+    /// switch): the old server's `jwt` must never ride to the
+    /// new one, and the widget snapshot re-reads from here.
+    public static func purgeCookies(for baseURL: URL) {
+        let storage = HTTPCookieStorage.shared
+        for cookie in storage.cookies(for: baseURL) ?? [] {
+            storage.deleteCookie(cookie)
+        }
+    }
+
+    /// Transport failures become `.transport` + a toast — except
+    /// cancellation, which is rethrown as `CancellationError`
+    /// and never reported (web interceptor parity; a cancelled
+    /// poll/typeahead must not read as "unreachable").
+    static func transportError(_ error: Error, quiet: Bool = false) -> Error {
+        if isCancellation(error) { return CancellationError() }
+        let api = APIError.transport(error.localizedDescription)
+        return quiet ? api : reported(api)
     }
 
     // MARK: - Plumbing
@@ -89,34 +142,39 @@ public final class APIClient: Sendable {
         return req
     }
 
-    private func mapError(status: Int, body: Data?) -> APIError {
+    private func mapError(status: Int, body: Data?, quiet: Bool = false) -> APIError {
         let message: String?
         if let body, !body.isEmpty {
             message = try? Self.sharedDecoder.decode(APIErrorBody.self, from: body).message
         } else {
             message = nil
         }
+        let mapped: APIError
         switch status {
-        case 401: return .unauthorized(message: message)
-        case 403: return .forbidden(message: message)
-        case 404: return .notFound(message: message)
-        case 400..<500: return .clientError(status: status, message: message)
-        default: return .serverError(status: status, message: message)
+        case 401: mapped = .unauthorized(message: message)
+        case 403: mapped = .forbidden(message: message)
+        case 404: mapped = .notFound(message: message)
+        case 400..<500: mapped = .clientError(status: status, message: message)
+        default: mapped = .serverError(status: status, message: message)
         }
+        return quiet ? mapped : Self.reported(mapped)
     }
 
-    private func perform<T: Decodable>(_ req: URLRequest, as type: T.Type = T.self) async throws -> T {
+    /// `quiet` calls (recordOpened) never reach the error
+    /// delegate: best-effort bookkeeping must not toast.
+    private func perform<T: Decodable>(_ req: URLRequest, as type: T.Type = T.self,
+                                       quiet: Bool = false) async throws -> T {
         let (data, response): (Data, URLResponse)
         do {
             (data, response) = try await session.data(for: req)
         } catch {
-            throw APIError.transport(error.localizedDescription)
+            throw Self.transportError(error, quiet: quiet)
         }
         guard let http = response as? HTTPURLResponse else {
-            throw APIError.transport("Non-HTTP response")
+            throw Self.transportError(URLError(.badServerResponse), quiet: quiet)
         }
         guard (200..<300).contains(http.statusCode) else {
-            throw mapError(status: http.statusCode, body: data)
+            throw mapError(status: http.statusCode, body: data, quiet: quiet)
         }
         if T.self == EmptyResponse.self {
             return EmptyResponse() as! T
@@ -125,22 +183,23 @@ public final class APIClient: Sendable {
             let envelope = try Self.sharedDecoder.decode(APIEnvelope<T>.self, from: data)
             return envelope.data
         } catch {
-            throw APIError.decoding(error.localizedDescription)
+            let api = APIError.decoding(error.localizedDescription)
+            throw quiet ? api : Self.reported(api)
         }
     }
 
-    private func performEmpty(_ req: URLRequest) async throws {
+    private func performEmpty(_ req: URLRequest, quiet: Bool = false) async throws {
         let (data, response): (Data, URLResponse)
         do {
             (data, response) = try await session.data(for: req)
         } catch {
-            throw APIError.transport(error.localizedDescription)
+            throw Self.transportError(error, quiet: quiet)
         }
         guard let http = response as? HTTPURLResponse else {
-            throw APIError.transport("Non-HTTP response")
+            throw Self.transportError(URLError(.badServerResponse), quiet: quiet)
         }
         guard (200..<300).contains(http.statusCode) else {
-            throw mapError(status: http.statusCode, body: data)
+            throw mapError(status: http.statusCode, body: data, quiet: quiet)
         }
     }
 
@@ -150,23 +209,24 @@ public final class APIClient: Sendable {
 
     /// A paged GET that also surfaces X-Total-Count (web notePageTotal),
     /// so callers show true totals instead of page-size heuristics.
-    public func getPaged<T: Decodable>(_ path: String, query: [String: String] = [:]) async throws -> (value: T, total: Int?) {
+    public func getPaged<T: Decodable & Sendable>(_ path: String, query: [String: String] = [:]) async throws -> Paged<T> {
         let req = try request(path: path, method: "GET", query: query)
         let (data, response): (Data, URLResponse)
         do { (data, response) = try await session.data(for: req) }
-        catch { throw APIError.transport(error.localizedDescription) }
-        guard let http = response as? HTTPURLResponse else { throw APIError.transport("Non-HTTP response") }
+        catch { throw Self.transportError(error) }
+        guard let http = response as? HTTPURLResponse else { throw Self.transportError(URLError(.badServerResponse)) }
         guard (200..<300).contains(http.statusCode) else { throw mapError(status: http.statusCode, body: data) }
         do {
             let envelope = try Self.sharedDecoder.decode(APIEnvelope<T>.self, from: data)
             let raw = http.value(forHTTPHeaderField: "X-Total-Count")
-            return (envelope.data, raw.flatMap(Int.init))
-        } catch { throw APIError.decoding(error.localizedDescription) }
+            return Paged(value: envelope.data, total: raw.flatMap(Int.init))
+        } catch { throw Self.reported(.decoding(error.localizedDescription)) }
     }
 
     private func post<T: Decodable, B: Encodable>(_ path: String, body: B? = nil,
-                                                 query: [String: String] = [:]) async throws -> T {
-        try await perform(try request(path: path, method: "POST", query: query, body: body))
+                                                 query: [String: String] = [:],
+                                                 quiet: Bool = false) async throws -> T {
+        try await perform(try request(path: path, method: "POST", query: query, body: body), quiet: quiet)
     }
 
     private func put<T: Decodable, B: Encodable>(_ path: String, body: B? = nil,
@@ -195,10 +255,10 @@ public final class APIClient: Sendable {
         do {
             (data, response) = try await session.data(for: req)
         } catch {
-            throw APIError.transport(error.localizedDescription)
+            throw Self.transportError(error)
         }
         guard let http = response as? HTTPURLResponse else {
-            throw APIError.transport("Non-HTTP response")
+            throw Self.transportError(URLError(.badServerResponse))
         }
         guard (200..<300).contains(http.statusCode) else {
             throw mapError(status: http.statusCode, body: data)
@@ -206,7 +266,7 @@ public final class APIClient: Sendable {
         do {
             return try Self.makeDecoder().decode(T.self, from: data)
         } catch {
-            throw APIError.decoding(error.localizedDescription)
+            throw Self.reported(.decoding(error.localizedDescription))
         }
     }
 
@@ -287,8 +347,26 @@ public final class APIClient: Sendable {
         try await get("note/all/\(page)")
     }
 
+    /// Recent notes with the X-Total-Count total when the server
+    /// sends one (open-ended otherwise), for replace-paging.
+    public func recentNotesPaged(page: Int = 1) async throws -> Paged<[Note]> {
+        try await getPaged("note/all/\(page)")
+    }
+
+    public func filterNotesPaged(piles: [String] = [], ideas: [String] = [],
+                                 skip: Int = 0, limit: Int = 500) async throws -> Paged<[Note]> {
+        var q: [String: String] = ["skip": String(skip), "limit": String(limit)]
+        if !piles.isEmpty { q["piles"] = piles.joined(separator: ",") }
+        if !ideas.isEmpty { q["ideas"] = ideas.joined(separator: ",") }
+        return try await getPaged("note/filter", query: q)
+    }
+
     public func unfiledNotes(page: Int = 1) async throws -> [Note] {
         try await get("note/file/\(page)")
+    }
+
+    public func unfiledNotesPaged(page: Int = 1) async throws -> Paged<[Note]> {
+        try await getPaged("note/file/\(page)")
     }
 
     public func flipDeck(since: String? = nil) async throws -> [Note] {
@@ -307,6 +385,14 @@ public final class APIClient: Sendable {
 
     public func updateNote(id: String, _ update: NoteUpdate) async throws -> Note {
         try await put("note/\(id)", body: update)
+    }
+
+    /// The edit form's one staged PUT (U8): explicit nulls clear
+    /// fields, an omitted year keeps the stored one — see
+    /// `NotePutBody`. Partial updates (Flip, maintenance, bulk
+    /// authors) keep `NoteUpdate`, whose nil optionals omit.
+    public func updateNote(id: String, body: NotePutBody) async throws -> Note {
+        try await put("note/\(id)", body: body)
     }
 
     public func deleteNote(id: String) async throws {
@@ -353,8 +439,10 @@ public final class APIClient: Sendable {
         public var openCount: Int?
     }
 
+    /// Best-effort and silent (plan §2.6): opened-counts never
+    /// toast and callers ignore the result. Quiet end to end.
     public func recordNoteOpened(id: String) async throws -> OpenCount {
-        try await post("note/\(id)/opened", body: EmptyBody())
+        try await post("note/\(id)/opened", body: EmptyBody(), quiet: true)
     }
 
     public struct TitleSuggestion: Codable { public var suggested_title: String? }
@@ -387,13 +475,15 @@ public final class APIClient: Sendable {
     // MARK: Images & OCR
 
     /// Raw bytes of a note's nth image (1-based), session cookie attached.
+    /// Image fetches are quiet (rows retry on appear; a missing
+    /// thumbnail must not toast) and cancellation stays silent.
     public func noteImageData(noteId: String, index: Int) async throws -> Data {
         let req = try request(path: "note/\(noteId)/images/\(index)", method: "GET")
         let (data, response): (Data, URLResponse)
         do { (data, response) = try await session.data(for: req) }
-        catch { throw APIError.transport(error.localizedDescription) }
+        catch { throw Self.transportError(error, quiet: true) }
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw mapError(status: (response as? HTTPURLResponse)?.statusCode ?? 0, body: data)
+            throw mapError(status: (response as? HTTPURLResponse)?.statusCode ?? 0, body: data, quiet: true)
         }
         return data
     }
@@ -405,21 +495,47 @@ public final class APIClient: Sendable {
     }
 
     public func uploadNoteImage(noteId: String, data: Data, filename: String = "photo.jpg") async throws {
+        _ = try await uploadNoteImageData(noteId: noteId, data: data, filename: filename)
+    }
+
+    /// Upload and return the note text the server now holds
+    /// (`data.newNote.text`): the server auto-OCRs the new image
+    /// into the text, and the editor merges it under the
+    /// `_serverText` guard (Kit `ocrAdoptedText`) instead of
+    /// saving stale text back over it. Nil when the response
+    /// carries no text.
+    public func uploadNoteImageText(noteId: String, data: Data, filename: String = "photo.jpg") async throws -> String? {
+        let respData = try await uploadNoteImageData(noteId: noteId, data: data, filename: filename)
+        struct UploadReply: Decodable {
+            struct Payload: Decodable {
+                struct NewNote: Decodable { var text: String? }
+                var newNote: NewNote?
+            }
+            var data: Payload?
+        }
+        return (try? JSONDecoder().decode(UploadReply.self, from: respData))?.data?.newNote?.text
+    }
+
+    private func uploadNoteImageData(noteId: String, data: Data, filename: String) async throws -> Data {
         var req = try request(path: "note/\(noteId)/image", method: "PUT")
         let boundary = "Boundary-\(UUID().uuidString)"
         req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        // MIME + extension come from the bytes (U14): a PNG from
+        // the picker must not upload labelled image/jpeg.
+        let parts = uploadImageParts(data: data, filename: filename)
         var body = Data()
         body.append("--\(boundary)\r\n".data(using: .utf8)!)
-        body.append("Content-Disposition: form-data; name=\"image\"; filename=\"\(filename)\"\r\n".data(using: .utf8)!)
-        body.append("Content-Type: image/jpeg\r\n\r\n".data(using: .utf8)!)
+        body.append("Content-Disposition: form-data; name=\"image\"; filename=\"\(parts.filename)\"\r\n".data(using: .utf8)!)
+        body.append("Content-Type: \(parts.mime)\r\n\r\n".data(using: .utf8)!)
         body.append(data)
         body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
         let (respData, response): (Data, URLResponse)
         do { (respData, response) = try await session.upload(for: req, from: body) }
-        catch { throw APIError.transport(error.localizedDescription) }
+        catch { throw Self.transportError(error) }
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw mapError(status: (response as? HTTPURLResponse)?.statusCode ?? 0, body: respData)
         }
+        return respData
     }
 
     public func deleteNoteImage(noteId: String, filename: String) async throws {
@@ -462,8 +578,12 @@ public final class APIClient: Sendable {
         try await get("auth/\(id)")
     }
 
-    public func updateAuthor(id: String, _ author: Author) async throws -> Author {
-        try await put("auth/\(id)", body: author)
+    /// Edited-fields-only PUT (plan §2.6/U9). The endpoint
+    /// answers `{data: null}` (defaultControllers.updateOne), so
+    /// there is nothing to decode; callers keep their draft as
+    /// the saved values, exactly like web `useEntityEditor`.
+    public func updateAuthor(id: String, body: AuthorUpdateBody) async throws {
+        let _: EmptyResponse = try await put("auth/\(id)", body: body)
     }
 
     public func deleteAuthor(id: String) async throws {
@@ -481,7 +601,12 @@ public final class APIClient: Sendable {
                       query: ["skip": String(skip), "limit": String(limit)])
     }
 
-    public func authorNotesPaged(id: String, skip: Int = 0, limit: Int = 500) async throws -> (value: [Note], total: Int?) {
+    public func authorAllNotesPaged(id: String, skip: Int = 0, limit: Int = 500) async throws -> Paged<[Note]> {
+        try await getPaged("auth/\(id)/all-notes",
+                           query: ["skip": String(skip), "limit": String(limit)])
+    }
+
+    public func authorNotesPaged(id: String, skip: Int = 0, limit: Int = 500) async throws -> Paged<[Note]> {
         try await getPaged("auth/\(id)/notes",
                            query: ["skip": String(skip), "limit": String(limit)])
     }
@@ -498,6 +623,12 @@ public final class APIClient: Sendable {
         try await get("auth/\(id)/notes-about")
     }
 
+    /// Notes about the author with the true total, for the
+    /// "showing a of b" heading (web notePageTotal).
+    public func notesAboutAuthorPaged(id: String) async throws -> Paged<[Note]> {
+        try await getPaged("auth/\(id)/notes-about")
+    }
+
     // MARK: - Works (`/api/work`)
 
     public func createWork(name: String) async throws -> Work {
@@ -508,8 +639,12 @@ public final class APIClient: Sendable {
         try await get("work/\(id)")
     }
 
-    public func updateWork(id: String, _ work: Work) async throws -> Work {
-        try await put("work/\(id)", body: work)
+    /// Edited-fields-only PUT (plan §2.6/U9). The server echoes
+    /// the pre-update document (`updateWorkInfo` has no
+    /// `new: true`), so the response is deliberately ignored;
+    /// callers keep their draft as the saved values.
+    public func updateWork(id: String, body: WorkUpdateBody) async throws {
+        let _: EmptyResponse = try await put("work/\(id)", body: body)
     }
 
     public func deleteWork(id: String) async throws {
@@ -530,7 +665,7 @@ public final class APIClient: Sendable {
         return try await get("work/\(id)/notes", query: q)
     }
 
-    public func workNotesPaged(id: String, skip: Int = 0, limit: Int = 500, reverse: Bool = false) async throws -> (value: [Note], total: Int?) {
+    public func workNotesPaged(id: String, skip: Int = 0, limit: Int = 500, reverse: Bool = false) async throws -> Paged<[Note]> {
         var q = ["skip": String(skip), "limit": String(limit)]
         if reverse { q["reverse"] = "1" }
         return try await getPaged("work/\(id)/notes", query: q)
@@ -560,8 +695,9 @@ public final class APIClient: Sendable {
         try await delete("work/\(workId)/idea/\(ideaId)")
     }
 
+    /// Best-effort and silent, like `recordNoteOpened`.
     public func recordWorkOpened(id: String) async throws -> OpenCount {
-        try await post("work/\(id)/opened", body: EmptyBody())
+        try await post("work/\(id)/opened", body: EmptyBody(), quiet: true)
     }
 
     // MARK: - Ideas (`/api/idea`)
@@ -574,8 +710,9 @@ public final class APIClient: Sendable {
         try await get("idea/\(id)")
     }
 
-    public func updateIdea(id: String, _ idea: Idea) async throws -> Idea {
-        try await put("idea/\(id)", body: idea)
+    /// Edited-fields-only PUT; the endpoint answers `{data: null}`.
+    public func updateIdea(id: String, body: IdeaUpdateBody) async throws {
+        let _: EmptyResponse = try await put("idea/\(id)", body: body)
     }
 
     public func deleteIdea(id: String) async throws {
@@ -593,6 +730,11 @@ public final class APIClient: Sendable {
     public func ideaNotes(id: String, skip: Int = 0, limit: Int = 500) async throws -> [Note] {
         try await get("idea/\(id)/notes",
                       query: ["skip": String(skip), "limit": String(limit)])
+    }
+
+    public func ideaNotesPaged(id: String, skip: Int = 0, limit: Int = 500) async throws -> Paged<[Note]> {
+        try await getPaged("idea/\(id)/notes",
+                           query: ["skip": String(skip), "limit": String(limit)])
     }
 
     public func ideaWorks(id: String) async throws -> [Work] {
@@ -613,8 +755,9 @@ public final class APIClient: Sendable {
         try await get("pile/\(id)")
     }
 
-    public func updatePile(id: String, _ pile: Pile) async throws -> Pile {
-        try await put("pile/\(id)", body: pile)
+    /// Edited-fields-only PUT; the endpoint answers `{data: null}`.
+    public func updatePile(id: String, body: PileUpdateBody) async throws {
+        let _: EmptyResponse = try await put("pile/\(id)", body: body)
     }
 
     public func deletePile(id: String) async throws {
@@ -632,6 +775,11 @@ public final class APIClient: Sendable {
     public func pileNotes(id: String, skip: Int = 0, limit: Int = 500) async throws -> [Note] {
         try await get("pile/\(id)/notes",
                       query: ["skip": String(skip), "limit": String(limit)])
+    }
+
+    public func pileNotesPaged(id: String, skip: Int = 0, limit: Int = 500) async throws -> Paged<[Note]> {
+        try await getPaged("pile/\(id)/notes",
+                           query: ["skip": String(skip), "limit": String(limit)])
     }
 
     public func pileWorks(id: String) async throws -> [Work] {
@@ -656,29 +804,13 @@ public final class APIClient: Sendable {
 
     // MARK: - Pins (`/api/pin`)
 
-    public func listPins() async throws -> [PinItem] {
-        try await get("pin/")
-    }
-
-    public func pin(type: String, id: String, label: String? = nil,
-                    href: String? = nil) async throws -> PinItem {
-        var body: [String: String] = ["type": type, "id": id]
-        if let label { body["label"] = label }
-        if let href { body["href"] = href }
-        return try await put("pin/", body: body)
-    }
-
-    public func unpin(type: String, id: String) async throws {
-        let _: EmptyResponse = try await delete("pin/\(type)/\(id)")
-    }
-
     /// Last-write-wins cross-device sync (cap 500 server-side).
+    /// The only pin API the clients use: the old list/pin/unpin/
+    /// import endpoints had no callers left (the queue + this
+    /// sync replaced them) and are deleted so no second,
+    /// non-queued star path can reappear (U14).
     public func syncPins(_ ops: [PinSyncOp]) async throws -> [PinItem] {
         try await post("pin/sync", body: ["ops": ops])
-    }
-
-    public func importPins(_ items: [PinItem]) async throws -> [PinItem] {
-        try await post("pin/import", body: ["items": items])
     }
 
     // MARK: - Links (`/api/link`)
@@ -705,21 +837,25 @@ public final class APIClient: Sendable {
     public func recentItemsNotes() async throws -> [Note] { try await get("stats/recent/notes") }
 
     /// `GET /api/stats` answers `{success, data}` directly (no `{data:}` envelope).
+    /// Quiet: sidebar counts revalidate in the background and a
+    /// failed revalidation keeps the cached counts silently.
     public func stats() async throws -> StatsCounts {
         let req = try request(path: "stats", method: "GET")
         let (data, response): (Data, URLResponse)
         do {
             (data, response) = try await session.data(for: req)
         } catch {
-            throw APIError.transport(error.localizedDescription)
+            throw Self.transportError(error, quiet: true)
         }
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw mapError(status: (response as? HTTPURLResponse)?.statusCode ?? 0, body: data)
+            throw mapError(status: (response as? HTTPURLResponse)?.statusCode ?? 0, body: data, quiet: true)
         }
         do {
             let env = try Self.makeDecoder().decode(StatsResponse.self, from: data)
             guard let counts = env.data else { throw APIError.decoding("Missing stats data") }
             return counts
+        } catch let error as APIError {
+            throw error
         } catch {
             throw APIError.decoding(error.localizedDescription)
         }

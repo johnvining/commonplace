@@ -248,6 +248,8 @@ public struct Work: Codable, Sendable {
     public var piles: [PopulatedRef]?
     public var ideas: [PopulatedRef]?
     public var note_count: Int?
+    /// Times opened (web ResultWork worn stripe, #333).
+    public var openCount: Int?
     public var summary: String?
     public var original_name: String?
     public var citation_information: String?
@@ -399,12 +401,46 @@ public struct UnifiedSearchItem: Codable, Sendable {
         public var take: String?
         public var year: Int?
         public var authors: [PopulatedRef]?
+        /// Note hits only: the note's work (populated, with its
+        /// authors), ideas, image filenames, and nick. Confirmed
+        /// against the server's unified-search payload (U10):
+        /// `hybridSearch` returns populated lean notes
+        /// (`LIST_OMIT = '-embedding -ocrText'`), so these ride
+        /// along with every note result — no per-row refetch.
+        public var work: WorkRef?
+        public var ideas: [PopulatedRef]?
+        public var images: [String]?
+        public var nick: String?
+        /// Times opened, when the payload carries it (result-row
+        /// worn stripe; absent on older payloads).
+        public var openCount: Int?
         /// True when this hit came from semantic (embedding) match.
         public var _semantic: Bool?
     }
 
     public var itemId: String? { item?._id }
     public var displayName: String { item?.title ?? item?.name ?? "(unnamed)" }
+
+    /// A note hit as a `Note`, for the shared note presentations
+    /// (web Find passes the unified-search item straight to
+    /// NoteResult / NoteList). Only the fields the payload carries
+    /// are set; the rest stay nil.
+    public var note: Note? {
+        guard type == "note", let item else { return nil }
+        var note = Note()
+        note._id = item._id
+        note.title = item.title
+        note.text = item.text
+        note.take = item.take
+        note.year = item.year
+        note.authors = item.authors
+        note.work = item.work
+        note.ideas = item.ideas
+        note.images = item.images
+        note.nick = item.nick
+        note.openCount = item.openCount
+        return note
+    }
 }
 
 // MARK: - Time
@@ -429,6 +465,11 @@ public struct TimeEntryBody: Codable, Sendable {
     public var pile: String?
     public var work: String?
     public var pileIsNull: Bool
+    /// Explicit-null clears (web sends `title: ''`/`pile: null`/
+    /// `work: null` from the shared editor; native sends JSON null
+    /// so an emptied field really clears instead of being omitted).
+    public var titleIsNull: Bool
+    public var workIsNull: Bool
     public var kind: String?
     public var minutes: Int?
     public var date: String?
@@ -437,6 +478,7 @@ public struct TimeEntryBody: Codable, Sendable {
     public var notes: String?
 
     public init(title: String? = nil, pile: String? = nil, work: String? = nil, pileIsNull: Bool = false,
+                titleIsNull: Bool = false, workIsNull: Bool = false,
                 kind: String? = nil, minutes: Int? = nil, date: String? = nil,
                 startedAt: String? = nil, endedAt: String? = nil,
                 notes: String? = nil) {
@@ -444,6 +486,8 @@ public struct TimeEntryBody: Codable, Sendable {
         self.pile = pile
         self.work = work
         self.pileIsNull = pileIsNull
+        self.titleIsNull = titleIsNull
+        self.workIsNull = workIsNull
         self.kind = kind
         self.minutes = minutes
         self.date = date
@@ -472,17 +516,27 @@ public struct TimeEntryBody: Codable, Sendable {
             pile = nil
         }
         pileIsNull = false
+        titleIsNull = false
+        workIsNull = false
     }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encodeIfPresent(title, forKey: .title)
+        if titleIsNull {
+            try c.encodeNil(forKey: .title)
+        } else {
+            try c.encodeIfPresent(title, forKey: .title)
+        }
         if pileIsNull {
             try c.encodeNil(forKey: .pile)
         } else {
             try c.encodeIfPresent(pile, forKey: .pile)
         }
-        try c.encodeIfPresent(work, forKey: .work)
+        if workIsNull {
+            try c.encodeNil(forKey: .work)
+        } else {
+            try c.encodeIfPresent(work, forKey: .work)
+        }
         try c.encodeIfPresent(kind, forKey: .kind)
         try c.encodeIfPresent(minutes, forKey: .minutes)
         try c.encodeIfPresent(date, forKey: .date)
@@ -636,6 +690,15 @@ public struct TimeImportResult: Codable, Sendable {
 
 // MARK: - Maintenance
 
+/// A task's last real run (web Maintenance `lastRun`): it may still
+/// be going, or have been cut off by a restart, as well as finished.
+public struct MaintenanceLastRun: Codable, Sendable {
+    public var status: String?
+    public var ok: Bool?
+    public var startedAt: Date?
+    public var finishedAt: Date?
+}
+
 public struct MaintenanceItem: Codable, Sendable {
     public var id: String?
     public var title: String?
@@ -643,6 +706,7 @@ public struct MaintenanceItem: Codable, Sendable {
     public var issue: Int?
     public var description: String?
     public var pending: Bool?
+    public var lastRun: MaintenanceLastRun?
 }
 
 public struct MaintenanceJobRef: Codable, Sendable {
@@ -653,6 +717,12 @@ public struct MaintenanceJob: Codable, Sendable {
     public var status: String?
     public var dryRun: Bool?
     public var output: [String]?
+
+    public init(status: String? = nil, dryRun: Bool? = nil, output: [String]? = nil) {
+        self.status = status
+        self.dryRun = dryRun
+        self.output = output
+    }
 }
 
 /// Works a person edited or translated (GET auth/:id/credits).

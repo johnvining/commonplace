@@ -55,6 +55,17 @@ public func localDayString(_ date: Date = Date()) -> String {
     return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
 }
 
+/// Parse a `YYYY-MM-DD` day to LOCAL noon (for DatePicker bindings:
+/// a UTC-midnight date renders as the previous day west of UTC).
+public func parseLocalDay(_ value: String) -> Date? {
+    let parts = value.split(separator: "-").map { Int($0) }
+    guard parts.count == 3, let y = parts[0], let m = parts[1], let d = parts[2],
+          (1...12).contains(m), (1...31).contains(d) else { return nil }
+    var cal = Calendar(identifier: .gregorian)
+    cal.timeZone = .current
+    return cal.date(from: DateComponents(year: y, month: m, day: d, hour: 12))
+}
+
 /// Parse a `YYYY-MM-DD` day to its UTC midnight, or nil when unparseable.
 public func parseDay(_ value: String) -> Date? {
     guard value.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil else {
@@ -140,4 +151,138 @@ public enum TimeSubjectKey: Equatable, Sendable {
         }
         return nil
     }
+}
+
+// MARK: - One subject-resolution + label service (U12)
+//
+// Mirrors site/Time.tsx `resolveTimerSubject` / `subjectLabelForKey` /
+// `subjectKeyFor`. Every surface (Time page, sidebar timer, menu-bar
+// extra, the one validated stop path) resolves through here: recents
+// first, then the pin label, then the key's own slug — a pile/work
+// key whose record is unknown labels as "Pile"/"Work" until the host
+// fetches the name, never the raw `pile:<hex>` key.
+
+/// True for a 24-char hex record id (web /^[0-9a-f]{24}$/i).
+public func isHex24(_ value: String) -> Bool {
+    value.count == 24 && value.allSatisfy(\.isHexDigit)
+}
+
+/// A timer/entry subject after resolution: the ids to log against
+/// plus the original-case title (web `resolveTimerSubject`).
+public struct ResolvedTimeSubject: Equatable, Sendable {
+    public var key: String
+    public var title: String?
+    public var pileId: String?
+    public var workId: String?
+
+    public init(key: String, title: String? = nil, pileId: String? = nil, workId: String? = nil) {
+        self.key = key
+        self.title = title
+        self.pileId = pileId
+        self.workId = workId
+    }
+}
+
+/// Resolve a subject key to what a stop/log may send. Nil when the
+/// key is empty or a pile/work key does not carry a 24-hex id.
+public func resolveTimeSubject(
+    key: String,
+    recents: [RecentSubject] = [],
+    pinLabel: String? = nil
+) -> ResolvedTimeSubject? {
+    if key.isEmpty { return nil }
+    if let recent = recents.first(where: { $0.key == key }) {
+        return ResolvedTimeSubject(key: key, title: recent.title,
+                                   pileId: recent.pile?.id, workId: recent.work?.id)
+    }
+    switch TimeSubjectKey.parse(key) {
+    case .work(let id):
+        guard isHex24(id) else { return nil }
+        return ResolvedTimeSubject(key: key, workId: id)
+    case .pile(let id):
+        guard isHex24(id) else { return nil }
+        return ResolvedTimeSubject(key: key, pileId: id)
+    case .title(let slug):
+        return ResolvedTimeSubject(key: key, title: pinLabel ?? slug)
+    case nil:
+        return nil
+    }
+}
+
+/// The composite display label for a recent subject (web:
+/// `pile.name — title` / `work.name — title` / title).
+public func timeSubjectLabel(_ subject: RecentSubject) -> String {
+    if let pile = subject.pile?.name {
+        return subject.title.map { "\(pile) — \($0)" } ?? pile
+    }
+    if let work = subject.work?.name {
+        return subject.title.map { "\(work) — \($0)" } ?? work
+    }
+    return subject.title ?? subject.key
+}
+
+/// Display label for a subject key: recents, then pin label, then
+/// the title slug. Pile/work fall back to "Pile"/"Work" (web
+/// `subjectKeyFor` labels) — the raw key never leaks.
+public func timeSubjectLabel(
+    key: String,
+    recents: [RecentSubject] = [],
+    pinLabel: String? = nil
+) -> String {
+    if let recent = recents.first(where: { $0.key == key }) {
+        return timeSubjectLabel(recent)
+    }
+    if let pinLabel, !pinLabel.isEmpty { return pinLabel }
+    switch TimeSubjectKey.parse(key) {
+    case .title(let slug): return slug
+    case .pile: return "Pile"
+    case .work: return "Work"
+    case nil: return key
+    }
+}
+
+/// Star key + label for an entry (web `subjectKeyFor`): pile wins
+/// over work over title; non-24-hex ids fall through to the title,
+/// whose empty form is "Untitled".
+public func timeSubjectKey(for entry: TimeEntry) -> (key: String, label: String) {
+    if let pileId = entry.pile?.id, isHex24(pileId) {
+        let label = entry.pile?.name
+            ?? entry.title?.trimmingCharacters(in: .whitespaces).nonEmpty
+            ?? "Pile"
+        return (TimeSubjectKey.pileKey(pileId: pileId), label)
+    }
+    if let workId = entry.work?.id, isHex24(workId) {
+        let label = entry.work?.name
+            ?? entry.title?.trimmingCharacters(in: .whitespaces).nonEmpty
+            ?? "Work"
+        return (TimeSubjectKey.workKey(workId: workId), label)
+    }
+    let title = entry.title?.trimmingCharacters(in: .whitespaces).nonEmpty ?? "Untitled"
+    return (TimeSubjectKey.titleKey(title: title), title)
+}
+
+private extension String {
+    var nonEmpty: String? { isEmpty ? nil : self }
+}
+
+/// Ordered manual/edit validation (web `save`): subject, then
+/// minutes, then date. Returns the first error, or nil when valid.
+public func timeEntryValidationError(
+    title: String, pileId: String?, workId: String?,
+    minutesText: String, date: String
+) -> String? {
+    if title.trimmingCharacters(in: .whitespaces).isEmpty && pileId == nil && workId == nil {
+        return "Give the entry a title, a pile, or a work."
+    }
+    guard let minutes = Int(minutesText.trimmingCharacters(in: .whitespaces)),
+          minutes >= 1 else {
+        return "Minutes must be a whole number of at least 1."
+    }
+    if date.isEmpty { return "Pick the day this time belongs to." }
+    return nil
+}
+
+/// Rounded percent reading for the split bar (web KindTotals).
+public func timeReadingPercent(total: Int, reading: Int) -> Int {
+    total > 0 ? Int((Double(reading) / Double(total) * 100).rounded()) : 0
 }
