@@ -1,0 +1,26 @@
+{
+  "data": [
+    {
+      "_id": "6b0c54763b8b150c8cece5f6",
+      "title": "Parity Image Note",
+      "authors": [],
+      "people": [],
+      "text": "Note with one seeded image.",
+      "ideas": [],
+      "images": [
+        "6b0c54763b8b150c8cece5f6/6b0c54763b8b150c8cece604-parity-seed.jpg"
+      ],
+      "piles": [],
+      "openCount": 0,
+      "reviewCount": 0,
+      "embedding": [],
+      "createdAt": "2026-01-10T12:00:00.000Z",
+      "updatedAt": "2026-01-12T12:00:00.000Z",
+      "textSource": "user",
+      "embeddingStale": true,
+      "__v": 0,
+      "nick": "n786186",
+      "reviewState": "unreviewed"
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "data": [
+    {
+      "_id": "6b0c54763b8b150c8cece643",
+      "title": "Parity reading session",
+      "pile": {
+        "_id": "6b0c54767a0ddb622dcb73f5",
+        "name": "Piece: Parity Piece"
+      },
+      "work": null,
+      "kind": "reading",
+      "minutes": 45,
+      "date": "2026-01-15T00:00:00.000Z",
+      "startedAt": null,
+      "endedAt": null,
+      "notes": "",
+      "createdAt": "2026-11-29T16:36:06.917Z",
+      "updatedAt": "2026-11-29T16:36:06.917Z",
+      "__v": 0
+    }
+  ]
+}

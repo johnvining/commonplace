@@ -1,0 +1,108 @@
+{
+  "data": [
+    {
+      "_id": "6b0c54763b8b150c8cece5bb",
+      "title": "Parity Long Note",
+      "authors": [
+        {
+          "_id": "6b0c54763b8b150c8cece548",
+          "name": "Parity Modern",
+          "usernames": [],
+          "createdAt": "2026-01-10T12:00:00.000Z",
+          "updatedAt": "2026-01-12T12:00:00.000Z",
+          "__v": 0,
+          "birth_year": 1990
+        }
+      ],
+      "people": [
+        {
+          "_id": "6b0c54763b8b150c8cece518",
+          "name": "Aristotle",
+          "usernames": [
+            "aristotle"
+          ],
+          "createdAt": "2026-01-10T12:00:00.000Z",
+          "updatedAt": "2026-01-12T12:00:00.000Z",
+          "__v": 0,
+          "birth_year": -384,
+          "death_year": -322
+        }
+      ],
+      "text": "Parity long note line 1: a fixed sentence so screenshots and clamps have stable input.\nParity long note line 2: a fixed sentence so screenshots and clamps have stable input.\nParity long note line 3: a fixed sentence so screenshots and clamps have stable input.\nParity long note line 4: a fixed sentence so screenshots and clamps have stable input.\nParity long note line 5: a fixed sentence so screenshots and clamps have stable input.\nParity long note line 6: a fixed sentence so screenshots and clamps have stable input.\nParity long note line 7: a fixed sentence so screenshots and clamps have stable input.\nParity long note line 8: a fixed sentence so screenshots and clamps have stable input.\nParity long note line 9: a fixed sentence so screenshots and clamps have stable input.\nParity long note line 10: a fixed sentence so screenshots and clamps have stable input.\nParity long note line 11: a fixed sentence so screenshots and clamps have stable input.\nParity long note line 12: a fixed sentence so screenshots and clamps have stable input.\nParity long note line 13: a fixed sentence so screenshots and clamps have stable input.\nParity long note line 14: a fixed sentence so screenshots and clamps have stable input.",
+      "ideas": [
+        {
+          "_id": "6b0c54763b8b150c8cece590",
+          "name": "Parity Idea",
+          "person": false,
+          "createdAt": "2026-01-10T12:00:00.000Z",
+          "updatedAt": "2026-11-29T16:36:06.857Z",
+          "__v": 0,
+          "end_year": 2026,
+          "start_year": 2020,
+          "text": "Fixed idea overview."
+        }
+      ],
+      "work": {
+        "_id": "6b0c54763b8b150c8cece558",
+        "name": "Parity Poetics",
+        "authors": [
+          {
+            "_id": "6b0c54763b8b150c8cece518",
+            "name": "Aristotle",
+            "usernames": [
+              "aristotle"
+            ],
+            "createdAt": "2026-01-10T12:00:00.000Z",
+            "updatedAt": "2026-01-12T12:00:00.000Z",
+            "__v": 0,
+            "birth_year": -384,
+            "death_year": -322
+          }
+        ],
+        "editors": [
+          "6b0c54763b8b150c8cece528"
+        ],
+        "translators": [
+          "6b0c54763b8b150c8cece538"
+        ],
+        "piles": [],
+        "ideas": [],
+        "openCount": 0,
+        "createdAt": "2026-01-10T12:00:00.000Z",
+        "updatedAt": "2026-01-12T12:00:00.000Z",
+        "__v": 0,
+        "citation_information": "Parity Press, 2001",
+        "original_name": "Peri Poiētikēs (parity)",
+        "summary": "A **fixed** summary for parity screenshots.",
+        "url": "https://example.com/parity-poetics",
+        "year": 2001
+      },
+      "year": -384,
+      "url": "https://example.com/parity-long",
+      "images": [],
+      "page": "12",
+      "piles": [
+        {
+          "_id": "6b0c54767a0ddb622dcb73f5",
+          "name": "Piece: Parity Piece",
+          "__v": 0,
+          "createdAt": "2026-01-10T12:00:00.000Z",
+          "updatedAt": "2026-11-29T16:36:06.862Z",
+          "text": "Fixed pile overview."
+        }
+      ],
+      "take": "A fixed take, in the serif-italic take style.",
+      "openCount": 25,
+      "reviewCount": 0,
+      "embedding": [],
+      "createdAt": "2026-01-10T12:00:00.000Z",
+      "updatedAt": "2026-01-12T12:00:00.000Z",
+      "textSource": "user",
+      "embeddingStale": true,
+      "__v": 0,
+      "lastOpenedAt": "2026-01-05T12:00:00.000Z",
+      "nick": "n786266",
+      "reviewState": "unreviewed"
+    }
+  ]
+}

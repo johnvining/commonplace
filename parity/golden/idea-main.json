@@ -1,0 +1,13 @@
+{
+  "data": {
+    "_id": "6b0c54763b8b150c8cece590",
+    "name": "Parity Idea",
+    "person": false,
+    "createdAt": "2026-01-10T12:00:00.000Z",
+    "updatedAt": "2026-11-29T16:36:06.857Z",
+    "__v": 0,
+    "end_year": 2026,
+    "start_year": 2020,
+    "text": "Fixed idea overview."
+  }
+}

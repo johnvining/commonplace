@@ -1,0 +1,18 @@
+{
+  "data": [
+    {
+      "type": "pile",
+      "id": "6b0c54767a0ddb622dcb73f5",
+      "label": "Piece: Parity Piece",
+      "href": "/pile/6b0c54767a0ddb622dcb73f5",
+      "pinnedAt": 1768132801000
+    },
+    {
+      "type": "note",
+      "id": "6b0c54763b8b150c8cece609",
+      "label": "Parity Starred Note",
+      "href": "/note/6b0c54763b8b150c8cece609",
+      "pinnedAt": 1768132800000
+    }
+  ]
+}

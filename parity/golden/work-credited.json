@@ -1,0 +1,53 @@
+{
+  "data": {
+    "_id": "6b0c54763b8b150c8cece558",
+    "name": "Parity Poetics",
+    "authors": [
+      {
+        "_id": "6b0c54763b8b150c8cece518",
+        "name": "Aristotle",
+        "usernames": [
+          "aristotle"
+        ],
+        "createdAt": "2026-01-10T12:00:00.000Z",
+        "updatedAt": "2026-01-12T12:00:00.000Z",
+        "__v": 0,
+        "birth_year": -384,
+        "death_year": -322
+      }
+    ],
+    "editors": [
+      {
+        "_id": "6b0c54763b8b150c8cece528",
+        "name": "Parity Editor",
+        "usernames": [],
+        "createdAt": "2026-01-10T12:00:00.000Z",
+        "updatedAt": "2026-01-12T12:00:00.000Z",
+        "__v": 0,
+        "birth_year": 1970
+      }
+    ],
+    "translators": [
+      {
+        "_id": "6b0c54763b8b150c8cece538",
+        "name": "Parity Translator",
+        "usernames": [],
+        "createdAt": "2026-01-10T12:00:00.000Z",
+        "updatedAt": "2026-01-12T12:00:00.000Z",
+        "__v": 0,
+        "birth_year": 1980
+      }
+    ],
+    "piles": [],
+    "ideas": [],
+    "openCount": 0,
+    "createdAt": "2026-01-10T12:00:00.000Z",
+    "updatedAt": "2026-01-12T12:00:00.000Z",
+    "__v": 0,
+    "citation_information": "Parity Press, 2001",
+    "original_name": "Peri Poiētikēs (parity)",
+    "summary": "A **fixed** summary for parity screenshots.",
+    "url": "https://example.com/parity-poetics",
+    "year": 2001
+  }
+}
