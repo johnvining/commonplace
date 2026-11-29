@@ -33,6 +33,21 @@ struct NoteDetailView: View {
     @State private var lightboxIndex: Int?
     @State private var showFullscreenImage = false
     @State private var showReader = false
+    /// In-card navigation: buttons, NOT NavigationLinks — a link
+    /// anywhere in a List row makes the whole row navigate, so
+    /// clicking the note text used to open the work.
+    private enum CardRoute: Identifiable, Hashable {
+        case author(String), work(String), idea(String), pile(String)
+        var id: String {
+            switch self {
+            case .author(let v): return "author-" + v
+            case .work(let v): return "work-" + v
+            case .idea(let v): return "idea-" + v
+            case .pile(let v): return "pile-" + v
+            }
+        }
+    }
+    @State private var cardRoute: CardRoute?
     @State private var ocrResult: String?
     @State private var suggestedTitle: String?
     @State private var fewerFields = false
@@ -321,6 +336,14 @@ struct NoteDetailView: View {
         .listStyle(.plain)
         .listSectionSeparator(.hidden)
         .listRowSeparator(.hidden)
+        .navigationDestination(item: $cardRoute) { route in
+            switch route {
+            case .author(let id): AuthorDetailView(authorId: id)
+            case .work(let id): WorkDetailView(workId: id)
+            case .idea(let id): IdeaDetailView(ideaId: id)
+            case .pile(let id): PileDetailView(pileId: id)
+            }
+        }
         .navigationTitle("Note")
         .interactiveDismissDisabled(dirty)
         .confirmationDialog("Discard unsaved changes?", isPresented: $confirmingDismiss) {
@@ -534,12 +557,12 @@ struct NoteDetailView: View {
         if !note.displayAuthors.isEmpty || note.work != nil {
             HStack(spacing: 4) {
                 ForEach(note.displayAuthors, id: \.id) { a in
-                    NavigationLink { AuthorDetailView(authorId: a.id) } label: {
+                    Button { cardRoute = .author(a.id) } label: {
                         Text(a.name ?? "")
                     }.buttonStyle(.plain).handPointer()
                 }
                 if let wid = note.work?.id, let w = note.work?.name, !w.isEmpty {
-                    NavigationLink { WorkDetailView(workId: wid) } label: {
+                    Button { cardRoute = .work(wid) } label: {
                         Text(w).italic()
                     }.buttonStyle(.plain).handPointer()
                 }
@@ -610,19 +633,19 @@ struct NoteDetailView: View {
                     Spacer(minLength: 24)
                     FlowLayout(spacing: 4) {
                         ForEach(note.piles ?? [], id: \.id) { p in
-                            NavigationLink { PileDetailView(pileId: p.id) } label: {
+                            Button { cardRoute = .pile(p.id) } label: {
                                 linkTag(p.name ?? "", color: DS.pile, tint: DS.pileSoft)
-                            }.buttonStyle(.plain)
+                            }.buttonStyle(.plain).handPointer()
                         }
                         ForEach(note.ideas ?? [], id: \.id) { i in
-                            NavigationLink { IdeaDetailView(ideaId: i.id) } label: {
+                            Button { cardRoute = .idea(i.id) } label: {
                                 linkTag(i.name ?? "", color: DS.accent, tint: DS.accentSoft)
-                            }.buttonStyle(.plain)
+                            }.buttonStyle(.plain).handPointer()
                         }
                         ForEach(note.people ?? [], id: \.id) { a in
-                            NavigationLink { AuthorDetailView(authorId: a.id) } label: {
+                            Button { cardRoute = .author(a.id) } label: {
                                 linkTag(a.name ?? "", color: DS.muted, tint: .clear)
-                            }.buttonStyle(.plain)
+                            }.buttonStyle(.plain).handPointer()
                         }
                     }
                 }

@@ -464,6 +464,7 @@ struct NoteFlowText: View {
             .font(DS.reading(size))
             .foregroundStyle(DS.ink)
             .lineSpacing(5)
+            .textSelection(.enabled)
             .lineLimit(lines)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -1020,6 +1021,7 @@ struct NoteText: View {
                     .font(DS.reading(size))
                     .foregroundStyle(DS.ink)
                     .lineSpacing(5)
+                    .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
