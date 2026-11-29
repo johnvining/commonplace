@@ -194,8 +194,15 @@ struct WorkListRow: View {
     @EnvironmentObject var state: AppState
     let work: Work
 
+    private var metaPiles: [PopulatedRef] {
+        (work.piles ?? [])
+            .filter { p in ["Location:", "Status:", "Piece:", "Reading:"].contains { (p.name ?? "").contains($0) } }
+            .sorted { ($0.name ?? "") < ($1.name ?? "") }
+    }
+
     var body: some View {
         let isStarred = state.pins.contains { $0.type == "work" && $0.id == (work._id ?? "") }
+        VStack(alignment: .leading, spacing: 3) {
         HStack(spacing: 8) {
             Image(systemName: "book").font(DS.ui(12)).foregroundStyle(DS.faint)
             HStack(spacing: 0) {
@@ -219,6 +226,22 @@ struct WorkListRow: View {
                     .font(DS.ui(13)).foregroundStyle(isStarred ? DS.accent : DS.faint)
             }
             .buttonStyle(.plain)
+        }
+        // Web ResultWork meta line: note count, filtered piles, ideas.
+        if work.note_count != nil || !metaPiles.isEmpty || !(work.ideas ?? []).isEmpty {
+            HStack(spacing: 6) {
+                if let n = work.note_count {
+                    Text("\(n) notes").font(DS.ui(12)).foregroundStyle(DS.muted)
+                }
+                FlowLayout(spacing: 4) {
+                    ForEach(metaPiles, id: \.id) { p in PileTag(name: p.name ?? "") }
+                    ForEach(work.ideas ?? [], id: \.id) { i in
+                        NoteTag(name: i.name ?? "", color: DS.accent, tint: DS.accentSoft)
+                    }
+                }
+            }
+            .padding(.leading, 20)
+        }
         }
     }
 }

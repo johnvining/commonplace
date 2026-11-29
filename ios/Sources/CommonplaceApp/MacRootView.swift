@@ -48,6 +48,7 @@ struct MacRootView: View {
         ("works", "Works", "book"),
         ("authors", "Authors", "person.2"),
         ("ideas", "Ideas", "lightbulb"),
+        ("filter", "Filter", "line.3.horizontal.decrease.circle"),
         ("search", "Search", "magnifyingglass"),
         ("flip", "Review", "rectangle.stack"),
         ("starred", "Starred", "star"),
@@ -396,6 +397,7 @@ struct MacRootView: View {
         case "works": WorksListView()
         case "authors": AuthorsListView()
         case "ideas": IdeasListView()
+        case "filter": NotesView(startFilterOpen: true)
         case "search": SearchView()
         case "flip": FlipView()
         case "starred": PinsView()

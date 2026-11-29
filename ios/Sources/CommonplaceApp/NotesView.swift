@@ -10,6 +10,7 @@ import AppKit
 /// (mirrors RecentList + Filter AND semantics).
 struct NotesView: View {
     var initialPile: PickOption? = nil
+    var startFilterOpen: Bool = false
     var initialIdea: PickOption? = nil
     @EnvironmentObject var state: AppState
     @Environment(\.openWindow) private var openWindow
@@ -36,6 +37,7 @@ struct NotesView: View {
     @State private var bulkKind: String?
     @State private var showingBulkPicker = false
     @FocusState private var searchFocused: Bool
+    @State private var filterExpanded = false
 
     private var isCardMode: Bool { viewMode == "grid" || viewMode == "tile" }
 
@@ -91,6 +93,7 @@ struct NotesView: View {
                 if notes.isEmpty, initialPile == nil, !state.recentNotesCache.isEmpty {
                     notes = state.recentNotesCache
                 }
+                if startFilterOpen { filterExpanded = true }
                 if let initialPile, pileSel.isEmpty { pileSel = [initialPile]; applySearch() }
                 else if let initialIdea, ideaSel.isEmpty { ideaSel = [initialIdea]; applySearch() }
                 else { loadRecent() }
@@ -172,7 +175,7 @@ struct NotesView: View {
                             .buttonStyle(.borderless)
                         #endif
                     }
-                    DisclosureGroup("Filter by pile / idea") {
+                    DisclosureGroup("Filter by pile / idea", isExpanded: $filterExpanded) {
                         VStack(alignment: .leading, spacing: 8) {
                             DSLabel(text: "Piles")
                             PillEditor(

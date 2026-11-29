@@ -269,6 +269,13 @@ struct SearchView: View {
                             .help("Semantic match")
                     }
                 }
+                if item.type == "work", let it = item.item,
+                   !(it.authors ?? []).isEmpty || it.year != nil {
+                    Text([(it.authors ?? []).compactMap(\.name).joined(separator: ", "),
+                          it.year.map(String.init) ?? ""]
+                        .filter { !$0.isEmpty }.joined(separator: " · "))
+                        .font(DS.ui(12)).foregroundStyle(DS.muted).lineLimit(1)
+                }
                 if let snippet = snippet(for: item) {
                     highlighted(snippet, font: DS.reading(12))
                         .foregroundStyle(DS.muted)

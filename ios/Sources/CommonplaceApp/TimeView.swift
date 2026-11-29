@@ -172,6 +172,9 @@ struct TimeView: View {
                 }
             }
             .listStyle(.plain)
+            .listRowBackground(DS.surface)
+            .scrollContentBackground(.hidden)
+            .background(DS.background)
         .navigationTitle("Time")
             .task { syncControlsFromRunningTimer(); initialLoad() }
             // A timer started on web/phone must show ITS subject/kind
