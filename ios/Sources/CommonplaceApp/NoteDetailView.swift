@@ -1,6 +1,7 @@
 import SwiftUI
 import CommonplaceKit
 import PhotosUI
+import UniformTypeIdentifiers
 #if os(iOS)
 import UIKit
 #elseif os(macOS)
@@ -8,28 +9,50 @@ import AppKit
 #endif
 
 /// Single note: full card, star, edit, delete (mirrors NoteView).
+/// Editing is the web mode state machine (U8, Kit `NoteMode`):
+/// Selected reads; Edit stages scalars+authors+people+work for
+/// one PUT on Save; Ideas/Piles/Links are their own modes whose
+/// every action saves immediately, so Done/Cancel there keeps
+/// them (§2.6). Images add/delete immediately too.
 struct NoteDetailView: View {
     @EnvironmentObject var state: AppState
     let noteId: String
     var editFirst: Bool = false
+    var startMode: NoteMode = .selected
     @State private var note: Note?
     @State private var loaded = false
-    @State private var editing = false
+    /// Missing renders only on a real 404 / empty fetch, never
+    /// for transport or decoding failures (plan §2.6/U9).
+    @State private var missing = false
+    @State private var mode: NoteMode = .selected
     @State private var title = ""
+    @State private var titleOrigin: TitleOrigin = .saved
     @State private var text = ""
     @State private var take = ""
     @State private var urlField = ""
     @State private var yearField = ""
     @State private var pageField = ""
+    /// Text the server last held, for the auto-OCR merge guard
+    /// (web `_serverText`): upload responses adopt into a clean
+    /// editor only, never over typed text.
+    @State private var serverText = ""
     @State private var authorOptions: [PickOption] = []
     @State private var peopleOptions: [PickOption] = []
     @State private var pileOptions: [PickOption] = []
     @State private var ideaOptions: [PickOption] = []
     @State private var linked: [Note] = []
     @State private var linkNick = ""
+    @FocusState private var linkFocused: Bool
     @State private var imageDatas: [Data] = []
     @State private var photoItems: [PhotosPickerItem] = []
+    @State private var showUploader = false
     @State private var uploading = false
+    @State private var uploadDone = 0
+    @State private var uploadTotal = 0
+    @State private var fetchingOcr = false
+    @State private var fetchingTitle = false
+    @State private var confirmingImageIndex: Int?
+    @State private var focusEditIndex: Int?
     @State private var lightboxIndex: Int?
     @State private var showFullscreenImage = false
     @State private var showReader = false
@@ -48,11 +71,14 @@ struct NoteDetailView: View {
         }
     }
     @State private var cardRoute: CardRoute?
-    @State private var ocrResult: String?
-    @State private var suggestedTitle: String?
-    @State private var fewerFields = false
-    // Tab-chain continuation into the link editors (Page -> Authors
-    // -> About -> Work -> Piles -> Ideas -> back to Title).
+    /// Compact edit (web `compactEdit`, default on): shows Title/
+    /// Text/Authors/About/Work; full adds Take/URL/Page/Year.
+    /// Persists for this page's life — entering Edit never resets
+    /// it (the old reset-on-entry bug), on any entry path.
+    @State private var fewerFields = true
+    // Tab-chain continuation into the chip editors (Title -> Text
+    // -> Take -> Authors -> About -> Work -> URL -> Page -> Year,
+    // the web DOM order; compact unmounts its hidden fields).
     @State private var focusTickAuthors = 0
     @State private var focusTickPeople = 0
     @State private var focusTickWork = 0
@@ -61,32 +87,94 @@ struct NoteDetailView: View {
     @State private var stagedWorkName = ""
     @State private var focusTickPiles = 0
     @State private var focusTickIdeas = 0
-    @State private var ideasActive = false
     @State private var suggestedIdeas: [String] = []
     @State private var suggestBusy = false
     @State private var error: String?
     @State private var toast: String?
     @State private var confirming = false
     @State private var confirmingDismiss = false
-    /// The edit form's tab chain. Every field is bound so Tab walks
-    /// Title → Text → Take → URL → Year → Page instead of dropping
+    /// The edit form's text fields, bound to one `@FocusState` so
+    /// Tab walks the FormFocus chain below instead of dropping
     /// focus into the surrounding List.
     private enum EditField: Hashable { case title, text, take, url, year, page }
     @FocusState private var focusedField: EditField?
+
+    /// Every stop in the Edit form, in Tab order (U4 FormFocus):
+    /// the web DOM order Title → Text → Take → Authors → About →
+    /// Work → URL → Page → Year. Compact edit unmounts Take/URL/
+    /// Page/Year and the chain skips them; Work is skipped while
+    /// its typeahead is not mounted (a staged work is showing).
+    /// Piles/Ideas are not stops: they edit in their own modes.
+    private enum FormField: Hashable {
+        case title, text, take, authors, people, work, url, page, year
+    }
+    private static let formChain = FormFocusChain<FormField>(
+        order: [.title, .text, .take, .authors, .people, .work, .url, .page, .year],
+        wraps: true
+    )
+    private var formAvailable: Set<FormField> {
+        var available = Set(Self.formChain.order)
+        if fewerFields { available.subtract([.take, .url, .page, .year]) }
+        if stagedWorkId != nil && !changingWork { available.remove(.work) }
+        return available
+    }
+
+    private func moveFormFocus(from field: FormField, backward: Bool) {
+        let target = backward
+            ? Self.formChain.previous(before: field, available: formAvailable)
+            : Self.formChain.next(after: field, available: formAvailable)
+        guard let target else { return }
+        switch target {
+        case .title: focusedField = .title
+        case .text: focusedField = .text
+        case .take: focusedField = .take
+        case .url: focusedField = .url
+        case .year: focusedField = .year
+        case .page: focusedField = .page
+        case .authors: focusedField = nil; focusTickAuthors += 1
+        case .people: focusedField = nil; focusTickPeople += 1
+        case .work: focusedField = nil; focusTickWork += 1
+        }
+    }
     @Environment(\.dismiss) private var dismiss
     #if os(macOS)
     @Environment(\.openWindow) private var openWindow
     #endif
 
+    /// Unsaved staged work exists only in Edit: ideas/piles/links
+    /// and images already saved themselves, so their modes never
+    /// block dismissal (Cancel there keeps them, as web).
     private var dirty: Bool {
-        guard let n = note else { return false }
+        guard let n = note, mode == .edit else { return false }
         let linksChanged = authorOptions.map(\.id) != (n.authors ?? []).map(\.id)
             || peopleOptions.map(\.id) != (n.people ?? []).map(\.id)
-            || pileOptions.map(\.id) != (n.piles ?? []).map(\.id)
-            || ideaOptions.map(\.id) != (n.ideas ?? []).map(\.id)
             || stagedWorkId != n.work?.id
-        return editing && (linksChanged || title != (n.title ?? "") || text != (n.text ?? "") || take != (n.take ?? "")
-            || urlField != (n.url ?? "") || yearField != (n.year.map(String.init) ?? "") || pageField != (n.page ?? ""))
+        return linksChanged || title != (n.title ?? "") || text != (n.text ?? "") || take != (n.take ?? "")
+            || urlField != (n.url ?? "") || yearField != (n.year.map(String.init) ?? "") || pageField != (n.page ?? "")
+    }
+
+    /// Title edits collapse line breaks (web handleTitleChange)
+    /// and mark the title typed, which drops the AI tag.
+    private var titleBinding: Binding<String> {
+        Binding(
+            get: { title },
+            set: { title = collapsedNoteTitle($0); titleOrigin = .typed })
+    }
+
+    /// URL edits guess the year while the year is empty (web
+    /// handleUrlChange + guessYearFromURL).
+    private var urlBinding: Binding<String> {
+        Binding(
+            get: { urlField },
+            set: { newValue in
+                urlField = newValue
+                if yearField.isEmpty,
+                   let year = guessYearFromURL(
+                       newValue,
+                       currentYear: Calendar.current.component(.year, from: Date())) {
+                    yearField = String(year)
+                }
+            })
     }
 
     var body: some View {
@@ -95,103 +183,39 @@ struct NoteDetailView: View {
             if let note {
                 Section {
                     noteActionBar(note: note)
-                    if editing {
+                    if mode == .edit {
                         editField("Title", actions: {
-                            labelAction("Suggest") { suggestTitle() }
-                        }) {
-                            TextField("Title", text: $title)
-                                .dsInput()
-                                .font(DS.noteTitle())
-                                .focused($focusedField, equals: .title)
-                                .onKeyPress(phases: .down) { press in
-                                    guard press.key == .tab else { return .ignored }
-                                    focusedField = tabTarget(from: .title, backward: press.modifiers.contains(.shift))
-                                    return .handled
+                            HStack(spacing: 8) {
+                                if isAiTitle(origin: titleOrigin, title: title) {
+                                    Text("AI")
+                                        .font(DS.ui(DS.FontSize.xs, weight: .semibold))
+                                        .foregroundStyle(DS.accent)
+                                        .help("Title suggested by AI. Edit it to remove this mark.")
                                 }
+                                ClickableLabel(title: fetchingTitle ? "Fetching" : "Suggest", shortcut: "Ctrl+S") { suggestTitle() }
+                            }
+                        }) {
+                            // Wrapping title (web textarea): grows
+                            // instead of scrolling sideways; line
+                            // breaks collapse in the binding.
+                            TextField("Title", text: titleBinding, axis: .vertical)
+                                .dsInput(focused: $focusedField, equals: .title)
+                                .font(DS.noteTitle())
+                                .onTabKey { moveFormFocus(from: .title, backward: $0) }
                         }
+                        editImageStrip
                         editField("Text", actions: {
                             HStack(spacing: 10) {
-                                labelAction("OCR") { runOCR() }
-                                labelAction("Format") { formatText() }
+                                ClickableLabel(title: fetchingOcr ? "Fetching" : "OCR", shortcut: "Ctrl+R") { runOCR() }
+                                ClickableLabel(title: "Format", shortcut: "Ctrl+F") { formatText() }
                             }
                         }) {
                             multilineField(placeholder: "Text", text: $text, field: .text, size: 15)
                         }
-                        if let t = suggestedTitle {
-                            HStack(spacing: 8) {
-                                Text(t).font(DS.reading(13)).italic().foregroundStyle(DS.muted).lineLimit(1)
-                                labelAction("Use title") { title = t; suggestedTitle = nil }
-                                Spacer()
-                            }
-                        }
-                        if editing {
-                            // One image place (web): thumbs under Title,
-                            // add/delete/lightbox all right here.
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 6) {
-                                    ForEach(Array(imageDatas.enumerated()), id: \.offset) { idx, data in
-                                        VStack(spacing: 2) {
-                                            NoteImageView(data: data)
-                                                .frame(width: 120, height: 80)
-                                                .clipShape(RoundedRectangle(cornerRadius: 4))
-                                                .onTapGesture { lightboxIndex = idx }
-                                            DSButton(title: "Delete") { deleteImage(idx) }
-                                        }
-                                    }
-                                    PhotosPicker(selection: $photoItems, matching: .images) {
-                                        Text(uploading ? "Uploading…" : "Add photos")
-                                            .font(DS.ui(12, weight: .medium))
-                                            .foregroundStyle(DS.muted)
-                                            .frame(width: 120, height: 80)
-                                            .overlay(RoundedRectangle(cornerRadius: 4).stroke(DS.hairline, lineWidth: 1))
-                                    }
-                                    .buttonStyle(.plain)
-                                    .handPointer()
-                                    .keyboardShortcut("u", modifiers: [.control])
-                                    .onChange(of: photoItems) { uploadPhotos() }
-                                    if uploading { ProgressView() }
-                                }
-                            }
-                            lightboxView
-                            if let toast { Text(toast).font(DS.ui(12)).foregroundStyle(DS.muted) }
-                        }
+                        if let toast { Text(toast).font(DS.ui(12)).foregroundStyle(DS.muted) }
                         if !fewerFields {
                             editField("Take") {
-                                multilineField(placeholder: "Take", text: $take, field: .take, size: 14)
-                            }
-                            editField("URL") {
-                                TextField("URL", text: $urlField)
-                                    .dsInput()
-                                    .font(DS.mono(13))
-                                    .autocorrectionDisabled()
-                                    .focused($focusedField, equals: .url)
-                                    .onKeyPress(phases: .down) { press in
-                                        guard press.key == .tab else { return .ignored }
-                                        focusedField = tabTarget(from: .url, backward: press.modifiers.contains(.shift))
-                                        return .handled
-                                    }
-                            }
-                            HStack(spacing: 12) {
-                                editField("Year") {
-                                    TextField("Year", text: $yearField).dsInput().font(DS.ui(13)).focused($focusedField, equals: .year)
-                                        .onKeyPress(phases: .down) { press in
-                                            guard press.key == .tab else { return .ignored }
-                                            focusedField = tabTarget(from: .year, backward: press.modifiers.contains(.shift))
-                                            return .handled
-                                        }
-                                }
-                                editField("Page") {
-                                    TextField("Page", text: $pageField).dsInput().font(DS.ui(13)).focused($focusedField, equals: .page)
-                                        .onKeyPress(phases: .down) { press in
-                                            guard press.key == .tab else { return .ignored }
-                                            if press.modifiers.contains(.shift) {
-                                                focusedField = .year
-                                            } else {
-                                                focusTickAuthors += 1
-                                            }
-                                            return .handled
-                                        }
-                                }
+                                multilineField(placeholder: "Take", text: $take, field: .take, size: 14, takeStyle: true)
                             }
                         }
                         if dirty { Text("Unsaved changes").font(DS.ui(11)).foregroundStyle(DS.danger) }
@@ -208,20 +232,22 @@ struct NoteDetailView: View {
                 }
                 .listRowSeparator(.hidden)
                 .listSectionSeparator(.hidden)
-                // Labels (Authors/Work/Piles/…) belong to the edit form
-                // only. Read mode shows the linked things themselves,
-                // unlabeled, and tapping one opens it — never deletes.
-                if editing {
+                // The rest of the Edit form, in web DOM order:
+                // Authors → About → Work → URL → Page → Year
+                // (staged; one PUT on Save). Ideas/Piles/Links are
+                // separate modes below, immediate per action.
+                if mode == .edit {
                   Group {
                     Section("Authors") {
                         PillEditor(
                             placeholder: "Add an author…", tint: DS.accentSoft, selected: $authorOptions,
-                            load: { q in ((try? await state.client.autocompleteAuthors(q)) ?? []).compactMap { a in a._id.map { PickOption(id: $0, name: a.name ?? "") } } },
+                            load: { q in ((try? await state.client.autocompleteAuthors(q)) ?? []).compactMap { a in a._id.map { PickOption(id: $0, name: a.name ?? "", subtitle: yearsLabel(a)) } } },
                             onAdd: { opt in authorOptions.append(opt) },
                             onRemove: { opt in authorOptions.removeAll { $0.id == opt.id } },
                             onCreateNew: { name in createAuthorNamed(name) },
                             focusSignal: $focusTickAuthors,
-                            onTab: { back in if back { focusedField = fewerFields ? .text : .page } else { focusTickPeople += 1 } }
+                            onTab: { moveFormFocus(from: .authors, backward: $0) },
+                            onExit: { exitToSelected(discarding: true) }
                         )
                     }
                     Section("About (people)") {
@@ -232,103 +258,162 @@ struct NoteDetailView: View {
                             onRemove: { opt in peopleOptions.removeAll { $0.id == opt.id } },
                             onCreateNew: { name in createPersonNamed(name) },
                             focusSignal: $focusTickPeople,
-                            onTab: { back in if back { focusTickAuthors += 1 } else { focusTickWork += 1 } }
+                            onTab: { moveFormFocus(from: .people, backward: $0) },
+                            onExit: { exitToSelected(discarding: true) }
                         )
                     }
                     Section("Work") {
                         if stagedWorkId != nil, !changingWork {
                             HStack(spacing: 8) {
-                                Text(stagedWorkName).font(DS.reading(14.5)).italic().foregroundStyle(DS.ink)
+                                Text(stagedWorkName).font(DS.reading(DS.FontSize.lg)).italic().foregroundStyle(DS.ink)
                                 Spacer()
                                 DSButton(title: "Change") { changingWork = true }
+                                // Web clears the work by clearing the
+                                // field; the PUT then sends work: null.
+                                DSButton(title: "Clear") {
+                                    stagedWorkId = nil; stagedWorkName = ""; changingWork = true
+                                }
                             }
                         } else {
                         TypeaheadField(
-                            placeholder: "Link a work…",
+                            placeholder: "Link a work…", profile: .legacy,
                             load: { q in ((try? await state.client.autocompleteWorks(q)) ?? []).compactMap { w in w._id.map { PickOption(id: $0, name: w.name ?? "") } } },
                             onPick: { opt in changingWork = false; stagedWorkId = opt.id; stagedWorkName = opt.name },
                             onCreate: { name in Task { do { let created = try await state.client.createWork(name: name); await MainActor.run { changingWork = false; stagedWorkId = created._id; stagedWorkName = created.name ?? name } } catch { await MainActor.run { self.error = "Work create failed: \(describe(error))" } } } },
                             focusSignal: $focusTickWork,
-                            onTab: { back in if back { focusTickPeople += 1 } else { focusTickPiles += 1 } }
+                            onTab: { moveFormFocus(from: .work, backward: $0) }
                         )
+                        if changingWork, stagedWorkId != nil {
+                            DSButton(title: "Keep \"\(stagedWorkName)\"") { changingWork = false }
+                        }
                         }
                     }
-                    // Ideas and piles edit inline, the web way: the
-                    // chip row itself becomes chips-with-x and a
-                    // typeahead — no labelled form sections.
-                    Group {
-                        PillEditor(
-                            placeholder: "Add a pile…", tint: DS.pileSoft, selected: $pileOptions,
-                            load: { q in ((try? await state.client.autocompletePiles(q)) ?? []).compactMap { p in p._id.map { PickOption(id: $0, name: p.name ?? "") } } },
-                            onAdd: { opt in pileOptions.append(opt) },
-                            onRemove: { opt in pileOptions.removeAll { $0.id == opt.id } },
-                            onCreateNew: { name in Task { if let created = try? await state.client.createPile(name: name), let id = created._id { await MainActor.run { pileOptions.append(PickOption(id: id, name: created.name ?? name)) } } } },
-                            focusSignal: $focusTickPiles,
-                            onTab: { back in if back { focusTickWork += 1 } else { focusTickIdeas += 1 } }
-                        )
-                    }
-                    Group {
-                        PillEditor(
-                            placeholder: "Add an idea…", tint: DS.accentSoft, selected: $ideaOptions,
-                            load: { q in ((try? await state.client.autocompleteIdeas(q)) ?? []).compactMap { i in i._id.map { PickOption(id: $0, name: i.name ?? "") } } },
-                            onAdd: { opt in ideaOptions.append(opt) },
-                            onRemove: { opt in ideaOptions.removeAll { $0.id == opt.id } },
-                            onCreateNew: { name in Task { if let created = try? await state.client.createIdea(name: name), let id = created._id { await MainActor.run { ideaOptions.append(PickOption(id: id, name: created.name ?? name)) } } } },
-                            focusSignal: $focusTickIdeas,
-                            onTab: { back in if back { focusTickPiles += 1 } else { focusedField = .title } },
-                            onFocusChange: { ideasActive = $0 }
-                        )
-                        // Web: AI suggestions belong to the ideas editor
-                        // (its lightbulb), not floating elsewhere.
-                        if ideasActive {
-                            HStack(spacing: 8) {
-                                Button {
-                                    suggestIdeas()
-                                } label: {
-                                    HStack(spacing: 4) {
-                                        Image(systemName: "lightbulb").font(DS.ui(11))
-                                        Text(suggestBusy ? "Suggesting…" : "Suggest ideas").font(DS.ui(12, weight: .medium))
-                                    }
+                    // Current piles/ideas, read-only here (web shows
+                    // the tag row in EDIT too); they change in
+                    // their own modes from Selected.
+                    if !(note.piles ?? []).isEmpty || !(note.ideas ?? []).isEmpty {
+                        Section {
+                            FlowLayout(spacing: 4) {
+                                ForEach(note.piles ?? [], id: \.id) { p in
+                                    Tag(kind: .pile, name: p.name ?? "") { cardRoute = .pile(p.id) }
                                 }
-                                .buttonStyle(.plain).handPointer()
-                                .disabled(suggestBusy).opacity(suggestBusy ? 0.5 : 1)
-                                ForEach(suggestedIdeas, id: \.self) { idea in
-                                    DSButton(title: "Add: \(idea)") { addSuggestedIdea(idea) }
+                                ForEach(note.ideas ?? [], id: \.id) { i in
+                                    Tag(kind: .idea, name: i.name ?? "") { cardRoute = .idea(i.id) }
                                 }
-                                Spacer()
                             }
                         }
+                    }
+                    if !fewerFields {
+                        Section {
+                            editField("URL") {
+                                TextField("URL", text: urlBinding)
+                                    .dsInput(focused: $focusedField, equals: .url)
+                                    .font(DS.mono(13))
+                                    .autocorrectionDisabled()
+                                    .onTabKey { moveFormFocus(from: .url, backward: $0) }
+                            }
+                            HStack(spacing: 12) {
+                                editField("Page") {
+                                    TextField("Page", text: $pageField).dsInput(focused: $focusedField, equals: .page).font(DS.ui(13))
+                                        .onTabKey { moveFormFocus(from: .page, backward: $0) }
+                                }
+                                editField("Year") {
+                                    TextField("Year", text: $yearField).dsInput(focused: $focusedField, equals: .year).font(DS.ui(13))
+                                        .onTabKey { moveFormFocus(from: .year, backward: $0) }
+                                }
+                            }
+                        }
+                    }
+                    Section {
+                        editActionRow
                     }
                   }
                   .listRowSeparator(.hidden)
                   .listSectionSeparator(.hidden)
                 }
+                // Edit-ideas mode: every add/remove saves at once
+                // (create = create-and-link), so Done keeps them.
+                if mode == .editIdeas {
+                    Section("Ideas") {
+                        PillEditor(
+                            placeholder: "Add an idea…", tint: DS.accentSoft, selected: $ideaOptions,
+                            load: { q in ((try? await state.client.autocompleteIdeas(q)) ?? []).compactMap { i in i._id.map { PickOption(id: $0, name: i.name ?? "", subtitle: yearsLabel(i)) } } },
+                            onAdd: { opt in suggestedIdeas = []; linkIdeaNow(opt) },
+                            onRemove: { opt in unlinkIdeaNow(opt) },
+                            onCreateNew: { name in suggestedIdeas = []; createIdeaNow(name) },
+                            focusSignal: $focusTickIdeas,
+                            // Web IdeasPillList: AI suggestions ride the
+                            // dropdown (tagged "AI", created on pick);
+                            // the lightbulb sits inside the control.
+                            extraSuggestions: suggestedIdeas.map { PickOption(id: "", name: $0, tag: "AI") },
+                            controls: AnyView(
+                                Button { suggestIdeas() } label: {
+                                    Image(systemName: "lightbulb").font(DS.ui(DS.FontSize.xl))
+                                }
+                                .buttonStyle(DSButtonStyle(size: .labelOnly))
+                                .focusable(false)
+                                .disabled(suggestBusy)
+                                .help("Suggest ideas (Ctrl+S)")
+                                .accessibilityLabel("Suggest ideas with AI")
+                            ),
+                            onExit: { exitToSelected(discarding: false) }
+                        )
+                        modeDoneRow
+                    }
+                    .listRowSeparator(.hidden)
+                    .listSectionSeparator(.hidden)
+                }
+                if mode == .editPiles {
+                    Section("Piles") {
+                        PillEditor(
+                            placeholder: "Add a pile…", tint: DS.pileSoft, selected: $pileOptions,
+                            load: { q in ((try? await state.client.autocompletePiles(q)) ?? []).compactMap { p in p._id.map { PickOption(id: $0, name: p.name ?? "", subtitle: yearsLabel(p)) } } },
+                            onAdd: { opt in linkPileNow(opt) },
+                            onRemove: { opt in unlinkPileNow(opt) },
+                            onCreateNew: { name in createPileNow(name) },
+                            focusSignal: $focusTickPiles,
+                            pileLabels: true,
+                            onExit: { exitToSelected(discarding: false) }
+                        )
+                        modeDoneRow
+                    }
+                    .listRowSeparator(.hidden)
+                    .listSectionSeparator(.hidden)
+                }
                 // (Read-mode tags live in the reading card now, right-
                 // aligned under the text — nothing more to render here.)
-                if editing || !linked.isEmpty {
+                if mode == .editLinks || !linked.isEmpty {
                     Section("Linked notes") {
                         ForEach(linked, id: \.stableId) { n in
                             HStack {
                                 NavigationLink { NoteDetailView(noteId: n._id ?? "") } label: {
                                     NoteRow(note: n)
                                 }
-                                if editing {
+                                if mode == .editLinks {
                                     DSButton(title: "Unlink") { unlink(n) }
                                 }
                             }
                         }
-                        if editing {
+                        if mode == .editLinks {
                             HStack {
                                 TextField("Link by nick (e.g. n123456)", text: $linkNick)
+                                    .focused($linkFocused)
+                                    .onSubmit { linkByNick() }
                                 DSButton(title: "Link") { linkByNick() }
                                     .disabled(linkNick.trimmingCharacters(in: .whitespaces).isEmpty)
-                                    .opacity(linkNick.trimmingCharacters(in: .whitespaces).isEmpty ? 0.5 : 1)
                             }
+                            modeDoneRow
                         }
                     }
                 }
-            } else if loaded {
+            } else if missing {
                 MissingEntityView(type: "note", id: noteId)
+            } else if loaded {
+                Section {
+                    Text(error ?? "Load failed.").font(DS.ui(DS.FontSize.md)).foregroundStyle(DS.danger)
+                    DSButton(title: "Retry") { load() }
+                }
+                .listRowSeparator(.hidden)
             } else {
                 LoadingBlock()
             }
@@ -344,7 +429,7 @@ struct NoteDetailView: View {
             case .pile(let id): PileDetailView(pileId: id)
             }
         }
-        .navigationTitle("Note")
+        .navigationTitle(note.map { notePageTitle(title: $0.title, text: $0.text, nick: $0.nick) } ?? "Note")
         .interactiveDismissDisabled(dirty)
         .confirmationDialog("Discard unsaved changes?", isPresented: $confirmingDismiss) {
             Button("Discard", role: .destructive) { dismiss() }
@@ -367,63 +452,200 @@ struct NoteDetailView: View {
             }
             #endif
         }
-        .background { noteShortcutButtons }
+        // Note scopes (U4 router): one scope per mode (Kit
+        // NoteMode.keyboardScope), only one registration at a
+        // time, so modes' keys cannot collide. Pill editors
+        // report their own typing.
+        .keyboardTextInput(focusedField != nil || linkFocused)
+        .keyboardShortcuts(
+            mode.keyboardScope ?? .noteSelected,
+            isActive: note != nil && mode.keyboardScope != nil,
+            actions: noteKeyboardActions
+        )
         #if os(iOS)
         .fullScreenCover(isPresented: $showFullscreenImage) { fullscreenImageView }
+        .photosPicker(isPresented: $showUploader, selection: $photoItems, matching: .images)
+        .onChange(of: photoItems) { uploadPhotos() }
         #else
         .sheet(isPresented: $showFullscreenImage) { fullscreenImageView }
+        .fileImporter(isPresented: $showUploader, allowedContentTypes: [.image],
+                      allowsMultipleSelection: true) { result in
+            handleFileImport(result)
+        }
         #endif
         .sheet(isPresented: $showReader) { readerView }
-        .onChange(of: editing) { nowEditing in
-            // Entering edit mode lands in Title, ready to type (web
-            // edit form focus), instead of leaving focus nowhere.
-            if nowEditing {
-                DispatchQueue.main.async { focusedField = .title }
-            } else {
-                focusedField = nil
+        .sheet(isPresented: Binding(
+            get: { focusEditIndex != nil },
+            set: { if !$0 { focusEditIndex = nil } }
+        )) { focusEditView }
+        .confirmationDialog("Delete this image?", isPresented: Binding(
+            get: { confirmingImageIndex != nil },
+            set: { if !$0 { confirmingImageIndex = nil } }
+        )) {
+            Button("Delete", role: .destructive) {
+                if let idx = confirmingImageIndex { deleteImage(idx) }
+                confirmingImageIndex = nil
+            }
+            Button("Cancel", role: .cancel) { confirmingImageIndex = nil }
+        }
+        .onChange(of: mode) { newMode in
+            // Per-mode autofocus (web: Title / pill input / link
+            // input), after the new fields mount.
+            DispatchQueue.main.async {
+                switch newMode {
+                case .edit: focusedField = .title
+                case .editIdeas: focusTickIdeas += 1
+                case .editPiles: focusTickPiles += 1
+                case .editLinks: linkFocused = true
+                case .view, .selected:
+                    focusedField = nil
+                    linkFocused = false
+                }
             }
         }
         .task { load() }
     }
 
-    /// Web note shortcuts (Help overlay, Note Editing): Ctrl+E/A/S/F/R,
-    /// images, nick, delete, fields. Only the active mode's set is in
-    /// the hierarchy, so read and edit shortcuts never collide.
-    private var noteShortcutButtons: some View {
-        Group {
-            if editing {
-                Button("") { save() }.keyboardShortcut("a", modifiers: [.control])
-                Button("") { editing = false }.keyboardShortcut(.escape)
-                Button("") { formatText() }.keyboardShortcut("f", modifiers: [.control])
-                Button("") { if ideasActive { suggestIdeas() } else { suggestTitle() } }
-                    .keyboardShortcut("s", modifiers: [.control])
-                Button("") { runOCR() }.keyboardShortcut("r", modifiers: [.control])
-                Button("") { fewerFields.toggle() }.keyboardShortcut("m", modifiers: [.control])
-                Button("") { fewerFields = false }.keyboardShortcut("l", modifiers: [.control])
+    /// Enter an edit mode from Selected: seed the staged drafts
+    /// from the saved note first (web seeds pending* on mount;
+    /// native re-seeds per entry, which is also what makes
+    /// Cancel discard — the reading card only ever shows the
+    /// saved note, never pending values).
+    private func enterMode(_ newMode: NoteMode) {
+        if !mode.isEditing { seedDrafts() }
+        mode = newMode
+    }
+
+    /// Esc / Done / Cancel back to Selected. Discarding (Edit)
+    /// re-seeds drafts from the saved note; the immediate modes
+    /// keep everything they did, as web.
+    private func exitToSelected(discarding: Bool) {
+        if discarding { seedDrafts() }
+        suggestedIdeas = []
+        mode = .selected
+    }
+
+    /// Layered Esc (web order): lightbox → focus-edit → reader
+    /// → mode exit. Pill dropdowns consume their own first Esc
+    /// (autocomplete scope / field-local) before this runs.
+    private func handleEscape() {
+        if showFullscreenImage { showFullscreenImage = false; return }
+        if focusEditIndex != nil { focusEditIndex = nil; return }
+        if showReader { showReader = false; return }
+        switch mode {
+        case .edit: exitToSelected(discarding: true)
+        case .editIdeas, .editPiles, .editLinks: exitToSelected(discarding: false)
+        case .view, .selected: break
+        }
+    }
+
+    private func seedDrafts() {
+        guard let note else { return }
+        title = note.title ?? ""; titleOrigin = .saved
+        text = note.text ?? ""; take = note.take ?? ""
+        urlField = note.url ?? ""; yearField = note.year.map(String.init) ?? ""; pageField = note.page ?? ""
+        serverText = note.text ?? ""
+        changingWork = false
+        syncOptions(from: note)
+    }
+
+    /// Web note shortcuts as router actions (Kit table ids), one
+    /// set per mode.
+    private var noteKeyboardActions: [String: () -> Void] {
+        var actions: [String: () -> Void] = [:]
+        // Image stepping claims its keys whenever the note has
+        // images (web moveFocusedImage): from closed, forward
+        // opens the first image and back the last — the reader
+        // while reading, focus-edit while editing. While the
+        // reader sheet is up it steps itself.
+        let toggleReader: () -> Void = {
+            if showReader { showReader = false }
+            else if !imageDatas.isEmpty { lightboxIndex = lightboxIndex ?? 0; showReader = true }
+        }
+        let stepImage: (Int) -> Void = { delta in
+            guard !imageDatas.isEmpty, !showReader else { return }
+            if mode.isEditing {
+                if let idx = focusEditIndex {
+                    focusEditIndex = min(max(0, idx + delta), imageDatas.count - 1)
+                } else if let idx = lightboxIndex {
+                    lightboxIndex = min(max(0, idx + delta), imageDatas.count - 1)
+                } else {
+                    focusEditIndex = delta > 0 ? 0 : imageDatas.count - 1
+                }
+            } else if let idx = lightboxIndex {
+                lightboxIndex = min(max(0, idx + delta), imageDatas.count - 1)
             } else {
-                Button("") { beginEditing() }.keyboardShortcut("e", modifiers: [.control])
-                Button("") { toggleStar() }.keyboardShortcut("s", modifiers: [.control])
-                Button("") { confirming = true }.keyboardShortcut("#", modifiers: [.shift])
-                Button("") { copyNick() }.keyboardShortcut("y", modifiers: [])
-                Button("") { if !imageDatas.isEmpty { lightboxIndex = 0 } }
-                    .keyboardShortcut("z", modifiers: [])
-                Button("") { if !imageDatas.isEmpty { lightboxIndex = lightboxIndex ?? 0; showReader = true } }
-                    .keyboardShortcut("i", modifiers: [.control])
-                Button("") { beginEditing(); fewerFields = false }
-                    .keyboardShortcut("l", modifiers: [.control])
-            }
-            if lightboxIndex != nil {
-                Button("") { lightboxIndex = max(0, (lightboxIndex ?? 1) - 1) }
-                    .keyboardShortcut("j", modifiers: [.control])
-                Button("") { lightboxIndex = min(imageDatas.count - 1, (lightboxIndex ?? -1) + 1) }
-                    .keyboardShortcut("k", modifiers: [.control])
-                Button("") { lightboxIndex = max(0, (lightboxIndex ?? 1) - 1) }
-                    .keyboardShortcut(.leftArrow)
-                Button("") { lightboxIndex = min(imageDatas.count - 1, (lightboxIndex ?? -1) + 1) }
-                    .keyboardShortcut(.rightArrow)
+                lightboxIndex = delta > 0 ? 0 : imageDatas.count - 1
+                showReader = true
             }
         }
-        .hidden()
+        let prev = { stepImage(-1) }
+        let next = { stepImage(1) }
+        switch mode {
+        case .edit:
+            actions = [
+                ShortcutID.noteEditSave: { save() },
+                ShortcutID.noteEditExit: { handleEscape() },
+                ShortcutID.noteEditFormat: { formatText() },
+                ShortcutID.noteEditSuggest: { suggestTitle() },
+                ShortcutID.noteEditOcr: { runOCR() },
+                ShortcutID.noteEditUpload: { showUploader = true },
+                ShortcutID.noteEditToggleFields: { fewerFields.toggle() },
+                ShortcutID.noteEditPrevImage: prev,
+                ShortcutID.noteEditNextImage: next,
+                ShortcutID.noteEditPrevImageKey: prev,
+                ShortcutID.noteEditNextImageKey: next,
+            ]
+        case .editIdeas:
+            actions = [
+                ShortcutID.noteIdeasSave: { save() },
+                ShortcutID.noteIdeasExit: { handleEscape() },
+                ShortcutID.noteIdeasSuggest: { suggestIdeas() },
+                ShortcutID.noteIdeasReader: toggleReader,
+                ShortcutID.noteIdeasPrevImage: prev,
+                ShortcutID.noteIdeasNextImage: next,
+                ShortcutID.noteIdeasPrevImageKey: prev,
+                ShortcutID.noteIdeasNextImageKey: next,
+            ]
+        case .editPiles:
+            actions = [
+                ShortcutID.notePilesModeSave: { save() },
+                ShortcutID.notePilesModeExit: { handleEscape() },
+                ShortcutID.notePilesModeReader: toggleReader,
+                ShortcutID.notePilesModePrevImage: prev,
+                ShortcutID.notePilesModeNextImage: next,
+                ShortcutID.notePilesModePrevImageKey: prev,
+                ShortcutID.notePilesModeNextImageKey: next,
+            ]
+        case .editLinks:
+            actions = [
+                ShortcutID.noteLinksModeSave: { save() },
+                ShortcutID.noteLinksModeExit: { handleEscape() },
+                ShortcutID.noteLinksModeReader: toggleReader,
+                ShortcutID.noteLinksModePrevImage: prev,
+                ShortcutID.noteLinksModeNextImage: next,
+                ShortcutID.noteLinksModePrevImageKey: prev,
+                ShortcutID.noteLinksModeNextImageKey: next,
+            ]
+        case .view, .selected:
+            actions = [
+                ShortcutID.noteSelectedEdit: { enterMode(.edit) },
+                ShortcutID.noteSelectedEditIdeas: { enterMode(.editIdeas) },
+                ShortcutID.noteSelectedEditPiles: { enterMode(.editPiles) },
+                ShortcutID.noteSelectedLinks: { enterMode(.editLinks) },
+                ShortcutID.noteSelectedStar: { toggleStar() },
+                ShortcutID.noteSelectedDelete: { confirming = true },
+                ShortcutID.noteSelectedCopyNick: { copyNick() },
+                // No `z` here: web zoom acts only while the
+                // reader is open, and the reader owns that key.
+                ShortcutID.noteSelectedReader: toggleReader,
+                ShortcutID.noteSelectedPrevImage: prev,
+                ShortcutID.noteSelectedNextImage: next,
+                ShortcutID.noteSelectedPrevImageKey: prev,
+                ShortcutID.noteSelectedNextImageKey: next,
+            ]
+        }
+        return actions
     }
 
     /// Inline lightbox under whichever image strip opened it.
@@ -436,216 +658,263 @@ struct NoteDetailView: View {
                     .onTapGesture { showFullscreenImage = true }
                     .help("View fullscreen")
                 HStack(spacing: 6) {
-                    DSButton(title: "‹ Prev") { lightboxIndex = max(0, idx - 1) }.disabled(idx == 0).opacity(idx == 0 ? 0.5 : 1)
+                    DSButton(title: "‹ Prev", disabledOpacity: 0.35) { lightboxIndex = max(0, idx - 1) }.disabled(idx == 0)
                     Text("\(idx + 1) / \(imageDatas.count)").font(DS.ui(11)).foregroundStyle(DS.muted)
-                    DSButton(title: "Next ›") { lightboxIndex = min(imageDatas.count - 1, idx + 1) }.disabled(idx >= imageDatas.count - 1).opacity(idx >= imageDatas.count - 1 ? 0.5 : 1)
+                    DSButton(title: "Next ›", disabledOpacity: 0.35) { lightboxIndex = min(imageDatas.count - 1, idx + 1) }.disabled(idx >= imageDatas.count - 1)
                     DSButton(title: "Close") { lightboxIndex = nil }
                 }
             }
         }
     }
 
-    /// Image-beside-text reader (web Ctrl+I): text left, image right.
+    /// Image-beside-text reader (web Ctrl+I): the shared
+    /// reader — image left, text 320–420 right, click image
+    /// for the lightbox (NotesView.swift).
     @ViewBuilder
     private var readerView: some View {
         if let note {
-            HStack(alignment: .top, spacing: 16) {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 8) {
-                        if let t = note.title, !t.isEmpty {
-                            Text(t).font(DS.noteTitle()).foregroundStyle(DS.ink)
-                        }
-                        if let body = note.text, !body.isEmpty {
-                            NoteText(text: body).foregroundStyle(DS.ink)
-                        }
-                        if let takeText = note.take, !takeText.isEmpty {
-                            Text(takeText).font(DS.reading(14)).italic().foregroundStyle(DS.muted).lineSpacing(5)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                Divider()
-                VStack(spacing: 8) {
-                    if let idx = lightboxIndex, imageDatas.indices.contains(idx) {
-                        NoteImageView(data: imageDatas[idx], contentMode: .fit)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        HStack(spacing: 6) {
-                            DSButton(title: "‹ Prev") { lightboxIndex = max(0, idx - 1) }
-                            Text("\(idx + 1) / \(imageDatas.count)").font(DS.ui(11)).foregroundStyle(DS.muted)
-                            DSButton(title: "Next ›") { lightboxIndex = min(imageDatas.count - 1, idx + 1) }
-                            Spacer()
-                            DSButton(title: "Close") { showReader = false }
-                                .keyboardShortcut(.escape)
-                        }
-                    }
-                }
-                .frame(minWidth: 280)
-            }
-            .padding(16)
-            .background(DS.background)
-            #if os(macOS)
-            .frame(minWidth: 900, minHeight: 600)
-            #endif
+            NoteImageReaderView(note: note, initialIndex: lightboxIndex ?? 0)
         }
     }
 
-    /// Web fullscreen lightbox: black backdrop, image fit, tap/Esc out.
+    /// Fullscreen lightbox for the edit form's inline preview:
+    /// the shared 88%-backdrop lightbox with flanking nav.
     @ViewBuilder
     private var fullscreenImageView: some View {
-        if let idx = lightboxIndex, imageDatas.indices.contains(idx) {
-            ZStack(alignment: .topTrailing) {
-                Color.black.ignoresSafeArea()
-                NoteImageView(data: imageDatas[idx], contentMode: .fit)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .onTapGesture { showFullscreenImage = false }
-                VStack(spacing: 8) {
-                    HStack {
-                        Spacer()
-                        Button { showFullscreenImage = false } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 22)).foregroundStyle(.white.opacity(0.9))
-                        }
-                        .buttonStyle(.plain)
-                        .keyboardShortcut(.escape)
-                        .help("Close")
-                    }
-                    Spacer()
-                    HStack(spacing: 6) {
-                        DSButton(title: "‹ Prev") { lightboxIndex = max(0, idx - 1) }
-                            .disabled(idx == 0).opacity(idx == 0 ? 0.5 : 1)
-                        Text("\(idx + 1) / \(imageDatas.count)").font(DS.ui(11)).foregroundStyle(.white.opacity(0.8))
-                        DSButton(title: "Next ›") { lightboxIndex = min(imageDatas.count - 1, idx + 1) }
-                            .disabled(idx >= imageDatas.count - 1).opacity(idx >= imageDatas.count - 1 ? 0.5 : 1)
+        NoteLightboxView(
+            imageDatas: imageDatas,
+            index: Binding(
+                get: { lightboxIndex ?? 0 },
+                set: { lightboxIndex = $0 }),
+            onClose: { showFullscreenImage = false })
+    }
+
+    /// A tap on an image: focus-edit while editing (web
+    /// handleFocusImage), the beside-text reader while reading.
+    private func handleImageTap(_ idx: Int) {
+        if mode.isEditing {
+            focusEditIndex = idx
+        } else {
+            lightboxIndex = idx
+            showReader = true
+        }
+    }
+
+    /// Edit-mode image row (web: thumbs under Title): tap opens
+    /// focus-edit, Delete asks first, the upload tile (Ctrl+U)
+    /// shows "Uploading n/total", and dropped images upload.
+    @ViewBuilder
+    private var editImageStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(Array(imageDatas.enumerated()), id: \.offset) { idx, data in
+                    VStack(spacing: 2) {
+                        NoteImageView(data: data, contentMode: .fit)
+                            .frame(width: 80, height: 120)
+                            .clipShape(RoundedRectangle(cornerRadius: DS.Radius.panel))
+                            .onTapGesture { handleImageTap(idx) }
+                        DSButton(title: "Delete") { confirmingImageIndex = idx }
                     }
                 }
-                .padding(16)
+                Button { showUploader = true } label: {
+                    Text(uploading ? uploadingLabel(done: uploadDone, total: uploadTotal) : "Add photos")
+                        .font(DS.ui(12, weight: .medium))
+                        .foregroundStyle(DS.muted)
+                        .frame(width: 120, height: 80)
+                        .overlay(RoundedRectangle(cornerRadius: DS.Radius.panel).stroke(DS.hairline, lineWidth: 1))
+                }
+                .buttonStyle(DSButtonStyle(size: .labelOnly))
+                .disabled(uploading)
+                .help("Upload images (Ctrl+U)")
+                if uploading { ProgressView() }
             }
-            #if os(macOS)
-            .frame(minWidth: 640, minHeight: 480)
-            #endif
+        }
+        .onDrop(of: [.image], isTargeted: nil) { providers in
+            loadDroppedImages(providers)
+            return !providers.isEmpty
+        }
+        lightboxView
+    }
+
+    /// The Edit form's visible way out (web action bar): Upload
+    /// left; Save, Show all/fewer fields, Cancel right.
+    private var editActionRow: some View {
+        HStack(spacing: 8) {
+            DSButton(title: uploading ? uploadingLabel(done: uploadDone, total: uploadTotal) : "Upload images") {
+                showUploader = true
+            }
+            .disabled(uploading)
+            .help("Upload images (Ctrl+U)")
+            Spacer()
+            DSButton(title: "Save") { save() }
+                .help("Save (Ctrl+A)")
+            DSButton(title: fewerFields ? "Show all fields" : "Show fewer fields") {
+                fewerFields.toggle()
+            }
+            .help(fewerFields ? "Show all fields (Ctrl+M)" : "Show fewer fields (Ctrl+M)")
+            DSButton(title: "Cancel") { exitToSelected(discarding: true) }
+                .help("Cancel (Esc)")
         }
     }
 
-    /// Tab out of a multiline field. In compact edit the Take/URL/
-    /// Year/Page fields aren't mounted, so forward from Text goes
-    /// straight to the Authors editor (and back lands on Title).
+    /// Visible Done for the immediate modes (web renderModeDone:
+    /// the way out without Esc, which iPad keyboards lack).
+    private var modeDoneRow: some View {
+        HStack {
+            Spacer()
+            DSButton(title: "Done") { exitToSelected(discarding: false) }
+                .help("Done (Esc)")
+        }
+    }
+
+    /// Focus-edit (web): the focused image beside Text/Take
+    /// editors over the page. Same draft bindings as the form,
+    /// so Esc keeps edits staged; Save (Ctrl+A) saves the note.
+    @ViewBuilder
+    private var focusEditView: some View {
+        if let idx = focusEditIndex, imageDatas.indices.contains(idx) {
+            VStack(spacing: 10) {
+                HStack(spacing: 6) {
+                    DSButton(title: "‹ Prev", disabledOpacity: 0.35) {
+                        focusEditIndex = max(0, idx - 1)
+                    }.disabled(idx == 0)
+                    NoteImageView(data: imageDatas[idx], contentMode: .fit)
+                        .frame(maxHeight: 320)
+                    DSButton(title: "Next ›", disabledOpacity: 0.35) {
+                        focusEditIndex = min(imageDatas.count - 1, idx + 1)
+                    }.disabled(idx >= imageDatas.count - 1)
+                }
+                editField("Text", actions: {
+                    HStack(spacing: 10) {
+                        ClickableLabel(title: fetchingOcr ? "Fetching" : "OCR", shortcut: "Ctrl+R") { runOCR() }
+                        ClickableLabel(title: "Format", shortcut: "Ctrl+F") { formatText() }
+                    }
+                }) {
+                    multilineField(placeholder: "Text", text: $text, field: .text, size: 15)
+                }
+                editField("Take") {
+                    multilineField(placeholder: "Take", text: $take, field: .take, size: 14, takeStyle: true)
+                }
+                if let toast { Text(toast).font(DS.ui(12)).foregroundStyle(DS.muted) }
+                HStack(spacing: 8) {
+                    Spacer()
+                    DSButton(title: "Save") { save() }
+                        .help("Save (Ctrl+A)")
+                    DSButton(title: "Close") { focusEditIndex = nil }
+                        .help("Close (Esc)")
+                }
+            }
+            .padding(16)
+            // Ctrl+A/F/R and image keys keep working in the sheet
+            // (the current mode's scope, same actions as the form
+            // underneath).
+            .keyboardTextInput(focusedField != nil)
+            .keyboardShortcuts(mode.keyboardScope ?? .noteEdit, isActive: true, actions: noteKeyboardActions)
+        }
+    }
+
+    /// Tab out of a multiline field, along the FormFocus chain
+    /// (compact edit's unmounted fields are skipped by the chain).
     private func advanceFromMultiline(_ field: EditField, backward: Bool) {
-        if fewerFields {
-            if backward {
-                focusedField = .title
-            } else if field == .text {
-                focusTickAuthors += 1
-            } else {
-                focusedField = .text
-            }
-            return
+        let formField: FormField
+        switch field {
+        case .title: formField = .title
+        case .text: formField = .text
+        case .take: formField = .take
+        case .url: formField = .url
+        case .year: formField = .year
+        case .page: formField = .page
         }
-        focusedField = tabTarget(from: field, backward: backward)
+        moveFormFocus(from: formField, backward: backward)
     }
 
-    /// Tab order for the edit form. SwiftUI's own focus ring wanders
-    /// into the sidebar, so every field hands focus on explicitly.
-    private func tabTarget(from field: EditField, backward: Bool) -> EditField {
-        let order: [EditField] = [.title, .text, .take, .url, .year, .page]
-        guard let idx = order.firstIndex(of: field) else { return field }
-        return order[min(max(idx + (backward ? -1 : 1), 0), order.count - 1)]
-    }
-
-    /// Web citation line: linked authors, then the linked work italic.
+    /// The shared citation line (authors, italic work, year/URL
+    /// combo, page), under the web visibility rule.
     @ViewBuilder
     private func citationLine(note: Note) -> some View {
-        if !note.displayAuthors.isEmpty || note.work != nil {
-            HStack(spacing: 4) {
-                ForEach(note.displayAuthors, id: \.id) { a in
-                    Button { cardRoute = .author(a.id) } label: {
-                        Text(a.name ?? "")
-                    }.buttonStyle(.plain).handPointer()
-                }
-                if let wid = note.work?.id, let w = note.work?.name, !w.isEmpty {
-                    Button { cardRoute = .work(wid) } label: {
-                        Text(w).italic()
-                    }.buttonStyle(.plain).handPointer()
-                }
-            }
-            .font(DS.ui(13))
-            .foregroundStyle(DS.muted)
+        if Citation.isVisible(note: note, hideCitation: false) {
+            // Card routes keep citation taps inside this window's
+            // own stack (standalone Note windows included).
+            Citation(note: note,
+                     onOpenAuthor: { cardRoute = .author($0) },
+                     onOpenWork: { cardRoute = .work($0) })
         }
     }
 
     /// The reading card (extracted so the List body type-checks).
     private func readingCard(note: Note) -> some View {
     HStack(alignment: .top, spacing: 12) {
+        // Web full-note order: Title → Images → Text → Take →
+        // Citation → tags (the note's own page never clamps).
         VStack(alignment: .leading, spacing: 10) {
-            if !imageDatas.isEmpty {
-                // Web image row: every image once,
-                // small — never a giant cropped hero.
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(Array(imageDatas.enumerated()), id: \.offset) { idx, data in
-                            NoteImageView(data: data)
-                                .frame(width: 120, height: 80)
-                                .clipShape(RoundedRectangle(cornerRadius: 4))
-                                .onTapGesture { lightboxIndex = idx }
-                        }
-                    }
-                }
-            }
-            lightboxView
-            // The note page shows the real title
-            // only — the title→text→take→URL cascade
-            // is for list rows, which need something
-            // to show. No fake titles here.
+            // The note page shows the real title only — no fake
+            // titles from the text here.
             if let realTitle = note.title?.trimmingCharacters(in: .whitespacesAndNewlines), !realTitle.isEmpty {
                 Text(realTitle)
                     .font(DS.noteTitle())
                     .tracking(-0.075)
-                    .lineSpacing(2)
+                    .dsLineHeight(DS.LineHeight.title, fontSize: DS.FontSize.noteTitle)
                     .foregroundStyle(DS.ink)
+                    .textSelection(.enabled)
             }
-            citationLine(note: note)
+            if !imageDatas.isEmpty {
+                // Web image row: 80×120 frames, contained — a
+                // tap opens the image beside the text (reader).
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 4) {
+                        ForEach(Array(imageDatas.enumerated()), id: \.offset) { idx, data in
+                            NoteImageView(data: data, contentMode: .fit)
+                                .frame(width: 80, height: 120)
+                                .background(DS.background)
+                                .clipShape(RoundedRectangle(cornerRadius: DS.Radius.panel))
+                                .onTapGesture { handleImageTap(idx) }
+                                .help(mode.isEditing ? "Edit beside image" : "Image beside text (Ctrl+I)")
+                        }
+                    }
+                }
+            }
             if let t = note.text, !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                NoteText(text: t)
+                // The note's own page: its links are live (web
+                // auto-selects the note, tabbableLinks: selected).
+                NoteText(text: t, linksFocusable: true)
             }
             if let k = note.take, !k.isEmpty {
                 HStack(alignment: .top, spacing: 0) {
-                    Rectangle().fill(DS.hairline).frame(width: 2)
-                    Text(k).font(DS.reading(14)).italic().foregroundStyle(DS.muted).lineSpacing(5).padding(.leading, 10)
+                    Rectangle().fill(DS.hairline).frame(width: DS.Space.takeRuleWidth)
+                    // Take is markdown too (web .note-take.markdown),
+                    // in the quiet italic style.
+                    NoteText(text: k, size: DS.FontSize.take, linksFocusable: true, color: DS.muted)
+                        .italic()
+                        .dsLineHeight(DS.LineHeight.take, fontSize: DS.FontSize.take)
+                        .padding(.leading, DS.Space.takeInset)
                 }
             }
-            if let u = (note.url ?? note.work?.url), !u.isEmpty,
-               u != note.text?.trimmingCharacters(in: .whitespacesAndNewlines) {
-                if let link = URL(string: u) {
-                    Link(u, destination: link).font(DS.ui(11)).foregroundStyle(DS.muted).handPointer()
-                } else {
-                    Text(u).font(DS.ui(11)).foregroundStyle(DS.muted)
-                }
-            }
-            if (note.year ?? note.work?.year) != nil || (note.page?.isEmpty == false) {
-                Text([(note.year ?? note.work?.year).map(String.init), note.page].compactMap { $0 }.joined(separator: " · "))
-                    .font(DS.ui(11)).foregroundStyle(DS.muted)
-            }
+            // Year, URL and page ride in the citation's
+            // YearUrlCombo (web form) — no separate lines,
+            // and the citation follows the take (web order).
+            citationLine(note: note)
             // Piles/ideas (and people/work) tags at
             // the top of the page, right-aligned, in
-            // the web's square kind-tag format.
+            // the web's square kind-tag format. In edit-piles/
+            // edit-ideas the pill editor below owns that row, so
+            // the card skips it (web does the same).
             if !(note.piles ?? []).isEmpty || !(note.ideas ?? []).isEmpty
                 || !(note.people ?? []).isEmpty {
                 HStack(alignment: .top, spacing: 0) {
                     Spacer(minLength: 24)
                     FlowLayout(spacing: 4) {
-                        ForEach(note.piles ?? [], id: \.id) { p in
-                            Button { cardRoute = .pile(p.id) } label: {
-                                linkTag(p.name ?? "", color: DS.pile, tint: DS.pileSoft)
-                            }.buttonStyle(.plain).handPointer()
+                        if mode != .editPiles {
+                            ForEach(note.piles ?? [], id: \.id) { p in
+                                Tag(kind: .pile, name: p.name ?? "") { cardRoute = .pile(p.id) }
+                            }
                         }
-                        ForEach(note.ideas ?? [], id: \.id) { i in
-                            Button { cardRoute = .idea(i.id) } label: {
-                                linkTag(i.name ?? "", color: DS.accent, tint: DS.accentSoft)
-                            }.buttonStyle(.plain).handPointer()
+                        if mode != .editIdeas {
+                            ForEach(note.ideas ?? [], id: \.id) { i in
+                                Tag(kind: .idea, name: i.name ?? "") { cardRoute = .idea(i.id) }
+                            }
                         }
                         ForEach(note.people ?? [], id: \.id) { a in
-                            Button { cardRoute = .author(a.id) } label: {
-                                linkTag(a.name ?? "", color: DS.muted, tint: .clear)
-                            }.buttonStyle(.plain).handPointer()
+                            Tag(kind: .person, name: a.name ?? "") { cardRoute = .author(a.id) }
                         }
                     }
                 }
@@ -661,30 +930,29 @@ struct NoteDetailView: View {
     /// forwards Tab/Shift-Tab to the form's tab chain. iOS keeps the
     /// SwiftUI field.
     @ViewBuilder
-    private func multilineField(placeholder: String, text: Binding<String>, field: EditField, size: CGFloat) -> some View {
+    private func multilineField(placeholder: String, text: Binding<String>, field: EditField, size: CGFloat, takeStyle: Bool = false) -> some View {
         #if os(macOS)
         MacMultilineField(
             text: text,
             font: NSFont(name: "Iowan Old Style", size: size) ?? NSFont(name: "Georgia", size: size) ?? .systemFont(ofSize: size),
+            takeStyle: takeStyle,
             isFocused: focusedField == field,
             onFocus: { focusedField = field },
             onTab: { backward in advanceFromMultiline(field, backward: backward) }
         )
-        .dsInput()
+        .dsInput(isFocused: focusedField == field)
         #else
         TextField(placeholder, text: text, axis: .vertical)
-            .dsInput()
+            .dsInput(focused: $focusedField, equals: field)
             .font(DS.reading(size))
-            .focused($focusedField, equals: field)
+            // Take edits in the quiet italic style it reads in
+            // (web .note-take.edit).
+            .italic(takeStyle)
+            .foregroundStyle(takeStyle ? DS.muted : DS.ink)
+            // iPad hardware-keyboard Tab in multiline fields (U4:
+            // wired through the same FormFocus chain as Mac).
+            .onTabKey { advanceFromMultiline(field, backward: $0) }
         #endif
-    }
-
-    private func beginEditing() {
-        guard let note else { return }
-        title = note.title ?? ""; text = note.text ?? ""; take = note.take ?? ""
-        urlField = note.url ?? ""; yearField = note.year.map(String.init) ?? ""; pageField = note.page ?? ""
-        fewerFields = true
-        editing = true
     }
 
     private func copyNick() {
@@ -695,23 +963,6 @@ struct NoteDetailView: View {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(nick, forType: .string)
         #endif
-    }
-
-    /// Edit-form field: small-caps label above a bordered input,
-    /// like the web edit form (TITLE / TEXT / AUTHORS …).
-    /// One tag in the read-mode link flow: the web's kind tags —
-    /// small, square, kind-coloured text on the kind tint.
-    private func linkTag(_ name: String, color: Color, tint: Color, italic: Bool = false) -> some View {
-        Text(name)
-            .font(DS.ui(11))
-            .italic(italic)
-            .foregroundStyle(color)
-            .lineLimit(1)
-            .padding(.horizontal, 6)
-            .frame(height: 19)
-            .background(tint)
-            .overlay(RoundedRectangle(cornerRadius: 0).stroke(tint == .clear ? DS.hairline : Color.clear, lineWidth: 1))
-            .clipShape(RoundedRectangle(cornerRadius: 0))
     }
 
     private func editField<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
@@ -735,46 +986,36 @@ struct NoteDetailView: View {
         }
     }
 
-    /// The small ghost label button (web ClickableLabelButton).
-    private func labelAction(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(title.uppercased(), action: action)
-            .buttonStyle(.plain)
-            .font(DS.ui(10, weight: .semibold))
-            .foregroundStyle(DS.muted)
-            .handPointer()
-    }
-
-    /// One action bar for the note, same place in both modes: nick,
-    /// star, Edit (or Save/Cancel), delete, web — top right of the card.
+    /// One action bar for the note, same place in every mode:
+    /// nick and star always; Selected adds the mode entries
+    /// (Piles/Ideas/Links/Edit, web action bar) and Delete; Edit
+    /// adds Save/Cancel; the immediate modes add Done.
     private func noteActionBar(note: Note) -> some View {
         HStack(spacing: 6) {
             Spacer()
             if let nick = note.nick { CopyNickButton(nick: nick) }
-            DSIconButton(systemImage: starred ? "star.fill" : "star", selected: starred, label: starred ? "Starred" : "Star") { toggleStar() }
-                .keyboardShortcut("s", modifiers: [.control])
-            if editing {
-                DSIconButton(systemImage: "checkmark", label: "Save") { save() }
-                    .keyboardShortcut("a", modifiers: [.control])
-                DSIconButton(systemImage: "xmark", label: "Cancel") { editing = false }
-                    .keyboardShortcut(.escape)
-            } else {
-                DSIconButton(systemImage: "pencil", label: "Edit") { beginEditing() }
-                    .keyboardShortcut("e", modifiers: [.control])
+            StarButton(starred: starred, variant: .action, shortcut: "Ctrl+S") { toggleStar() }
+            switch mode {
+            case .edit:
+                DSIconButton(systemImage: "checkmark", label: "Save", shortcut: "Ctrl+A") { save() }
+                DSIconButton(systemImage: "xmark", label: "Cancel", shortcut: "Esc") { exitToSelected(discarding: true) }
+            case .editIdeas, .editPiles, .editLinks:
+                DSIconButton(systemImage: "checkmark", label: "Done", shortcut: "Esc") { exitToSelected(discarding: false) }
+            case .view, .selected:
+                DSIconButton(systemImage: "tray.full", label: "Piles", shortcut: "Ctrl+P") { enterMode(.editPiles) }
+                DSIconButton(systemImage: "tag", label: "Ideas", shortcut: "Ctrl+T") { enterMode(.editIdeas) }
+                DSIconButton(systemImage: "link", label: "Links", shortcut: "Ctrl+L") { enterMode(.editLinks) }
+                DSIconButton(systemImage: "pencil", label: "Edit", shortcut: "Ctrl+E") { enterMode(.edit) }
             }
             DSIconButton(systemImage: "trash", label: "Delete") { confirming = true }
-                .keyboardShortcut("#", modifiers: [.shift])
             if let web = state.webURL(path: "note/\(noteId)") {
                 Link(destination: web) {
                     Image(systemName: "arrow.up.forward.square")
-                        .font(DS.ui(12, weight: .medium))
-                        .frame(width: 26, height: 26)
+                        .font(DS.ui(15, weight: .medium))
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(DS.ink)
-                .overlay(RoundedRectangle(cornerRadius: 5).stroke(DS.hairline, lineWidth: 1))
-                .clipShape(RoundedRectangle(cornerRadius: 5))
+                .buttonStyle(DSButtonStyle(size: .icon))
                 .help("Open in web")
-                .handPointer()
+                .accessibilityLabel("Open in web")
             }
         }
         .confirmationDialog("Delete note?", isPresented: $confirming) {
@@ -783,16 +1024,9 @@ struct NoteDetailView: View {
     }
 
     private func formatText() {
-        // Web Format-text: newlines become spaces, double spaces collapse.
-        text = text
-            .replacingOccurrences(of: "\n", with: " ")
-            .replacingOccurrences(of: " {2,}", with: " ", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private func yearsLabel(_ a: Author) -> String? {
-        if a.birth_year == nil && a.death_year == nil { return nil }
-        return "\(a.birth_year.map(String.init) ?? "?")–\(a.death_year.map(String.init) ?? "")"
+        // Web Format, exactly (Kit): newlines to spaces, one
+        // double-space pass, no trim.
+        text = formatNoteText(text)
     }
 
     private var starred: Bool {
@@ -804,57 +1038,57 @@ struct NoteDetailView: View {
             do {
                 let rows = try await state.client.note(id: noteId)
                 await MainActor.run {
-                    note = rows.first; loaded = true; syncOptions(from: rows.first)
-                    if editFirst, let n = rows.first {
-                        title = n.title ?? ""; text = n.text ?? ""; take = n.take ?? ""
-                        urlField = n.url ?? ""; yearField = n.year.map(String.init) ?? ""; pageField = n.page ?? ""
-                        editing = true
+                    if let first = rows.first { state.entities.upsert(first) }
+                    note = rows.first; loaded = true; missing = rows.first == nil
+                    syncOptions(from: rows.first)
+                    if rows.first != nil {
+                        // Every entry path seeds drafts the same
+                        // way and keeps the compact/full choice
+                        // (editFirst included).
+                        seedDrafts()
+                        mode = noteStartMode(editFirst: editFirst, startMode: startMode)
                     }
                 }
-                do { _ = try await state.client.recordNoteOpened(id: noteId) }
-                catch { await MainActor.run { self.toast = "Opened-count failed: \(describe(error))" } }
+                // Best-effort and silent (plan §2.6/U14): a failed
+                // opened-count never surfaces anywhere.
+                await state.recordOpened(noteId: noteId)
                 do { let links = try await state.client.linkedNotes(noteId: noteId); await MainActor.run { linked = links } }
                 catch { await MainActor.run { self.error = "Linked notes failed: \(describe(error))" } }
                 loadImages()
             } catch {
-                await MainActor.run { self.error = "Load failed: \(describe(error))"; loaded = true }
+                await MainActor.run {
+                    self.error = "Load failed: \(describe(error))"; loaded = true
+                    missing = isNotFoundError(error)
+                }
             }
         }
     }
 
     private func save() {
-        // One staged save (web handleAccept): nothing above persisted
-        // per chip, so Esc/Cancel truly discard. Authors/people ride
-        // the main update; pile/idea/work link diffs follow it.
-        let originalPiles = Set((note?.piles ?? []).map(\.id))
-        let originalIdeas = Set((note?.ideas ?? []).map(\.id))
-        let originalWork = note?.work?.id
-        let stagedPiles = pileOptions.map(\.id)
-        let stagedIdeas = ideaOptions.map(\.id)
-        let stagedWork = stagedWorkId
+        // The one staged PUT (web handleAccept): scalars +
+        // authors + people + work in a single request, work:null
+        // clearing and explicit nulls for cleared url/page/year
+        // (Kit NotePutBody; server applies present keys only).
+        // Ideas/piles are not here — they saved immediately in
+        // their own modes. Failure stays in the mode to retry.
+        let body = NotePutBody(
+            title: title, text: text, take: take,
+            urlField: urlField, yearField: yearField, pageField: pageField,
+            workId: stagedWorkId,
+            authorIds: authorOptions.map(\.id), peopleIds: peopleOptions.map(\.id))
         Task {
             do {
-                var updated = try await state.client.updateNote(
-                    id: noteId, NoteUpdate(title: title, text: text, take: take,
-                                           url: urlField.isEmpty ? nil : urlField,
-                                           year: Int(yearField), page: pageField.isEmpty ? nil : pageField,
-                                           authors: authorOptions.map(\.id), people: peopleOptions.map(\.id)))
-                for pid in stagedPiles where !originalPiles.contains(pid) {
-                    updated = try await state.client.addPileToNote(noteId: noteId, pileId: pid)
+                let updated = try await state.client.updateNote(id: noteId, body: body)
+                await MainActor.run {
+                    // Lists render the store copy (U14): this save
+                    // is visible everywhere without a refetch.
+                    state.entities.upsert(updated)
+                    state.invalidateLibraryData()
+                    note = updated
+                    focusEditIndex = nil
+                    seedDrafts()
+                    mode = .selected
                 }
-                for pid in originalPiles where !stagedPiles.contains(pid) {
-                    updated = try await state.client.removePileFromNote(noteId: noteId, pileId: pid)
-                }
-                for iid in stagedIdeas where !originalIdeas.contains(iid) {
-                    updated = try await state.client.addIdeaToNote(noteId: noteId, ideaId: iid)
-                }
-                for iid in originalIdeas where !stagedIdeas.contains(iid) {
-                    updated = try await state.client.removeIdeaFromNote(noteId: noteId, ideaId: iid)
-                }
-                if let stagedWork, stagedWork != originalWork {
-                    updated = try await state.client.addWorkToNote(noteId: noteId, workId: stagedWork)
-                }
-                await MainActor.run { note = updated; editing = false; syncOptions(from: updated) }
             } catch {
                 await MainActor.run { self.error = "Save failed — still editing: \(describe(error))" }
             }
@@ -863,7 +1097,14 @@ struct NoteDetailView: View {
 
     private func remove() {
         Task {
-            do { try await state.client.deleteNote(id: noteId); await MainActor.run { dismiss() } }
+            do {
+                try await state.client.deleteNote(id: noteId)
+                await MainActor.run {
+                    state.entities.remove(noteId: noteId)
+                    state.invalidateLibraryData()
+                    dismiss()
+                }
+            }
             catch { await MainActor.run { self.error = "Delete failed: \(describe(error))" } }
         }
     }
@@ -890,49 +1131,158 @@ struct NoteDetailView: View {
     private func uploadPhotos() {
         let items = photoItems
         guard !items.isEmpty else { return }
+        Task {
+            var files: [(data: Data, name: String)] = []
+            for item in items {
+                if let data = try? await item.loadTransferable(type: Data.self), !data.isEmpty {
+                    files.append((data, "photo.jpg"))
+                }
+            }
+            await MainActor.run { photoItems = [] }
+            uploadImageFiles(files)
+        }
+    }
+
+    #if os(macOS)
+    private func handleFileImport(_ result: Result<[URL], Error>) {
+        guard case .success(let urls) = result, !urls.isEmpty else { return }
+        var files: [(data: Data, name: String)] = []
+        for url in urls {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            if let data = try? Data(contentsOf: url), !data.isEmpty {
+                files.append((data, url.lastPathComponent))
+            }
+        }
+        uploadImageFiles(files)
+    }
+    #endif
+
+    private func loadDroppedImages(_ providers: [NSItemProvider]) {
+        guard mode == .edit, !uploading else { return }
+        Task {
+            var files: [(data: Data, name: String)] = []
+            for provider in providers {
+                let item: NSSecureCoding? = await withCheckedContinuation { continuation in
+                    provider.loadItem(forTypeIdentifier: UTType.image.identifier, options: nil) { item, _ in
+                        continuation.resume(returning: item)
+                    }
+                }
+                if let data = item as? Data, !data.isEmpty {
+                    files.append((data, "photo.jpg"))
+                } else if let url = item as? URL,
+                          let data = try? Data(contentsOf: url), !data.isEmpty {
+                    files.append((data, url.lastPathComponent))
+                }
+            }
+            uploadImageFiles(files)
+        }
+    }
+
+    /// Sequential uploads (web ImageUploader): the label counts
+    /// "Uploading n/total". The server auto-OCRs each image into
+    /// the note text; each response's text merges under the
+    /// guard (clean editor only), so a later Save can't write
+    /// stale text back over it and typed text survives.
+    private func uploadImageFiles(_ files: [(data: Data, name: String)]) {
+        guard !files.isEmpty, !uploading else { return }
         uploading = true
+        uploadTotal = files.count
+        uploadDone = 0
         Task {
             do {
-                for item in items {
-                    guard let data = try await item.loadTransferable(type: Data.self), !data.isEmpty else { continue }
-                    try await state.client.uploadNoteImage(noteId: noteId, data: data)
-                    // Merge OCR text like the web multi-upload auto-OCR.
-                    do {
-                        let ocr = try await state.client.ocrText(noteId: noteId)
-                        if !ocr.isEmpty { await MainActor.run { ocrResult = ocr } }
-                    } catch { await MainActor.run { self.toast = "OCR after upload failed: \(describe(error))" } }
+                for file in files {
+                    let newText = try await state.client.uploadNoteImageText(
+                        noteId: noteId, data: file.data, filename: file.name)
+                    await MainActor.run {
+                        uploadDone += 1
+                        if let adopted = ocrAdoptedText(
+                            draft: text, lastServer: serverText, newServer: newText) {
+                            text = adopted
+                        }
+                        if let newText { serverText = newText }
+                    }
                 }
-                reloadNote()
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { loadImages() }
-            } catch { await MainActor.run { self.error = "Photo upload failed: \(describe(error))" } }
-            await MainActor.run { photoItems = []; uploading = false }
+                refreshAfterImageChange()
+            } catch {
+                await MainActor.run { self.error = "Photo upload failed: \(describe(error))" }
+                refreshAfterImageChange()
+            }
+            await MainActor.run { uploading = false; uploadDone = 0; uploadTotal = 0 }
+        }
+    }
+
+    /// After images change on the server, refetch the note for
+    /// its image list — adopting text only through the guard
+    /// and never reseeding staged drafts mid-edit.
+    private func refreshAfterImageChange() {
+        Task {
+            do {
+                let rows = try await state.client.note(id: noteId)
+                await MainActor.run {
+                    guard let fresh = rows.first else { return }
+                    if let adopted = ocrAdoptedText(
+                        draft: text, lastServer: serverText, newServer: fresh.text) {
+                        text = adopted
+                    }
+                    serverText = fresh.text ?? serverText
+                    note = fresh
+                    if !mode.isEditing { seedDrafts() }
+                }
+                loadImages()
+            } catch { await MainActor.run { self.error = "Reload failed: \(describe(error))" } }
         }
     }
 
     private func deleteImage(_ idx: Int) {
-        guard let filename = note?.images?[idx] else { return }
+        guard let images = note?.images, images.indices.contains(idx) else { return }
+        let filename = images[idx]
+        // The open image views reset (web clears largeImage).
+        if lightboxIndex == idx { lightboxIndex = nil }
+        if focusEditIndex == idx { focusEditIndex = nil }
         Task {
-            do { try await state.client.deleteNoteImage(noteId: noteId, filename: filename); reloadNote(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { loadImages() } }
-            catch { await MainActor.run { self.error = "Image delete failed: \(describe(error))" } }
+            do {
+                try await state.client.deleteNoteImage(noteId: noteId, filename: filename)
+                refreshAfterImageChange()
+            } catch { await MainActor.run { self.error = "Image delete failed: \(describe(error))" } }
         }
     }
 
     private func runOCR() {
+        guard !fetchingOcr else { return }
+        fetchingOcr = true
         Task {
             do {
                 let result = try await state.client.ocrText(noteId: noteId)
                 await MainActor.run {
-                    if result.isEmpty { toast = "No text found in images."; ocrResult = nil }
-                    else { text = result; ocrResult = nil }
+                    // Images with no text leave the draft alone.
+                    if result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        toast = "No text found in the images"
+                    } else {
+                        text = result
+                    }
                 }
             } catch { await MainActor.run { self.error = "OCR failed: \(describe(error))" } }
+            await MainActor.run { fetchingOcr = false }
         }
     }
 
     private func suggestTitle() {
+        guard !fetchingTitle else { return }
+        fetchingTitle = true
         Task {
-            do { let s = try await state.client.suggestTitle(noteId: noteId); await MainActor.run { suggestedTitle = s.suggested_title } }
-            catch { await MainActor.run { self.error = "Title suggestion failed: \(describe(error))" } }
+            do {
+                let s = try await state.client.suggestTitle(noteId: noteId)
+                await MainActor.run {
+                    // The suggestion overwrites the title and
+                    // carries the AI tag until typed over.
+                    if let suggested = s.suggested_title {
+                        title = suggested
+                        titleOrigin = .suggestion
+                    }
+                }
+            } catch { await MainActor.run { self.error = "Title suggestion failed: \(describe(error))" } }
+            await MainActor.run { fetchingTitle = false }
         }
     }
 
@@ -946,24 +1296,6 @@ struct NoteDetailView: View {
                 }
             } catch { await MainActor.run { self.error = "Idea suggestions failed: \(describe(error))" } }
             await MainActor.run { suggestBusy = false }
-        }
-    }
-
-    private func addSuggestedIdea(_ name: String) {
-        // Staged like every other link edit: create the idea, stage
-        // the link; Save persists it.
-        Task {
-            do {
-                let created = try await state.client.createIdea(name: name)
-                guard let id = created._id else { return }
-                await MainActor.run {
-                    suggestedIdeas.removeAll { $0 == name }
-                    if !ideaOptions.contains(where: { $0.id == id }) {
-                        ideaOptions.append(PickOption(id: id, name: created.name ?? name))
-                    }
-                }
-            }
-            catch { await MainActor.run { self.error = "Add idea failed: \(describe(error))" } }
         }
     }
 
@@ -1001,11 +1333,55 @@ struct NoteDetailView: View {
         }
     }
 
-    private func reloadNote() {
+    // MARK: Immediate idea/pile actions (their own modes)
+
+    /// One immediate mutation + adopt the returned note. The
+    /// chip arrays resync from the server note, so a failure
+    /// leaves the chips as the server has them; staged scalar
+    /// drafts (authors included) are untouched mid-Edit because
+    /// only the ideas/piles half resyncs.
+    private func adoptImmediate(_ updated: Note) {
+        note = updated
+        pileOptions = (updated.piles ?? []).map { PickOption(id: $0.id, name: $0.name ?? "") }
+        ideaOptions = (updated.ideas ?? []).map { PickOption(id: $0.id, name: $0.name ?? "") }
+    }
+
+    private func runImmediate(_ label: String, _ operation: @escaping () async throws -> Note) {
         Task {
-            do { let rows = try await state.client.note(id: noteId); await MainActor.run { note = rows.first; syncOptions(from: rows.first) } }
-            catch { await MainActor.run { self.error = "Reload failed: \(describe(error))" } }
+            do {
+                let updated = try await operation()
+                await MainActor.run { adoptImmediate(updated) }
+            } catch {
+                await MainActor.run {
+                    self.error = "\(label) failed: \(describe(error))"
+                    if let note { adoptImmediate(note) }
+                }
+            }
         }
+    }
+
+    private func linkIdeaNow(_ opt: PickOption) {
+        runImmediate("Add idea") { try await state.client.addIdeaToNote(noteId: noteId, ideaId: opt.id) }
+    }
+
+    private func createIdeaNow(_ name: String) {
+        runImmediate("Create idea") { try await state.client.createIdeaForNote(noteId: noteId, name: name) }
+    }
+
+    private func unlinkIdeaNow(_ opt: PickOption) {
+        runImmediate("Remove idea") { try await state.client.removeIdeaFromNote(noteId: noteId, ideaId: opt.id) }
+    }
+
+    private func linkPileNow(_ opt: PickOption) {
+        runImmediate("Add pile") { try await state.client.addPileToNote(noteId: noteId, pileId: opt.id) }
+    }
+
+    private func createPileNow(_ name: String) {
+        runImmediate("Create pile") { try await state.client.createPileForNote(noteId: noteId, name: name) }
+    }
+
+    private func unlinkPileNow(_ opt: PickOption) {
+        runImmediate("Remove pile") { try await state.client.removePileFromNote(noteId: noteId, pileId: opt.id) }
     }
 
     private func syncOptions(from n: Note?) {
@@ -1068,9 +1444,16 @@ private extension Note {
 private struct MacMultilineField: NSViewRepresentable {
     @Binding var text: String
     var font: NSFont
+    /// Take fields edit in the italic muted style they read in.
+    var takeStyle: Bool = false
     var isFocused: Bool
     var onFocus: () -> Void
     var onTab: (Bool) -> Void
+
+    private var effectiveFont: NSFont {
+        guard takeStyle else { return font }
+        return NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask)
+    }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -1081,7 +1464,8 @@ private struct MacMultilineField: NSViewRepresentable {
         scroll.drawsBackground = false
         guard let tv = scroll.documentView as? NSTextView else { return scroll }
         tv.delegate = context.coordinator
-        tv.font = font
+        tv.font = effectiveFont
+        if takeStyle { tv.textColor = .secondaryLabelColor }
         tv.isRichText = false
         tv.allowsUndo = true
         tv.drawsBackground = false
@@ -1099,7 +1483,8 @@ private struct MacMultilineField: NSViewRepresentable {
             tv.string = text
             tv.setSelectedRange(NSRange(location: min(sel.location, (text as NSString).length), length: 0))
         }
-        tv.font = font
+        tv.font = effectiveFont
+        tv.textColor = takeStyle ? .secondaryLabelColor : .labelColor
         if isFocused, tv.window?.firstResponder !== tv {
             DispatchQueue.main.async { tv.window?.makeFirstResponder(tv) }
         }
@@ -1110,7 +1495,8 @@ private struct MacMultilineField: NSViewRepresentable {
         let approxChars = max(30, Int(width / (font.pointSize * 0.55)))
         let paragraphs = text.components(separatedBy: "\n")
         let lines = paragraphs.reduce(0) { $0 + max(1, Int(ceil(Double(max($1.count, 1)) / Double(approxChars)))) }
-        let height = min(max(CGFloat(lines) * font.pointSize * 1.5 + 12, 64), 360)
+        // Unbounded autosize (web autosize): no height cap.
+        let height = max(CGFloat(lines) * font.pointSize * 1.5 + 12, 64)
         return CGSize(width: width, height: height)
     }
 

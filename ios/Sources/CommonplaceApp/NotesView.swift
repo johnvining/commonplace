@@ -6,284 +6,306 @@ import UIKit
 import AppKit
 #endif
 
-/// Recent notes list with keyword search + pile/idea filters
-/// (mirrors RecentList + Filter AND semantics).
+/// Recent notes home (web RecentList) + the Filter section's
+/// second instance: a search/filter header over the shared
+/// NoteListView. Changing the search or filters remounts the
+/// list (web Filter key-remount), so paging/selection reset.
 struct NotesView: View {
     var initialPile: PickOption? = nil
     var startFilterOpen: Bool = false
     var initialIdea: PickOption? = nil
+    /// Which router section this instance is the root of (the Mac
+    /// Filter section is a second instance; pushed instances are
+    /// neither new-note handlers nor filter-seed consumers).
+    var sectionID: SectionID = .notes
+    var handlesNewNote: Bool = true
+    /// The pushed Filter page (web /filter, U10): "Notes in all
+    /// of" over always-open pile/idea pickers. The Mac Filter
+    /// section root gets the same shape from `sectionID`.
+    var filterPage: Bool = false
+    /// Ids from a `/filter?piles=&ideas=` route: pills start as
+    /// "…" placeholders and backfill their names (web Filter).
+    var initialFilterPiles: [String] = []
+    var initialFilterIdeas: [String] = []
     @EnvironmentObject var state: AppState
-    @Environment(\.openWindow) private var openWindow
-    @State private var notes: [Note] = []
-    @State private var page = 1
-    @State private var loaded = false
+    @EnvironmentObject var router: AppRouter
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var search = ""
+    @State private var appliedSearch = ""
     @State private var searchTask: Task<Void, Never>?
     @State private var pileSel: [PickOption] = []
     @State private var ideaSel: [PickOption] = []
     @State private var error: String?
-    @State private var newNoteId: String?
-    @State private var showingNewNote = false
     @AppStorage("notesViewMode") private var viewMode = "full"
-    // Keyboard focus + multi-selection (issue #406): focus moves with
-    // j/k in Full view; x toggles the focused note in the other modes.
-    @State private var focusedIndex = 0
-    @State private var selectedIds: Set<String> = []
-    @State private var selectionAnchor: Int?
-    @State private var openedNoteId: String?
-    @State private var openedNoteEdit = false
-    @State private var showingOpenedNote = false
-    @State private var confirmingDeleteSelected = false
-    @State private var bulkKind: String?
-    @State private var showingBulkPicker = false
     @FocusState private var searchFocused: Bool
     @State private var filterExpanded = false
 
-    private var isCardMode: Bool { viewMode == "grid" || viewMode == "tile" }
+    /// Filter seeds land on the Mac Filter instance, or on the
+    /// compact Notes tab (compact has no Filter section).
+    private var acceptsFilterSeed: Bool {
+        sectionID == .filter || (sectionID == .notes && sizeClass != .regular && handlesNewNote)
+    }
+
+    /// This instance IS the Filter page (pushed, or the Filter
+    /// section root): web Filter shape instead of the home header.
+    private var isFilterPage: Bool { filterPage || sectionID == .filter }
+
+    /// Remount key: a new applied search / filter set is a new
+    /// list (page 1, no selection), like the web's key-remount.
+    private var listKey: String {
+        [appliedSearch,
+         pileSel.map(\.id).joined(separator: ","),
+         ideaSel.map(\.id).joined(separator: ",")].joined(separator: "|")
+    }
 
     var body: some View {
-        NavigationStack {
-            // Both presentations stay mounted; switching formats only
-            // toggles visibility, so grid/tile cards (markdown, images)
-            // are pre-rendered and switching costs no rebuild at all.
-            ZStack {
-                listBody
-                    .opacity(isCardMode ? 0 : 1)
-                    .allowsHitTesting(!isCardMode)
-                    .accessibilityHidden(isCardMode)
-                cardBody
-                    .opacity(isCardMode ? 1 : 0)
-                    .allowsHitTesting(isCardMode)
-                    .accessibilityHidden(!isCardMode)
+        VStack(spacing: 0) {
+            if isFilterPage {
+                filterHeader
+                    .padding(.horizontal, DS.Space.contentMargin)
+                    .padding(.vertical, DS.Space.md)
+            } else {
+                headerControls
+                    .padding(.horizontal, DS.Space.contentMargin)
+                    .padding(.vertical, DS.Space.md)
             }
-            .onReceive(NotificationCenter.default.publisher(for: .macNewNote)) { _ in
-                createNote()
+            if let error {
+                Text(error).font(DS.ui(12)).foregroundStyle(DS.danger)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, DS.Space.contentMargin)
+                    .padding(.bottom, DS.Space.sm)
             }
-            .navigationTitle("Notes")
-            .navigationDestination(isPresented: $showingNewNote) {
-                NoteDetailView(noteId: newNoteId ?? "", editFirst: true)
+            if isFilterPage && pileSel.isEmpty && ideaSel.isEmpty {
+                Text("Add piles and ideas to see the notes that have all of them.")
+                    .font(DS.ui(13)).foregroundStyle(DS.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, DS.Space.contentMargin)
+                    .padding(.vertical, DS.Space.sm)
+                Spacer()
+            } else {
+                noteList
+                    .id(listKey)
             }
-            .navigationDestination(isPresented: $showingOpenedNote) {
-                NoteDetailView(noteId: openedNoteId ?? "", editFirst: openedNoteEdit)
+        }
+        .onChange(of: router.newNoteToken) {
+            if handlesNewNote { createNote() }
+        }
+        .onChange(of: router.filterSeedToken) { applyFilterSeed() }
+        .navigationTitle(isFilterPage ? "Filter notes" : "Notes")
+        .keyboardTextInput(searchFocused)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                UnifiedViewSelector(mode: $viewMode)
             }
-            .background { noteListShortcutButtons }
-            .confirmationDialog("Delete \(selectedIds.count) selected note(s)?", isPresented: $confirmingDeleteSelected) {
-                Button("Delete", role: .destructive) { deleteSelected() }
-            }
-            .sheet(isPresented: $showingBulkPicker) { bulkPickerSheet }
-            .toolbar {
-                // Always visible, top right — not a row in the content.
-                ToolbarItem(placement: .primaryAction) {
-                    UnifiedViewSelector(mode: $viewMode)
+            #if os(iOS)
+            ToolbarItem(placement: .primaryAction) {
+                Button { state.quickBarOpen = true } label: {
+                    Image(systemName: "magnifyingglass")
                 }
-                #if os(iOS)
-                // Quick bar needs a touch entry point, not only keys.
-                ToolbarItem(placement: .primaryAction) {
-                    Button { state.quickBarOpen = true } label: {
-                        Image(systemName: "magnifyingglass")
-                    }
-                    .help("Quick search")
-                    .accessibilityLabel("Quick search")
-                }
-                #endif
+                .help("Quick search")
+                .accessibilityLabel("Quick search")
             }
-            .task {
-                // Seed from the session cache so coming back to Notes
-                // is instant; the load below refreshes in place.
-                if notes.isEmpty, initialPile == nil, !state.recentNotesCache.isEmpty {
-                    notes = state.recentNotesCache
-                }
-                if startFilterOpen { filterExpanded = true }
-                if let initialPile, pileSel.isEmpty { pileSel = [initialPile]; applySearch() }
-                else if let initialIdea, ideaSel.isEmpty { ideaSel = [initialIdea]; applySearch() }
-                else { loadRecent() }
+            #endif
+        }
+        .task {
+            if startFilterOpen { filterExpanded = true }
+            if let initialPile, pileSel.isEmpty { pileSel = [initialPile] }
+            else if let initialIdea, ideaSel.isEmpty { ideaSel = [initialIdea] }
+            if isFilterPage && pileSel.isEmpty && ideaSel.isEmpty
+                && (!initialFilterPiles.isEmpty || !initialFilterIdeas.isEmpty) {
+                pileSel = initialFilterPiles.map { PickOption(id: $0, name: "…") }
+                ideaSel = initialFilterIdeas.map { PickOption(id: $0, name: "…") }
             }
+            backfillFilterNames()
         }
     }
 
-    private var cardBody: some View {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 12) {
-                            headerControls
-                            if let error {
-                                Text(error).font(DS.ui(12)).foregroundStyle(DS.danger)
-                            }
-                            LazyVGrid(
-                                columns: [GridItem(.adaptive(minimum: viewMode == "tile" ? 240 : 180), spacing: 12)],
-                                alignment: .leading, spacing: 12
-                            ) {
-                                ForEach(Array(notes.enumerated()), id: \.element.stableId) { idx, n in
-                                    NavigationLink { NoteDetailView(noteId: n._id ?? "") } label: {
-                                        NoteCard(note: n, large: viewMode == "tile")
-                                            .overlay(alignment: .topTrailing) {
-                                                if selectedIds.contains(n._id ?? "") {
-                                                    Image(systemName: "checkmark.circle.fill")
-                                                        .foregroundStyle(DS.accent).padding(6)
-                                                }
-                                            }
-                                            .overlay(
-                                                RoundedRectangle(cornerRadius: 0)
-                                                    .stroke(idx == focusedIndex && isCardMode ? DS.accent : Color.clear, lineWidth: 2)
-                                            )
-                                    }
-                                    .buttonStyle(.plain)
-                                    .contextMenu {
-                                        #if os(macOS)
-                                        Button("Open in New Window") {
-                                            if let id = n._id { openWindow(value: id) }
-                                        }
-                                        #endif
-                                    }
-                                }
-                            }
-                            if !loaded {
-                                LoadingBlock()
-                            } else if notes.isEmpty && error == nil {
-                                Text("No notes yet.").font(DS.ui(13)).italic().foregroundStyle(DS.muted)
-                            }
-                            if loaded && !notes.isEmpty && search.isEmpty && pileSel.isEmpty && ideaSel.isEmpty {
-                                DSButton(title: "Load more") { loadRecent(page: page + 1) }
-                            }
-                        }
-                        .padding(.horizontal, 20).padding(.vertical, 16)
-                    }
-                    .refreshable { loadRecent() }
+    /// The list for the applied search/filters. Plain home pages
+    /// open-ended through `note/all/:page`; pile/idea filters
+    /// page by skip at 500 with totals; a text search is one
+    /// unpaged result set (web findNotes), locally intersected
+    /// with the filters when both are set.
+    @ViewBuilder
+    private var noteList: some View {
+        let piles = pileSel.map(\.id)
+        let ideas = ideaSel.map(\.id)
+        let query = appliedSearch
+        if !piles.isEmpty || !ideas.isEmpty {
+            if query.isEmpty {
+                NoteListView(
+                    fetchPage: { page in
+                        let r = try await state.client.filterNotesPaged(
+                            piles: piles, ideas: ideas,
+                            skip: (page - 1) * entityNotesPageSize, limit: entityNotesPageSize)
+                        return (r.value, r.total)
+                    },
+                    pageSize: entityNotesPageSize,
+                    keyboardActive: !searchFocused
+                )
+            } else {
+                NoteListView(
+                    fetchPage: { _ in
+                        let all = try await state.client.filterNotes(piles: piles, ideas: ideas)
+                        let q = query.lowercased()
+                        return (all.filter {
+                            ($0.title ?? "").lowercased().contains(q)
+                                || ($0.text ?? "").lowercased().contains(q)
+                                || ($0.take ?? "").lowercased().contains(q)
+                        }, nil)
+                    },
+                    noPaging: true,
+                    keyboardActive: !searchFocused
+                )
+            }
+        } else if !query.isEmpty {
+            NoteListView(
+                fetchPage: { _ in (try await state.client.findNotes(searchString: query), nil) },
+                noPaging: true,
+                keyboardActive: !searchFocused
+            )
+        } else {
+            NoteListView(
+                fetchPage: { page in
+                    let r = try await state.client.recentNotesPaged(page: page)
+                    return (r.value, r.total)
+                },
+                seedNotes: state.recentNotesCache,
+                keyboardActive: !searchFocused,
+                onFirstPageLoaded: { state.recentNotesCache = $0 }
+            )
+        }
     }
 
     private var headerControls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                TextField("Search notes", text: $search)
+                    .accessibilityIdentifier(A11yID.notesSearch)
+                    .focused($searchFocused)
+                    .font(DS.ui(14))
+                    .onSubmit { appliedSearch = search }
+                    .onChange(of: search) { scheduleSearch() }
+                #if os(macOS)
+                Button("＋ Note") { createNote() }
+                    .accessibilityIdentifier(A11yID.notesNew)
+                    .font(DS.ui(13, weight: .medium))
+                    .buttonStyle(.borderless)
+                #else
+                Button("＋ Note") { createNote() }
+                    .accessibilityIdentifier(A11yID.notesNew)
+                    .keyboardShortcut("n", modifiers: .command)
+                    .font(DS.ui(13, weight: .medium))
+                    .buttonStyle(.borderless)
+                #endif
+            }
+            DisclosureGroup("Filter by pile / idea", isExpanded: $filterExpanded) {
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        TextField("Search notes", text: $search)
-                            .focused($searchFocused)
-                            .font(DS.ui(14))
-                            .onSubmit { applySearch() }
-                            .onChange(of: search) { scheduleSearch() }
-                        // On Mac the app menu owns Cmd+N (it posts
-                        // .macNewNote); a second shortcut here would
-                        // create two notes per press.
-                        // Borderless: in a List row, a default button
-                        // can swallow taps meant for the filter
-                        // controls sharing the row (#399).
-                        #if os(macOS)
-                        Button("＋ Note") { createNote() }
-                            .font(DS.ui(13, weight: .medium))
-                            .buttonStyle(.borderless)
-                        #else
-                        Button("＋ Note") { createNote() }
-                            .keyboardShortcut("n", modifiers: .command)
-                            .font(DS.ui(13, weight: .medium))
-                            .buttonStyle(.borderless)
-                        #endif
+                    DSLabel(text: "Piles")
+                    pilePicker
+                    DSLabel(text: "Ideas")
+                    ideaPicker
+                    DSButton(title: "Clear filters") {
+                        search = ""; appliedSearch = ""; pileSel = []; ideaSel = []
                     }
-                    DisclosureGroup("Filter by pile / idea", isExpanded: $filterExpanded) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            DSLabel(text: "Piles")
-                            PillEditor(
-                                placeholder: "Add a pile…",
-                                tint: DS.pileSoft,
-                                selected: $pileSel,
-                                load: { q in
-                                    ((try? await state.client.autocompletePiles(q)) ?? [])
-                                        .compactMap { p in p._id.map { PickOption(id: $0, name: p.name ?? "") } }
-                                },
-                                onAdd: { pileSel.append($0); applySearch() },
-                                onRemove: { opt in pileSel.removeAll { $0.id == opt.id }; applySearch() }
-                            )
-                            DSLabel(text: "Ideas")
-                            PillEditor(
-                                placeholder: "Add an idea…",
-                                tint: DS.accentSoft,
-                                selected: $ideaSel,
-                                load: { q in
-                                    ((try? await state.client.autocompleteIdeas(q)) ?? [])
-                                        .compactMap { i in i._id.map { PickOption(id: $0, name: i.name ?? "") } }
-                                },
-                                onAdd: { ideaSel.append($0); applySearch() },
-                                onRemove: { opt in ideaSel.removeAll { $0.id == opt.id }; applySearch() }
-                            )
-                            DSButton(title: "Clear filters") {
-                                search = ""; pileSel = []; ideaSel = []
-                                page = 1; loadRecent()
-                            }
-                            .font(DS.ui(12))
-                        }
-                        .padding(.top, 6)
-                    }
-                    .font(DS.ui(13))
-                    .foregroundStyle(DS.muted)
-                    // Visible bulk bar (web): the actions also exist as
-                    // keys, but never only as keys.
-                    if !selectedIds.isEmpty {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 6) {
-                                Text("\(selectedIds.count) selected")
-                                    .font(DS.ui(12, weight: .semibold)).foregroundStyle(DS.muted)
-                                DSButton(title: "Delete") { confirmingDeleteSelected = true }
-                                DSButton(title: "Idea") { startBulk("idea") }
-                                DSButton(title: "Work") { startBulk("work") }
-                                DSButton(title: "Author") { startBulk("auth") }
-                                DSButton(title: "Pile") { startBulk("pile") }
-                                DSButton(title: "OCR") { runBulkOcr() }
-                                DSButton(title: "Suggest titles") { runBulkSuggestTitles() }
-                                DSButton(title: "Copy as list") { copySelectedAsList() }
-                                DSButton(title: "Unselect") { selectedIds = [] }
-                            }
-                        }
-                        .padding(.top, 8)
-                    }
+                    .font(DS.ui(12))
                 }
+                .padding(.top, 6)
+            }
+            .font(DS.ui(13))
+            .foregroundStyle(DS.muted)
+        }
     }
 
-    private var listBody: some View {
-        ScrollViewReader { proxy in
-        List {
-            headerControls
-                .listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
+    /// The Filter page header (web Filter): the "Notes in all
+    /// of" title over the two pickers, always open. The pickers
+    /// only ever add existing records — with no create handler,
+    /// typing a new name does nothing (web `ignoreNew`).
+    private var filterHeader: some View {
+        VStack(alignment: .leading, spacing: DS.Space.md) {
+            Text("Notes in all of")
+                .font(DS.pageTitle())
+                .foregroundStyle(DS.ink)
+            DSLabel(text: "Piles")
+            pilePicker
+            DSLabel(text: "Ideas")
+            ideaPicker
+        }
+    }
 
-            if let error {
-                Text(error).font(DS.ui(12)).foregroundStyle(DS.danger)
-                    .listRowSeparator(.hidden)
-            }
-            ForEach(Array(notes.enumerated()), id: \.element.stableId) { idx, n in
-                NavigationLink { NoteDetailView(noteId: n._id ?? "") } label: {
-                    HStack(spacing: 8) {
-                        if selectedIds.contains(n._id ?? "") {
-                            Image(systemName: "checkmark.circle.fill").foregroundStyle(DS.accent)
-                        }
-                        NoteRow(note: n, full: viewMode == "full")
-                    }
+    private var pilePicker: some View {
+        PillEditor(
+            placeholder: "Add a pile…",
+            tint: DS.pileSoft,
+            selected: $pileSel,
+            load: { q in
+                ((try? await state.client.autocompletePiles(q)) ?? [])
+                    .compactMap { p in p._id.map { PickOption(id: $0, name: p.name ?? "", subtitle: yearsLabel(p)) } }
+            },
+            onAdd: { pileSel.append($0) },
+            onRemove: { opt in pileSel.removeAll { $0.id == opt.id } },
+            pileLabels: true
+        )
+    }
+
+    private var ideaPicker: some View {
+        PillEditor(
+            placeholder: "Add an idea…",
+            tint: DS.accentSoft,
+            selected: $ideaSel,
+            load: { q in
+                ((try? await state.client.autocompleteIdeas(q)) ?? [])
+                    .compactMap { i in i._id.map { PickOption(id: $0, name: i.name ?? "", subtitle: yearsLabel(i)) } }
+            },
+            onAdd: { ideaSel.append($0) },
+            onRemove: { opt in ideaSel.removeAll { $0.id == opt.id } }
+        )
+    }
+
+    /// A router filter seed (Narrow / deep-linked filter): adopt
+    /// its piles/ideas, on the instance that owns Filter.
+    private func applyFilterSeed() {
+        guard acceptsFilterSeed, let seed = router.filterSeed else { return }
+        filterExpanded = true
+        pileSel = seed.piles
+        ideaSel = seed.ideas
+        backfillFilterNames()
+    }
+
+    /// Names for filter pills that arrived by id only (web
+    /// Filter's lookup effect): pills show "…" until the name
+    /// lands, "?" if the record can't be fetched.
+    private func backfillFilterNames() {
+        let pileIds = pileSel.filter { $0.name == "…" || $0.name == $0.id }.map(\.id)
+        let ideaIds = ideaSel.filter { $0.name == "…" || $0.name == $0.id }.map(\.id)
+        guard !pileIds.isEmpty || !ideaIds.isEmpty else { return }
+        if !pileIds.isEmpty {
+            pileSel = pileSel.map { pileIds.contains($0.id) ? PickOption(id: $0.id, name: "…") : $0 }
+        }
+        if !ideaIds.isEmpty {
+            ideaSel = ideaSel.map { ideaIds.contains($0.id) ? PickOption(id: $0.id, name: "…") : $0 }
+        }
+        Task {
+            for id in pileIds {
+                let name = (try? await state.client.pile(id: id))?.name ?? "?"
+                await MainActor.run {
+                    pileSel = pileSel.map { $0.id == id ? PickOption(id: id, name: name) : $0 }
                 }
-                .id(n.stableId)
-                .listRowBackground(idx == focusedIndex && !isCardMode ? DS.accentSoft : Color.clear)
-                .contextMenu {
-                    #if os(macOS)
-                    Button("Open in New Window") {
-                        if let id = n._id { openWindow(value: id) }
-                    }
-                    #endif
+            }
+            for id in ideaIds {
+                let name = (try? await state.client.idea(id: id))?.name ?? "?"
+                await MainActor.run {
+                    ideaSel = ideaSel.map { $0.id == id ? PickOption(id: id, name: name) : $0 }
                 }
-                .listRowSeparatorTint(DS.hairline)
-                .listRowInsets(viewMode == "full" ? .readingRow : .standardRowWide)
-            }
-            if !loaded {
-                LoadingBlock()
-            } else if notes.isEmpty && error == nil {
-                Text("No notes yet.").font(DS.ui(13)).italic().foregroundStyle(DS.muted)
-                    .listRowSeparator(.hidden)
-            }
-            if loaded && !notes.isEmpty && search.isEmpty && pileSel.isEmpty && ideaSel.isEmpty {
-                DSButton(title: "Load more") { loadRecent(page: page + 1) }
-                    .listRowSeparator(.hidden)
             }
         }
-        .listStyle(.plain)
-        .refreshable { loadRecent() }
-        .onChange(of: focusedIndex) { _, newIndex in
-            // j/k focus must pull the list with it, not walk off-screen.
-            guard notes.indices.contains(newIndex) else { return }
-            proxy.scrollTo(notes[newIndex].stableId, anchor: .center)
-        }
+    }
+
+    private func scheduleSearch() {
+        searchTask?.cancel()
+        searchTask = Task {
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            if Task.isCancelled { return }
+            await MainActor.run { appliedSearch = search }
         }
     }
 
@@ -292,83 +314,781 @@ struct NotesView: View {
             do {
                 let created = try await state.client.createNote()
                 guard let id = created._id else { return }
-                await MainActor.run { newNoteId = id; showingNewNote = true }
+                await MainActor.run {
+                    state.entities.upsert(created)
+                    state.invalidateLibraryData()
+                    router.push(.note(id: id, editFirst: true))
+                }
             } catch {
                 await MainActor.run { self.error = "Could not create note — retry." }
             }
         }
     }
+}
+
+/// Human-readable API failure for list footers.
+func describe(_ error: Error) -> String {
+    if let api = error as? APIError {
+        switch api {
+        case .unauthorized(let m): return m ?? "signed out — log in again"
+        case .forbidden(let m): return m ?? "forbidden"
+        case .notFound(let m): return m ?? "not found"
+        case .clientError(_, let m): return m ?? "request failed"
+        case .serverError(let s, let m): return m ?? "server error \(s)"
+        case .decoding(let d): return "bad response (\(d.prefix(90)))"
+        case .transport(let t): return "unreachable (\(t.prefix(60)))"
+        }
+    }
+    return error.localizedDescription
+}
+
+private extension Note {
+    /// Stable across renders (no fresh UUID per evaluation).
+    var stableId: String { _id ?? ["n", title, text].compactMap { $0 }.joined(separator: "|") }
+}
+
+/// Pin/star label (web Note.getNoteLabel): the title, else the
+/// first 80 chars of text, else "Untitled Note".
+func notePinLabel(_ note: Note) -> String {
+    if let t = note.title?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty { return t }
+    if let t = note.text?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty {
+        return t.count > 80 ? String(t.prefix(80)) + "..." : t
+    }
+    return "Untitled Note"
+}
+
+// MARK: - Shared note list (web NoteList)
+
+/// One replace-paging note list for every host (plan §2.4/U7):
+/// FULL/SLIM/GRID/RESULT/TILE presentations, "p. N of M · T
+/// notes" pager top and bottom, two-try loads with
+/// Loading/Retry/"No notes found.", the compact multi-select
+/// bulk bar (visible only with a non-empty selection), j/k that
+/// cross pages, `[`/`]` paging, and image prefetch as rows
+/// appear. Hosts supply `fetchPage`; entity lists pass
+/// `pageSize: 500` so totals become a last page; open-ended
+/// lists (home) page until an empty page marks the end.
+struct NoteListView: View {
+    let fetchPage: (Int) async throws -> (notes: [Note], total: Int?)
+    var pageSize: Int? = nil
+    var noPaging: Bool = false
+    var hideCitation: Bool = false
+    var forcedMode: NoteViewMode? = nil
+    var highlight: String? = nil
+    var seedNotes: [Note] = []
+    /// Hosts deactivate the list scopes while their own fields
+    /// (the home search field) own the keyboard.
+    var keyboardActive: Bool = true
+    var onFirstPageLoaded: (([Note]) -> Void)? = nil
+
+    @EnvironmentObject var state: AppState
+    @EnvironmentObject var router: AppRouter
+    @Environment(\.openWindow) private var openWindow
+    @AppStorage("notesViewMode") private var storedMode = "full"
+
+    @State private var notes: [Note]? = nil
+    @State private var page = 1
+    @State private var total: Int? = nil
+    @State private var atEnd = false
+    @State private var pageLoading = false
+    @State private var loadFailed = false
+    @State private var error: String? = nil
+    @State private var notice: String? = nil
+    @State private var focusedIndex: Int? = nil
+    @State private var selectedIds: Set<String> = []
+    @State private var anchorIndex = 0
+    @State private var expandedIds: Set<String> = []
+    @State private var readerRequest: ReaderRequest? = nil
+    @State private var confirmingBulkDelete = false
+    @State private var confirmingBulkOcr = false
+    @State private var confirmingBulkSuggest = false
+    @State private var confirmingSingleDelete: Note? = nil
+    @State private var bulkKind: String? = nil
+    @State private var showingBulkPicker = false
+    @State private var loadGeneration = 0
+
+    struct ReaderRequest: Identifiable {
+        let note: Note
+        let index: Int
+        var id: String { (note._id ?? "") + "-\(index)" }
+    }
+
+    private var mode: NoteViewMode {
+        forcedMode ?? NoteViewMode(rawValue: storedMode) ?? .full
+    }
+
+    private var pagesAllowed: Bool { !noPaging }
+
+    private var lastPage: Int? {
+        noteListLastPage(total: total, pageSize: pageSize)
+    }
 
     private var focusedNote: Note? {
-        notes.indices.contains(focusedIndex) ? notes[focusedIndex] : nil
+        guard let notes, let focusedIndex, notes.indices.contains(focusedIndex)
+        else { return nil }
+        return state.entities.freshened(notes[focusedIndex])
     }
 
-    private func openFocused(edit: Bool = false) {
-        guard let id = focusedNote?._id else { return }
-        openedNoteId = id; openedNoteEdit = edit; showingOpenedNote = true
+    /// Rows render the EntityStore's freshest copy per id (U14):
+    /// an edit saved in a detail (or another window) shows here
+    /// without a refetch. Fetch order/selection stay local.
+    private func rendered(_ notes: [Note]) -> [Note] {
+        // Touch revision so store mutations re-render this list.
+        _ = state.entities.revision
+        return state.entities.freshened(notes)
     }
 
-    private func moveFocus(_ delta: Int) {
-        guard !notes.isEmpty else { return }
-        focusedIndex = min(max(0, focusedIndex + delta), notes.count - 1)
+    /// The pager shows whenever there may be more than one page
+    /// (web fullPager); compact lists always carry the top bar,
+    /// pager included.
+    private var showPager: Bool {
+        guard pagesAllowed else { return false }
+        if mode.isCompact { return true }
+        if let lastPage { return lastPage > 1 }
+        return page > 1 || (notes?.count ?? 0) > 1
     }
 
-    private func toggleFocusedSelection() {
-        guard let id = focusedNote?._id else { return }
-        if selectedIds.contains(id) { selectedIds.remove(id) } else { selectedIds.insert(id) }
+    private var scopesActive: Bool {
+        keyboardActive && !showingBulkPicker && !confirmingBulkDelete
+            && !confirmingBulkOcr && !confirmingBulkSuggest
+            && confirmingSingleDelete == nil && readerRequest == nil
+            && router.currentStack.isEmpty
     }
 
-    private func selectRangeToFocused() {
-        guard let anchor = selectionAnchor, notes.indices.contains(anchor),
-              notes.indices.contains(focusedIndex) else { toggleFocusedSelection(); return }
-        for i in min(anchor, focusedIndex)...max(anchor, focusedIndex) {
-            if let id = notes[i]._id { selectedIds.insert(id) }
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: 0) {
+                    Color.clear.frame(height: 0).id("notelist-top")
+                    topBar
+                    if let error {
+                        Text(error).font(DS.ui(12)).foregroundStyle(DS.danger)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, DS.Space.contentMargin)
+                            .padding(.vertical, DS.Space.sm)
+                    }
+                    if let notice {
+                        Text(notice).font(DS.ui(12)).foregroundStyle(DS.muted)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, DS.Space.contentMargin)
+                            .padding(.vertical, DS.Space.sm)
+                    }
+                    listStates
+                    if let notes, !notes.isEmpty {
+                        let fresh = rendered(notes)
+                        if mode == .tile { tileBody(fresh) } else { rowsBody(fresh) }
+                    }
+                    if showPager && !(notes?.isEmpty ?? true) {
+                        pagerRow
+                            .padding(.horizontal, DS.Space.contentMargin)
+                            .padding(.vertical, DS.Space.sm)
+                    }
+                }
+            }
+            .refreshable { await loadFirstPage() }
+            .onChange(of: focusedIndex) { _, newIndex in
+                // j/k focus must pull the list with it, not walk off-screen.
+                guard let notes, let newIndex, notes.indices.contains(newIndex) else { return }
+                proxy.scrollTo(notes[newIndex].stableId, anchor: .center)
+            }
+            .onChange(of: page) {
+                proxy.scrollTo("notelist-top", anchor: .top)
+            }
+        }
+        .task { await loadFirstPage() }
+        .onChange(of: storedMode) {
+            // Switching into Full keeps a focused note, or else
+            // focuses the first (web componentDidUpdate).
+            if focusedIndex == nil, let notes, !notes.isEmpty { focusedIndex = 0 }
+        }
+        .keyboardShortcuts(.noteList, isActive: scopesActive, actions: noteListActions)
+        .keyboardShortcuts(.noteSelected, isActive: scopesActive && mode == .full && focusedNote != nil,
+                           actions: noteSelectedActions)
+        .confirmationDialog(
+            "Do you want to permanently delete \(selectedIds.count) notes?",
+            isPresented: $confirmingBulkDelete) {
+            Button("Delete", role: .destructive) { deleteSelected() }
+        }
+        .confirmationDialog(
+            "Process \(selectedIds.count) notes with OCR? This will update notes that have no text.",
+            isPresented: $confirmingBulkOcr) {
+            Button("OCR") { runBulkOcr() }
+        }
+        .confirmationDialog(
+            "Suggest titles for \(selectedIds.count) notes?",
+            isPresented: $confirmingBulkSuggest) {
+            Button("Suggest titles") { runBulkSuggestTitles() }
+        }
+        .confirmationDialog(
+            "Are you sure you want to delete this note?",
+            isPresented: Binding(
+                get: { confirmingSingleDelete != nil },
+                set: { if !$0 { confirmingSingleDelete = nil } })) {
+            Button("Delete", role: .destructive) {
+                if let note = confirmingSingleDelete { deleteSingle(note) }
+                confirmingSingleDelete = nil
+            }
+        }
+        .sheet(isPresented: $showingBulkPicker) { bulkPickerSheet }
+        .sheet(item: $readerRequest) { request in
+            NoteImageReaderView(note: request.note, initialIndex: request.index)
         }
     }
 
-    private func toggleSelectAll() {
-        let all = Set(notes.compactMap(\._id))
-        selectedIds = selectedIds == all ? [] : all
+    // MARK: Top bar: bulk actions, or Select All + pager
+
+    @ViewBuilder
+    private var topBar: some View {
+        if mode.isCompact {
+            if !selectedIds.isEmpty {
+                bulkBar
+            } else {
+                HStack(spacing: 8) {
+                    DSButton(title: "Select All") { selectAll() }
+                        .help("Select All (*)")
+                    Spacer()
+                    if showPager { pagerRow }
+                }
+                .padding(.horizontal, DS.Space.contentMargin)
+                .padding(.vertical, DS.Space.sm)
+            }
+        } else if showPager {
+            pagerRow
+                .padding(.horizontal, DS.Space.contentMargin)
+                .padding(.vertical, DS.Space.sm)
+        }
     }
 
+    /// Visible bulk bar (web multi-select-top-bar): the actions
+    /// also exist as keys, but never only as keys. Shown only
+    /// with a non-empty selection.
+    private var bulkBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                Text("\(selectedIds.count) selected")
+                    .font(DS.ui(12, weight: .semibold)).foregroundStyle(DS.muted)
+                DSButton(title: "Delete") { confirmingBulkDelete = true }.help("Delete (#)")
+                DSButton(title: "Idea") { startBulk("idea") }.help("Idea (Ctrl+T)")
+                DSButton(title: "Work") { startBulk("work") }.help("Work (w)")
+                DSButton(title: "Author") { startBulk("auth") }.help("Author (@)")
+                DSButton(title: "Pile") { startBulk("pile") }.help("Pile (Ctrl+P)")
+                DSButton(title: "OCR") { confirmingBulkOcr = true }.help("OCR (Ctrl+R)")
+                DSButton(title: "Suggest Title") { confirmingBulkSuggest = true }.help("Suggest Title (Ctrl+S)")
+                DSButton(title: "List to Clipboard") { copySelectedAsList() }.help("List to Clipboard (y)")
+                DSButton(title: "Unselect All") { clearSelection() }.help("Unselect All (Esc or *)")
+            }
+            .padding(.horizontal, DS.Space.contentMargin)
+        }
+        .padding(.vertical, DS.Space.sm)
+    }
+
+    /// "p. N of M · T notes" + prev/next; each arrow hides at
+    /// its end (web renderPager positions), both disable while
+    /// a page loads.
+    private var pagerRow: some View {
+        HStack(spacing: 8) {
+            Text(noteListPagerLabel(page: page, lastPage: lastPage, total: total,
+                                    pageLoading: pageLoading))
+                .font(DS.ui(12)).foregroundStyle(DS.muted).tabularDigits()
+            Spacer()
+            if page > 1 {
+                DSButton(title: "‹") { goToPage(page - 1) }
+                    .disabled(pageLoading)
+                    .help("Previous page ([)")
+                    .accessibilityLabel("Previous page")
+            }
+            if noteListCanPageForward(page: page, lastPage: lastPage, atEnd: atEnd, pageLoading: false) {
+                DSButton(title: "›") { goToPage(page + 1) }
+                    .disabled(pageLoading)
+                    .help("Next page (])")
+                    .accessibilityLabel("Next page")
+            }
+        }
+    }
+
+    // MARK: Load states (web: Loading / Retry / No notes found.)
+
+    @ViewBuilder
+    private var listStates: some View {
+        if notes == nil && loadFailed {
+            HStack(spacing: 8) {
+                Text("Couldn't load notes.").font(DS.ui(13)).foregroundStyle(DS.muted)
+                DSButton(title: "Retry") { Task { await loadFirstPage() } }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, DS.Space.contentMargin)
+            .padding(.vertical, DS.Space.sm)
+        } else if notes == nil {
+            Text("Loading...").font(DS.ui(13)).foregroundStyle(DS.muted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, DS.Space.contentMargin)
+                .padding(.vertical, DS.Space.sm)
+        } else if notes?.isEmpty == true {
+            Text("No notes found.").font(DS.ui(13)).foregroundStyle(DS.muted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, DS.Space.contentMargin)
+                .padding(.vertical, DS.Space.sm)
+        }
+    }
+
+    // MARK: Row bodies per presentation
+
+    private func rowsBody(_ notes: [Note]) -> some View {
+        LazyVStack(spacing: 0) {
+            ForEach(Array(notes.enumerated()), id: \.element.stableId) { idx, n in
+                HairlineRow(
+                    isSelected: idx == focusedIndex,
+                    selectionStyle: mode == .full || mode == .result ? .standard : .slim,
+                    verticalPadding: mode == .full ? DS.Space.lg : DS.Space.md
+                ) {
+                    focusedIndex = idx
+                    open(n)
+                } content: {
+                    rowContent(note: n, index: idx)
+                }
+                .id(n.stableId)
+                .accessibilityIdentifier(A11yID.noteRow)
+                .onAppear { prefetchNoteImages(state: state, note: n) }
+                .contextMenu {
+                    #if os(macOS)
+                    Button("Open in New Window") {
+                        if let id = n._id { openWindow(value: id) }
+                    }
+                    #endif
+                }
+            }
+        }
+    }
+
+    private func tileBody(_ notes: [Note]) -> some View {
+        LazyVGrid(
+            columns: [GridItem(.adaptive(minimum: 240), spacing: 12)],
+            alignment: .leading, spacing: 12
+        ) {
+            ForEach(Array(notes.enumerated()), id: \.element.stableId) { idx, n in
+                NoteTileView(
+                    note: n,
+                    selected: selectedIds.contains(n._id ?? ""),
+                    onToggle: { markChecked(idx) },
+                    onShiftToggle: { markShiftChecked(idx) },
+                    onOpen: { focusedIndex = idx; open(n) }
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: DS.Radius.tag)
+                        .stroke(idx == focusedIndex ? DS.accent : Color.clear, lineWidth: 2)
+                )
+                .id(n.stableId)
+                .accessibilityIdentifier(A11yID.noteRow)
+                .onAppear { prefetchNoteImages(state: state, note: n) }
+                .contextMenu {
+                    #if os(macOS)
+                    Button("Open in New Window") {
+                        if let id = n._id { openWindow(value: id) }
+                    }
+                    #endif
+                }
+            }
+        }
+        .padding(.horizontal, DS.Space.contentMargin)
+        .padding(.vertical, DS.Space.md)
+    }
+
+    @ViewBuilder
+    private func rowContent(note: Note, index: Int) -> some View {
+        switch mode {
+        case .full:
+            NoteCardView(
+                note: note,
+                isSelected: index == focusedIndex,
+                hideCitation: hideCitation,
+                expanded: expandedIds.contains(note._id ?? ""),
+                onExpand: { if let id = note._id { expandedIds.insert(id) } },
+                onOpen: { focusedIndex = index; open(note) },
+                onOpenEditor: { open(note, startMode: $0) },
+                onOpenImage: { readerRequest = ReaderRequest(note: note, index: $0) },
+                onDelete: { confirmingSingleDelete = note }
+            )
+        case .slim:
+            HStack(alignment: .top, spacing: 8) {
+                SelectToggle(
+                    selected: selectedIds.contains(note._id ?? ""),
+                    onToggle: { markChecked(index) },
+                    onShiftToggle: { markShiftChecked(index) }
+                )
+                NoteRow(note: note)
+            }
+        case .grid:
+            NoteGridRow(
+                note: note,
+                selected: selectedIds.contains(note._id ?? ""),
+                onToggle: { markChecked(index) },
+                onShiftToggle: { markShiftChecked(index) }
+            )
+        case .result:
+            NoteResultRow(note: note, highlight: highlight)
+        case .tile:
+            EmptyView() // tiles render in tileBody, never here
+        }
+    }
+
+    // MARK: Loading + replace-paging
+
+    /// Two tries, then Retry (web loadFirstPage/fetchPage). A
+    /// seed (the home session cache) shows instantly while the
+    /// first page refreshes in place.
+    private func loadFirstPage() async {
+        loadGeneration += 1
+        let generation = loadGeneration
+        loadFailed = false
+        if notes == nil && !seedNotes.isEmpty {
+            notes = seedNotes
+            focusedIndex = 0
+        }
+        let result = await fetchTwice { try await fetchPage(1) }
+        // Cancellation is silent: a superseded load never paints
+        // a failure (and never "unreachable").
+        if Task.isCancelled { return }
+        guard generation == loadGeneration else { return }
+        guard let result else {
+            if notes == nil { loadFailed = true }
+            else { error = "Couldn't load notes." }
+            return
+        }
+        state.entities.upsert(result.notes)
+        notes = result.notes
+        total = result.total
+        page = 1
+        atEnd = false
+        clearSelection()
+        focusedIndex = result.notes.isEmpty ? nil : 0
+        onFirstPageLoaded?(result.notes)
+    }
+
+    /// Replace-paging (web goToPage): the new page replaces the
+    /// old, selection clears, focus lands first (or last when
+    /// j/k crossed backwards). An empty open-ended page means
+    /// the end: stay put and remember it.
+    private func goToPage(_ wanted: Int, selectAt: Int? = nil) {
+        guard wanted >= 1, !pageLoading else { return }
+        pageLoading = true
+        loadGeneration += 1
+        let generation = loadGeneration
+        Task {
+            let result = await fetchTwice { try await fetchPage(wanted) }
+            guard generation == loadGeneration else { return }
+            pageLoading = false
+            guard let result else { error = "Couldn't load notes."; return }
+            if result.notes.isEmpty && wanted > page {
+                atEnd = true
+                return
+            }
+            state.entities.upsert(result.notes)
+            notes = result.notes
+            total = result.total
+            page = wanted
+            atEnd = false
+            clearSelection()
+            if result.notes.isEmpty { focusedIndex = nil }
+            else if let selectAt { focusedIndex = min(selectAt, result.notes.count - 1) }
+            else { focusedIndex = 0 }
+        }
+    }
+
+    private func reloadCurrentPage() {
+        loadGeneration += 1
+        let generation = loadGeneration
+        let current = page
+        Task {
+            let result = await fetchTwice { try await fetchPage(current) }
+            if Task.isCancelled { return }
+            guard generation == loadGeneration, let result else { return }
+            state.entities.upsert(result.notes)
+            notes = result.notes
+            total = result.total
+            if let focusedIndex, focusedIndex >= result.notes.count {
+                self.focusedIndex = result.notes.isEmpty ? nil : result.notes.count - 1
+            }
+        }
+    }
+
+    // MARK: Selection (compact circles; web markChecked)
+
+    private func markChecked(_ index: Int) {
+        guard let notes, notes.indices.contains(index), let id = notes[index]._id else { return }
+        if selectedIds.contains(id) { selectedIds.remove(id) } else { selectedIds.insert(id) }
+        anchorIndex = index
+        focusedIndex = index
+    }
+
+    /// Shift-click selects the whole range from the anchor
+    /// (either direction; the web's forward-only walk with its
+    /// above-anchor TODO is not replicated).
+    private func markShiftChecked(_ index: Int) {
+        guard let notes, notes.indices.contains(index), notes.indices.contains(anchorIndex)
+        else { markChecked(index); return }
+        for i in min(anchorIndex, index)...max(anchorIndex, index) {
+            if let id = notes[i]._id { selectedIds.insert(id) }
+        }
+        focusedIndex = index
+    }
+
+    private func selectAll() {
+        selectedIds = Set((notes ?? []).compactMap(\._id))
+    }
+
+    private func clearSelection() {
+        selectedIds = []
+        anchorIndex = 0
+    }
+
+    private func toggleSelectAll() {
+        selectedIds.isEmpty ? selectAll() : clearSelection()
+    }
+
+    /// Selected ids in page order (web getSelectedIndices order).
+    private var selectedInOrder: [String] {
+        (notes ?? []).compactMap { n in n._id.flatMap { selectedIds.contains($0) ? $0 : nil } }
+    }
+
+    // MARK: Opening, focus movement, reader
+
+    private func open(_ note: Note, edit: Bool = false) {
+        open(note, startMode: edit ? .edit : .selected)
+    }
+
+    /// Open the note page in a mode (U8: list Piles/Ideas/Links
+    /// entries land in their modes; true inline-in-list editing
+    /// is the named remainder).
+    private func open(_ note: Note, startMode: NoteMode) {
+        if let id = note._id {
+            router.push(.note(id: id, editFirst: startMode == .edit, startMode: startMode))
+        }
+    }
+
+    private func openFocused(edit: Bool = false) {
+        if let note = focusedNote { open(note, edit: edit) }
+    }
+
+    private func openFocused(startMode: NoteMode) {
+        if let note = focusedNote { open(note, startMode: startMode) }
+    }
+
+    private func moveFocus(_ step: Int) {
+        guard let notes else { return }
+        switch noteListMove(
+            currentIndex: focusedIndex, count: notes.count, step: step,
+            page: page, lastPage: lastPage, atEnd: atEnd,
+            pages: pagesAllowed, pageLoading: pageLoading) {
+        case .focus(let index): focusedIndex = index
+        case .nextPageFirst: goToPage(page + 1, selectAt: 0)
+        case .prevPageLast: goToPage(page - 1, selectAt: Int.max)
+        case .none: break
+        }
+    }
+
+    /// Ctrl+J/K or an arrow with no reader open opens the reader
+    /// at the first (forward) or last (back) image (web
+    /// moveFocusedImage from closed).
+    private func stepImageFromClosed(_ step: Int) {
+        guard let note = focusedNote, let images = note.images, !images.isEmpty else { return }
+        readerRequest = ReaderRequest(note: note, index: step > 0 ? 0 : images.count - 1)
+    }
+
+    private func toggleReaderForFocused() {
+        guard let note = focusedNote, !(note.images?.isEmpty ?? true) else { return }
+        readerRequest = ReaderRequest(note: note, index: 0)
+    }
+
+    private func copyFocusedNick() {
+        guard let nick = focusedNote?.nick else { return }
+        #if os(iOS)
+        UIPasteboard.general.string = nick
+        #elseif os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(nick, forType: .string)
+        #endif
+        showNotice("Copied \(nick)")
+    }
+
+    private func showNotice(_ text: String) {
+        notice = text
+        Task {
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            if notice == text { notice = nil }
+        }
+    }
+
+    // MARK: Keyboard (web NoteList sections 4.1/4.2 + selection bar)
+
+    private var noteListActions: [String: () -> Void] {
+        var actions: [String: () -> Void] = [
+            ShortcutID.noteListNext: { moveFocus(1) },
+            ShortcutID.noteListPrev: { moveFocus(-1) },
+        ]
+        if pagesAllowed && showPager {
+            actions[ShortcutID.noteListPrevPage] = {
+                if page > 1 && !pageLoading { goToPage(page - 1) }
+            }
+            actions[ShortcutID.noteListNextPage] = {
+                if noteListCanPageForward(page: page, lastPage: lastPage, atEnd: atEnd, pageLoading: pageLoading) {
+                    goToPage(page + 1)
+                }
+            }
+        }
+        if mode == .full {
+            actions[ShortcutID.noteListOpenReturn] = { openFocused() }
+            actions[ShortcutID.noteListOpen] = { openFocused() }
+            actions[ShortcutID.noteListEditKey] = { openFocused(edit: true) }
+            actions[ShortcutID.noteListEditCtrl] = { openFocused(edit: true) }
+            // Full-view Ctrl+P/T enter the note's pile/idea modes
+            // on web, inline in the list; native opens the note
+            // page in that mode (U8; inline editing remains).
+            actions[ShortcutID.noteListAddIdea] = { openFocused(startMode: .editIdeas) }
+            actions[ShortcutID.noteListAddPile] = { openFocused(startMode: .editPiles) }
+            if focusedIndex != nil {
+                actions[ShortcutID.noteListDeselect] = { focusedIndex = nil }
+            }
+        }
+        if mode.isCompact {
+            actions[ShortcutID.noteListToggleSelect] = {
+                if let focusedIndex { markChecked(focusedIndex) }
+            }
+            actions[ShortcutID.noteListSelectRange] = {
+                if let focusedIndex { markShiftChecked(focusedIndex) }
+            }
+            actions[ShortcutID.noteListSelectAll] = { toggleSelectAll() }
+            // Bulk keys act only with a non-empty selection (web
+            // handleSelectionShortcut returns early otherwise).
+            if !selectedIds.isEmpty {
+                actions[ShortcutID.noteListDeleteSelected] = { confirmingBulkDelete = true }
+                actions[ShortcutID.noteListAddIdea] = { startBulk("idea") }
+                actions[ShortcutID.noteListAddWork] = { startBulk("work") }
+                actions[ShortcutID.noteListAddAuthor] = { startBulk("auth") }
+                actions[ShortcutID.noteListAddPile] = { startBulk("pile") }
+                actions[ShortcutID.noteListOcrSelected] = { confirmingBulkOcr = true }
+                actions[ShortcutID.noteListSuggestSelected] = { confirmingBulkSuggest = true }
+                actions[ShortcutID.noteListCopySelected] = { copySelectedAsList() }
+                actions[ShortcutID.noteListDeselect] = { clearSelection() }
+            }
+        }
+        return actions
+    }
+
+    /// The focused full note's own keys (web Note section 5 in
+    /// SELECTED mode): star, copy nick, show more, image reader.
+    private var noteSelectedActions: [String: () -> Void] {
+        guard let note = focusedNote, let id = note._id else { return [:] }
+        var actions: [String: () -> Void] = [
+            ShortcutID.noteSelectedEdit: { openFocused(edit: true) },
+            ShortcutID.noteSelectedStar: {
+                if state.pins.contains(where: { $0.type == "note" && $0.id == id }) {
+                    state.queueUnpin(type: "note", id: id)
+                } else {
+                    state.queuePin(type: "note", id: id, label: notePinLabel(note), href: "/note/\(id)")
+                }
+            },
+            ShortcutID.noteSelectedCopyNick: { copyFocusedNick() },
+            ShortcutID.noteSelectedMore: { expandedIds.insert(id) },
+            ShortcutID.noteSelectedDelete: { confirmingSingleDelete = note },
+            ShortcutID.noteSelectedLinks: { openFocused(edit: true) },
+        ]
+        if !(note.images?.isEmpty ?? true) {
+            actions[ShortcutID.noteSelectedReader] = { toggleReaderForFocused() }
+            actions[ShortcutID.noteSelectedPrevImage] = { stepImageFromClosed(-1) }
+            actions[ShortcutID.noteSelectedNextImage] = { stepImageFromClosed(1) }
+            actions[ShortcutID.noteSelectedPrevImageKey] = { stepImageFromClosed(-1) }
+            actions[ShortcutID.noteSelectedNextImageKey] = { stepImageFromClosed(1) }
+        }
+        return actions
+    }
+
+    // MARK: Bulk + single-note mutations (web NoteList bodies)
+
     private func deleteSelected() {
-        let ids = Array(selectedIds)
+        let ids = selectedInOrder
+        guard !ids.isEmpty else { return }
         Task {
             do {
                 for id in ids { try await state.client.deleteNote(id: id) }
-                await MainActor.run { selectedIds = []; loadRecent() }
+                await MainActor.run {
+                    for id in ids { state.entities.remove(noteId: id) }
+                    state.invalidateLibraryData()
+                    clearSelection(); reloadCurrentPage()
+                }
             } catch { await MainActor.run { self.error = "Delete failed: \(describe(error))" } }
         }
     }
 
-    private func goPage(_ wanted: Int) {
-        guard wanted >= 1 else { return }
+    private func deleteSingle(_ note: Note) {
+        guard let id = note._id else { return }
         Task {
             do {
-                let rows = try await state.client.recentNotes(page: wanted)
+                try await state.client.deleteNote(id: id)
                 await MainActor.run {
-                    page = wanted; notes = rows; loaded = true; focusedIndex = 0; selectedIds = []
+                    state.entities.remove(noteId: id)
+                    state.invalidateLibraryData()
+                    // No blank gap where the note was (the web
+                    // leaves one; plan §1 does not replicate it).
+                    notes?.removeAll { $0._id == id }
+                    if let focusedIndex, let notes, focusedIndex >= notes.count {
+                        self.focusedIndex = notes.isEmpty ? nil : notes.count - 1
+                    }
                 }
-            } catch { await MainActor.run { self.error = "Page failed: \(describe(error))" } }
+            } catch { await MainActor.run { self.error = "Delete failed: \(describe(error))" } }
+        }
+    }
+
+    private func runBulkOcr() {
+        let ids = selectedInOrder
+        guard !ids.isEmpty else { return }
+        Task {
+            do {
+                _ = try await state.client.bulkOcr(noteIds: ids)
+                await MainActor.run { clearSelection(); reloadCurrentPage() }
+            } catch {
+                // Web clears the selection even when OCR fails.
+                await MainActor.run { self.error = "OCR failed: \(describe(error))"; clearSelection() }
+            }
+        }
+    }
+
+    private func runBulkSuggestTitles() {
+        let ids = selectedInOrder
+        guard !ids.isEmpty else { return }
+        Task {
+            do {
+                _ = try await state.client.bulkSuggestTitles(noteIds: ids)
+                await MainActor.run { clearSelection(); reloadCurrentPage() }
+            } catch {
+                await MainActor.run { self.error = "Suggest titles failed: \(describe(error))"; clearSelection() }
+            }
         }
     }
 
     private func copySelectedAsList() {
-        let chosen = notes.filter { selectedIds.contains($0._id ?? "") }
-        let ids = chosen.compactMap(\._id)
+        let ids = selectedInOrder
         guard !ids.isEmpty else { return }
+        let chosen = (notes ?? []).filter { selectedIds.contains($0._id ?? "") }
         Task {
             let text: String
+            var exported: Int? = nil
             if let rows = try? await state.client.bulkMarkdown(noteIds: ids) {
-                let byId = Dictionary(uniqueKeysWithValues: rows.compactMap { r in r.noteId.map { ($0, r) } })
-                text = ids.compactMap { id -> String? in
-                    guard let r = byId[id], r.success == true, let nick = r.nick, let title = r.title else { return nil }
+                let lines = rows.filter { $0.success == true }.compactMap { r -> String? in
+                    guard let nick = r.nick, let title = r.title else { return nil }
                     return "- `\(nick)` \(title)"
-                }.joined(separator: "\n")
+                }
+                // Web keeps the selection when nothing exported.
+                if lines.isEmpty {
+                    await MainActor.run { self.error = "No notes could be processed for markdown export" }
+                    return
+                }
+                text = lines.joined(separator: "\n")
+                exported = lines.count
             } else {
                 text = chosen.map { n in
-                    n.nick.map { "- `\($0)` \(n.displayTitle)" } ?? "- \(n.displayTitle)"
+                    n.nick.map { "- `\($0)` \(notePinLabel(n))" } ?? "- \(notePinLabel(n))"
                 }.joined(separator: "\n")
+                exported = chosen.count
             }
             await MainActor.run {
                 #if os(iOS)
@@ -377,47 +1097,30 @@ struct NotesView: View {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(text, forType: .string)
                 #endif
+                if let exported { showNotice("Exported \(exported) notes to clipboard as markdown") }
+                clearSelection()
             }
         }
     }
 
-    private func bulkTargets() -> [String] {
-        Array(selectedIds.isEmpty ? (focusedNote?._id.map { [$0] } ?? []) : selectedIds)
-    }
-
-    private func runBulkOcr() {
-        let ids = bulkTargets(); guard !ids.isEmpty else { return }
-        Task {
-            do { _ = try await state.client.bulkOcr(noteIds: ids); await MainActor.run { loadRecent() } }
-            catch { await MainActor.run { self.error = "OCR failed: \(describe(error))" } }
-        }
-    }
-
-    private func runBulkSuggestTitles() {
-        let ids = bulkTargets(); guard !ids.isEmpty else { return }
-        Task {
-            do { _ = try await state.client.bulkSuggestTitles(noteIds: ids); await MainActor.run { loadRecent() } }
-            catch { await MainActor.run { self.error = "Suggest titles failed: \(describe(error))" } }
-        }
-    }
-
     private func startBulk(_ kind: String) {
+        guard !selectedIds.isEmpty else { return }
         bulkKind = kind
         showingBulkPicker = true
     }
 
     private var bulkPickerSheet: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Add \(bulkKind ?? "") to \(bulkTargets().count) note(s)")
+            Text("Add \(bulkKind ?? "") to \(selectedIds.count) note(s)")
                 .font(DS.ui(15, weight: .semibold))
             TypeaheadField(
-                placeholder: "Type to search…",
+                placeholder: "Type to search…", profile: .legacy, pileLabels: bulkKind == "pile",
                 load: { q in
                     switch bulkKind {
-                    case "idea": return ((try? await state.client.autocompleteIdeas(q)) ?? []).compactMap { i in i._id.map { PickOption(id: $0, name: i.name ?? "") } }
+                    case "idea": return ((try? await state.client.autocompleteIdeas(q)) ?? []).compactMap { i in i._id.map { PickOption(id: $0, name: i.name ?? "", subtitle: yearsLabel(i)) } }
                     case "work": return ((try? await state.client.autocompleteWorks(q)) ?? []).compactMap { w in w._id.map { PickOption(id: $0, name: w.name ?? "") } }
-                    case "auth": return ((try? await state.client.autocompleteAuthors(q)) ?? []).compactMap { a in a._id.map { PickOption(id: $0, name: a.name ?? "") } }
-                    default: return ((try? await state.client.autocompletePiles(q)) ?? []).compactMap { p in p._id.map { PickOption(id: $0, name: p.name ?? "") } }
+                    case "auth": return ((try? await state.client.autocompleteAuthors(q)) ?? []).compactMap { a in a._id.map { PickOption(id: $0, name: a.name ?? "", subtitle: yearsLabel(a)) } }
+                    default: return ((try? await state.client.autocompletePiles(q)) ?? []).compactMap { p in p._id.map { PickOption(id: $0, name: p.name ?? "", subtitle: yearsLabel(p)) } }
                     }
                 },
                 onPick: { opt in applyBulkTarget(opt); showingBulkPicker = false },
@@ -445,7 +1148,8 @@ struct NotesView: View {
     }
 
     private func applyBulkTarget(_ opt: PickOption) {
-        let ids = bulkTargets(); guard !ids.isEmpty else { return }
+        let ids = selectedInOrder
+        guard !ids.isEmpty else { return }
         Task {
             do {
                 for id in ids {
@@ -454,7 +1158,7 @@ struct NotesView: View {
                     case "work": _ = try await state.client.addWorkToNote(noteId: id, workId: opt.id)
                     case "pile": _ = try await state.client.addPileToNote(noteId: id, pileId: opt.id)
                     case "auth":
-                        if let note = notes.first(where: { $0._id == id }) {
+                        if let note = notes?.first(where: { $0._id == id }) {
                             var authorIds = note.displayAuthors.map(\.id)
                             if !authorIds.contains(opt.id) { authorIds.append(opt.id) }
                             _ = try await state.client.updateNote(id: id, NoteUpdate(authors: authorIds))
@@ -462,258 +1166,710 @@ struct NotesView: View {
                     default: break
                     }
                 }
-                await MainActor.run { loadRecent() }
+                await MainActor.run { reloadCurrentPage() }
             } catch { await MainActor.run { self.error = "Add failed: \(describe(error))" } }
         }
     }
+}
 
-    /// Web note-list shortcuts. The set exists only while the search
-    /// field is not being typed in, so letters keep their text meaning.
-    private var noteListShortcutButtons: some View {
-        Group {
-            if !searchFocused {
-                Button("") { goPage(page - 1) }.keyboardShortcut("[", modifiers: [])
-                Button("") { goPage(page + 1) }.keyboardShortcut("]", modifiers: [])
-                Button("") { confirmingDeleteSelected = !selectedIds.isEmpty }
-                    .keyboardShortcut("#", modifiers: [.shift])
-                Button("") { startBulk("idea") }.keyboardShortcut("t", modifiers: [.control])
-                Button("") { startBulk("work") }.keyboardShortcut("w", modifiers: [])
-                Button("") { startBulk("auth") }.keyboardShortcut("@", modifiers: [.shift])
-                Button("") { startBulk("pile") }.keyboardShortcut("p", modifiers: [.control])
-                Button("") { runBulkOcr() }.keyboardShortcut("r", modifiers: [.control])
-                Button("") { runBulkSuggestTitles() }.keyboardShortcut("s", modifiers: [.control])
-                Button("") { copySelectedAsList() }.keyboardShortcut("y", modifiers: [])
-                // j/k move focus in EVERY mode (previously focus was
-                // stuck at 0 outside Full, so x could only select row 0).
-                Button("") { moveFocus(1) }.keyboardShortcut("j", modifiers: [])
-                Button("") { moveFocus(-1) }.keyboardShortcut("k", modifiers: [])
-                Button("") {
-                    selectionAnchor = focusedIndex; toggleFocusedSelection()
-                }.keyboardShortcut("x", modifiers: [])
-                Button("") { selectRangeToFocused() }.keyboardShortcut("X", modifiers: [.shift])
-                Button("") { toggleSelectAll() }.keyboardShortcut("*", modifiers: [.shift])
-                if viewMode == "full" && !isCardMode {
-                    Button("") { openFocused() }.keyboardShortcut(.return)
-                    Button("") { openFocused() }.keyboardShortcut("o", modifiers: [])
-                    Button("") { openFocused(edit: true) }.keyboardShortcut("e", modifiers: [])
-                    Button("") { openFocused(edit: true) }.keyboardShortcut("e", modifiers: [.control])
-                    Button("") { focusedIndex = -1; selectedIds = [] }.keyboardShortcut(.escape)
+// MARK: - Full note card (web Note, viewing modes)
+
+/// The full note as read in a list, in web order: Title →
+/// Images → Text (measured 10-line clamp + Show more) → Take →
+/// Citation → piles/ideas/people/linked-note tags, with the
+/// hover action bar floating top-right (26px icon buttons;
+/// the title clears 150px for it at regular width). The
+/// Piles/Ideas/Links/Edit buttons open the note's own page in
+/// that mode (U8; web edits inline in the list — remainder).
+struct NoteCardView: View {
+    @EnvironmentObject var state: AppState
+    @EnvironmentObject var router: AppRouter
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    let note: Note
+    var isSelected: Bool = false
+    var hideCitation: Bool = false
+    var expanded: Bool = false
+    var onExpand: () -> Void = {}
+    var onOpen: () -> Void = {}
+    var onOpenEditor: (NoteMode) -> Void = { _ in }
+    var onOpenImage: (Int) -> Void = { _ in }
+    var onDelete: () -> Void = {}
+    @State private var hovering = false
+    @State private var linked: [Note] = []
+
+    private var starred: Bool {
+        guard let id = note._id else { return false }
+        return state.pins.contains { $0.type == "note" && $0.id == id }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if note.hasRawTitle {
+                // The title is a real link but not a Tab stop
+                // (web .title-link tabindex -1).
+                Button { onOpen() } label: {
+                    Text(note.title ?? "")
+                        .font(DS.noteTitle())
+                        .tracking(-0.075)
+                        .dsLineHeight(DS.LineHeight.title, fontSize: DS.FontSize.noteTitle)
+                        .foregroundStyle(DS.ink)
+                        .multilineTextAlignment(.leading)
                 }
+                .buttonStyle(.plain)
+                .focusable(false)
+                .dsHandCursor()
+                .padding(.trailing, sizeClass == .regular ? 150 : 0)
             }
-        }
-        .hidden()
-    }
-
-    private func loadRecent(page wanted: Int = 1) {
-        Task {
-            do {
-                let rows = try await state.client.recentNotes(page: wanted)
-                await MainActor.run {
-                    page = wanted
-                    notes = wanted == 1 ? rows : notes + rows
-                    loaded = true
-                    if wanted == 1 { state.recentNotesCache = rows }
-                }
-            } catch {
-                await MainActor.run { self.error = "Load failed: \(describe(error))"; loaded = true }
-            }
-        }
-    }
-
-    private func scheduleSearch() {
-        searchTask?.cancel()
-        searchTask = Task {
-            try? await Task.sleep(nanoseconds: 300_000_000)
-            if Task.isCancelled { return }
-            await MainActor.run { applySearch() }
-        }
-    }
-
-    private func applySearch() {
-        Task {
-            do {
-                let piles = pileSel.map(\.id)
-                let ideas = ideaSel.map(\.id)
-                let rows: [Note]
-                if !piles.isEmpty || !ideas.isEmpty {
-                    let all = try await state.client.filterNotes(piles: piles, ideas: ideas)
-                    if search.isEmpty {
-                        rows = all
-                    } else {
-                        let q = search.lowercased()
-                        rows = all.filter {
-                            ($0.title ?? "").lowercased().contains(q)
-                                || ($0.text ?? "").lowercased().contains(q)
-                                || ($0.take ?? "").lowercased().contains(q)
+            if let images = note.images, !images.isEmpty, let noteId = note._id {
+                // Web image row: 80 wide × 120 tall frames, the
+                // image contained (not cropped to fill).
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 4) {
+                        ForEach(1...images.count, id: \.self) { i in
+                            Button { onOpenImage(i - 1) } label: {
+                                NoteImageThumb(noteId: noteId, index: i, filename: images[i - 1], contentMode: .fit)
+                                    .frame(width: 80, height: 120)
+                                    .background(DS.background)
+                                    .clipShape(RoundedRectangle(cornerRadius: DS.Radius.panel))
+                            }
+                            .buttonStyle(.plain)
+                            .focusable(isSelected)
+                            .help("Image beside text (Ctrl+I)")
+                            .accessibilityLabel("Open image \(i) beside text")
                         }
                     }
-                } else if !search.isEmpty {
-                    rows = try await state.client.findNotes(searchString: search)
-                } else {
-                    rows = try await state.client.recentNotes(page: 1)
                 }
-                await MainActor.run { notes = rows; focusedIndex = 0; selectedIds = []; selectionAnchor = nil }
-            } catch {
-                await MainActor.run { self.error = "Search failed: \(describe(error))" }
+            }
+            if let text = note.text, !text.isEmpty {
+                ClampedNoteText(text: text, linksFocusable: isSelected,
+                                expanded: expanded, onExpand: onExpand)
+            }
+            if let take = note.take, !take.isEmpty {
+                HStack(alignment: .top, spacing: 0) {
+                    Rectangle().fill(DS.hairline).frame(width: DS.Space.takeRuleWidth)
+                    NoteText(text: take, size: DS.FontSize.take,
+                             linksFocusable: isSelected, color: DS.muted)
+                        .italic()
+                        .dsLineHeight(DS.LineHeight.take, fontSize: DS.FontSize.take)
+                        .padding(.leading, DS.Space.takeInset)
+                }
+            }
+            if Citation.isVisible(note: note, hideCitation: hideCitation) {
+                Citation(note: note)
+            }
+            if !(note.piles ?? []).isEmpty || !(note.ideas ?? []).isEmpty
+                || !(note.people ?? []).isEmpty || !linked.isEmpty {
+                FlowLayout(spacing: 4) {
+                    ForEach(note.piles ?? [], id: \.id) { p in
+                        Tag(kind: .pile, name: p.name ?? "") { router.push(.pile(id: p.id)) }
+                    }
+                    ForEach(note.ideas ?? [], id: \.id) { i in
+                        Tag(kind: .idea, name: i.name ?? "") { router.push(.idea(id: i.id)) }
+                    }
+                    ForEach(note.people ?? [], id: \.id) { a in
+                        Tag(kind: .person, name: a.name ?? "") { router.push(.author(id: a.id)) }
+                    }
+                    ForEach(linked, id: \.stableId) { n in
+                        if let id = n._id {
+                            Tag(kind: .person, name: notePinLabel(n)) {
+                                router.push(.note(id: id, editFirst: false))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .topTrailing) { actionBar }
+        .onHover { hovering = $0 }
+        // Worn stripe as background (web wornClass): no layout shift.
+        .wornBackground(openCount: note.openCount)
+        .task(id: note._id) {
+            // The web card fetches its linked notes on mount.
+            guard let id = note._id else { return }
+            linked = (try? await state.client.linkedNotes(noteId: id)) ?? []
+        }
+    }
+
+    /// Top-right on hover or for the selected note (web
+    /// .action-bar; opaque so it sits cleanly over text).
+    private var actionBar: some View {
+        HStack(spacing: 2) {
+            if let nick = note.nick { CopyNickButton(nick: nick) }
+            if note.embeddingHash == nil {
+                Circle().fill(DS.faint).frame(width: 6, height: 6)
+                    .accessibilityLabel("Not yet embedded")
+            }
+            StarButton(starred: starred, variant: .action, tabbable: isSelected, shortcut: "Ctrl+S") {
+                guard let id = note._id else { return }
+                if starred { state.queueUnpin(type: "note", id: id) }
+                else { state.queuePin(type: "note", id: id, label: notePinLabel(note), href: "/note/\(id)") }
+            }
+            actionButton("tray.full", label: "Piles", shortcut: "Ctrl+P") { onOpenEditor(.editPiles) }
+            actionButton("tag", label: "Ideas", shortcut: "Ctrl+T") { onOpenEditor(.editIdeas) }
+            actionButton("doc.text", label: "Open note", shortcut: "o or Enter") { onOpen() }
+            actionButton("link", label: "Links", shortcut: "Ctrl+L") { onOpenEditor(.editLinks) }
+            actionButton("pencil", label: "Edit", shortcut: "e or Ctrl+E") { onOpenEditor(.edit) }
+            actionButton("trash", label: "Delete", shortcut: "#") { onDelete() }
+        }
+        .padding(.leading, 8)
+        .background(DS.hover)
+        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.panel))
+        .opacity(hovering || isSelected ? 1 : 0)
+        .allowsHitTesting(hovering || isSelected)
+    }
+
+    private func actionButton(_ icon: String, label: String, shortcut: String,
+                              action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon).font(DS.ui(15, weight: .medium))
+        }
+        .buttonStyle(DSButtonStyle(size: .icon))
+        .dsTabbable(isSelected)
+        .help("\(label) (\(shortcut))")
+        .accessibilityLabel(label)
+    }
+}
+
+/// Note text clamped to 10 lines by measurement (web
+/// .note-text.clamped + the scrollHeight overflow check): an
+/// invisible full-height copy reports the natural height; the
+/// visible copy clips at 10 lines and offers "Show more" only
+/// when the text actually overflows.
+struct ClampedNoteText: View {
+    let text: String
+    var linksFocusable: Bool = false
+    var expanded: Bool = false
+    var onExpand: () -> Void = {}
+    @State private var naturalHeight: CGFloat = 0
+
+    private var clampHeight: CGFloat {
+        DS.FontSize.noteText * DS.LineHeight.noteText * 10
+    }
+
+    private var overflows: Bool { naturalHeight > clampHeight + 1 }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            NoteText(text: text, linksFocusable: linksFocusable)
+                .background {
+                    NoteText(text: text, linksFocusable: false)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .hidden()
+                        .background(
+                            GeometryReader { geo in
+                                Color.clear.preference(
+                                    key: ClampHeightKey.self, value: geo.size.height)
+                            }
+                        )
+                }
+                .frame(height: (expanded || !overflows) ? nil : clampHeight,
+                       alignment: .top)
+                .clipped()
+                .onPreferenceChange(ClampHeightKey.self) { naturalHeight = $0 }
+            if overflows && !expanded {
+                Button("Show more") { onExpand() }
+                    .buttonStyle(.plain)
+                    .font(DS.ui(DS.FontSize.sm))
+                    .foregroundStyle(DS.accent)
+                    .focusable(linksFocusable)
+                    .help("Show more (m)")
+                    .dsHandCursor()
             }
         }
     }
 }
 
-/// Human-readable API failure for list footers.
-func describe(_ error: Error) -> String {
-    if let api = error as? APIError {
-        switch api {
-        case .unauthorized(let m): return m ?? "signed out — log in again"
-        case .forbidden(let m): return m ?? "forbidden"
-        case .notFound(let m): return m ?? "not found"
-        case .clientError(_, let m): return m ?? "request failed"
-        case .serverError(let s, let m): return m ?? "server error \(s)"
-        case .decoding(let d): return "bad response (\(d.prefix(90)))"
-        case .transport(let t): return "unreachable (\(t.prefix(60)))"
-        }
+private struct ClampHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
     }
-    return error.localizedDescription
 }
 
-/// Card for Grid/Tile modes, web NoteTile parity: bounded card with a
-/// title header, serif text preview, and tag pills that truncate on one
-/// line instead of wrapping into one-letter columns.
-struct NoteCard: View {
+// MARK: - Slim / flow rows
+
+/// Flowing note row for entity pages (web slim paragraph at a
+/// few lines): authors, work in italics, bold title, raw text,
+/// then the tag line.
+struct NoteFlowRow: View {
     let note: Note
-    var large: Bool = false
+    /// On a work's own page the citation only repeats the header
+    /// (web `hideCitation`).
+    var hideCitation: Bool = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            NoteFlowText(note: note, lines: 4, hideCitation: hideCitation)
+            if (note.ideas?.isEmpty == false) || (note.piles?.isEmpty == false) {
+                NoteTagRow(note: note)
+            }
+        }
+        .padding(.vertical, 4)
+        .wornBackground(openCount: note.openCount)
+    }
+}
+
+/// Slim note row (web NoteSlim): one truncated flowing line —
+/// citation, bold "Title. "/"no title. ", "[N images] " inline,
+/// raw text — then the tag line. The SelectToggle circle is
+/// added by NoteListView; hosts without multi-select show the
+/// row alone.
+struct NoteRow: View {
+    let note: Note
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            NoteFlowText(note: note, lines: 1)
+            if (note.ideas?.isEmpty == false) || (note.piles?.isEmpty == false) {
+                NoteTagRow(note: note, slim: true)
+            }
+        }
+        .padding(.vertical, 2)
+        .wornBackground(openCount: note.openCount)
+    }
+}
+
+// MARK: - Grid table row (web NoteGrid)
+
+/// A real table row: select circle 20, nick 64 (mono 11,
+/// plain — no copy button), author 14%, title 22% at medium
+/// weight, then the text (with "[N images] ") muted at 13/1.6.
+struct NoteGridRow: View {
+    let note: Note
+    var selected: Bool = false
+    var onToggle: () -> Void = {}
+    var onShiftToggle: () -> Void = {}
+
+    var body: some View {
+        GeometryReader { geo in
+            HStack(spacing: 0) {
+                SelectToggle(selected: selected, onToggle: onToggle, onShiftToggle: onShiftToggle)
+                    .frame(width: 20)
+                CopyNickButton(nick: note.nick ?? "", plain: true)
+                    .frame(width: 64, alignment: .leading)
+                    .lineLimit(1)
+                Text(joinAuthorNames(note.displayAuthors))
+                    .font(DS.reading(DS.FontSize.md))
+                    .foregroundStyle(DS.ink)
+                    .lineLimit(1)
+                    .frame(width: geo.size.width * 0.14, alignment: .leading)
+                Text(note.title ?? "")
+                    .font(DS.reading(DS.FontSize.md, weight: .medium))
+                    .foregroundStyle(DS.ink)
+                    .lineLimit(1)
+                    .frame(width: geo.size.width * 0.22, alignment: .leading)
+                Text(imageCountLabel(note.images?.count) + (note.text ?? ""))
+                    .font(DS.reading(DS.FontSize.md))
+                    .foregroundStyle(DS.muted)
+                    .dsLineHeight(1.6, fontSize: DS.FontSize.md)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .frame(height: 28)
+        .textSelection(.enabled)
+    }
+}
+
+// MARK: - Tile (web NoteTile)
+
+/// 290pt card: toggle + bold "Title."/"no title." header, up
+/// to 4 images in 2 columns, raw text clamped (9 lines with
+/// no images, 2 with), tag line, plain citation footer.
+struct NoteTileView: View {
+    let note: Note
+    var selected: Bool = false
+    var onToggle: () -> Void = {}
+    var onShiftToggle: () -> Void = {}
+    var onOpen: () -> Void = {}
+
+    private var hasImages: Bool { !(note.images?.isEmpty ?? true) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top, spacing: 6) {
-                Text(note.displayTitle)
+                SelectToggle(selected: selected, onToggle: onToggle, onShiftToggle: onShiftToggle)
+                Text(note.tileTitle)
                     .font(DS.noteTitle())
                     .tracking(-0.075)
                     .foregroundStyle(DS.ink)
-                    .lineLimit(1)
+                    .lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                if let imgs = note.images, !imgs.isEmpty {
-                    HStack(spacing: 3) {
-                        Image(systemName: "photo").font(DS.ui(10))
-                        Text("\(imgs.count)")
-                    }
-                    .font(DS.ui(11)).foregroundStyle(DS.muted)
-                }
             }
-            if let imgs = note.images, !imgs.isEmpty, let noteId = note._id {
-                HStack(spacing: 4) {
-                    ForEach(1 ... min(imgs.count, 3), id: \.self) { i in
-                        NoteImageThumb(noteId: noteId, index: i)
-                            .frame(height: large ? 110 : 70)
+            if hasImages, let images = note.images, let noteId = note._id {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 4), GridItem(.flexible(), spacing: 4)],
+                          spacing: 4) {
+                    ForEach(1...min(images.count, 4), id: \.self) { i in
+                        NoteImageThumb(noteId: noteId, index: i, filename: images[i - 1])
+                            .frame(height: 70)
                             .frame(maxWidth: .infinity)
-                            .clipShape(RoundedRectangle(cornerRadius: 4))
-                    }
-                    if imgs.count > 3 {
-                        Text("+\(imgs.count - 3)")
-                            .font(DS.ui(11)).foregroundStyle(DS.muted)
+                            .clipShape(RoundedRectangle(cornerRadius: DS.Radius.panel))
                     }
                 }
             }
-            if (note.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) {
-                NoteText(text: note.displayText)
+            if let text = note.text, !text.isEmpty {
+                // Tiles preview raw text (web NoteTile), not markdown.
+                Text(text)
+                    .font(DS.reading(DS.FontSize.noteText))
                     .foregroundStyle(DS.ink)
-                    .lineLimit(large ? ((note.images?.isEmpty == false) ? 2 : 6) : 3)
+                    .dsLineHeight(DS.LineHeight.noteText, fontSize: DS.FontSize.noteText)
+                    .textSelection(.enabled)
+                    .lineLimit(hasImages ? 2 : 9)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             Spacer(minLength: 0)
             if (note.ideas?.isEmpty == false) || (note.piles?.isEmpty == false) {
                 NoteTagRow(note: note)
             }
-            if !note.displayAuthors.isEmpty {
-                Text(note.displayAuthors.compactMap(\.name).joined(separator: ", "))
-                    .font(DS.ui(11)).foregroundStyle(DS.muted).lineLimit(1)
+            if !note.displayAuthors.isEmpty || note.work?.name != nil {
+                Citation(authors: note.displayAuthors, workTitle: note.work?.name, plain: true)
             }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .frame(height: large ? 290 : 160)
-        .background(DS.surface)
-        .overlay(RoundedRectangle(cornerRadius: 0).stroke(DS.hairline, lineWidth: 1))
-        .clipShape(RoundedRectangle(cornerRadius: 0))
+        .frame(height: 290)
+        .background(selected ? DS.accentSoft : DS.surface)
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.tag).stroke(DS.hairline, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.tag))
         .contentShape(Rectangle())
+        .onTapGesture { onOpen() }
     }
 }
 
-/// Flowing note row for entity pages, web slim parity: one serif
-/// paragraph — authors, work in italics, bold title, then the text —
-/// followed by square tag labels with coloured text (ideas blue,
-/// piles purple), not filled pills.
-struct NoteFlowRow: View {
+// MARK: - Result row (web NoteResult)
+
+/// Search result: note icon, plain citation + primary
+/// (title|text|take) with the first match snippeted 40-before/
+/// 80-after and highlighted; a secondary snippet line only
+/// when the title misses the query; fallbacks ideas →
+/// "Image note" → "Untitled note" (Kit NoteResultText).
+struct NoteResultRow: View {
+    @EnvironmentObject var state: AppState
     let note: Note
+    var highlight: String? = nil
+    /// Semantic (embedding) match: web NoteResult's "~" badge,
+    /// shown on Find for hits with no keyword match.
+    var semantic: Bool = false
+
+    private var hasAttribution: Bool {
+        !note.displayAuthors.isEmpty || (note.work?.name?.isEmpty == false)
+    }
+
+    private var plan: NoteResultText {
+        NoteResultText(note: note, highlight: highlight, hasAttribution: hasAttribution)
+    }
+
+    private var starred: Bool {
+        guard let id = note._id else { return false }
+        return state.pins.contains { $0.type == "note" && $0.id == id }
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            NoteFlowText(note: note, lines: 4)
-            if (note.ideas?.isEmpty == false) || (note.piles?.isEmpty == false) {
-                NoteTagRow(note: note)
+        let plan = self.plan
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "doc.text").font(DS.ui(12)).foregroundStyle(DS.faint)
+                primaryLine(plan)
+                    .font(DS.reading(DS.FontSize.lg))
+                    .foregroundStyle(DS.ink)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if semantic {
+                    Text("~").font(DS.ui(11, weight: .semibold)).foregroundStyle(DS.accent)
+                        .help("Semantic match")
+                }
+                StarButton(starred: starred, variant: .iconOnly) {
+                    guard let id = note._id else { return }
+                    if starred { state.queueUnpin(type: "note", id: id) }
+                    else { state.queuePin(type: "note", id: id, label: notePinLabel(note), href: "/note/\(id)") }
+                }
+            }
+            if let secondary = plan.secondary {
+                snippetText(secondary)
+                    .font(DS.reading(DS.FontSize.md))
+                    .foregroundStyle(DS.muted)
+                    .lineLimit(2)
+                    .padding(.leading, 20)
+            }
+            if let ideaNames = plan.ideaNames, !ideaNames.isEmpty {
+                HStack(spacing: DS.Space.tagGap) {
+                    ForEach(ideaNames, id: \.self) { Tag(kind: .idea, name: $0, slim: true) }
+                }
+                .padding(.leading, 20)
             }
         }
-        .padding(.vertical, 4)
+        .wornBackground(openCount: note.openCount)
     }
 
-    private var flow: AttributedString {
-        var md = ""
-        var cite: [String] = []
-        if !note.displayAuthors.isEmpty {
-            cite.append(note.displayAuthors.compactMap(\.name).joined(separator: ", "))
+    private func primaryLine(_ plan: NoteResultText) -> Text {
+        var result = Text("")
+        if hasAttribution {
+            let names = joinAuthorNames(note.displayAuthors)
+            if !names.isEmpty { result = result + Text(names) }
+            if let work = note.work?.name, !work.isEmpty {
+                if !names.isEmpty { result = result + Text(", ") }
+                result = result + Text(work).italic()
+            }
+            if plan.primary != nil { result = result + Text(": ") }
         }
-        if let w = note.work?.name, !w.isEmpty {
-            cite.append("*\(w)*")
+        if let primary = plan.primary {
+            result = result + snippetText(primary)
         }
-        if !cite.isEmpty { md += cite.joined(separator: ", ") + ": " }
-        let hasTitle = !(note.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-        if hasTitle {
-            md += "**\(note.displayTitle).** "
+        if let fallback = plan.fallback {
+            result = result + Text(fallback).foregroundColor(DS.muted)
         }
-        md += note.displayText
-        if let attributed = try? AttributedString(markdown: md, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
-            return attributed
+        return result
+    }
+
+    /// The 40/80 snippet with the match highlighted (web <mark>).
+    private func snippetText(_ text: String) -> Text {
+        let s = NoteSnippet(text: text, query: highlight)
+        var result = Text(s.leadingEllipsis ? "…" : "") + Text(s.before)
+        if !s.highlight.isEmpty {
+            var marked = AttributedString(s.highlight)
+            marked.backgroundColor = DS.accentSoft
+            result = result + Text(marked)
         }
-        return AttributedString(md)
+        return result + Text(s.after) + Text(s.trailingEllipsis ? "…" : "")
     }
 }
 
-/// Slim note row, web parity: authors + title on one line, one line of
-/// serif preview, then idea/pile tags in their tints.
-struct NoteRow: View {
+// MARK: - Image reader + lightbox (web Note overlayMode/lightbox)
+
+/// The image-beside-text reader (web Ctrl+I): image on the
+/// left, the note's text in a 320–420 column on the right
+/// (stacked on compact widths). Clicking the image — or `z` —
+/// opens the lightbox over it; Ctrl+I toggles the reader,
+/// Ctrl+J/K and the arrows step, Esc closes lightbox first,
+/// then the reader. Shared by the list card and the note page.
+struct NoteImageReaderView: View {
+    @EnvironmentObject var state: AppState
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.horizontalSizeClass) private var sizeClass
     let note: Note
-    var full: Bool = false
+    var initialIndex: Int = 0
+    @State private var index = 0
+    @State private var imageDatas: [Data] = []
+    @State private var lightboxOpen = false
+
+    private var imageCount: Int { note.images?.count ?? imageDatas.count }
 
     var body: some View {
-        // Breathing room between text, status and tags (was 2pt and
-        // read as one block); slim stays denser than full.
-        VStack(alignment: .leading, spacing: full ? 9 : 4) {
-            HStack(alignment: .top, spacing: 6) {
-                // Worn marker: LEFT 4px amber stripe, web wornClass.
-                if (note.openCount ?? 0) >= 5 {
-                    Rectangle()
-                        .fill(Color(red: 0.769, green: 0.549, blue: 0.235)
-                            .opacity((note.openCount ?? 0) >= 50 ? 0.95 : (note.openCount ?? 0) >= 20 ? 0.6 : 0.3))
-                        .frame(width: 4)
-                        .accessibilityLabel("Opened \(note.openCount ?? 0) times")
-                        .help("Opened \(note.openCount ?? 0) times")
+        ZStack {
+            DS.background.ignoresSafeArea()
+            if sizeClass == .regular {
+                HStack(alignment: .top, spacing: 0) {
+                    imageSide
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(DS.hover)
+                    Divider()
+                    textSide
+                        .frame(width: 380)
+                        .frame(minWidth: 320, maxWidth: 420)
                 }
-                // One flowing serif paragraph, one size (web pattern).
-                NoteFlowText(note: note, lines: full ? 10 : 3)
-                if let imgs = note.images, !imgs.isEmpty {
-                    HStack(spacing: 3) { Image(systemName: "photo").font(DS.ui(10)); Text("\(imgs.count)") }.font(DS.ui(11)).foregroundStyle(DS.muted)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        imageSide
+                            .background(DS.hover)
+                        textSide
+                    }
                 }
             }
-            if full { NoteStatusLine(note: note) }
-            if (note.ideas?.isEmpty == false) || (note.piles?.isEmpty == false) {
-                NoteTagRow(note: note)
+            if lightboxOpen {
+                NoteLightboxView(
+                    imageDatas: imageDatas, index: $index,
+                    onClose: { lightboxOpen = false })
             }
         }
-        .padding(.vertical, 2)
+        #if os(macOS)
+        .frame(minWidth: 900, minHeight: 600)
+        #endif
+        #if os(iOS)
+        .presentationDetents([.large])
+        #endif
+        .task(id: note._id) {
+            index = min(max(0, initialIndex), max(0, imageCount - 1))
+            await loadImages()
+        }
+        .keyboardShortcuts(.noteSelected, isActive: true, actions: readerActions)
+    }
+
+    private var imageSide: some View {
+        VStack(spacing: 8) {
+            Group {
+                if imageDatas.indices.contains(index) {
+                    NoteImageView(data: imageDatas[index], contentMode: .fit)
+                        .frame(maxWidth: 1100, maxHeight: .infinity)
+                        .onTapGesture { lightboxOpen = true }
+                        .help("Zoom (z)")
+                } else if let noteId = note._id, imageCount > 0 {
+                    // The prefetched thumb stands in until the
+                    // full-size bytes land.
+                    NoteImageThumb(noteId: noteId, index: index + 1, filename: note.images.flatMap { $0.indices.contains(index) ? $0[index] : nil }, contentMode: .fit)
+                        .frame(maxWidth: 1100, maxHeight: .infinity)
+                } else {
+                    ProgressView()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if imageCount > 1 {
+                HStack(spacing: 10) {
+                    DSButton(title: "‹") { step(-1) }
+                        .disabled(index == 0)
+                        .help("Previous image (←)")
+                        .accessibilityLabel("Previous image")
+                    Text("\(index + 1) / \(imageCount)")
+                        .font(DS.ui(DS.FontSize.sm)).foregroundStyle(DS.muted).tabularDigits()
+                    DSButton(title: "›") { step(1) }
+                        .disabled(index >= imageCount - 1)
+                        .help("Next image (→)")
+                        .accessibilityLabel("Next image")
+                }
+                .padding(.bottom, 8)
+            }
+        }
+        .padding(16)
+    }
+
+    private var textSide: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .top, spacing: 8) {
+                    if note.hasRawTitle {
+                        Text(note.title ?? "")
+                            .font(DS.ui(DS.FontSize.xl, weight: .semibold))
+                            .foregroundStyle(DS.ink)
+                            .textSelection(.enabled)
+                    }
+                    Spacer()
+                    Button { dismiss() } label: {
+                        Image(systemName: "xmark").font(DS.ui(DS.FontSize.md))
+                            .frame(width: 28, height: 28)
+                    }
+                    .buttonStyle(DSButtonStyle(size: .icon))
+                    .keyboardShortcut(.escape)
+                    .help("Close (Esc)")
+                    .accessibilityLabel("Close reader")
+                }
+                // The web image reader shows the citation too.
+                if Citation.isVisible(note: note, hideCitation: false) {
+                    Citation(note: note)
+                }
+                if let text = note.text, !text.isEmpty {
+                    NoteText(text: text, linksFocusable: true)
+                }
+                if let take = note.take, !take.isEmpty {
+                    NoteText(text: take, size: DS.FontSize.take, linksFocusable: true, color: DS.muted)
+                        .italic()
+                        .dsLineHeight(DS.LineHeight.take, fontSize: DS.FontSize.take)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(20)
+        }
+    }
+
+    private func step(_ delta: Int) {
+        let next = index + delta
+        guard next >= 0 && next < imageCount else { return }
+        index = next
+    }
+
+    /// Reader keys (web Note section 5.3 + Esc ladder):
+    /// Ctrl+I closes the lightbox if open, else the reader;
+    /// `z` toggles the lightbox; Ctrl+J/K and arrows step.
+    private var readerActions: [String: () -> Void] {
+        [
+            ShortcutID.noteSelectedReader: {
+                if lightboxOpen { lightboxOpen = false } else { dismiss() }
+            },
+            ShortcutID.noteSelectedZoom: { lightboxOpen.toggle() },
+            ShortcutID.noteSelectedPrevImage: { step(-1) },
+            ShortcutID.noteSelectedNextImage: { step(1) },
+            ShortcutID.noteSelectedPrevImageKey: { step(-1) },
+            ShortcutID.noteSelectedNextImageKey: { step(1) },
+        ]
+    }
+
+    private func loadImages() async {
+        guard let noteId = note._id, imageCount > 0, imageDatas.isEmpty else { return }
+        var datas: [Data] = []
+        for i in 1...imageCount {
+            if let data = try? await state.client.noteImageData(noteId: noteId, index: i) {
+                datas.append(data)
+            }
+        }
+        imageDatas = datas
+        if index >= imageDatas.count { index = max(0, imageDatas.count - 1) }
     }
 }
 
-private extension Note {
-    /// Stable across renders (no fresh UUID per evaluation).
-    var stableId: String { _id ?? ["n", title, text].compactMap { $0 }.joined(separator: "|") }
+/// Full-screen lightbox (web .lightbox-*): 88% black backdrop,
+/// the image contained, flanking 48pt round nav buttons
+/// disabled at the ends, a counter, tap backdrop or Esc out.
+struct NoteLightboxView: View {
+    let imageDatas: [Data]
+    @Binding var index: Int
+    var onClose: () -> Void = {}
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.88).ignoresSafeArea()
+                .onTapGesture { onClose() }
+            HStack(spacing: 12) {
+                if imageDatas.count > 1 {
+                    navButton("‹", label: "Previous image (←)", disabled: index == 0) {
+                        index = max(0, index - 1)
+                    }
+                }
+                if imageDatas.indices.contains(index) {
+                    NoteImageView(data: imageDatas[index], contentMode: .fit)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                if imageDatas.count > 1 {
+                    navButton("›", label: "Next image (→)", disabled: index >= imageDatas.count - 1) {
+                        index = min(imageDatas.count - 1, index + 1)
+                    }
+                }
+            }
+            .padding(20)
+            VStack {
+                HStack {
+                    Spacer()
+                    Button { onClose() } label: {
+                        Text("×").font(DS.ui(DS.FontSize.xxl)).foregroundStyle(.white)
+                            .frame(width: 40, height: 40)
+                            .background(Circle().fill(.white.opacity(0.12)))
+                    }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut(.escape)
+                    .help("Close (Esc)")
+                    .accessibilityLabel("Close lightbox")
+                }
+                Spacer()
+                if imageDatas.count > 1 {
+                    Text("\(index + 1) / \(imageDatas.count)")
+                        .font(DS.ui(13)).foregroundStyle(.white.opacity(0.6)).tabularDigits()
+                }
+            }
+            .padding(20)
+        }
+    }
+
+    private func navButton(_ glyph: String, label: String, disabled: Bool,
+                           action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(glyph).font(DS.ui(40)).foregroundStyle(.white)
+                .frame(width: 48, height: 48)
+                .background(Circle().fill(.white.opacity(0.12)))
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .opacity(disabled ? 0.2 : 1)
+        .help(label)
+        .accessibilityLabel(label)
+    }
 }
+
