@@ -205,7 +205,7 @@ struct NoteDetailView: View {
                             onRemove: { opt in authorOptions.removeAll { $0.id == opt.id } },
                             onCreateNew: { name in createAuthorNamed(name) },
                             focusSignal: $focusTickAuthors,
-                            onTab: { back in if back { focusedField = .page } else { focusTickPeople += 1 } }
+                            onTab: { back in if back { focusedField = fewerFields ? .text : .page } else { focusTickPeople += 1 } }
                         )
                     }
                     Section("About (people)") {
@@ -457,6 +457,23 @@ struct NoteDetailView: View {
         }
     }
 
+    /// Tab out of a multiline field. In compact edit the Take/URL/
+    /// Year/Page fields aren't mounted, so forward from Text goes
+    /// straight to the Authors editor (and back lands on Title).
+    private func advanceFromMultiline(_ field: EditField, backward: Bool) {
+        if fewerFields {
+            if backward {
+                focusedField = .title
+            } else if field == .text {
+                focusTickAuthors += 1
+            } else {
+                focusedField = .text
+            }
+            return
+        }
+        focusedField = tabTarget(from: field, backward: backward)
+    }
+
     /// Tab order for the edit form. SwiftUI's own focus ring wanders
     /// into the sidebar, so every field hands focus on explicitly.
     private func tabTarget(from field: EditField, backward: Bool) -> EditField {
@@ -582,7 +599,7 @@ struct NoteDetailView: View {
             font: NSFont(name: "Iowan Old Style", size: size) ?? NSFont(name: "Georgia", size: size) ?? .systemFont(ofSize: size),
             isFocused: focusedField == field,
             onFocus: { focusedField = field },
-            onTab: { backward in focusedField = tabTarget(from: field, backward: backward) }
+            onTab: { backward in advanceFromMultiline(field, backward: backward) }
         )
         .dsInput()
         #else
