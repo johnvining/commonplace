@@ -1,13 +1,16 @@
 import SwiftUI
 import CommonplaceKit
 
-/// Root tab bar. Web parity: Home/Recent (Notes), Time, Piles, Search, More.
+/// Root shell. Regular width gets the split view (MacRootView);
+/// compact gets a tab bar (Notes, Time, Piles, Search, More). Both
+/// drive the one router: compact tabs are router sections, each
+/// tab root binds its NavigationStack to that section's stack, and
+/// sections without a tab (works, authors, …) land on More, whose
+/// stack carries their pushed routes.
 struct ContentView: View {
     @EnvironmentObject var state: AppState
+    @EnvironmentObject var router: AppRouter
     @Environment(\.horizontalSizeClass) private var sizeClass
-    @State private var tab = 0
-    @State private var timePreselect: String?
-    @State private var showingCompactRoute = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -22,201 +25,131 @@ struct ContentView: View {
                 .padding(.horizontal, 12).padding(.vertical, 6)
                 .background(DS.hover)
             }
-            if state.authChecking {
-                Text("Checking session…").font(DS.ui(11)).foregroundStyle(DS.muted)
-            }
-        tabView
+            // Compact widths have no sidebar timer: the running
+            // timer rides under the banner instead (U12).
+            if sizeClass != .regular { CompactTimerStrip() }
+            shell
         }
         // No animations anywhere: instant state changes.
         .transaction { $0.animation = nil }
-    }
-
-    private var tabView: some View {
-        Group {
-        if sizeClass == .regular {
-            MacRootView()
-        } else {
-        TabView(selection: $tab) {
-            NotesView()
-                .tabItem { Label("Notes", systemImage: "note.text") }
-                .tag(0)
-            TimeView(preselectSubject: timePreselect)
-                .tabItem { Label("Time", systemImage: "timer") }
-                .tag(1)
-            PileListView()
-                .tabItem { Label("Piles", systemImage: "tray.full") }
-                .tag(2)
-            SearchView()
-                .tabItem { Label("Search", systemImage: "magnifyingglass") }
-                .tag(3)
-            MoreView()
-                .tabItem { Label("More", systemImage: "ellipsis.circle") }
-                .tag(4)
-        }
-        }
-        }
-        // Ctrl+O opens the quick bar, like the web (hardware keyboards).
-        // iOS only: on macOS the menu command owns this shortcut.
-        .background {
-            #if os(iOS)
-            Button("") { state.quickBarOpen = true }
-                .keyboardShortcut("o", modifiers: .control)
-                .hidden()
-            #endif
-        }
-        // Cmd+K opens the quick bar (hardware keyboards).
-        .background {
-            Button("") { state.quickBarOpen = true }
-                .keyboardShortcut("k", modifiers: .command)
-                .hidden()
-        }
         .task {
             await state.validateSession()
             await state.refreshPins()
-            consumePendingRoute()
+            if state.isSignedIn { router.consumePendingRoute() }
         }
-        .onChange(of: state.isSignedIn) { if state.isSignedIn { consumePendingRoute() } }
-        .onChange(of: state.pendingFind) { newValue in
-            if newValue != nil, sizeClass != .regular { tab = 3 }
+        .onChange(of: state.isSignedIn) {
+            if state.isSignedIn { router.consumePendingRoute() }
         }
-        .onChange(of: state.entityRoute) { route in
-            if route != nil, sizeClass != .regular { showingCompactRoute = true }
-        }
-        .sheet(isPresented: $showingCompactRoute, onDismiss: { state.entityRoute = nil }) {
-            NavigationStack {
-                if let route = state.entityRoute {
-                    switch route.type {
-                    case "note": NoteDetailView(noteId: route.id)
-                    case "pile": PileDetailView(pileId: route.id)
-                    case "work": WorkDetailView(workId: route.id)
-                    case "idea": IdeaDetailView(ideaId: route.id)
-                    case "read": ReadView(workId: route.id, title: "Read")
-                    default: AuthorDetailView(authorId: route.id)
-                    }
+    }
+
+    @ViewBuilder
+    private var shell: some View {
+        if sizeClass == .regular {
+            MacRootView()
+                .onAppear { router.sectionRedirect = [:] }
+        } else {
+            compactTabs
+                .onAppear {
+                    router.sectionRedirect = [
+                        .works: .more, .authors: .more, .ideas: .more,
+                        .flip: .more, .starred: .more, .files: .more,
+                        .importLoad: .more, .maintenance: .more,
+                        .settings: .more, .filter: .notes,
+                    ]
                 }
-            }
-        }
-        // Global keys on compact too (Mac gets them from MacRootView/menus).
-        .background {
-            Group {
-                Button("") { tab = 0 }.keyboardShortcut("h", modifiers: [])
-                Button("") {
-                    tab = 0
-                    NotificationCenter.default.post(name: .macNewNote, object: nil)
-                }.keyboardShortcut("c", modifiers: [])
-                Button("") { state.cycleTheme() }.keyboardShortcut("d", modifiers: [])
-                Button("") { UserDefaults.standard.set("full", forKey: "notesViewMode") }
-                    .keyboardShortcut("1", modifiers: [.control, .shift])
-                Button("") { UserDefaults.standard.set("slim", forKey: "notesViewMode") }
-                    .keyboardShortcut("2", modifiers: [.control, .shift])
-                Button("") { UserDefaults.standard.set("grid", forKey: "notesViewMode") }
-                    .keyboardShortcut("3", modifiers: [.control, .shift])
-                Button("") { UserDefaults.standard.set("tile", forKey: "notesViewMode") }
-                    .keyboardShortcut("4", modifiers: [.control, .shift])
-            }
-            .hidden()
-        }
-        // commonplace://time?subject=pile:<id> | title:<slug>
-        .onOpenURL { url in openDeepLink(url) }
-    }
-
-    /// Restore where the user was when the session dropped (401), or a
-    /// time-subject deep link, once signed in.
-    private func consumePendingRoute() {
-        guard state.isSignedIn, let route = state.pendingRoute, !route.isEmpty else { return }
-        state.pendingRoute = nil
-        applyRoute(route)
-    }
-
-    private func openDeepLink(_ url: URL) {
-        guard url.scheme == "commonplace", let host = url.host else { return }
-        if host == "time" {
-            let subject = URLComponents(url: url, resolvingAgainstBaseURL: false)?
-                .queryItems?.first(where: { $0.name == "subject" })?.value
-            // Regular width (Mac/iPad): the split view listens for
-            // .macSection; the compact tab switch alone left the new
-            // window sitting on Notes.
-            state.pendingTimeSubject = subject
-            NotificationCenter.default.post(name: .macSection, object: "time")
-            applyRoute(subject.map { "time?subject=\($0)" } ?? "time")
-            return
-        }
-        // commonplace://note/<id>, work/<id>, idea/<id>, pile/<id>,
-        // auth/<id>, nick/<n123456>
-        let ident = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard !ident.isEmpty else { return }
-        if host == "nick" {
-            Task {
-                guard let nick = try? await state.client.nickLookup(ident), nick.retired != true else { return }
-                let route: AppState.QuickRoute?
-                switch ident.first {
-                case "n": route = nick.note.map { .init(type: "note", id: $0) }
-                case "w": route = nick.work.map { .init(type: "work", id: $0) }
-                case "i": route = nick.idea.map { .init(type: "idea", id: $0) }
-                case "p": route = nick.pile.map { .init(type: "pile", id: $0) }
-                case "a": route = nick.auth.map { .init(type: "auth", id: $0) }
-                default: route = nil
-                }
-                if let route { await MainActor.run { state.entityRoute = route } }
-            }
-            return
-        }
-        if ["note", "work", "idea", "pile", "auth"].contains(host) {
-            state.entityRoute = AppState.QuickRoute(type: host, id: ident)
         }
     }
 
-    private func applyRoute(_ route: String) {
-        if route.hasPrefix("time") {
-            tab = 1
-            if let q = route.split(separator: "?", maxSplits: 1).last, route.contains("subject=") {
-                timePreselect = String(q).replacingOccurrences(of: "subject=", with: "")
-            }
-            return
+    /// Compact tab for a router section: five tabs, everything
+    /// else lives under More.
+    private func tabSection(_ section: SectionID) -> SectionID {
+        switch section {
+        case .notes, .filter: return .notes
+        case .time: return .time
+        case .piles: return .piles
+        case .search: return .search
+        default: return .more
         }
-        switch route {
-        case "piles": tab = 2
-        case "search": tab = 3
-        case "more": tab = 4
-        default: tab = 0
+    }
+
+    private var tabBinding: Binding<SectionID> {
+        Binding(
+            get: { tabSection(router.section) },
+            set: { router.section = $0 }
+        )
+    }
+
+    private var compactTabs: some View {
+        TabView(selection: tabBinding) {
+            // Inactive tabs stay mounted: their keyboard scopes
+            // unregister via active visibility (U4).
+            tabStack(.notes) { NotesView() }
+                .tabItem { Label("Notes", systemImage: "note.text") }
+                .tag(SectionID.notes)
+            tabStack(.time) { TimeView(preselectSubject: router.timePreselect) }
+                .tabItem { Label("Time", systemImage: "timer") }
+                .tag(SectionID.time)
+            tabStack(.piles) { PileListView() }
+                .tabItem { Label("Piles", systemImage: "tray.full") }
+                .tag(SectionID.piles)
+            tabStack(.search) { SearchView() }
+                .tabItem { Label("Search", systemImage: "magnifyingglass") }
+                .tag(SectionID.search)
+            tabStack(.more) { MoreView() }
+                .tabItem { Label("More", systemImage: "ellipsis.circle") }
+                .tag(SectionID.more)
         }
+        // Ctrl+O / ⌘K / view modes / theme live in the App-level
+        // global scope (U4 router); the compact shell owns only
+        // Home/Create, which move its tab state via the router.
+        .keyboardShortcuts(.global, isActive: sizeClass != .regular, actions: [
+            ShortcutID.globalHome: { router.navigate(to: .notes) },
+            ShortcutID.globalCreateNote: { router.requestNewNote() },
+        ])
+    }
+
+    private func tabStack<Root: View>(_ section: SectionID, @ViewBuilder root: () -> Root) -> some View {
+        NavigationStack(path: router.pathBinding(section)) {
+            root()
+                .chromeToolbar()
+                .navigationDestination(for: Route.self) { RouteDestination(route: $0) }
+        }
+        .environment(\.isKeyboardScopeActive, tabSection(router.section) == section)
     }
 }
 
 /// Overflow tab: counts, entity lists, starred pins + settings.
 struct MoreView: View {
     @EnvironmentObject var state: AppState
+    @EnvironmentObject var router: AppRouter
 
     var body: some View {
-        NavigationStack {
-            List {
-                // One Library list, counts from the shared sidebar fetch.
-                Section("Library") {
-                    NavigationLink { NotesView() } label: { Text("Notes: \(state.counts?.notes ?? 0)") }
-                    NavigationLink { AuthorsListView() } label: { Text("Authors: \(state.counts?.authors ?? 0)") }
-                    NavigationLink { IdeasListView() } label: { Text("Ideas: \(state.counts?.ideas ?? 0)") }
-                    NavigationLink { WorksListView() } label: { Text("Works: \(state.counts?.works ?? 0)") }
-                    NavigationLink { PileListView() } label: { Text("Piles: \(state.counts?.piles ?? 0)") }
-                }
-                NavigationLink("Review (Flip)") { FlipView() }
-                NavigationLink("Notes to file") { FileListView() }
-                NavigationLink("Import / Load") { ImportView() }
-                NavigationLink("Maintenance") { MaintenanceView() }
-                NavigationLink("Starred") { PinsView() }
-                Button("Help & shortcuts") { state.helpOpen = true }
-                NavigationLink("Settings") { SettingsView() }
-                if let web = state.webURL {
-                    Link(destination: web) {
-                        HStack {
-                            Text("Open web version")
-                            Spacer()
-                            Image(systemName: "safari").foregroundStyle(DS.muted)
-                        }
+        List {
+            // One Library list, counts from the shared sidebar fetch.
+            Section("Library") {
+                NavigationLink { NotesView(handlesNewNote: false) } label: { Text("Notes: \(groupedCount(state.counts?.notes ?? 0))") }
+                NavigationLink { AuthorsListView() } label: { Text("Authors: \(groupedCount(state.counts?.authors ?? 0))") }
+                NavigationLink { IdeasListView() } label: { Text("Ideas: \(groupedCount(state.counts?.ideas ?? 0))") }
+                NavigationLink { WorksListView() } label: { Text("Works: \(groupedCount(state.counts?.works ?? 0))") }
+                NavigationLink { PileListView() } label: { Text("Piles: \(groupedCount(state.counts?.piles ?? 0))") }
+            }
+            NavigationLink(value: Route.flip) { Text("Review (Flip)") }
+            NavigationLink(value: Route.files) { Text("Notes to file") }
+            NavigationLink(value: Route.load) { Text("Import / Load") }
+            NavigationLink(value: Route.maintenance) { Text("Maintenance") }
+            NavigationLink(value: Route.starred) { Text("Starred") }
+            Button("Help & shortcuts") { state.helpOpen = true }
+            NavigationLink(value: Route.settings) { Text("Settings") }
+            if let web = state.webURL {
+                Link(destination: web) {
+                    HStack {
+                        Text("Open web version")
+                        Spacer()
+                        Image(systemName: "safari").foregroundStyle(DS.muted)
                     }
                 }
             }
-            .navigationTitle("More")
         }
+        .navigationTitle("More")
     }
 }
-
