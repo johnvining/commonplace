@@ -588,6 +588,11 @@ public struct TimeSummary: Codable, Sendable {
 public struct RecentSubjectPile: Codable, Sendable {
     public var id: String?
     public var name: String?
+
+    public init(id: String? = nil, name: String? = nil) {
+        self.id = id
+        self.name = name
+    }
 }
 
 public struct RecentSubject: Codable, Sendable {

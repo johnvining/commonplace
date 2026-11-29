@@ -18,6 +18,11 @@ struct TimeView: View {
     @State private var showManual = false
     @State private var newName = ""
     @State private var customTitles: [String: String] = [:]
+    @State private var subjectQuery = ""
+    @State private var pickingSubject = false
+    @State private var serverSubjects: [RecentSubject] = []
+    @State private var subjectSearchTask: Task<Void, Never>?
+    @FocusState private var subjectFocused: Bool
     @State private var scope = "today"
 
     var body: some View {
@@ -28,38 +33,7 @@ struct TimeView: View {
                     // One left-to-right row like the web timer:
                     // subject, kind, elapsed/Start — nothing right-aligned.
                     HStack(spacing: 10) {
-                        Picker("Subject", selection: $selection) {
-                        Text("Pick something…").tag("")
-                        let starred = state.pins.filter { $0.type == "time" }
-                        if !starred.isEmpty {
-                            Section("Starred") {
-                                ForEach(starred, id: \.id) { p in
-                                    Text(p.label ?? p.id).tag(p.id)
-                                }
-                            }
-                        }
-                        let recentUnstarred = subjects.filter { s in !starred.contains { $0.id == s.key } }
-                        if !recentUnstarred.isEmpty {
-                            Section("Recent") {
-                                ForEach(recentUnstarred, id: \.key) { s in
-                                    Text(subjectLabel(s)).tag(s.key)
-                                }
-                            }
-                        }
-                        let named = customTitles
-                            .filter { kv in !subjects.contains { $0.key == kv.key } }
-                            .sorted { $0.value < $1.value }
-                        if !named.isEmpty {
-                            Section("Named") {
-                                ForEach(named, id: \.key) { kv in
-                                    Text(kv.value).tag(kv.key)
-                                }
-                            }
-                        }
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.menu)
-                        .fixedSize()
+                        subjectField
                             KindPicker(kind: $kind)
                                 .disabled(state.timerIsRunning)
                                 .opacity(state.timerIsRunning ? 0.5 : 1)
@@ -81,16 +55,7 @@ struct TimeView: View {
                         }
                         Spacer()
                     }
-                    HStack(spacing: 8) {
-                        TextField("Name something new…", text: $newName)
-                            .dsInput()
-                            .font(DS.ui(13))
-                            .autocorrectionDisabled()
-                        DSButton(title: "Use name") { useNewName() }
-                            .disabled(newName.trimmingCharacters(in: .whitespaces).isEmpty || state.timerIsRunning)
-                            .opacity(newName.trimmingCharacters(in: .whitespaces).isEmpty ? 0.5 : 1)
-                        Spacer()
-                    }
+                    if pickingSubject { subjectPanel }
                     if let error { Text(error).font(DS.ui(12)).foregroundStyle(DS.danger) }
                 }
                 .listRowSeparator(.hidden)
@@ -310,6 +275,122 @@ struct TimeView: View {
                 await state.refreshTodayTotal()
             } catch {
                 await MainActor.run { self.error = "Stop failed: \(describe(error))" }
+            }
+        }
+    }
+
+    private struct SubjectOption {
+        let key: String
+        let label: String
+        let kind: String?
+        var starred: Bool = false
+    }
+
+    private var subjectOptions: [SubjectOption] {
+        var out: [SubjectOption] = []
+        var seen = Set<String>()
+        func add(_ o: SubjectOption) {
+            guard !seen.contains(o.key) else { return }
+            if !subjectQuery.isEmpty,
+               !o.label.lowercased().contains(subjectQuery.lowercased()) { return }
+            seen.insert(o.key); out.append(o)
+        }
+        for p in state.pins.filter({ $0.type == "time" }) {
+            add(.init(key: p.id, label: p.label ?? p.id,
+                      kind: subjects.first { $0.key == p.id }?.kind, starred: true))
+        }
+        for sub in subjects { add(.init(key: sub.key, label: subjectLabel(sub), kind: sub.kind)) }
+        for sub in serverSubjects { add(.init(key: sub.key, label: subjectLabel(sub), kind: sub.kind)) }
+        for kv in customTitles.sorted(by: { $0.value < $1.value }) {
+            add(.init(key: kv.key, label: kv.value, kind: nil))
+        }
+        return Array(out.prefix(12))
+    }
+
+    @ViewBuilder
+    private var subjectField: some View {
+        if !selection.isEmpty && !pickingSubject {
+            HStack(spacing: 6) {
+                Text(displayTitle(forKey: selection) ?? selection)
+                    .font(DS.reading(13.5)).lineLimit(1).foregroundStyle(DS.ink)
+                Button("×") { selection = ""; subjectQuery = ""; pickingSubject = true }
+                    .font(DS.ui(12, weight: .bold)).foregroundStyle(DS.muted)
+                    .buttonStyle(.borderless).handPointer()
+                    .help("Clear subject")
+            }
+            .padding(.horizontal, 8)
+            .frame(minHeight: 36)
+            .background(DS.surface)
+            .overlay(RoundedRectangle(cornerRadius: 3).stroke(DS.hairline, lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: 3))
+        } else {
+            TextField("Subject", text: $subjectQuery)
+                .dsInput()
+                .font(DS.ui(13.5))
+                .autocorrectionDisabled()
+                .focused($subjectFocused)
+                .onTapGesture { pickingSubject = true }
+                .onChange(of: subjectFocused) { if $0 { pickingSubject = true } }
+                .onChange(of: subjectQuery) { scheduleSubjectSearch() }
+        }
+    }
+
+    private var subjectPanel: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(subjectOptions, id: \.key) { opt in
+                Button {
+                    selection = opt.key
+                    if let k = opt.kind { kind = k }
+                    customTitles[opt.key] = opt.label
+                    subjectQuery = ""; pickingSubject = false; subjectFocused = false
+                } label: {
+                    HStack(spacing: 6) {
+                        if opt.starred {
+                            Image(systemName: "star.fill").font(DS.ui(10)).foregroundStyle(DS.accent)
+                        }
+                        Text(opt.label).font(DS.ui(13.5)).lineLimit(1)
+                        Spacer()
+                    }
+                    .foregroundStyle(DS.ink)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                }
+                .buttonStyle(.plain).handPointer()
+            }
+            if !subjectQuery.trimmingCharacters(in: .whitespaces).isEmpty {
+                Button {
+                    newName = subjectQuery; useNewName()
+                    subjectQuery = ""; pickingSubject = false; subjectFocused = false
+                } label: {
+                    Text("+ Use “\(subjectQuery.trimmingCharacters(in: .whitespaces))” as a name")
+                        .font(DS.ui(13.5, weight: .medium)).foregroundStyle(DS.accent)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                }
+                .buttonStyle(.plain).handPointer()
+                .disabled(state.timerIsRunning)
+            }
+        }
+        .background(DS.surface)
+        .overlay(RoundedRectangle(cornerRadius: 3).stroke(DS.hairline, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 3))
+    }
+
+    private func scheduleSubjectSearch() {
+        subjectSearchTask?.cancel()
+        let q = subjectQuery.trimmingCharacters(in: .whitespaces)
+        guard q.count >= 2 else { serverSubjects = []; return }
+        subjectSearchTask = Task {
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            if Task.isCancelled { return }
+            async let piles = (try? await state.client.autocompletePiles(q)) ?? []
+            async let works = (try? await state.client.autocompleteWorks(q)) ?? []
+            let (pp, ww) = await (piles, works)
+            if Task.isCancelled { return }
+            await MainActor.run {
+                serverSubjects =
+                    pp.compactMap { p in p._id.map { RecentSubject(key: "pile:\($0)", title: p.name, pile: .init(id: p._id!, name: p.name)) } } +
+                    ww.compactMap { w in w._id.map { RecentSubject(key: "work:\($0)", title: w.name, work: .init(id: w._id!, name: w.name)) } }
             }
         }
     }
