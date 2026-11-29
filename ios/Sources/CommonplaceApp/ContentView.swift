@@ -133,6 +133,11 @@ struct ContentView: View {
         if host == "time" {
             let subject = URLComponents(url: url, resolvingAgainstBaseURL: false)?
                 .queryItems?.first(where: { $0.name == "subject" })?.value
+            // Regular width (Mac/iPad): the split view listens for
+            // .macSection; the compact tab switch alone left the new
+            // window sitting on Notes.
+            state.pendingTimeSubject = subject
+            NotificationCenter.default.post(name: .macSection, object: "time")
             applyRoute(subject.map { "time?subject=\($0)" } ?? "time")
             return
         }

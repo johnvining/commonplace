@@ -120,6 +120,8 @@ final class AppState: ObservableObject {
     /// A search the quick bar asked the Search section to run (`find`
     /// modifier or plain Enter), consumed by SearchView.
     @Published var pendingFind: String?
+    /// A time subject handed in by a deep link, consumed by TimeView.
+    @Published var pendingTimeSubject: String?
     /// Last unfiltered recent-notes page, so returning to the Notes
     /// section shows instantly instead of re-querying from scratch.
     var recentNotesCache: [Note] = []

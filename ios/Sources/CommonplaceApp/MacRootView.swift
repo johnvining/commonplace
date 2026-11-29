@@ -392,7 +392,7 @@ struct MacRootView: View {
     @ViewBuilder
     private func sectionView(_ id: String) -> some View {
         switch id {
-        case "time": TimeView(preselectSubject: timePreselect)
+        case "time": TimeView(preselectSubject: state.pendingTimeSubject ?? timePreselect)
         case "piles": PileListView()
         case "works": WorksListView()
         case "authors": AuthorsListView()
