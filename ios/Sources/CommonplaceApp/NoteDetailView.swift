@@ -32,6 +32,7 @@ struct NoteDetailView: View {
     @State private var uploading = false
     @State private var lightboxIndex: Int?
     @State private var showFullscreenImage = false
+    @State private var showReader = false
     @State private var ocrResult: String?
     @State private var suggestedTitle: String?
     @State private var fewerFields = false
@@ -349,6 +350,7 @@ struct NoteDetailView: View {
         #else
         .sheet(isPresented: $showFullscreenImage) { fullscreenImageView }
         #endif
+        .sheet(isPresented: $showReader) { readerView }
         .onChange(of: editing) { nowEditing in
             // Entering edit mode lands in Title, ready to type (web
             // edit form focus), instead of leaving focus nowhere.
@@ -382,7 +384,7 @@ struct NoteDetailView: View {
                 Button("") { copyNick() }.keyboardShortcut("y", modifiers: [])
                 Button("") { if !imageDatas.isEmpty { lightboxIndex = 0 } }
                     .keyboardShortcut("z", modifiers: [])
-                Button("") { if !imageDatas.isEmpty { lightboxIndex = 0 } }
+                Button("") { if !imageDatas.isEmpty { lightboxIndex = lightboxIndex ?? 0; showReader = true } }
                     .keyboardShortcut("i", modifiers: [.control])
                 Button("") { beginEditing(); fewerFields = false }
                     .keyboardShortcut("l", modifiers: [.control])
@@ -417,6 +419,50 @@ struct NoteDetailView: View {
                     DSButton(title: "Close") { lightboxIndex = nil }
                 }
             }
+        }
+    }
+
+    /// Image-beside-text reader (web Ctrl+I): text left, image right.
+    @ViewBuilder
+    private var readerView: some View {
+        if let note {
+            HStack(alignment: .top, spacing: 16) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if let t = note.title, !t.isEmpty {
+                            Text(t).font(DS.noteTitle()).foregroundStyle(DS.ink)
+                        }
+                        if let body = note.text, !body.isEmpty {
+                            NoteText(text: body).foregroundStyle(DS.ink)
+                        }
+                        if let takeText = note.take, !takeText.isEmpty {
+                            Text(takeText).font(DS.reading(14)).italic().foregroundStyle(DS.muted).lineSpacing(5)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Divider()
+                VStack(spacing: 8) {
+                    if let idx = lightboxIndex, imageDatas.indices.contains(idx) {
+                        NoteImageView(data: imageDatas[idx], contentMode: .fit)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        HStack(spacing: 6) {
+                            DSButton(title: "‹ Prev") { lightboxIndex = max(0, idx - 1) }
+                            Text("\(idx + 1) / \(imageDatas.count)").font(DS.ui(11)).foregroundStyle(DS.muted)
+                            DSButton(title: "Next ›") { lightboxIndex = min(imageDatas.count - 1, idx + 1) }
+                            Spacer()
+                            DSButton(title: "Close") { showReader = false }
+                                .keyboardShortcut(.escape)
+                        }
+                    }
+                }
+                .frame(minWidth: 280)
+            }
+            .padding(16)
+            .background(DS.background)
+            #if os(macOS)
+            .frame(minWidth: 900, minHeight: 600)
+            #endif
         }
     }
 

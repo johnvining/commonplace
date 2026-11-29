@@ -11,6 +11,9 @@ struct FlipView: View {
     @State private var done = false
     @State private var rating = false
     @State private var loaded = false
+    @State private var editingCard = false
+    @State private var editTitle = ""
+    @State private var editText = ""
 
     var body: some View {
         List {
@@ -21,16 +24,8 @@ struct FlipView: View {
                 Section { Text(deck.isEmpty ? "Nothing left to review today." : "Done.").font(DS.ui(13)).foregroundStyle(DS.muted) }
                 Section { DSButton(title: "Deal again") { load() } }
             } else {
-                let n = deck[index]
-                Section {
-                    NoteStatusLine(note: n)
-                    // The full note, web Flip parity: citation, text,
-                    // take, tags, images — the shared flow row.
-                    NoteFlowRow(note: n)
-                    if let id = n._id {
-                        NavigationLink { NoteDetailView(noteId: id, editFirst: true) } label: { Text("Edit in place") }
-                    }
-                }
+                flipCard(deck[index])
+            }
                 Section("How soon again?") {
                     HStack(spacing: 6) {
                         Text("See again:").font(DS.ui(12)).foregroundStyle(DS.muted)
@@ -45,7 +40,6 @@ struct FlipView: View {
                         .font(DS.ui(12)).monospacedDigit().foregroundStyle(DS.muted)
                 }
                 .listRowSeparator(.hidden)
-            }
         }
         .listStyle(.plain)
         .listRowSeparator(.hidden)
@@ -66,9 +60,44 @@ struct FlipView: View {
         }
         .refreshable { load() }
         .task { load() }
+        .onChange(of: index) { editingCard = false }
+    }
+
+    @ViewBuilder
+    private func flipCard(_ n: Note) -> some View {
+        Section {
+            NoteStatusLine(note: n)
+            if editingCard {
+                TextField("Title", text: $editTitle).dsInput().font(DS.noteTitle())
+                TextField("Text", text: $editText, axis: .vertical).dsInput().font(DS.reading(15))
+                HStack(spacing: 6) {
+                    DSButton(title: "Save") { saveCardEdit(n) }
+                    DSButton(title: "Cancel") { editingCard = false }
+                }
+            } else {
+                NoteFlowRow(note: n)
+                DSButton(title: "Edit in place") {
+                    editTitle = n.title ?? ""; editText = n.text ?? ""; editingCard = true
+                }
+            }
+        }
+    }
+
+    private func saveCardEdit(_ note: Note) {
+        guard let id = note._id else { return }
+        Task {
+            do {
+                let saved = try await state.client.updateNote(id: id, NoteUpdate(title: editTitle, text: editText))
+                await MainActor.run {
+                    if deck.indices.contains(index) { deck[index] = saved }
+                    editingCard = false
+                }
+            } catch { await MainActor.run { self.error = "Save failed: \(describe(error))" } }
+        }
     }
 
     private func load() {
+        editingCard = false
         done = false
         Task {
             do {
