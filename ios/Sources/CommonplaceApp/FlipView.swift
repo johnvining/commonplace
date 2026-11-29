@@ -1,128 +1,151 @@
 import SwiftUI
 import CommonplaceKit
 
-/// Review deck (mirrors /flip): one note at a time, rate Fast/Med/Slow
-/// to schedule its next review.
+/// Flip (web site/FlipList.tsx): review one card at a time in the
+/// shared NoteList FULL presentation. The sticky header carries the
+/// card's status line and "See again:" Fast|Med|Slow (joined, with
+/// return-window hints) plus ‹ › stepping (p/n). Controls exist
+/// only while there is a card; a finished deck shows "Done." with
+/// Deal again (Enter). Revisiting a shown card refetches it, since
+/// it may have been edited or rated since the deck was dealt.
 struct FlipView: View {
     @EnvironmentObject var state: AppState
-    @State private var deck: [Note] = []
+    /// nil = dealing; [] after a failed/empty deal (web semantics).
+    @State private var deck: [Note]?
     @State private var index = 0
-    @State private var error: String?
-    @State private var done = false
     @State private var rating = false
-    @State private var loaded = false
-    @State private var editingCard = false
-    @State private var editTitle = ""
-    @State private var editText = ""
+    /// Cards already shown this deck (web `shown` ref).
+    @State private var shown: Set<String> = []
+
+    private var current: Note? {
+        guard let deck, deck.indices.contains(index) else { return nil }
+        return deck[index]
+    }
 
     var body: some View {
-        List {
-            if let error { Text(error).font(DS.ui(12)).foregroundStyle(DS.danger).listRowSeparator(.hidden) }
-            if !loaded {
-                LoadingBlock()
-            } else if done || index >= deck.count {
-                Section { Text(deck.isEmpty ? "Nothing left to review today." : "Done.").font(DS.ui(13)).foregroundStyle(DS.muted) }
-                Section { DSButton(title: "Deal again") { load() } }
+        VStack(spacing: 0) {
+            if deck == nil {
+                Text("Dealing…").font(DS.ui(13)).foregroundStyle(DS.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, DS.Space.contentMargin)
+                    .padding(.vertical, DS.Space.md)
+                Spacer()
+            } else if let current {
+                flipHeader(current)
+                // Remount per card (web key=current._id): the list
+                // fetches through loadCurrent, which refetches a
+                // card that was already shown this deck.
+                NoteListView(
+                    fetchPage: { _ in try await loadCurrent(current) },
+                    noPaging: true,
+                    forcedMode: .full
+                )
+                .id("flip-\(current._id ?? "")-\(index)")
             } else {
-                flipCard(deck[index])
-            }
-                Section("How soon again?") {
-                    HStack(spacing: 6) {
-                        Text("See again:").font(DS.ui(12)).foregroundStyle(DS.muted)
-                        DSButton(title: "Fast") { rate("fast") }
-                        DSButton(title: "Med") { rate("med") }
-                        DSButton(title: "Slow") { rate("slow") }
-                        Spacer()
-                        DSButton(title: "‹ Prev") { if index > 0 { index -= 1 } }
-                            .disabled(index == 0).opacity(index == 0 ? 0.5 : 1)
-                        DSButton(title: "Skip") { index += 1 }
-                    }.disabled(rating)
-                        .font(DS.ui(12)).monospacedDigit().foregroundStyle(DS.muted)
+                VStack(alignment: .leading, spacing: DS.Space.sm) {
+                    Text((deck?.isEmpty == false) ? "Done." : "Nothing left to review today.")
+                        .font(DS.ui(13)).foregroundStyle(DS.muted)
+                    DSButton(title: "Deal again", shortcut: "Enter") { deal() }
                 }
-                .listRowSeparator(.hidden)
-        }
-        .listStyle(.plain)
-        .listRowSeparator(.hidden)
-        .navigationTitle("Review")
-        .background {
-            Group {
-                Button("") { rate("fast") }.keyboardShortcut("1", modifiers: [])
-                Button("") { rate("med") }.keyboardShortcut("2", modifiers: [])
-                Button("") { rate("slow") }.keyboardShortcut("3", modifiers: [])
-                Button("") {
-                    if index + 1 >= deck.count { done = true } else { index += 1 }
-                }.keyboardShortcut("n", modifiers: [])
-                Button("") { if index > 0 { index -= 1 } }.keyboardShortcut("p", modifiers: [])
-                Button("") { if done || index >= deck.count { load() } }
-                    .keyboardShortcut(.return)
-            }
-            .hidden()
-        }
-        .refreshable { load() }
-        .task { load() }
-        .onChange(of: index) { editingCard = false }
-    }
-
-    @ViewBuilder
-    private func flipCard(_ n: Note) -> some View {
-        Section {
-            NoteStatusLine(note: n)
-            if editingCard {
-                TextField("Title", text: $editTitle).dsInput().font(DS.noteTitle())
-                TextField("Text", text: $editText, axis: .vertical).dsInput().font(DS.reading(15))
-                HStack(spacing: 6) {
-                    DSButton(title: "Save") { saveCardEdit(n) }
-                    DSButton(title: "Cancel") { editingCard = false }
-                }
-            } else {
-                NoteFlowRow(note: n)
-                DSButton(title: "Edit in place") {
-                    editTitle = n.title ?? ""; editText = n.text ?? ""; editingCard = true
-                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, DS.Space.contentMargin)
+                .padding(.vertical, DS.Space.md)
+                Spacer()
             }
         }
+        .navigationTitle("Flip")
+        // Flip scope (U4 router): edit scopes outrank it, and plain
+        // letters type in fields, matching the web's edit suppression.
+        .keyboardShortcuts(.flip, actions: [
+            ShortcutID.flipFast: { rate("fast") },
+            ShortcutID.flipMed: { rate("med") },
+            ShortcutID.flipSlow: { rate("slow") },
+            ShortcutID.flipNext: { move(1) },
+            ShortcutID.flipPrev: { move(-1) },
+            ShortcutID.flipDealAgain: { if deck != nil && current == nil { deal() } },
+        ])
+        .task { if deck == nil { deal() } }
+        .onChange(of: index) { markShown() }
     }
 
-    private func saveCardEdit(_ note: Note) {
-        guard let id = note._id else { return }
-        Task {
-            do {
-                let saved = try await state.client.updateNote(id: id, NoteUpdate(title: editTitle, text: editText))
-                await MainActor.run {
-                    if deck.indices.contains(index) { deck[index] = saved }
-                    editingCard = false
-                }
-            } catch { await MainActor.run { self.error = "Save failed: \(describe(error))" } }
+    /// Sticky header: status line + the rating/step button groups.
+    /// Sits outside the NoteList's scroll view, so it never scrolls.
+    private func flipHeader(_ note: Note) -> some View {
+        HStack(alignment: .center, spacing: DS.Space.md) {
+            NoteStatusLine(note: note)
+            Spacer()
+            Text("See again:").font(DS.ui(12)).foregroundStyle(DS.muted)
+            HStack(spacing: 0) {
+                DSButton(title: "Fast", help: "Fast · key 1: back within a week",
+                         position: .left) { rate("fast") }
+                DSButton(title: "Med", help: "Med · key 2: back in 1 to 6 months",
+                         position: .middle) { rate("med") }
+                DSButton(title: "Slow", help: "Slow · key 3: back in 6 to 18 months",
+                         position: .right) { rate("slow") }
+            }
+            HStack(spacing: 0) {
+                DSButton(title: "‹", shortcut: "p", help: "Previous card",
+                         position: .left) { move(-1) }
+                DSButton(title: "›", shortcut: "n", help: "Next card without rating",
+                         position: .right) { move(1) }
+            }
         }
+        .disabled(rating)
+        .padding(.horizontal, DS.Space.contentMargin)
+        .padding(.vertical, DS.Space.sm)
+        .background(DS.background)
+        .overlay(Rectangle().fill(DS.hairline).frame(height: 1), alignment: .bottom)
     }
 
-    private func load() {
-        editingCard = false
-        done = false
+    private func markShown() {
+        if let id = current?._id { shown.insert(id) }
+    }
+
+    /// Web `loadCurrent`: first showing serves the dealt copy; a
+    /// revisit refetches the note fresh.
+    private func loadCurrent(_ note: Note) async throws -> (notes: [Note], total: Int?) {
+        let id = note._id ?? ""
+        if shown.contains(id), let noteId = note._id {
+            let fresh = try await state.client.note(id: noteId)
+            return (fresh.isEmpty ? [note] : fresh, 1)
+        }
+        shown.insert(id)
+        return ([note], 1)
+    }
+
+    private func move(_ step: Int) {
+        guard let deck else { return }
+        index = flipClampedIndex(index, step: step, deckCount: deck.count)
+    }
+
+    private func deal() {
+        deck = nil
+        index = 0
+        shown = []
         Task {
             do {
                 let since = ISO8601DateFormatter().string(from: Calendar.current.startOfDay(for: Date()))
-                deck = try await state.client.flipDeck(since: since)
-                index = 0
-                loaded = true
-                error = nil
-            } catch { self.error = "Load failed: \(describe(error))"; loaded = true }
+                let dealt = try await state.client.flipDeck(since: since)
+                await MainActor.run { deck = dealt; markShown() }
+            } catch {
+                // Web: a failed deal is an empty deck.
+                await MainActor.run { deck = [] }
+            }
         }
     }
 
     private func rate(_ ratingValue: String) {
-        guard !rating, index < deck.count, let id = deck[index]._id else { return }
+        guard !rating, let current, let id = current._id else { return }
         rating = true
         Task {
             do {
                 _ = try await state.client.reviewNote(id: id, rating: ratingValue)
+                await MainActor.run { move(1); rating = false }
+            } catch {
                 await MainActor.run {
-                    index += 1
-                    if index >= deck.count { done = true }
+                    state.showToast(.error, "Could not save the review")
                     rating = false
                 }
-            } catch {
-                await MainActor.run { self.error = "Rating failed — not advanced: \(describe(error))"; rating = false }
             }
         }
     }

@@ -7,18 +7,23 @@ struct LoginView: View {
     @EnvironmentObject var state: AppState
     @State private var password = ""
     @State private var busy = false
+    @FocusState private var focusedInput: String?
     @State private var error: String?
+
+    /// Tab walks Server → Username → Password (U4 FormFocus chain).
+    private static let formChain = FormFocusChain<String>(order: ["server", "username", "password"])
 
     var body: some View {
         NavigationStack {
             List {
                 VStack(alignment: .leading, spacing: 14) {
                     Text("Commonplace")
-                        .font(DS.ui(22, weight: .semibold)).foregroundStyle(DS.ink)
+                        .font(DS.ui(DS.FontSize.xxl, weight: .semibold)).foregroundStyle(DS.ink)
                     VStack(alignment: .leading, spacing: 4) {
-                        DSLabel(text: "Server URL")
-                        TextField("Server URL", text: $state.serverURLString)
-                            .dsInput().font(DS.mono(13))
+                        DSLabel(text: "Server URL", variant: .topLevel)
+                        TextField("Server URL", text: Binding(get: { state.serverURLString }, set: { state.serverURLString = $0 }))
+                            .dsInput(.topLevel, focused: $focusedInput, equals: "server").font(DS.mono(13))
+                            .onTabKey { FormFocus.move($focusedInput, chain: Self.formChain, backward: $0) }
                             .autocorrectionDisabled()
                             .onSubmit { state.applyServerSwitch() }
                         #if os(iOS)
@@ -26,18 +31,22 @@ struct LoginView: View {
                         #endif
                     }
                     VStack(alignment: .leading, spacing: 4) {
-                        DSLabel(text: "Username")
-                        TextField("Username", text: $state.username)
-                            .dsInput().font(DS.ui(13))
+                        DSLabel(text: "Username", variant: .topLevel)
+                        TextField("Username", text: Binding(get: { state.username }, set: { state.username = $0 }))
+                            .dsInput(.topLevel, focused: $focusedInput, equals: "username")
+                            .onTabKey { FormFocus.move($focusedInput, chain: Self.formChain, backward: $0) }
                             .autocorrectionDisabled()
                         #if os(iOS)
                             .textInputAutocapitalization(.never)
                         #endif
                     }
                     VStack(alignment: .leading, spacing: 4) {
-                        DSLabel(text: "Password")
+                        DSLabel(text: "Password", variant: .topLevel)
                         SecureField("Password", text: $password)
-                            .dsInput().font(DS.ui(13))
+                            .textContentType(.password)
+                            .dsInput(.topLevel, focused: $focusedInput, equals: "password")
+                            .onTabKey { FormFocus.move($focusedInput, chain: Self.formChain, backward: $0) }
+                            .keyboardTextInput(focusedInput != nil)
                             .onSubmit { signIn() }
                     }
                     if let error {
@@ -46,23 +55,24 @@ struct LoginView: View {
                         Text(authError).font(DS.ui(12)).foregroundStyle(DS.danger)
                     }
                     HStack {
-                        DSButton(title: busy ? "Signing in…" : "Sign In") { signIn() }
+                        DSButton(title: busy ? "Signing in…" : "Sign In", submit: true) { signIn() }
                             .disabled(busy || password.isEmpty)
-                            .opacity(busy || password.isEmpty ? 0.5 : 1)
                         Spacer()
                     }
                 }
                 .padding(24)
                 .frame(maxWidth: 420, alignment: .leading)
                 .background(DS.surface)
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(DS.hairline, lineWidth: 1))
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: DS.Radius.overlay).stroke(DS.hairline, lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: DS.Radius.overlay))
                 .listRowInsets(EdgeInsets(top: 32, leading: 24, bottom: 24, trailing: 24))
                 .listRowSeparator(.hidden)
                 .frame(maxWidth: .infinity, alignment: .center)
             }
             .listStyle(.plain)
             .navigationTitle("Commonplace")
+            // Autofocus the password (web focuses its only field).
+            .onAppear { focusedInput = "password" }
         }
     }
 
@@ -78,31 +88,22 @@ struct LoginView: View {
                     busy = false
                     password = ""
                 }
-                await state.refreshPins()
+                // Exact redirect-restore happens in ContentView's
+                // isSignedIn observer; warm the shell here.
+                await state.warmupAfterLogin()
+            } catch let error as APIError {
+                await MainActor.run {
+                    // Full web error map (Kit loginErrorMessage):
+                    // 429, 400 server text, 5xx with its code.
+                    self.error = loginErrorMessage(for: error)
+                    busy = false
+                }
             } catch {
                 await MainActor.run {
-                    self.error = friendly(error)
+                    self.error = loginErrorMessage(status: nil, serverMessage: nil)
                     busy = false
                 }
             }
         }
-    }
-
-    private func friendly(_ failure: Error) -> String {
-        if let api = failure as? APIError {
-            switch api {
-            case .unauthorized, .forbidden: return "Incorrect password."
-            case .transport: return "Unreachable — check the server URL and retry."
-            case .serverError(let status, _):
-                return status >= 500 ? "Server unavailable — try again in a moment." : "Server error — retry."
-            case .clientError(let status, let m):
-                if status == 429 { return "Too many tries — wait a bit and retry." }
-                if (400...403).contains(status) { return "Incorrect password." }
-                return m ?? "Sign-in failed."
-            case .notFound(let m): return m ?? "Not found."
-            case .decoding: return "Bad response — retry."
-            }
-        }
-        return "Unreachable — check the server URL and retry."
     }
 }

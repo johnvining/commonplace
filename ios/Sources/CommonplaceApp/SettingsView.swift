@@ -1,19 +1,28 @@
 import SwiftUI
 
-/// Server URL config + logout (mirrors web `logout` modifier).
+/// Settings — a documented **native-only** surface (no web page):
+/// server URL, username, appearance/reading size, change password,
+/// log out / log out everywhere. Single host (U11): this in-app
+/// section/route only; the duplicate macOS Settings scene is gone.
 struct SettingsView: View {
     @EnvironmentObject var state: AppState
     @State private var message: String?
     @State private var oldPassword = ""
     @State private var newPassword = ""
+    @FocusState private var focusedInput: String?
     @AppStorage("reading_scale") private var readingScale: Double = 1.0
 
     var body: some View {
+        settingsList
+            .keyboardTextInput(focusedInput != nil)
+    }
+
+    private var settingsList: some View {
         List {
             Section {
                 field("Server URL") {
-                    TextField("Server URL", text: $state.serverURLString)
-                        .dsInput().font(DS.mono(13))
+                    TextField("Server URL", text: Binding(get: { state.serverURLString }, set: { state.serverURLString = $0 }))
+                        .dsInput(focused: $focusedInput, equals: "server").font(DS.mono(13))
                         .autocorrectionDisabled()
                         .onSubmit { state.applyServerSwitch() }
                     #if os(iOS)
@@ -21,8 +30,8 @@ struct SettingsView: View {
                     #endif
                 }
                 field("Username") {
-                    TextField("Username", text: $state.username)
-                        .dsInput().font(DS.ui(13))
+                    TextField("Username", text: Binding(get: { state.username }, set: { state.username = $0 }))
+                        .dsInput(focused: $focusedInput, equals: "username").font(DS.ui(13))
                         .autocorrectionDisabled()
                     #if os(iOS)
                         .textInputAutocapitalization(.never)
@@ -42,7 +51,7 @@ struct SettingsView: View {
             } header: { DSLabel(text: "Server") }
 
             Section {
-                Picker("Appearance", selection: $state.themeMode) {
+                Picker("Appearance", selection: Binding(get: { state.themeMode }, set: { state.themeMode = $0 })) {
                     Text("System").tag("system")
                     Text("Day").tag("day")
                     Text("Night").tag("night")
@@ -64,11 +73,11 @@ struct SettingsView: View {
             Section {
                 field("Current password") {
                     SecureField("Current password", text: $oldPassword)
-                        .dsInput().font(DS.ui(13))
+                        .dsInput(focused: $focusedInput, equals: "current").font(DS.ui(13))
                 }
                 field("New password") {
                     SecureField("New password", text: $newPassword)
-                        .dsInput().font(DS.ui(13))
+                        .dsInput(focused: $focusedInput, equals: "new").font(DS.ui(13))
                 }
                 HStack {
                     DSButton(title: "Change password") {
@@ -76,7 +85,10 @@ struct SettingsView: View {
                             do {
                                 _ = try await state.client.changePassword(
                                     username: state.username, oldPassword: oldPassword, newPassword: newPassword)
+                                // The session cookie rotated: refresh
+                                // the widget snapshot's JWT (U14).
                                 await MainActor.run {
+                                    state.publishWidgetSnapshot()
                                     message = "Password changed."
                                     oldPassword = ""; newPassword = ""
                                 }
@@ -86,7 +98,6 @@ struct SettingsView: View {
                         }
                     }
                     .disabled(oldPassword.isEmpty || newPassword.isEmpty)
-                    .opacity(oldPassword.isEmpty || newPassword.isEmpty ? 0.5 : 1)
                     Spacer()
                 }
             } header: { DSLabel(text: "Change password") }
@@ -98,6 +109,9 @@ struct SettingsView: View {
                             try? await state.client.logout()
                             await MainActor.run {
                                 state.isSignedIn = false
+                                // Publish now so the widget JWT
+                                // clears with the session (U14).
+                                state.publishWidgetSnapshot()
                                 message = "Logged out."
                             }
                         }
@@ -107,6 +121,7 @@ struct SettingsView: View {
                             try? await state.client.logoutEverywhere()
                             await MainActor.run {
                                 state.isSignedIn = false
+                                state.publishWidgetSnapshot()
                                 message = "Logged out everywhere."
                             }
                         }

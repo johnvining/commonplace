@@ -5,82 +5,167 @@ import CommonplaceKit
 #if canImport(WidgetKit)
 import WidgetKit
 #endif
-#if canImport(ActivityKit)
-import ActivityKit
-#endif
 
-/// Shared session state: server URL, auth flag, pins cache, timer persistence.
-/// Timer persistence mirrors the web client's `time_timer_v1` localStorage
-/// record `{key, kind, startedAt}` so a running timer survives relaunch.
+/// One toast (web site/Toast.tsx): kind + message, auto-dismiss.
+struct ToastItem: Identifiable, Equatable {
+    enum Kind { case error, success, info }
+    let id = UUID()
+    var kind: Kind
+    var message: String
+}
+
+/// Coordinator over the U14 stores (Stores.swift): session,
+/// preferences, pins, timer, entities. Views keep talking to
+/// `state.*` exactly as before the split — every forwarded
+/// property below reads/writes its owning store, and each
+/// store's `objectWillChange` is re-emitted here so existing
+/// `@EnvironmentObject var state: AppState` observations fire.
+/// What stays here: toasts, the router, server-switch
+/// orchestration, the sidebar stats/recents TTL caches, nick
+/// memoization, the widget snapshot, and login warmup.
 @MainActor
 final class AppState: ObservableObject {
-    @Published var serverURLString: String {
-        didSet {
-            UserDefaults.standard.set(serverURLString, forKey: "serverURL")
-            // Everything server-bound (persisted timer, counts, pins,
-            // session) belongs to the OLD server. Carrying it across
-            // showed the wrong timer and totals after a URL switch —
-            // and a local-only timer even got pushed up to the new
-            // server. Debounced so typing the URL doesn't reset mid-word.
-            guard oldValue != serverURLString else { return }
-            serverResetTask?.cancel()
-            serverResetTask = Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 800_000_000)
-                if !Task.isCancelled { self.resetServerBoundState() }
-            }
-        }
-    }
+    let session = SessionStore()
+    let prefs = PrefsStore()
+    let pinStore = PinStore()
+    let timerStore = TimerStore()
+    let entities = EntityStore()
+
+    private var storeCancellables = Set<AnyCancellable>()
     private var serverResetTask: Task<Void, Never>?
 
-    /// The server changed: drop everything cached from the old one and
-    /// require a fresh sign-in. No network calls against either server.
-    func resetServerBoundState() {
-        timerSubjectKey = nil
-        timerSubjectLabel = nil
-        timerStartedAt = nil
-        UserDefaults.standard.removeObject(forKey: "time_timer_v1")
-        counts = nil
-        recentIdeasList = []
-        recentPiles = []
-        nickMemo = [:]
-        recentNotesCache = []
-        pins = []
-        pinQueue = []
-        persistPinQueue()
-        isSignedIn = false
-        publishWidgetSnapshot()
+    /// The URL the current session/caches belong to. Enter in the
+    /// Server URL field only switches (and signs out) when the URL
+    /// actually changed — submitting it unchanged must not log out.
+    private var appliedServerURLString = ""
+
+    // MARK: Forwarded session state
+
+    var serverURLString: String {
+        get { session.serverURLString }
+        set { session.serverURLString = newValue }
+    }
+    var username: String {
+        get { session.username }
+        set { session.username = newValue }
+    }
+    var isSignedIn: Bool {
+        get { session.isSignedIn }
+        set { session.isSignedIn = newValue }
+    }
+    var authChecking: Bool {
+        get { session.authChecking }
+        set { session.authChecking = newValue }
+    }
+    var authError: String? {
+        get { session.authError }
+        set { session.authError = newValue }
+    }
+    var unreachable: Bool {
+        get { session.unreachable }
+        set { session.unreachable = newValue }
+    }
+    var client: APIClient { session.client }
+    var webURL: URL? { session.webURL }
+    func webURL(path: String) -> URL? { session.webURL(path: path) }
+
+    // MARK: Forwarded preferences
+
+    var themeMode: String {
+        get { prefs.themeMode }
+        set { prefs.themeMode = newValue }
+    }
+    var preferredColorScheme: ColorScheme? { prefs.preferredColorScheme }
+    func cycleTheme() { prefs.cycleTheme() }
+
+    // MARK: Forwarded pins
+
+    var pins: [PinItem] {
+        get { pinStore.pins }
+        set { pinStore.pins = newValue }
+    }
+    var lastPinError: String? { pinStore.lastPinError }
+    func queuePin(type: String, id: String, label: String?, href: String?) {
+        pinStore.queuePin(type: type, id: id, label: label, href: href)
+    }
+    func queueUnpin(type: String, id: String) { pinStore.queueUnpin(type: type, id: id) }
+    func syncPinQueue() async { await pinStore.syncPinQueue() }
+    func refreshPins() async { await pinStore.refreshPins() }
+
+    // MARK: Forwarded timer
+
+    var timerSubjectKey: String? {
+        get { timerStore.timerSubjectKey }
+        set { timerStore.timerSubjectKey = newValue }
+    }
+    var timerSubjectLabel: String? {
+        get { timerStore.timerSubjectLabel }
+        set { timerStore.timerSubjectLabel = newValue }
+    }
+    var timerKind: String {
+        get { timerStore.timerKind }
+        set { timerStore.timerKind = newValue }
+    }
+    var timerStartedAt: Date? {
+        get { timerStore.timerStartedAt }
+        set { timerStore.timerStartedAt = newValue }
+    }
+    var todayTotalMinutes: Int { timerStore.todayTotalMinutes }
+    var timerIsRunning: Bool { timerStore.timerIsRunning }
+    func persistTimer() { timerStore.persistTimer() }
+    @discardableResult
+    func stopAndLogTimer() async -> String? { await timerStore.stopAndLogTimer() }
+    func clearTimer(clearServer: Bool = true) { timerStore.clearTimer(clearServer: clearServer) }
+    func startTimer(key: String, kind: String, label: String? = nil) {
+        timerStore.startTimer(key: key, kind: kind, label: label)
+    }
+    func startTimerPolling() { timerStore.startTimerPolling() }
+    @discardableResult
+    func syncRunningTimer() async -> Bool { await timerStore.syncRunningTimer() }
+    func refreshTodayTotal() async { await timerStore.refreshTodayTotal() }
+    func syncLiveActivity() { timerStore.syncLiveActivity() }
+
+    // MARK: Toasts
+
+    /// ToastHost items (web Toast): the one error/success surface.
+    /// APIClient's error delegate feeds API failures in here;
+    /// surfaces add explicit toasts (web double-surfacing kept).
+    @Published var toasts: [ToastItem] = []
+    private var toastTimers: [UUID: Task<Void, Never>] = [:]
+
+    func showToast(_ kind: ToastItem.Kind, _ message: String) {
+        // Coalesce an identical live toast (polls repeat the same
+        // transport error; the web stacks them, native refreshes).
+        if let existing = toasts.first(where: { $0.kind == kind && $0.message == message }) {
+            toastTimers[existing.id]?.cancel()
+            armToastDismiss(existing.id)
+            return
+        }
+        let item = ToastItem(kind: kind, message: message)
+        toasts.append(item)
+        armToastDismiss(item.id)
     }
 
-    /// Settings/Login submitted the URL: switch now, not after the debounce.
-    func applyServerSwitch() {
-        serverResetTask?.cancel()
-        resetServerBoundState()
-    }
-    @Published var username: String {
-        didSet { UserDefaults.standard.set(username, forKey: "username") }
-    }
-    @Published var isSignedIn = false
-    @Published var authChecking = true
-    @Published var authError: String?
-    @Published var unreachable = false
-    @Published var pins: [PinItem] = []
-    @Published var lastPinError: String?
-    /// Route hint saved on 401 so sign-in can restore it (web redirect-restore).
-    @Published var pendingRoute: String? {
-        didSet { UserDefaults.standard.set(pendingRoute, forKey: "pending_route") }
+    private func armToastDismiss(_ id: UUID) {
+        toastTimers[id] = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            if !Task.isCancelled { self.dismissToast(id) }
+        }
     }
 
-    private let pinQueueKey = "pin_queue_v1"
-    private var pinQueue: [PinSyncOp] = []
-    private var pinSyncInFlight = false
-    private var pinSyncAgain = false
+    func dismissToast(_ id: UUID) {
+        toastTimers[id]?.cancel()
+        toastTimers[id] = nil
+        toasts.removeAll { $0.id == id }
+    }
 
-    @Published var timerSubjectKey: String?
-    @Published var timerSubjectLabel: String?
-    @Published var timerKind = "writing"
-    @Published var timerStartedAt: Date?
-    /// Minutes logged today (all kinds), shown next to the timer.
-    @Published var todayTotalMinutes: Int = 0
+    /// The one router (plan §2.5/U5): sections + per-section
+    /// stacks + the exact pending route restored after login.
+    /// Injected beside `state` as its own environment object.
+    let router = AppRouter()
+
+    // MARK: Sidebar caches (5-min stale-while-revalidate)
+
     /// Open (pending) maintenance tasks, for the sidebar dot.
     @Published var maintenancePending: Int = 0
     /// Library totals shown grey beside sidebar sections.
@@ -88,99 +173,119 @@ final class AppState: ObservableObject {
     /// Sidebar recents (web Sidebar: 15 recent ideas + piles).
     @Published var recentIdeasList: [Idea] = []
     @Published var recentPiles: [Pile] = []
+    private var countsFetchedAt: Date?
+    private var recentsFetchedAt: Date?
+
     /// Quick-bar overlay visibility (Cmd+K).
     @Published var quickBarOpen = false
     /// Keyboard-shortcuts help overlay (? / Ctrl+/).
     @Published var helpOpen = false
-    /// Appearance cycle for `d`: system -> day -> night (web parity).
-    @Published var themeMode: String {
-        didSet { UserDefaults.standard.set(themeMode, forKey: "app_theme") }
-    }
-
-    var preferredColorScheme: ColorScheme? {
-        switch themeMode {
-        case "day": return .light
-        case "night": return .dark
-        default: return nil
-        }
-    }
-
-    func cycleTheme() {
-        themeMode = themeMode == "system" ? "day" : themeMode == "day" ? "night" : "system"
-    }
 
     /// Cmd+. / Ctrl+[ — the web's Escape substitutes.
     func escapeShortcut() {
         if helpOpen { helpOpen = false }
         else if quickBarOpen { quickBarOpen = false }
     }
-    /// An entity the quick bar asked the main window to show.
-    struct QuickRoute: Equatable { let type: String; let id: String }
-    @Published var entityRoute: QuickRoute?
-    /// A search the quick bar asked the Search section to run (`find`
-    /// modifier or plain Enter), consumed by SearchView.
-    @Published var pendingFind: String?
-    /// A time subject handed in by a deep link, consumed by TimeView.
-    @Published var pendingTimeSubject: String?
+
     /// Last unfiltered recent-notes page, so returning to the Notes
     /// section shows instantly instead of re-querying from scratch.
     var recentNotesCache: [Note] = []
 
-    var timerIsRunning: Bool { timerStartedAt != nil }
-
     init() {
-        let stored = UserDefaults.standard.string(forKey: "serverURL")
-        serverURLString = stored ?? "http://localhost:3000/api"
-        username = UserDefaults.standard.string(forKey: "username") ?? "commonplace"
-        pendingRoute = UserDefaults.standard.string(forKey: "pending_route")
-        themeMode = UserDefaults.standard.string(forKey: "app_theme") ?? "system"
-        if let data = UserDefaults.standard.data(forKey: "time_timer_v1"),
-           let obj = try? JSONDecoder().decode([String: String].self, from: data),
-           let key = obj["key"], let kind = obj["kind"],
-           let at = obj["startedAt"], let date = ISO8601DateFormatter().date(from: at) {
-            timerSubjectKey = key
-            timerSubjectLabel = obj["label"]
-            timerKind = kind
-            timerStartedAt = date
+        appliedServerURLString =
+            session.serverURLString.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Re-emit every store's changes as our own so views
+        // observing only AppState keep re-rendering.
+        session.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &storeCancellables)
+        prefs.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &storeCancellables)
+        pinStore.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &storeCancellables)
+        timerStore.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &storeCancellables)
+        entities.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &storeCancellables)
+        // Store dependencies (closures, no AppState cycles).
+        session.onServerURLEdited = { [weak self] in
+            guard let self else { return }
+            // Everything server-bound belongs to the OLD server.
+            // Debounced so typing the URL doesn't reset mid-word.
+            self.serverResetTask?.cancel()
+            self.serverResetTask = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 800_000_000)
+                if !Task.isCancelled { self.applyServerSwitch() }
+            }
         }
-        if let data = UserDefaults.standard.data(forKey: pinQueueKey),
-           let queue = try? JSONDecoder().decode([PinSyncOp].self, from: data) {
-            pinQueue = queue
+        pinStore.clientProvider = { [weak self] in
+            self?.client ?? APIClient(baseURL: URL(string: "http://localhost:3000/api")!)
+        }
+        pinStore.onTransportFailure = { [weak self] failed in self?.unreachable = failed }
+        timerStore.clientProvider = { [weak self] in
+            self?.client ?? APIClient(baseURL: URL(string: "http://localhost:3000/api")!)
+        }
+        timerStore.isSignedInProvider = { [weak self] in self?.isSignedIn ?? false }
+        timerStore.pinLabelProvider = { [weak self] key in
+            self?.pins.first { $0.type == "time" && $0.id == key }?.label
+        }
+        timerStore.showErrorToast = { [weak self] message in self?.showToast(.error, message) }
+        timerStore.onSnapshotNeeded = { [weak self] in self?.publishWidgetSnapshot() }
+        // API error delegate → ToastHost (the interceptor analog).
+        APIClient.errorReporter = { [weak self] error in
+            guard let message = toastMessage(for: error) else { return }
+            Task { @MainActor in self?.showToast(.error, message) }
         }
     }
 
-    private var cachedClient: (url: URL, client: APIClient)?
-    var client: APIClient {
-        let url = URL(string: serverURLString) ?? URL(string: "http://localhost:3000/api")!
-        if let cachedClient, cachedClient.url == url { return cachedClient.client }
-        let made = APIClient(baseURL: url)
-        cachedClient = (url, made)
-        return made
+    // MARK: Server switch
+
+    /// The server changed: drop everything cached from the old one and
+    /// require a fresh sign-in. No network calls against either server.
+    /// Cookies for the old host are purged so its `jwt` can never
+    /// ride to the new server (or linger in the widget snapshot).
+    func resetServerBoundState() {
+        if let old = URL(string: appliedServerURLString) {
+            APIClient.purgeCookies(for: old)
+        }
+        timerStore.resetForServerSwitch()
+        counts = nil
+        countsFetchedAt = nil
+        recentIdeasList = []
+        recentPiles = []
+        recentsFetchedAt = nil
+        nickMemo = [:]
+        Task { await nickInFlight.removeAll() }
+        entities.removeAll()
+        recentNotesCache = []
+        pinStore.resetForServerSwitch()
+        isSignedIn = false
+        publishWidgetSnapshot()
     }
 
-    /// The web app for this server (the API base minus its /api suffix).
-    var webURL: URL? {
-        var s = serverURLString
-        if s.hasSuffix("/api") { s = String(s.dropLast(4)) }
-        if s.hasSuffix("/") { s = String(s.dropLast()) }
-        return URL(string: s)
+    /// Settings/Login submitted the URL: switch now, not after the debounce.
+    func applyServerSwitch() {
+        let submitted = serverURLString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard submitted != appliedServerURLString else { return }
+        serverResetTask?.cancel()
+        resetServerBoundState()
+        appliedServerURLString = submitted
     }
 
-    /// A specific page on the web app, e.g. webURL(path: "note/abc").
-    func webURL(path: String) -> URL? {
-        webURL?.appendingPathComponent(path)
-    }
+    // MARK: Nicks (memoized + one in-flight fetch per entity)
 
-    /// The standard nick fetch for entity pages (nil on any failure).
     private var nickMemo: [String: String] = [:]
+    private let nickInFlight = InFlightCache<String>()
 
+    /// The standard nick fetch for entity pages (nil on any
+    /// failure). Concurrent callers share one request; a failed
+    /// fetch is evicted, never memoized, so a later caller retries.
     func nick(type: String, id: String) async -> String? {
         let cacheKey = "\(type):\(id)"
         if let cached = nickMemo[cacheKey] { return cached }
-        let value = (try? await client.nickFor(type: type, id: id))?.key
+        let client = self.client
+        let value = await nickInFlight.value(for: cacheKey) {
+            (try? await client.nickFor(type: type, id: id))?.key
+        }
         if let value { nickMemo[cacheKey] = value }
         return value
     }
+
+    // MARK: Sidebar refresh + mutation invalidation
 
     /// Refresh the open-maintenance count behind the sidebar dot.
     func refreshMaintenancePending() async {
@@ -193,7 +298,17 @@ final class AppState: ObservableObject {
     /// Refresh library totals for the sidebar counts.
     func refreshCounts() async {
         guard isSignedIn else { return }
-        counts = try? await client.stats()
+        if let fresh = try? await client.stats() {
+            counts = fresh
+            countsFetchedAt = Date()
+        }
+    }
+
+    /// Stale-while-revalidate (plan §2.6): cached counts paint
+    /// immediately; only a stale (>5 min) cache revalidates.
+    func refreshCountsIfStale() {
+        guard isSignedIn, sidebarCacheIsStale(fetchedAt: countsFetchedAt) else { return }
+        Task { await refreshCounts() }
     }
 
     /// Sidebar recent ideas/piles (web Sidebar, 15 each).
@@ -201,116 +316,67 @@ final class AppState: ObservableObject {
         guard isSignedIn else { return }
         async let ideas = try? client.recentIdeas()
         async let piles = try? client.recentPilesList()
-        if let ideas = await ideas { recentIdeasList = Array(ideas.prefix(15)) }
-        if let piles = await piles { recentPiles = Array(piles.prefix(15)) }
+        var landed = false
+        if let ideas = await ideas { recentIdeasList = Array(ideas.prefix(15)); landed = true }
+        if let piles = await piles { recentPiles = Array(piles.prefix(15)); landed = true }
+        if landed { recentsFetchedAt = Date() }
     }
 
-    func persistTimer() {
-        guard let key = timerSubjectKey, let at = timerStartedAt else { return }
-        let s = ISO8601DateFormatter().string(from: at)
-        var obj = ["key": key, "kind": timerKind, "startedAt": s]
-        if let label = timerSubjectLabel { obj["label"] = label }
-        if let data = try? JSONEncoder().encode(obj) {
-            UserDefaults.standard.set(data, forKey: "time_timer_v1")
-        }
+    func refreshRecentsIfStale() {
+        guard isSignedIn, sidebarCacheIsStale(fetchedAt: recentsFetchedAt) else { return }
+        Task { await refreshRecents() }
     }
 
-    /// Stop the running timer and log it (menu-bar / any scene). Uses the
-    /// persisted subject key: pile:<id>, work:<id>, or title:<slug>.
-    func stopAndLogTimer() async {
-        guard let key = timerSubjectKey, let at = timerStartedAt else { return }
-        let minutes = max(1, Int((Date().timeIntervalSince(at) / 60).rounded()))
-        let day = {
-            let f = DateFormatter()
-            f.calendar = Calendar(identifier: .gregorian)
-            f.locale = Locale(identifier: "en_US_POSIX")
-            f.timeZone = .current
-            f.dateFormat = "yyyy-MM-dd"
-            return f.string(from: Date())
-        }()
-        let iso = ISO8601DateFormatter()
-        var body = TimeEntryBody(kind: timerKind, minutes: minutes, date: day,
-                                 startedAt: iso.string(from: at), endedAt: iso.string(from: Date()))
-        if key.hasPrefix("pile:") {
-            body.pile = String(key.dropFirst(5))
-            body.title = timerSubjectLabel
-        } else if key.hasPrefix("work:") {
-            body.work = String(key.dropFirst(5))
-            body.title = timerSubjectLabel
-        } else if key.hasPrefix("title:") {
-            body.title = timerSubjectLabel ?? String(key.dropFirst(6))
-        } else {
-            body.title = key
-        }
-        do {
-            _ = try await client.createTimeEntry(body)
-            clearTimer()
-            await refreshTodayTotal()
-        } catch {
-            // Keep the timer running so no time is lost.
-        }
-    }
-
-    func clearTimer(clearServer: Bool = true) {
-        timerSubjectKey = nil
-        timerSubjectLabel = nil
-        timerStartedAt = nil
-        pushedTimerIdentity = nil
-        UserDefaults.standard.removeObject(forKey: "time_timer_v1")
-        if clearServer { Task { try? await client.clearRunningTimer() } }
-        publishWidgetSnapshot()
-        syncLiveActivity()
-    }
-
-    func startTimer(key: String, kind: String, label: String? = nil) {
-        timerSubjectKey = key
-        timerSubjectLabel = label
-        timerKind = kind
-        timerStartedAt = Date()
-        persistTimer()
-        let iso = ISO8601DateFormatter().string(from: timerStartedAt!)
+    /// A mutation landed (note/entity create, edit, delete):
+    /// counts/recents/totals are stale by definition. The TTL
+    /// timestamps clear and one revalidation runs now; views
+    /// never wait on it.
+    func invalidateLibraryData() {
+        countsFetchedAt = nil
+        recentsFetchedAt = nil
+        guard isSignedIn else { return }
         Task {
-            if (try? await client.setRunningTimer(
-                RunningTimerState(key: key, kind: kind, label: label, startedAt: iso))) != nil {
-                pushedTimerIdentity = key + "|" + iso
-            }
-        }
-        publishWidgetSnapshot()
-        syncLiveActivity()
-    }
-
-    private var timerPollTask: Task<Void, Never>?
-    /// Identity of the local timer last known to be on the server, so
-    /// a later empty server read means "stopped elsewhere", not
-    /// "push it back up forever".
-    private var pushedTimerIdentity: String?
-
-    /// Poll the shared timer every 5s so a timer started/stopped on
-    /// another client (web, phone, Mac) shows up here without a relaunch.
-    func startTimerPolling() {
-        guard timerPollTask == nil else { return }
-        timerPollTask = Task {
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 5_000_000_000)
-                if Task.isCancelled { break }
-                if await syncRunningTimer() { await refreshTodayTotal() }
-            }
-            timerPollTask = nil
+            await refreshCounts()
+            await refreshRecents()
         }
     }
 
-    // MARK: - Widgets & Live Activity
+    /// Foreground/focus resync (plan §2.6): pins always, sidebar
+    /// caches only when stale.
+    func resyncOnForeground() {
+        guard isSignedIn else { return }
+        Task { await refreshPins() }
+        refreshCountsIfStale()
+        refreshRecentsIfStale()
+    }
+
+    // MARK: Opened-counts (best-effort, silent)
+
+    func recordOpened(noteId: String) async {
+        _ = try? await client.recordNoteOpened(id: noteId)
+    }
+
+    func recordOpened(workId: String) async {
+        _ = try? await client.recordWorkOpened(id: workId)
+    }
+
+    // MARK: Widgets
 
     /// Write the widget snapshot (server, session, recents, running
     /// timer) into the App Group and refresh widget timelines.
+    /// The JWT is re-read on **every** publish — including being
+    /// cleared when the cookie is gone — so logout and
+    /// change-password can never leave a stale token behind.
     func publishWidgetSnapshot(recents: [WidgetRecent]? = nil) {
         #if os(iOS)
         var snap = TimerWidgetSnapshot.load()
             ?? TimerWidgetSnapshot(serverURL: serverURLString)
         snap.serverURL = serverURLString
-        if let url = URL(string: serverURLString),
-           let jwt = HTTPCookieStorage.shared.cookies(for: url)?.first(where: { $0.name == "jwt" })?.value {
-            snap.jwt = jwt
+        if let url = URL(string: serverURLString) {
+            snap.jwt = HTTPCookieStorage.shared.cookies(for: url)?
+                .first(where: { $0.name == "jwt" })?.value
+        } else {
+            snap.jwt = nil
         }
         if let recents { snap.recents = recents }
         snap.runningKey = timerSubjectKey
@@ -322,169 +388,7 @@ final class AppState: ObservableObject {
         #endif
     }
 
-    #if os(iOS)
-    private var liveActivityId: String?
-
-    /// Keep the Live Activity in step with the local timer state.
-    func syncLiveActivity() {
-        guard #available(iOS 16.2, *) else { return }
-        Task {
-            let activities = Activity<TimerActivityAttributes>.activities
-            if let at = timerStartedAt {
-                let state = TimerActivityAttributes.ContentState(
-                    kind: timerKind, label: timerSubjectLabel ?? timerSubjectKey ?? "")
-                if let existing = activities.first {
-                    liveActivityId = existing.id
-                    await existing.update(ActivityContent(state: state, staleDate: nil))
-                } else if liveActivityId == nil {
-                    let activity = try? Activity.request(
-                        attributes: TimerActivityAttributes(startedAt: at),
-                        content: ActivityContent(state: state, staleDate: nil))
-                    liveActivityId = activity?.id
-                }
-            } else {
-                for activity in activities {
-                    await activity.end(nil, dismissalPolicy: .immediate)
-                }
-                liveActivityId = nil
-            }
-        }
-    }
-    #else
-    func syncLiveActivity() {}
-    #endif
-
-    /// Reconcile with the server's running timer. Returns true when
-    /// local timer state changed. The server copy wins when it exists;
-    /// a local-only timer is pushed up ONCE — after that, an empty
-    /// server read means another client stopped it, so the local
-    /// timer clears instead of resurrecting every poll. Transport
-    /// failures change nothing.
-    @discardableResult
-    func syncRunningTimer() async -> Bool {
-        guard isSignedIn else { return false }
-        let remote: RunningTimerState?
-        do {
-            remote = try await client.runningTimer()
-        } catch {
-            return false
-        }
-        if let remote, let at = ISO8601DateFormatter().date(from: remote.startedAt) {
-            pushedTimerIdentity = remote.key + "|" + remote.startedAt
-            if timerSubjectKey != remote.key || timerKind != remote.kind
-                || timerStartedAt != at || timerSubjectLabel != remote.label {
-                timerSubjectKey = remote.key
-                timerSubjectLabel = remote.label
-                timerKind = remote.kind
-                timerStartedAt = at
-                persistTimer()
-                publishWidgetSnapshot()
-                syncLiveActivity()
-                return true
-            }
-            return false
-        }
-        // Server has no timer.
-        guard let key = timerSubjectKey, let at = timerStartedAt else { return false }
-        let identity = key + "|" + ISO8601DateFormatter().string(from: at)
-        if pushedTimerIdentity == identity {
-            clearTimer(clearServer: false)
-            return true
-        }
-        do {
-            _ = try await client.setRunningTimer(
-                RunningTimerState(key: key, kind: timerKind,
-                                  label: timerSubjectLabel,
-                                  startedAt: ISO8601DateFormatter().string(from: at)))
-            pushedTimerIdentity = identity
-        } catch { /* keep local; next poll retries the push */ }
-        return false
-    }
-
-    // Stars sync like the web client: the queued star/unstar shows at once
-    // and is sent now; failures stay queued and ride along next time, so an
-    // offline star is never silently dropped.
-    func queuePin(type: String, id: String, label: String?, href: String?) {
-        pinQueue.removeAll { $0.type == type && $0.id == id }
-        pinQueue.append(PinSyncOp(op: "pin", type: type, id: id, label: label, href: href,
-                                 at: Date().timeIntervalSince1970 * 1000))
-        persistPinQueue()
-        pins = applyPins(over: pins)
-        Task { await syncPinQueue() }
-    }
-
-    func queueUnpin(type: String, id: String) {
-        pinQueue.removeAll { $0.type == type && $0.id == id }
-        pinQueue.append(PinSyncOp(op: "unpin", type: type, id: id,
-                                 at: Date().timeIntervalSince1970 * 1000))
-        persistPinQueue()
-        pins = applyPins(over: pins)
-        Task { await syncPinQueue() }
-    }
-
-    private func persistPinQueue() {
-        if let data = try? JSONEncoder().encode(pinQueue) {
-            UserDefaults.standard.set(data, forKey: pinQueueKey)
-        }
-    }
-
-    private func applyPins(over confirmed: [PinItem]) -> [PinItem] {
-        var items = confirmed
-        for op in pinQueue {
-            items.removeAll { $0.type == op.type && $0.id == op.id }
-            if op.op == "pin" {
-                items.insert(PinItem(type: op.type, id: op.id, label: op.label, href: op.href,
-                                     pinnedAt: op.at, pending: true), at: 0)
-            }
-        }
-        return items
-    }
-
-    func syncPinQueue() async {
-        if pinSyncInFlight { pinSyncAgain = true; return }
-        pinSyncInFlight = true
-        defer { pinSyncInFlight = false }
-        repeat {
-            pinSyncAgain = false
-            let sent = pinQueue
-            do {
-                let confirmed = try await client.syncPins(sent)
-                // Drop exactly the ops sent; ops queued during the flight stay.
-                let sentKeys = Set(sent.map { "\($0.op)|\($0.type)|\($0.id)|\($0.at ?? 0)" })
-                pinQueue.removeAll { sentKeys.contains("\($0.op)|\($0.type)|\($0.id)|\($0.at ?? 0)") }
-                persistPinQueue()
-                pins = applyPins(over: confirmed)
-                unreachable = false
-                lastPinError = nil
-            } catch let error as APIError {
-                if case .transport = error {
-                    unreachable = true
-                } else {
-                    lastPinError = "Star sync failed — will retry."
-                }
-                break
-            } catch {
-                lastPinError = "Star sync failed — will retry."
-                break
-            }
-        } while pinSyncAgain
-    }
-
-    func refreshPins() async {
-        await syncPinQueue()
-    }
-
-    /// Today's logged total for the menu bar / timer displays.
-    func refreshTodayTotal() async {
-        guard isSignedIn else { return }
-        let f = DateFormatter()
-        f.calendar = Calendar(identifier: .gregorian)
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "yyyy-MM-dd"
-        if let summary = try? await client.timeSummary(date: f.string(from: Date())) {
-            todayTotalMinutes = summary.daily?.totalMinutes ?? 0
-        }
-    }
+    // MARK: Session check + warmup
 
     func validateSession() async {
         authChecking = true
@@ -496,27 +400,38 @@ final class AppState: ObservableObject {
             authError = nil
             unreachable = false
         } catch let error as APIError {
-            switch error {
-            case .transport:
-                // Server down or offline: keep the session, flag it.
+            // Web validateAuth: only a real 401 goes to login; a
+            // cold 5xx / transport failure is "unreachable", so a
+            // signed-in user is never sent to log in again.
+            switch authCheckOutcome(for: error) {
+            case .unreachable:
                 unreachable = true
-            case .unauthorized, .forbidden:
-                if isSignedIn { pendingRoute = pendingRoute ?? "notes" }
+            case .signedOut:
+                // Save the exact location (route top of stack), not
+                // just "notes" — sign-in restores it verbatim.
+                if isSignedIn { router.saveCurrentAsPending() }
                 isSignedIn = false
                 authError = "Signed out — log in again."
-            default:
-                break
             }
         } catch {
-            // Unknown error: leave auth state untouched.
+            // Cancellation is silent — never "unreachable".
+            if isCancellation(error) { return }
+            unreachable = true
         }
     }
-}
 
-extension Notification.Name {
-    static let macNewNote = Notification.Name("macNewNote")
-}
-
-extension Notification.Name {
-    static let macSection = Notification.Name("macSection")
+    /// Post-login warmup (U11): everything the shell shows first —
+    /// stars, sidebar counts/recents, the maintenance dot, and the
+    /// shared timer (+ its 5s poll). One owner so cold launch and
+    /// a fresh login warm exactly the same state.
+    func warmupAfterLogin() async {
+        guard isSignedIn else { return }
+        await refreshPins()
+        await refreshCounts()
+        await refreshRecents()
+        await refreshMaintenancePending()
+        await syncRunningTimer()
+        await refreshTodayTotal()
+        startTimerPolling()
+    }
 }
