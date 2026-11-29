@@ -41,6 +41,8 @@ struct NoteDetailView: View {
     @State private var focusTickPeople = 0
     @State private var focusTickWork = 0
     @State private var changingWork = false
+    @State private var stagedWorkId: String?
+    @State private var stagedWorkName = ""
     @State private var focusTickPiles = 0
     @State private var focusTickIdeas = 0
     @State private var ideasActive = false
@@ -62,7 +64,12 @@ struct NoteDetailView: View {
 
     private var dirty: Bool {
         guard let n = note else { return false }
-        return editing && (title != (n.title ?? "") || text != (n.text ?? "") || take != (n.take ?? "")
+        let linksChanged = authorOptions.map(\.id) != (n.authors ?? []).map(\.id)
+            || peopleOptions.map(\.id) != (n.people ?? []).map(\.id)
+            || pileOptions.map(\.id) != (n.piles ?? []).map(\.id)
+            || ideaOptions.map(\.id) != (n.ideas ?? []).map(\.id)
+            || stagedWorkId != n.work?.id
+        return editing && (linksChanged || title != (n.title ?? "") || text != (n.text ?? "") || take != (n.take ?? "")
             || urlField != (n.url ?? "") || yearField != (n.year.map(String.init) ?? "") || pageField != (n.page ?? ""))
     }
 
@@ -194,8 +201,8 @@ struct NoteDetailView: View {
                         PillEditor(
                             placeholder: "Add an author…", tint: DS.accentSoft, selected: $authorOptions,
                             load: { q in ((try? await state.client.autocompleteAuthors(q)) ?? []).compactMap { a in a._id.map { PickOption(id: $0, name: a.name ?? "") } } },
-                            onAdd: { opt in authorOptions.append(opt); saveAuthors() },
-                            onRemove: { opt in authorOptions.removeAll { $0.id == opt.id }; saveAuthors() },
+                            onAdd: { opt in authorOptions.append(opt) },
+                            onRemove: { opt in authorOptions.removeAll { $0.id == opt.id } },
                             onCreateNew: { name in createAuthorNamed(name) },
                             focusSignal: $focusTickAuthors,
                             onTab: { back in if back { focusedField = .page } else { focusTickPeople += 1 } }
@@ -205,17 +212,17 @@ struct NoteDetailView: View {
                         PillEditor(
                             placeholder: "Add a person this is about…", tint: DS.accentSoft, selected: $peopleOptions,
                             load: { q in ((try? await state.client.autocompleteAuthors(q)) ?? []).compactMap { a in a._id.map { PickOption(id: $0, name: a.name ?? "", subtitle: yearsLabel(a)) } } },
-                            onAdd: { opt in peopleOptions.append(opt); savePeople() },
-                            onRemove: { opt in peopleOptions.removeAll { $0.id == opt.id }; savePeople() },
+                            onAdd: { opt in peopleOptions.append(opt) },
+                            onRemove: { opt in peopleOptions.removeAll { $0.id == opt.id } },
                             onCreateNew: { name in createPersonNamed(name) },
                             focusSignal: $focusTickPeople,
                             onTab: { back in if back { focusTickAuthors += 1 } else { focusTickWork += 1 } }
                         )
                     }
                     Section("Work") {
-                        if let w = note.work, !changingWork {
+                        if stagedWorkId != nil, !changingWork {
                             HStack(spacing: 8) {
-                                Text(w.name ?? w.id).font(DS.serif(14.5)).italic().foregroundStyle(DS.ink)
+                                Text(stagedWorkName).font(DS.reading(14.5)).italic().foregroundStyle(DS.ink)
                                 Spacer()
                                 DSButton(title: "Change") { changingWork = true }
                             }
@@ -223,8 +230,8 @@ struct NoteDetailView: View {
                         TypeaheadField(
                             placeholder: "Link a work…",
                             load: { q in ((try? await state.client.autocompleteWorks(q)) ?? []).compactMap { w in w._id.map { PickOption(id: $0, name: w.name ?? "") } } },
-                            onPick: { opt in changingWork = false; Task { do { _ = try await state.client.addWorkToNote(noteId: noteId, workId: opt.id); reloadNote() } catch { self.error = "Work link failed: \(describe(error))" } } },
-                            onCreate: { name in Task { do { _ = try await state.client.createWorkForNote(noteId: noteId, name: name); reloadNote() } catch { self.error = "Work create failed: \(describe(error))" } } },
+                            onPick: { opt in changingWork = false; stagedWorkId = opt.id; stagedWorkName = opt.name },
+                            onCreate: { name in Task { do { let created = try await state.client.createWork(name: name); await MainActor.run { changingWork = false; stagedWorkId = created._id; stagedWorkName = created.name ?? name } } catch { await MainActor.run { self.error = "Work create failed: \(describe(error))" } } } },
                             focusSignal: $focusTickWork,
                             onTab: { back in if back { focusTickPeople += 1 } else { focusTickPiles += 1 } }
                         )
@@ -237,9 +244,9 @@ struct NoteDetailView: View {
                         PillEditor(
                             placeholder: "Add a pile…", tint: DS.pileSoft, selected: $pileOptions,
                             load: { q in ((try? await state.client.autocompletePiles(q)) ?? []).compactMap { p in p._id.map { PickOption(id: $0, name: p.name ?? "") } } },
-                            onAdd: { opt in pileOptions.append(opt); Task { _ = try? await state.client.addPileToNote(noteId: noteId, pileId: opt.id); reloadNote() } },
-                            onRemove: { opt in pileOptions.removeAll { $0.id == opt.id }; Task { _ = try? await state.client.removePileFromNote(noteId: noteId, pileId: opt.id); reloadNote() } },
-                            onCreateNew: { name in Task { _ = try? await state.client.createPileForNote(noteId: noteId, name: name); reloadNote() } },
+                            onAdd: { opt in pileOptions.append(opt) },
+                            onRemove: { opt in pileOptions.removeAll { $0.id == opt.id } },
+                            onCreateNew: { name in Task { if let created = try? await state.client.createPile(name: name), let id = created._id { await MainActor.run { pileOptions.append(PickOption(id: id, name: created.name ?? name)) } } } },
                             focusSignal: $focusTickPiles,
                             onTab: { back in if back { focusTickWork += 1 } else { focusTickIdeas += 1 } }
                         )
@@ -248,9 +255,9 @@ struct NoteDetailView: View {
                         PillEditor(
                             placeholder: "Add an idea…", tint: DS.accentSoft, selected: $ideaOptions,
                             load: { q in ((try? await state.client.autocompleteIdeas(q)) ?? []).compactMap { i in i._id.map { PickOption(id: $0, name: i.name ?? "") } } },
-                            onAdd: { opt in ideaOptions.append(opt); Task { _ = try? await state.client.addIdeaToNote(noteId: noteId, ideaId: opt.id); reloadNote() } },
-                            onRemove: { opt in ideaOptions.removeAll { $0.id == opt.id }; Task { _ = try? await state.client.removeIdeaFromNote(noteId: noteId, ideaId: opt.id); reloadNote() } },
-                            onCreateNew: { name in Task { _ = try? await state.client.createIdeaForNote(noteId: noteId, name: name); reloadNote() } },
+                            onAdd: { opt in ideaOptions.append(opt) },
+                            onRemove: { opt in ideaOptions.removeAll { $0.id == opt.id } },
+                            onCreateNew: { name in Task { if let created = try? await state.client.createIdea(name: name), let id = created._id { await MainActor.run { ideaOptions.append(PickOption(id: id, name: created.name ?? name)) } } } },
                             focusSignal: $focusTickIdeas,
                             onTab: { back in if back { focusTickPiles += 1 } else { focusedField = .title } },
                             onFocusChange: { ideasActive = $0 }
@@ -730,12 +737,37 @@ struct NoteDetailView: View {
     }
 
     private func save() {
+        // One staged save (web handleAccept): nothing above persisted
+        // per chip, so Esc/Cancel truly discard. Authors/people ride
+        // the main update; pile/idea/work link diffs follow it.
+        let originalPiles = Set((note?.piles ?? []).map(\.id))
+        let originalIdeas = Set((note?.ideas ?? []).map(\.id))
+        let originalWork = note?.work?.id
+        let stagedPiles = pileOptions.map(\.id)
+        let stagedIdeas = ideaOptions.map(\.id)
+        let stagedWork = stagedWorkId
         Task {
             do {
-                let updated = try await state.client.updateNote(
+                var updated = try await state.client.updateNote(
                     id: noteId, NoteUpdate(title: title, text: text, take: take,
                                            url: urlField.isEmpty ? nil : urlField,
-                                           year: Int(yearField), page: pageField.isEmpty ? nil : pageField))
+                                           year: Int(yearField), page: pageField.isEmpty ? nil : pageField,
+                                           authors: authorOptions.map(\.id), people: peopleOptions.map(\.id)))
+                for pid in stagedPiles where !originalPiles.contains(pid) {
+                    updated = try await state.client.addPileToNote(noteId: noteId, pileId: pid)
+                }
+                for pid in originalPiles where !stagedPiles.contains(pid) {
+                    updated = try await state.client.removePileFromNote(noteId: noteId, pileId: pid)
+                }
+                for iid in stagedIdeas where !originalIdeas.contains(iid) {
+                    updated = try await state.client.addIdeaToNote(noteId: noteId, ideaId: iid)
+                }
+                for iid in originalIdeas where !stagedIdeas.contains(iid) {
+                    updated = try await state.client.removeIdeaFromNote(noteId: noteId, ideaId: iid)
+                }
+                if let stagedWork, stagedWork != originalWork {
+                    updated = try await state.client.addWorkToNote(noteId: noteId, workId: stagedWork)
+                }
                 await MainActor.run { note = updated; editing = false; syncOptions(from: updated) }
             } catch {
                 await MainActor.run { self.error = "Save failed — still editing: \(describe(error))" }
@@ -832,8 +864,19 @@ struct NoteDetailView: View {
     }
 
     private func addSuggestedIdea(_ name: String) {
+        // Staged like every other link edit: create the idea, stage
+        // the link; Save persists it.
         Task {
-            do { _ = try await state.client.createIdeaForNote(noteId: noteId, name: name); reloadNote() }
+            do {
+                let created = try await state.client.createIdea(name: name)
+                guard let id = created._id else { return }
+                await MainActor.run {
+                    suggestedIdeas.removeAll { $0 == name }
+                    if !ideaOptions.contains(where: { $0.id == id }) {
+                        ideaOptions.append(PickOption(id: id, name: created.name ?? name))
+                    }
+                }
+            }
             catch { await MainActor.run { self.error = "Add idea failed: \(describe(error))" } }
         }
     }
@@ -885,17 +928,10 @@ struct NoteDetailView: View {
         peopleOptions = (n.people ?? []).map { PickOption(id: $0.id, name: $0.name ?? "") }
         pileOptions = (n.piles ?? []).map { PickOption(id: $0.id, name: $0.name ?? "") }
         ideaOptions = (n.ideas ?? []).map { PickOption(id: $0.id, name: $0.name ?? "") }
+        stagedWorkId = n.work?.id
+        stagedWorkName = n.work?.name ?? ""
     }
 
-    private func savePeople() {
-        let ids = peopleOptions.map(\.id)
-        Task {
-            do {
-                let updated = try await state.client.updateNote(id: noteId, NoteUpdate(people: ids))
-                await MainActor.run { note = updated; syncOptions(from: updated) }
-            } catch { await MainActor.run { self.error = "About save failed: \(describe(error))" } }
-        }
-    }
 
     private func createPersonNamed(_ name: String) {
         Task {
@@ -903,22 +939,10 @@ struct NoteDetailView: View {
                 let a = try await state.client.createAuthor(name: name)
                 guard let id = a._id else { await MainActor.run { self.error = "Person create returned no id." }; return }
                 await MainActor.run { peopleOptions.append(PickOption(id: id, name: a.name ?? name)) }
-                savePeople()
             } catch { await MainActor.run { self.error = "Person create failed: \(describe(error))" } }
         }
     }
 
-    private func saveAuthors() {
-        let ids = authorOptions.map(\.id)
-        Task {
-            do {
-                let updated = try await state.client.updateNote(id: noteId, NoteUpdate(authors: ids))
-                await MainActor.run { note = updated; syncOptions(from: updated) }
-            } catch {
-                await MainActor.run { self.error = "Author save failed — retry." }
-            }
-        }
-    }
 
     private func createAuthorNamed(_ name: String) {
         Task {
@@ -926,7 +950,6 @@ struct NoteDetailView: View {
                 let a = try await state.client.createAuthor(name: name)
                 guard let id = a._id else { await MainActor.run { self.error = "Author create returned no id." }; return }
                 await MainActor.run { authorOptions.append(PickOption(id: id, name: a.name ?? name)) }
-                saveAuthors()
             } catch { await MainActor.run { self.error = "Author create failed: \(describe(error))" } }
         }
     }
