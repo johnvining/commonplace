@@ -362,7 +362,8 @@ struct WorkDetailView: View {
     @State private var error: String?
     @State private var notesError: String?
     private enum Field: Hashable {
-        case title, original, citation, url, year, summary, importText
+        case title, original, authors, editors, translators,
+             citation, url, year, summary, importText
     }
     @FocusState private var focusedField: Field?
     @State private var authorFocusTick = 0
@@ -386,8 +387,33 @@ struct WorkDetailView: View {
     @State private var uploadTotal = 0
     @Environment(\.dismiss) private var dismiss
 
+    /// Every stop in the edit form, web order (U4 FormFocus,
+    /// one chain like the note form): Title → Original → Authors
+    /// → Editors → Translators → Citation → URL → Year →
+    /// Summary. Pill stops are driven by their focus ticks;
+    /// `importText` is a separate mode, not a stop.
     private static let fieldChain = FormFocusChain<Field>(
-        order: [.title, .original, .citation, .url, .year, .summary])
+        order: [.title, .original, .authors, .editors, .translators,
+                .citation, .url, .year, .summary])
+
+    private func moveFormFocus(from field: Field, backward: Bool) {
+        let target = backward
+            ? Self.fieldChain.previous(before: field)
+            : Self.fieldChain.next(after: field)
+        guard let target else { return }
+        switch target {
+        case .title: focusedField = .title
+        case .original: focusedField = .original
+        case .authors: focusedField = nil; authorFocusTick += 1
+        case .editors: focusedField = nil; editorFocusTick += 1
+        case .translators: focusedField = nil; translatorFocusTick += 1
+        case .citation: focusedField = .citation
+        case .url: focusedField = .url
+        case .year: focusedField = .year
+        case .summary: focusedField = .summary
+        case .importText: focusedField = .importText
+        }
+    }
 
     var body: some View {
         List {
@@ -744,59 +770,45 @@ struct WorkDetailView: View {
         DSLabel(text: "Title", variant: .topLevel)
         TextField("Title", text: $editor.values.name)
             .dsInput(.topLevel, focused: $focusedField, equals: .title)
-            .onTabKey { backward in
-                if backward { FormFocus.move($focusedField, chain: Self.fieldChain, backward: true) }
-                else { focusedField = .original }
-            }
+            .onTabKey { moveFormFocus(from: .title, backward: $0) }
         DSLabel(text: "Original title (if Title is a translation)", variant: .topLevel)
         TextField("Original title", text: $editor.values.originalName)
             .dsInput(.topLevel, focused: $focusedField, equals: .original)
-            .onTabKey { backward in
-                if backward { focusedField = .title } else { authorFocusTick += 1 }
-            }
+            .onTabKey { moveFormFocus(from: .original, backward: $0) }
         DSLabel(text: "Authors", variant: .topLevel)
         authorPills(
             label: "Add an author…",
             binding: draftBinding(\.authors),
             focusTick: $authorFocusTick,
-            onTab: { backward in
-                if backward { focusedField = .original } else { editorFocusTick += 1 }
-            })
+            onTab: { moveFormFocus(from: .authors, backward: $0) })
         DSLabel(text: "Editors", variant: .topLevel)
         authorPills(
             label: "Add an editor…",
             binding: draftBinding(\.editors),
             focusTick: $editorFocusTick,
-            onTab: { backward in
-                if backward { authorFocusTick += 1 } else { translatorFocusTick += 1 }
-            })
+            onTab: { moveFormFocus(from: .editors, backward: $0) })
         DSLabel(text: "Translators", variant: .topLevel)
         authorPills(
             label: "Add a translator…",
             binding: draftBinding(\.translators),
             focusTick: $translatorFocusTick,
-            onTab: { backward in
-                if backward { editorFocusTick += 1 } else { focusedField = .citation }
-            })
+            onTab: { moveFormFocus(from: .translators, backward: $0) })
         DSLabel(text: "Citation Information", variant: .topLevel)
         TextField("Citation Information", text: $editor.values.citationInformation, axis: .vertical)
             .dsInput(.topLevel, focused: $focusedField, equals: .citation)
-            .onTabKey { backward in
-                if backward { translatorFocusTick += 1 }
-                else { FormFocus.move($focusedField, chain: Self.fieldChain, backward: false) }
-            }
+            .onTabKey { moveFormFocus(from: .citation, backward: $0) }
         DSLabel(text: "URL", variant: .topLevel)
         TextField("URL", text: $editor.values.url)
             .dsInput(.topLevel, focused: $focusedField, equals: .url)
-            .onTabKey { FormFocus.move($focusedField, chain: Self.fieldChain, backward: $0) }
+            .onTabKey { moveFormFocus(from: .url, backward: $0) }
         DSLabel(text: "Year", variant: .topLevel)
         TextField("Year", text: $editor.values.yearText)
             .dsInput(.topLevel, focused: $focusedField, equals: .year)
-            .onTabKey { FormFocus.move($focusedField, chain: Self.fieldChain, backward: $0) }
+            .onTabKey { moveFormFocus(from: .year, backward: $0) }
         DSLabel(text: "Summary", variant: .topLevel)
         TextField("Summary", text: $editor.values.summary, axis: .vertical)
             .dsInput(.topLevel, focused: $focusedField, equals: .summary)
-            .onTabKey { FormFocus.move($focusedField, chain: Self.fieldChain, backward: $0) }
+            .onTabKey { moveFormFocus(from: .summary, backward: $0) }
         EntityEditActions(onDone: saveEdit, onCancel: exitMode)
     }
 
