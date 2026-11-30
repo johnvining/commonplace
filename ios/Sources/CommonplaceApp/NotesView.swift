@@ -376,6 +376,13 @@ struct NoteListView: View {
     var forcedMode: NoteViewMode? = nil
     var highlight: String? = nil
     var seedNotes: [Note] = []
+    /// Host inside a List section (entity detail pages, U7):
+    /// renders the same content without its own ScrollView
+    /// (nested same-axis scroll views never size), eager rows
+    /// instead of Lazy (a Lazy stack collapses in a List cell).
+    /// Fetch/paging/freshening/bulk are unchanged; list keyboard
+    /// scopes stay off because the host route is on the stack.
+    var embedded: Bool = false
     /// Hosts deactivate the list scopes while their own fields
     /// (the home search field) own the keyboard.
     var keyboardActive: Bool = true
@@ -455,44 +462,54 @@ struct NoteListView: View {
             && router.currentStack.isEmpty
     }
 
+    /// The scrollable content proper, shared by the standalone
+    /// (own ScrollView) and embedded (host List section) shells.
+    private var listContent: some View {
+        VStack(spacing: 0) {
+            Color.clear.frame(height: 0).id("notelist-top")
+            topBar
+            if let error {
+                Text(error).font(DS.ui(12)).foregroundStyle(DS.danger)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, DS.Space.contentMargin)
+                    .padding(.vertical, DS.Space.sm)
+            }
+            if let notice {
+                Text(notice).font(DS.ui(12)).foregroundStyle(DS.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, DS.Space.contentMargin)
+                    .padding(.vertical, DS.Space.sm)
+            }
+            listStates
+            if let notes, !notes.isEmpty {
+                let fresh = rendered(notes)
+                if mode == .tile { tileBody(fresh) } else { rowsBody(fresh) }
+            }
+            if showPager && !(notes?.isEmpty ?? true) {
+                pagerRow
+                    .padding(.horizontal, DS.Space.contentMargin)
+                    .padding(.vertical, DS.Space.sm)
+            }
+        }
+    }
+
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                VStack(spacing: 0) {
-                    Color.clear.frame(height: 0).id("notelist-top")
-                    topBar
-                    if let error {
-                        Text(error).font(DS.ui(12)).foregroundStyle(DS.danger)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, DS.Space.contentMargin)
-                            .padding(.vertical, DS.Space.sm)
-                    }
-                    if let notice {
-                        Text(notice).font(DS.ui(12)).foregroundStyle(DS.muted)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, DS.Space.contentMargin)
-                            .padding(.vertical, DS.Space.sm)
-                    }
-                    listStates
-                    if let notes, !notes.isEmpty {
-                        let fresh = rendered(notes)
-                        if mode == .tile { tileBody(fresh) } else { rowsBody(fresh) }
-                    }
-                    if showPager && !(notes?.isEmpty ?? true) {
-                        pagerRow
-                            .padding(.horizontal, DS.Space.contentMargin)
-                            .padding(.vertical, DS.Space.sm)
-                    }
+        Group {
+            if embedded {
+                listContent
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView { listContent }
+                        .refreshable { await loadFirstPage() }
+                        .onChange(of: focusedIndex) { _, newIndex in
+                            // j/k focus must pull the list with it, not walk off-screen.
+                            guard let notes, let newIndex, notes.indices.contains(newIndex) else { return }
+                            proxy.scrollTo(notes[newIndex].stableId, anchor: .center)
+                        }
+                        .onChange(of: page) {
+                            proxy.scrollTo("notelist-top", anchor: .top)
+                        }
                 }
-            }
-            .refreshable { await loadFirstPage() }
-            .onChange(of: focusedIndex) { _, newIndex in
-                // j/k focus must pull the list with it, not walk off-screen.
-                guard let notes, let newIndex, notes.indices.contains(newIndex) else { return }
-                proxy.scrollTo(notes[newIndex].stableId, anchor: .center)
-            }
-            .onChange(of: page) {
-                proxy.scrollTo("notelist-top", anchor: .top)
             }
         }
         .task { await loadFirstPage() }
@@ -633,29 +650,40 @@ struct NoteListView: View {
 
     // MARK: Row bodies per presentation
 
+    @ViewBuilder
+    private func noteRows(_ notes: [Note]) -> some View {
+        ForEach(Array(notes.enumerated()), id: \.element.stableId) { idx, n in
+            HairlineRow(
+                isSelected: idx == focusedIndex,
+                selectionStyle: mode == .full || mode == .result ? .standard : .slim,
+                verticalPadding: mode == .full ? DS.Space.lg : DS.Space.md
+            ) {
+                focusedIndex = idx
+                open(n)
+            } content: {
+                rowContent(note: n, index: idx)
+            }
+            .id(n.stableId)
+            .accessibilityIdentifier(A11yID.noteRow)
+            .onAppear { prefetchNoteImages(state: state, note: n) }
+            .contextMenu {
+                #if os(macOS)
+                Button("Open in New Window") {
+                    if let id = n._id { openWindow(value: id) }
+                }
+                #endif
+            }
+        }
+    }
+
     private func rowsBody(_ notes: [Note]) -> some View {
-        LazyVStack(spacing: 0) {
-            ForEach(Array(notes.enumerated()), id: \.element.stableId) { idx, n in
-                HairlineRow(
-                    isSelected: idx == focusedIndex,
-                    selectionStyle: mode == .full || mode == .result ? .standard : .slim,
-                    verticalPadding: mode == .full ? DS.Space.lg : DS.Space.md
-                ) {
-                    focusedIndex = idx
-                    open(n)
-                } content: {
-                    rowContent(note: n, index: idx)
-                }
-                .id(n.stableId)
-                .accessibilityIdentifier(A11yID.noteRow)
-                .onAppear { prefetchNoteImages(state: state, note: n) }
-                .contextMenu {
-                    #if os(macOS)
-                    Button("Open in New Window") {
-                        if let id = n._id { openWindow(value: id) }
-                    }
-                    #endif
-                }
+        Group {
+            // A Lazy stack collapses inside a List cell; embedded
+            // hosts render the (single, replace-paged) page eagerly.
+            if embedded {
+                VStack(spacing: 0) { noteRows(notes) }
+            } else {
+                LazyVStack(spacing: 0) { noteRows(notes) }
             }
         }
     }
