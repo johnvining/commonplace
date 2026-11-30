@@ -11,6 +11,10 @@ import CommonplaceKit
 struct PileListView: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var router: AppRouter
+    /// False while this section is mounted-but-hidden in MacRoot
+    /// (or an unselected tab): its toolbar must not leak into the
+    /// active section's window toolbar. Defaults true elsewhere.
+    @Environment(\.isKeyboardScopeActive) private var isActiveSection
     @State private var piles: [Pile]? = nil
     @State private var error: String?
     @State private var query = ""
@@ -35,12 +39,14 @@ struct PileListView: View {
         .searchable(text: $query, prompt: "Search piles")
         .onChange(of: query) { scheduleSearch() }
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button { newName = ""; showingCreate = true } label: {
-                    Image(systemName: "plus")
+            if isActiveSection {
+                ToolbarItem(placement: .primaryAction) {
+                    Button { newName = ""; showingCreate = true } label: {
+                        Image(systemName: "plus")
+                    }
+                    .help("New pile")
+                    .accessibilityLabel("New pile")
                 }
-                .help("New pile")
-                .accessibilityLabel("New pile")
             }
         }
         .alert("New Pile", isPresented: $showingCreate) {

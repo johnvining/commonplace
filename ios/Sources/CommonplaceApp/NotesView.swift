@@ -29,6 +29,10 @@ struct NotesView: View {
     var initialFilterIdeas: [String] = []
     @EnvironmentObject var state: AppState
     @EnvironmentObject var router: AppRouter
+    /// False while mounted-but-hidden (MacRoot visited section /
+    /// unselected tab): keep this instance's toolbar out of the
+    /// active section's window toolbar. Defaults true elsewhere.
+    @Environment(\.isKeyboardScopeActive) private var isActiveSection
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var search = ""
     @State private var appliedSearch = ""
@@ -94,18 +98,20 @@ struct NotesView: View {
         .navigationTitle(isFilterPage ? "Filter notes" : "Notes")
         .keyboardTextInput(searchFocused)
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                UnifiedViewSelector(mode: $viewMode)
-            }
-            #if os(iOS)
-            ToolbarItem(placement: .primaryAction) {
-                Button { state.quickBarOpen = true } label: {
-                    Image(systemName: "magnifyingglass")
+            if isActiveSection {
+                ToolbarItem(placement: .primaryAction) {
+                    UnifiedViewSelector(mode: $viewMode)
                 }
-                .help("Quick search")
-                .accessibilityLabel("Quick search")
+                #if os(iOS)
+                ToolbarItem(placement: .primaryAction) {
+                    Button { state.quickBarOpen = true } label: {
+                        Image(systemName: "magnifyingglass")
+                    }
+                    .help("Quick search")
+                    .accessibilityLabel("Quick search")
+                }
+                #endif
             }
-            #endif
         }
         .task {
             if startFilterOpen { filterExpanded = true }

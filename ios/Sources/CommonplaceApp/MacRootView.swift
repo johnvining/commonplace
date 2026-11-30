@@ -28,12 +28,6 @@ struct MacRootView: View {
     @EnvironmentObject var router: AppRouter
     @Environment(\.openWindow) private var openWindow
     @State private var query = ""
-    /// Sections already built once. They stay mounted (hidden) after
-    /// that, so switching back is a visibility change, not a rebuild
-    /// plus a fresh round of network loads. Each owns a
-    /// `NavigationStack` bound to its router stack (U5); hidden
-    /// sections unregister keyboard scopes and focus.
-    @State private var visitedSections: Set<SectionID> = [.notes]
     #if os(macOS)
     @State private var mainWindow: NSWindow?
     #endif
@@ -208,8 +202,7 @@ struct MacRootView: View {
             detail
                 .frame(minWidth: 560, minHeight: 480)
         }
-        .onChange(of: router.section) { _, next in
-            visitedSections.insert(next)
+        .onChange(of: router.section) { _, _ in
             // Bring this (main) window forward: menu shortcuts
             // (Ctrl+O, Cmd+1…) also fire while a detached note
             // window has focus, and switching an invisible window
@@ -296,24 +289,21 @@ struct MacRootView: View {
     }
 
     private var detail: some View {
-        ZStack {
-            ForEach(sections.filter { visitedSections.contains($0.id) }, id: \.id) { s in
-                let active = router.section == s.id
-                NavigationStack(path: router.pathBinding(s.id)) {
-                    sectionView(s.id)
-                        .chromeToolbar()
-                        .navigationDestination(for: Route.self) { RouteDestination(route: $0) }
-                }
-                .opacity(active ? 1 : 0)
-                .allowsHitTesting(active)
-                .accessibilityHidden(!active)
-                // Hidden-but-mounted sections unregister their
-                // keyboard scopes (U4 active visibility).
-                .environment(\.isKeyboardScopeActive, active)
-                .zIndex(active ? 1 : 0)
-            }
+        // One stack for the active section only. Keeping every
+        // visited section mounted (hidden) preserved scroll/state,
+        // but NavigationSplitView merges title, searchable, and
+        // toolbar chrome from ALL mounted NavigationStacks in the
+        // detail column regardless of opacity/hit-testing — so
+        // Notes showed the Time title, PileList's "Search piles",
+        // and one wordmark+Theme pair per prewarmed section.
+        // Per-section paths live in the router, so back stacks
+        // survive; only the active root contributes chrome.
+        NavigationStack(path: router.pathBinding(router.section)) {
+            sectionView(router.section)
+                .chromeToolbar()
+                .navigationDestination(for: Route.self) { RouteDestination(route: $0) }
         }
-        .task { await prewarmSections() }
+        .id(router.section)
     }
 
     @ViewBuilder
@@ -336,16 +326,6 @@ struct MacRootView: View {
         }
     }
 
-    /// Build the sections people switch between most, one at a time in
-    /// the background, so their first visit is already built and loaded.
-    private func prewarmSections() async {
-        for id: SectionID in [.time, .piles, .works, .authors, .ideas, .search] {
-            if Task.isCancelled { return }
-            try? await Task.sleep(nanoseconds: 120_000_000)
-            if Task.isCancelled { return }
-            visitedSections.insert(id)
-        }
-    }
 }
 
 /// Running timer at the foot of the sidebar: live elapsed, subject,

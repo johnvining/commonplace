@@ -262,19 +262,30 @@ struct ThemeToggleButton: View {
 struct ChromeToolbarModifier: ViewModifier {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var router: AppRouter
+    /// MacRoot keeps visited sections mounted (hidden) for speed;
+    /// SwiftUI still merges their toolbar items into the window,
+    /// so only the active section may contribute the wordmark and
+    /// Theme control — otherwise each prewarmed section adds a pair.
+    var isActive: Bool = true
 
     func body(content: Content) -> some View {
-        content.toolbar {
-            ToolbarItemGroup(placement: .automatic) {
-                Button("commonplace") { router.navigate(to: .notes) }
-                    .font(DS.ui(DS.FontSize.md, weight: .semibold))
-                    .help("Home (h)")
-                ThemeToggleButton()
+        if isActive {
+            content.toolbar {
+                ToolbarItemGroup(placement: .automatic) {
+                    Button("commonplace") { router.navigate(to: .notes) }
+                        .font(DS.ui(DS.FontSize.md, weight: .semibold))
+                        .help("Home (h)")
+                    ThemeToggleButton()
+                }
             }
+        } else {
+            content
         }
     }
 }
 
 extension View {
-    func chromeToolbar() -> some View { modifier(ChromeToolbarModifier()) }
+    func chromeToolbar(isActive: Bool = true) -> some View {
+        modifier(ChromeToolbarModifier(isActive: isActive))
+    }
 }
