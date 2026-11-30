@@ -7,14 +7,11 @@
 import { test as setup, expect } from '@playwright/test'
 import fs from 'fs'
 import path from 'path'
-import { fileURLToPath } from 'url'
 
 const apiURL = process.env.PARITY_API_URL ?? 'http://localhost:3000/api'
-const authFile = path.join(
-  path.dirname(fileURLToPath(import.meta.url)),
-  '.auth',
-  'state.json',
-)
+// CommonJS under Playwright (see fixtures.ts): use __dirname,
+// not import.meta.url.
+const authFile = path.join(__dirname, '.auth', 'state.json')
 
 setup('authenticate against the parity seed', async ({ request }) => {
   const login = await request.post(`${apiURL}/user/auth`, {

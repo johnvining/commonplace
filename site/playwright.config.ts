@@ -42,7 +42,9 @@ export default defineConfig({
   reporter: [['list']],
   use: {
     baseURL: webURL,
-    storageState: 'e2e/.auth/state.json',
+    // Not top-level: the setup project must start with no stored
+    // session (it creates the file); inheriting this path made
+    // Playwright fail with ENOENT before the login ran.
     trace: 'retain-on-failure',
     locale: 'en-US',
     timezoneId: 'UTC',
@@ -55,6 +57,7 @@ export default defineConfig({
         dependencies: ['setup'],
         use: {
           ...devices['Desktop Chrome'],
+          storageState: 'e2e/.auth/state.json',
           viewport: { width: w.width, height: w.height },
           colorScheme: theme as 'light' | 'dark',
         },

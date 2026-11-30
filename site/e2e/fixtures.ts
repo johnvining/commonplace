@@ -4,9 +4,11 @@
 import { test as base, expect, type Page } from '@playwright/test'
 import fs from 'fs'
 import path from 'path'
-import { fileURLToPath } from 'url'
 
-const here = path.dirname(fileURLToPath(import.meta.url))
+// Playwright transpiles these specs to CommonJS (site/package.json
+// has no "type": "module"), so `import.meta.url` is a SyntaxError
+// at load; `__dirname` is the CJS equivalent here.
+const here = __dirname
 export const repoRoot = path.resolve(here, '..', '..')
 export const shotsDir = path.join(repoRoot, 'parity', 'shots')
 
@@ -73,6 +75,17 @@ export function maskLocators(page: Page) {
     page.locator('[class*="date" i]'),
     page.locator('[class*="elapsed" i]'),
   ]
+}
+
+/// The app-shell witness: the authenticated top bar
+/// (site/App.tsx), which the login page never renders. The
+/// wordmark link itself is the wrong witness twice over: note
+/// rows share its `.title-link` class (site/Note.tsx, so strict
+/// mode fails), and `.title-bar` is display:none below the
+/// tablet-plus breakpoint (site/style.scss), so it is hidden
+/// at phone widths even when the app is fully up.
+export function appShell(page: Page) {
+  return page.locator('.top-bar')
 }
 
 /// One named parity shot: `<surface>-web-<theme>.png`.

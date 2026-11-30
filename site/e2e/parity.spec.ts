@@ -3,7 +3,7 @@
 // (projects in playwright.config.ts). Native XCUITest shoots
 // the same surface names; parity/diff.mjs compares pairs.
 
-import { test, expect, surfaces, firstSlice, parityShot, themeOf } from './fixtures'
+import { test, expect, surfaces, firstSlice, parityShot, themeOf, appShell } from './fixtures'
 
 test.describe('parity surfaces', () => {
   for (const surface of surfaces) {
@@ -11,7 +11,7 @@ test.describe('parity surfaces', () => {
       await page.goto(surface.path())
       // App shell up (wordmark) — fails loudly if auth/seed broke
       // instead of screenshotting a login page as "parity".
-      await expect(page.locator('.title-link')).toBeVisible({ timeout: 15_000 })
+      await expect(appShell(page)).toBeVisible({ timeout: 15_000 })
       await page.waitForLoadState('networkidle').catch(() => {})
       await parityShot(page, surface.name, themeOf(testInfo))
     })
@@ -19,7 +19,7 @@ test.describe('parity surfaces', () => {
 
   test('quickbar', async ({ page }, testInfo) => {
     await page.goto('/')
-    await expect(page.locator('.title-link')).toBeVisible({ timeout: 15_000 })
+    await expect(appShell(page)).toBeVisible({ timeout: 15_000 })
     await page.keyboard.press('Control+o')
     await expect(page.locator('.search-overlay-content')).toBeVisible()
     await parityShot(page, 'quickbar', themeOf(testInfo))
@@ -38,7 +38,7 @@ test.describe('@slice first vertical slice', () => {
       } else {
         const surface = surfaces.find((s) => s.name === name)!
         await page.goto(surface.path())
-        await expect(page.locator('.title-link')).toBeVisible({ timeout: 15_000 })
+        await expect(appShell(page)).toBeVisible({ timeout: 15_000 })
       }
       await page.waitForLoadState('networkidle').catch(() => {})
       await parityShot(page, name, themeOf(testInfo))
