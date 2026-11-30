@@ -51,6 +51,38 @@ struct TimeView: View {
     @State private var formMinutes = ""
     @State private var formDate = localDayString()
     @State private var scrollTarget: String?
+    // Tab chain for the shared editor (U4 FormFocus): web DOM
+    // order Title → Pile → Work → Minutes. Staged pile/work
+    // chips unmount their typeaheads, so those stops drop out
+    // until cleared. Kind (segmented) and Day (DatePicker) keep
+    // native focus — not text stops, as in the note form.
+    private enum FormField: Hashable { case title, pile, work, minutes }
+    private static let formChain = FormFocusChain<FormField>(
+        order: [.title, .pile, .work, .minutes])
+    @FocusState private var focusedFormField: FormField?
+    @State private var formPileFocusTick = 0
+    @State private var formWorkFocusTick = 0
+    @State private var formMinutesFocusTick = 0
+
+    private var formAvailable: Set<FormField> {
+        var available = Set(Self.formChain.order)
+        if formPileId != nil { available.remove(.pile) }
+        if formWorkId != nil { available.remove(.work) }
+        return available
+    }
+
+    private func moveFormFocus(from field: FormField, backward: Bool) {
+        let target = backward
+            ? Self.formChain.previous(before: field, available: formAvailable)
+            : Self.formChain.next(after: field, available: formAvailable)
+        guard let target else { return }
+        switch target {
+        case .title: focusedFormField = .title
+        case .pile: focusedFormField = nil; formPileFocusTick += 1
+        case .work: focusedFormField = nil; formWorkFocusTick += 1
+        case .minutes: focusedFormField = nil; formMinutesFocusTick += 1
+        }
+    }
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -606,6 +638,8 @@ struct TimeView: View {
                     GridRow {
                         DSLabel(text: "Title")
                         TextField("e.g. Morning pages", text: $formTitle)
+                            .focused($focusedFormField, equals: .title)
+                            .onTabKey { moveFormFocus(from: .title, backward: $0) }
                     }
                     GridRow {
                         DSLabel(text: "Pile")
@@ -625,7 +659,9 @@ struct TimeView: View {
                                 placeholder: "Link a pile (optional)", profile: .timeManual, pileLabels: true,
                                 load: { q in ((try? await state.client.autocompletePiles(q)) ?? []).compactMap { p in p._id.map { PickOption(id: $0, name: p.name ?? "", subtitle: yearsLabel(p)) } } },
                                 onPick: { opt in formPileId = opt.id; formPileName = opt.name },
-                                onCreate: { name in createFormRecord(name, work: false) }
+                                onCreate: { name in createFormRecord(name, work: false) },
+                                focusSignal: $formPileFocusTick,
+                                onTab: { moveFormFocus(from: .pile, backward: $0) }
                             )
                         }
                     }
@@ -648,7 +684,9 @@ struct TimeView: View {
                                 placeholder: "Link a work (optional)", profile: .timeManual,
                                 load: { q in ((try? await state.client.autocompleteWorks(q)) ?? []).compactMap { w in w._id.map { PickOption(id: $0, name: w.name ?? "") } } },
                                 onPick: { opt in formWorkId = opt.id; formWorkName = opt.name },
-                                onCreate: { name in createFormRecord(name, work: true) }
+                                onCreate: { name in createFormRecord(name, work: true) },
+                                focusSignal: $formWorkFocusTick,
+                                onTab: { moveFormFocus(from: .work, backward: $0) }
                             )
                         }
                     }
@@ -658,7 +696,9 @@ struct TimeView: View {
                     }
                     GridRow {
                         DSLabel(text: "Minutes")
-                        MinutesField(minutes: $formMinutes)
+                        MinutesField(minutes: $formMinutes,
+                                     focusSignal: $formMinutesFocusTick,
+                                     onTab: { moveFormFocus(from: .minutes, backward: $0) })
                     }
                     GridRow {
                         DSLabel(text: "Day")

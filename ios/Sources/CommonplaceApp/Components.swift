@@ -1237,10 +1237,28 @@ struct KindPicker: View {
 /// and typed text clamps to digits ≤1440.
 struct MinutesField: View {
     @Binding var minutes: String
+    /// Parent-driven focus + Tab reporting for FormFocus chains
+    /// (same contract as TypeaheadField; defaults keep standalone
+    /// use unchanged).
+    var focusSignal: Binding<Int>? = nil
+    var onTab: ((Bool) -> Void)? = nil
+
+    @FocusState private var textFocused: Bool
 
     var body: some View {
         HStack(spacing: 8) {
             TextField("Minutes", text: $minutes)
+                .focused($textFocused)
+                .onChange(of: focusSignal?.wrappedValue) { _, newValue in
+                    if let newValue, newValue > 0 { textFocused = true }
+                }
+                .onKeyPress(phases: .down) { press in
+                    if press.key == .tab, let onTab {
+                        onTab(press.modifiers.contains(.shift))
+                        return .handled
+                    }
+                    return .ignored
+                }
                 #if os(iOS)
                 .keyboardType(.numberPad)
                 #endif
