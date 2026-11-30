@@ -31,10 +31,16 @@ struct CopyNickButton: View {
                 copied = true
                 Task { try? await Task.sleep(nanoseconds: 2_000_000_000); copied = false }
             } label: {
+                // Fixed 26pt height, same as DSButtonStyle .icon:
+                // beside those buttons (note action bar, headers)
+                // the shrink-wrapped 11pt label centered on its
+                // own shorter line, floating above the row center.
                 HStack(spacing: 4) {
                     Image(systemName: copied ? "checkmark" : "doc.on.doc").font(DS.ui(11))
                     Text(nick).font(DS.mono(11))
-                }.foregroundStyle(DS.faint)
+                }
+                .foregroundStyle(DS.faint)
+                .frame(height: 26)
             }
             .buttonStyle(.plain)
             .focusable(false)
