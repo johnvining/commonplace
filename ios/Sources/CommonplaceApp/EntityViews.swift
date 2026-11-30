@@ -356,11 +356,11 @@ struct WorkDetailView: View {
     @State private var work: Work?
     @State private var editor = EntityEditor<WorkDraft>(empty: WorkDraft())
     @State private var mode: WorkPageMode = .viewing
-    @State private var notes: [Note] = []
+    /// Bumped to remount the shared notes list (import/upload).
+    @State private var listGeneration = 0
     @State private var missing = false
     @State private var loaded = false
     @State private var error: String?
-    @State private var notesError: String?
     private enum Field: Hashable {
         case title, original, authors, editors, translators,
              citation, url, year, summary, importText
@@ -467,18 +467,25 @@ struct WorkDetailView: View {
                 if mode == .importing {
                     importSection
                 } else {
+                    // Shared list (U7 embedded): own fetch/retry/
+                    // paging, header stands on a notes failure.
                     Section {
-                        if let notesError {
-                            HStack(spacing: DS.Space.sm) {
-                                Text(notesError).font(DS.ui(DS.FontSize.sm)).foregroundStyle(DS.danger)
-                                DSButton(title: "Retry") { Task { await loadNotes() } }
-                            }
-                        }
-                        ForEach(notes, id: \.stableId) { n in
-                            NavigationLink { NoteDetailView(noteId: n._id ?? "") } label: { NoteFlowRow(note: n, hideCitation: true) }
-                        }
+                        NoteListView(
+                            fetchPage: { page in
+                                let r = try await state.client.workNotesPaged(
+                                    id: workId,
+                                    skip: (page - 1) * entityNotesPageSize,
+                                    limit: entityNotesPageSize)
+                                return (r.value, r.total)
+                            },
+                            pageSize: entityNotesPageSize,
+                            hideCitation: true,
+                            embedded: true
+                        )
+                        .id(listGeneration)
+                        .listRowInsets(EdgeInsets())
                         .listRowSeparator(.hidden)
-                        if notes.count >= 500 { DSButton(title: "Load more") { Task { await loadMoreNotes() } } }
+                        .listRowBackground(Color.clear)
                     }
                 }
             } else if loaded {
@@ -557,11 +564,6 @@ struct WorkDetailView: View {
         }
     }
 
-    private func loadMoreNotes() async {
-        do { notes += try await state.client.workNotes(id: workId, skip: notes.count, limit: 500) }
-        catch { self.notesError = "Load more failed: \(describe(error))" }
-    }
-
     private func deleteWork() {
         Task {
             do {
@@ -589,7 +591,7 @@ struct WorkDetailView: View {
                 try await state.client.importNotesForWork(workId: workId, notesText: text)
                 importText = ""
                 mode = .viewing
-                await loadNotes()
+                listGeneration += 1
             } catch { self.error = "Import failed — still importing: \(describe(error))" }
         }
     }
@@ -639,16 +641,7 @@ struct WorkDetailView: View {
             else { self.error = "Load failed: \(describe(error))" }
             return
         }
-        await loadNotes()
-    }
-
-    private func loadNotes() async {
-        do {
-            notes = try await state.client.workNotes(id: workId)
-            notesError = nil
-        } catch {
-            notesError = "Notes failed to load: \(describe(error))"
-        }
+        // Notes fetch themselves in the shared list below.
     }
 
     private func syncSelections() {
@@ -984,7 +977,7 @@ struct WorkDetailView: View {
         uploading = false
         uploadDone = 0
         uploadTotal = 0
-        await loadNotes()
+        listGeneration += 1
     }
 }
 
@@ -1285,7 +1278,8 @@ struct IdeaDetailView: View {
     @State private var idea: Idea?
     @State private var editor = EntityEditor<IdeaDraft>(empty: IdeaDraft())
     @State private var works: [Work] = []
-    @State private var notes: [Note] = []
+    /// Identity of the shared notes list (U7 embedded).
+    @State private var listGeneration = 0
     @State private var missing = false
     @State private var loaded = false
     @State private var error: String?
@@ -1367,10 +1361,21 @@ struct IdeaDetailView: View {
                     }
                 }
                 Section {
-                    ForEach(notes, id: \.stableId) { n in
-                        NavigationLink { NoteDetailView(noteId: n._id ?? "") } label: { NoteFlowRow(note: n) }
-                    }
-                    if notes.count >= 500 { DSButton(title: "Load more") { Task { await loadMoreNotes() } } }
+                    NoteListView(
+                        fetchPage: { page in
+                            let r = try await state.client.ideaNotesPaged(
+                                id: ideaId,
+                                skip: (page - 1) * entityNotesPageSize,
+                                limit: entityNotesPageSize)
+                            return (r.value, r.total)
+                        },
+                        pageSize: entityNotesPageSize,
+                        embedded: true
+                    )
+                    .id(listGeneration)
+                    .listRowInsets(EdgeInsets())
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
                 }
                 .navigationDestination(isPresented: $showingNewNote) {
                     NoteDetailView(noteId: newNoteId ?? "", editFirst: true)
@@ -1435,11 +1440,6 @@ struct IdeaDetailView: View {
         }
     }
 
-    private func loadMoreNotes() async {
-        do { notes += try await state.client.ideaNotes(id: ideaId, skip: notes.count, limit: 500) }
-        catch { self.error = "Load more failed: \(describe(error))" }
-    }
-
     private func addNoteForIdea() {
         Task {
             do {
@@ -1469,7 +1469,7 @@ struct IdeaDetailView: View {
         }
         nick = await state.nick(type: "idea", id: ideaId)
         works = (try? await state.client.ideaWorks(id: ideaId)) ?? []
-        notes = (try? await state.client.ideaNotes(id: ideaId)) ?? []
+        // Notes fetch themselves in the shared list below.
     }
 
     private func toggleStar() {
