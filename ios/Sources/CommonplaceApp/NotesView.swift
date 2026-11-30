@@ -405,6 +405,12 @@ struct NoteListView: View {
     @State private var selectedIds: Set<String> = []
     @State private var anchorIndex = 0
     @State private var expandedIds: Set<String> = []
+    /// True inline-in-list editing (U8): the card for this note
+    /// renders the editor in place in `inlineMode` instead of
+    /// navigating to the note page. Open (title/Enter/o) still
+    /// pushes the detail page, as on web.
+    @State private var inlineNoteId: String? = nil
+    @State private var inlineMode: NoteMode = .edit
     @State private var readerRequest: ReaderRequest? = nil
     @State private var confirmingBulkDelete = false
     @State private var confirmingBulkOcr = false
@@ -456,7 +462,8 @@ struct NoteListView: View {
     }
 
     private var scopesActive: Bool {
-        keyboardActive && !showingBulkPicker && !confirmingBulkDelete
+        keyboardActive && inlineNoteId == nil
+            && !showingBulkPicker && !confirmingBulkDelete
             && !confirmingBulkOcr && !confirmingBulkSuggest
             && confirmingSingleDelete == nil && readerRequest == nil
             && router.currentStack.isEmpty
@@ -725,17 +732,30 @@ struct NoteListView: View {
     private func rowContent(note: Note, index: Int) -> some View {
         switch mode {
         case .full:
-            NoteCardView(
-                note: note,
-                isSelected: index == focusedIndex,
-                hideCitation: hideCitation,
-                expanded: expandedIds.contains(note._id ?? ""),
-                onExpand: { if let id = note._id { expandedIds.insert(id) } },
-                onOpen: { focusedIndex = index; open(note) },
-                onOpenEditor: { open(note, startMode: $0) },
-                onOpenImage: { readerRequest = ReaderRequest(note: note, index: $0) },
-                onDelete: { confirmingSingleDelete = note }
-            )
+            if let inlineNoteId, inlineNoteId == note._id {
+                NoteInlineEditor(
+                    note: note, initialMode: inlineMode,
+                    onClose: { self.inlineNoteId = nil },
+                    onUpdated: { updated in
+                        state.entities.upsert(updated)
+                        state.invalidateLibraryData()
+                        if let idx = notes?.firstIndex(where: { $0._id == updated._id }) {
+                            notes?[idx] = updated
+                        }
+                    })
+            } else {
+                NoteCardView(
+                    note: note,
+                    isSelected: index == focusedIndex,
+                    hideCitation: hideCitation,
+                    expanded: expandedIds.contains(note._id ?? ""),
+                    onExpand: { if let id = note._id { expandedIds.insert(id) } },
+                    onOpen: { focusedIndex = index; open(note) },
+                    onOpenEditor: { beginInlineEdit(note, mode: $0, index: index) },
+                    onOpenImage: { readerRequest = ReaderRequest(note: note, index: $0) },
+                    onDelete: { confirmingSingleDelete = note }
+                )
+            }
         case .slim:
             HStack(alignment: .top, spacing: 8) {
                 SelectToggle(
@@ -884,21 +904,37 @@ struct NoteListView: View {
         open(note, startMode: edit ? .edit : .selected)
     }
 
-    /// Open the note page in a mode (U8: list Piles/Ideas/Links
-    /// entries land in their modes; true inline-in-list editing
-    /// is the named remainder).
+    /// Open the note page (reading/selected). Editing modes no
+    /// longer come here from lists — they edit inline (below);
+    /// deep links/QuickBar `note` still land on the page editor.
     private func open(_ note: Note, startMode: NoteMode) {
         if let id = note._id {
             router.push(.note(id: id, editFirst: startMode == .edit, startMode: startMode))
         }
     }
 
+    /// Edit in place in the list (web Note modes): the card
+    /// swaps to NoteInlineEditor; list position/selection stay.
+    private func beginInlineEdit(_ note: Note, mode: NoteMode, index: Int? = nil) {
+        guard let id = note._id else { return }
+        if let index { focusedIndex = index }
+        inlineMode = mode
+        inlineNoteId = id
+    }
+
+    private func beginInlineEditFocused(mode: NoteMode) {
+        if let note = focusedNote { beginInlineEdit(note, mode: mode) }
+    }
+
     private func openFocused(edit: Bool = false) {
-        if let note = focusedNote { open(note, edit: edit) }
+        if edit { beginInlineEditFocused(mode: .edit) }
+        else if let note = focusedNote { open(note) }
     }
 
     private func openFocused(startMode: NoteMode) {
-        if let note = focusedNote { open(note, startMode: startMode) }
+        // Editing modes edit inline; reading opens the page.
+        if startMode.isEditing { beginInlineEditFocused(mode: startMode) }
+        else if let note = focusedNote { open(note, startMode: startMode) }
     }
 
     private func moveFocus(_ step: Int) {
@@ -968,9 +1004,8 @@ struct NoteListView: View {
             actions[ShortcutID.noteListOpen] = { openFocused() }
             actions[ShortcutID.noteListEditKey] = { openFocused(edit: true) }
             actions[ShortcutID.noteListEditCtrl] = { openFocused(edit: true) }
-            // Full-view Ctrl+P/T enter the note's pile/idea modes
-            // on web, inline in the list; native opens the note
-            // page in that mode (U8; inline editing remains).
+            // Full-view Ctrl+P/T enter pile/idea modes inline
+            // in the list, as on web.
             actions[ShortcutID.noteListAddIdea] = { openFocused(startMode: .editIdeas) }
             actions[ShortcutID.noteListAddPile] = { openFocused(startMode: .editPiles) }
             if focusedIndex != nil {
@@ -1018,7 +1053,7 @@ struct NoteListView: View {
             ShortcutID.noteSelectedCopyNick: { copyFocusedNick() },
             ShortcutID.noteSelectedMore: { expandedIds.insert(id) },
             ShortcutID.noteSelectedDelete: { confirmingSingleDelete = note },
-            ShortcutID.noteSelectedLinks: { openFocused(edit: true) },
+            ShortcutID.noteSelectedLinks: { openFocused(startMode: .editLinks) },
         ]
         if !(note.images?.isEmpty ?? true) {
             actions[ShortcutID.noteSelectedReader] = { toggleReaderForFocused() }
@@ -1356,6 +1391,393 @@ struct NoteCardView: View {
         .dsTabbable(isSelected)
         .help("\(label) (\(shortcut))")
         .accessibilityLabel(label)
+    }
+}
+
+/// Inline-in-list note editor (U8): the web Note mode machine
+/// rendered in the card's place. Save semantics mirror
+/// NoteDetailView exactly (§2.6): Edit stages scalars+authors+
+/// people+work for one Kit `NotePutBody` PUT; Ideas/Piles/Links
+/// save immediately per action and Done keeps them; Cancel in
+/// Edit discards the staged scalars. Images, OCR, title
+/// suggestion, format and focus-edit stay on the note page —
+/// Open reaches them; this editor covers text and metadata.
+struct NoteInlineEditor: View {
+    @EnvironmentObject var state: AppState
+    @EnvironmentObject var router: AppRouter
+    let note: Note
+    let initialMode: NoteMode
+    var onClose: () -> Void = {}
+    /// Every server-adopted note (staged Save + immediates):
+    /// the list upserts it so all hosts re-render (U14).
+    var onUpdated: (Note) -> Void = { _ in }
+
+    @State private var mode: NoteMode
+    @State private var current: Note
+    @State private var title: String
+    @State private var text: String
+    @State private var take: String
+    @State private var urlField: String
+    @State private var yearField: String
+    @State private var pageField: String
+    @State private var authorOptions: [PickOption]
+    @State private var peopleOptions: [PickOption]
+    @State private var pileOptions: [PickOption]
+    @State private var ideaOptions: [PickOption]
+    @State private var stagedWorkId: String?
+    @State private var stagedWorkName: String
+    @State private var changingWork = false
+    @State private var fewerFields = true
+    @State private var linked: [Note] = []
+    @State private var linkNick = ""
+    @State private var error: String?
+    @State private var focusTickAuthors = 0
+    @State private var focusTickPeople = 0
+    @State private var focusTickWork = 0
+    @State private var focusTickPiles = 0
+    @State private var focusTickIdeas = 0
+
+    private enum EditField: Hashable { case title, text, take, url, year, page }
+    @FocusState private var focusedField: EditField?
+    private enum FormField: Hashable {
+        case title, text, take, authors, people, work, url, page, year
+    }
+    private static let formChain = FormFocusChain<FormField>(
+        order: [.title, .text, .take, .authors, .people, .work, .url, .page, .year],
+        wraps: true
+    )
+    private var formAvailable: Set<FormField> {
+        var available = Set(Self.formChain.order)
+        if fewerFields { available.subtract([.take, .url, .page, .year]) }
+        if stagedWorkId != nil && !changingWork { available.remove(.work) }
+        return available
+    }
+
+    init(note: Note, initialMode: NoteMode,
+         onClose: @escaping () -> Void = {},
+         onUpdated: @escaping (Note) -> Void = { _ in }) {
+        self.note = note
+        self.initialMode = initialMode
+        self.onClose = onClose
+        self.onUpdated = onUpdated
+        _mode = State(initialValue: initialMode)
+        _current = State(initialValue: note)
+        _title = State(initialValue: note.title ?? "")
+        _text = State(initialValue: note.text ?? "")
+        _take = State(initialValue: note.take ?? "")
+        _urlField = State(initialValue: note.url ?? "")
+        _yearField = State(initialValue: note.year.map(String.init) ?? "")
+        _pageField = State(initialValue: note.page ?? "")
+        _authorOptions = State(initialValue: (note.authors ?? []).map { PickOption(id: $0.id, name: $0.name ?? "") })
+        _peopleOptions = State(initialValue: (note.people ?? []).map { PickOption(id: $0.id, name: $0.name ?? "") })
+        _pileOptions = State(initialValue: (note.piles ?? []).map { PickOption(id: $0.id, name: $0.name ?? "") })
+        _ideaOptions = State(initialValue: (note.ideas ?? []).map { PickOption(id: $0.id, name: $0.name ?? "") })
+        _stagedWorkId = State(initialValue: note.work?.id)
+        _stagedWorkName = State(initialValue: note.work?.name ?? "")
+    }
+
+    private var noteId: String { note._id ?? "" }
+
+    private var titleBinding: Binding<String> {
+        Binding(get: { title }, set: { title = collapsedNoteTitle($0) })
+    }
+    private var urlBinding: Binding<String> {
+        Binding(get: { urlField }, set: { newValue in
+            urlField = newValue
+            if yearField.isEmpty,
+               let year = guessYearFromURL(newValue, currentYear: Calendar.current.component(.year, from: Date())) {
+                yearField = String(year)
+            }
+        })
+    }
+
+    private func moveFormFocus(from field: FormField, backward: Bool) {
+        let target = backward
+            ? Self.formChain.previous(before: field, available: formAvailable)
+            : Self.formChain.next(after: field, available: formAvailable)
+        guard let target else { return }
+        switch target {
+        case .title: focusedField = .title
+        case .text: focusedField = .text
+        case .take: focusedField = .take
+        case .url: focusedField = .url
+        case .year: focusedField = .year
+        case .page: focusedField = .page
+        case .authors: focusedField = nil; focusTickAuthors += 1
+        case .people: focusedField = nil; focusTickPeople += 1
+        case .work: focusedField = nil; focusTickWork += 1
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DS.Space.md) {
+            if let error { Text(error).font(DS.ui(12)).foregroundStyle(DS.danger) }
+            switch mode {
+            case .editIdeas: ideasEditor
+            case .editPiles: pilesEditor
+            case .editLinks: linksEditor
+            default: editForm
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .keyboardTextInput(focusedField != nil)
+        .task {
+            if mode == .editLinks { reloadLinked() }
+            if mode == .edit { focusedField = .title }
+            if mode == .editPiles { focusTickPiles += 1 }
+            if mode == .editIdeas { focusTickIdeas += 1 }
+        }
+        .accessibilityIdentifier("note.inlineEditor")
+    }
+
+    private func field<Content: View>(_ label: String,
+                                      @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            DSLabel(text: label)
+            content()
+        }
+    }
+
+    @ViewBuilder
+    private var editForm: some View {
+        field("Title") {
+            TextField("Title", text: titleBinding, axis: .vertical)
+                .dsInput(focused: $focusedField, equals: .title)
+                .font(DS.noteTitle())
+                .onTabKey { moveFormFocus(from: .title, backward: $0) }
+        }
+        field("Text") {
+            TextField("Text", text: $text, axis: .vertical)
+                .dsInput(focused: $focusedField, equals: .text)
+                .font(DS.reading(15))
+                .lineLimit(3...30)
+                .onTabKey { moveFormFocus(from: .text, backward: $0) }
+        }
+        if !fewerFields {
+            field("Take") {
+                TextField("Take", text: $take, axis: .vertical)
+                    .dsInput(focused: $focusedField, equals: .take)
+                    .font(DS.reading(14)).italic()
+                    .lineLimit(2...15)
+                    .onTabKey { moveFormFocus(from: .take, backward: $0) }
+            }
+        }
+        field("Authors") {
+            PillEditor(
+                placeholder: "Add an author…", tint: DS.accentSoft, selected: $authorOptions,
+                load: { q in ((try? await state.client.autocompleteAuthors(q)) ?? []).compactMap { a in a._id.map { PickOption(id: $0, name: a.name ?? "", subtitle: yearsLabel(a)) } } },
+                onAdd: { opt in authorOptions.append(opt) },
+                onRemove: { opt in authorOptions.removeAll { $0.id == opt.id } },
+                onCreateNew: { name in createAuthorNamed(name, people: false) },
+                focusSignal: $focusTickAuthors,
+                onTab: { moveFormFocus(from: .authors, backward: $0) },
+                onExit: onClose)
+        }
+        field("About (people)") {
+            PillEditor(
+                placeholder: "Add a person this is about…", tint: DS.accentSoft, selected: $peopleOptions,
+                load: { q in ((try? await state.client.autocompleteAuthors(q)) ?? []).compactMap { a in a._id.map { PickOption(id: $0, name: a.name ?? "", subtitle: yearsLabel(a)) } } },
+                onAdd: { opt in peopleOptions.append(opt) },
+                onRemove: { opt in peopleOptions.removeAll { $0.id == opt.id } },
+                onCreateNew: { name in createAuthorNamed(name, people: true) },
+                focusSignal: $focusTickPeople,
+                onTab: { moveFormFocus(from: .people, backward: $0) },
+                onExit: onClose)
+        }
+        field("Work") {
+            if stagedWorkId != nil, !changingWork {
+                HStack(spacing: 8) {
+                    Text(stagedWorkName).font(DS.reading(DS.FontSize.lg)).italic().foregroundStyle(DS.ink)
+                    Spacer()
+                    DSButton(title: "Change") { changingWork = true }
+                    DSButton(title: "Clear") { stagedWorkId = nil; stagedWorkName = ""; changingWork = true }
+                }
+            } else {
+                TypeaheadField(
+                    placeholder: "Link a work…", profile: .legacy,
+                    load: { q in ((try? await state.client.autocompleteWorks(q)) ?? []).compactMap { w in w._id.map { PickOption(id: $0, name: w.name ?? "") } } },
+                    onPick: { opt in changingWork = false; stagedWorkId = opt.id; stagedWorkName = opt.name },
+                    onCreate: { name in createWorkNamed(name) },
+                    focusSignal: $focusTickWork,
+                    onTab: { moveFormFocus(from: .work, backward: $0) })
+                if changingWork, stagedWorkId != nil {
+                    DSButton(title: "Keep \"\(stagedWorkName)\"") { changingWork = false }
+                }
+            }
+        }
+        if !fewerFields {
+            field("URL") {
+                TextField("URL", text: urlBinding)
+                    .dsInput(focused: $focusedField, equals: .url)
+                    .font(DS.mono(13)).autocorrectionDisabled()
+                    .onTabKey { moveFormFocus(from: .url, backward: $0) }
+            }
+            HStack(spacing: 12) {
+                field("Page") {
+                    TextField("Page", text: $pageField)
+                        .dsInput(focused: $focusedField, equals: .page).font(DS.ui(13))
+                        .onTabKey { moveFormFocus(from: .page, backward: $0) }
+                }
+                field("Year") {
+                    TextField("Year", text: $yearField)
+                        .dsInput(focused: $focusedField, equals: .year).font(DS.ui(13))
+                        .onTabKey { moveFormFocus(from: .year, backward: $0) }
+                }
+            }
+        }
+        HStack(spacing: 8) {
+            DSButton(title: "Save", submit: true) { save() }
+            DSButton(title: "Cancel") { onClose() }
+            DSButton(title: fewerFields ? "Show all fields" : "Show fewer fields") {
+                fewerFields.toggle()
+            }
+            Spacer()
+        }
+    }
+
+    private var pilesEditor: some View {
+        VStack(alignment: .leading, spacing: DS.Space.md) {
+            field("Piles") {
+                PillEditor(
+                    placeholder: "Add a pile…", tint: DS.pileSoft, selected: $pileOptions,
+                    load: { q in ((try? await state.client.autocompletePiles(q)) ?? []).compactMap { p in p._id.map { PickOption(id: $0, name: p.name ?? "", subtitle: yearsLabel(p)) } } },
+                    onAdd: { opt in runImmediate("Add pile") { try await state.client.addPileToNote(noteId: noteId, pileId: opt.id) } },
+                    onRemove: { opt in runImmediate("Remove pile") { try await state.client.removePileFromNote(noteId: noteId, pileId: opt.id) } },
+                    onCreateNew: { name in runImmediate("Create pile") { try await state.client.createPileForNote(noteId: noteId, name: name) } },
+                    focusSignal: $focusTickPiles, pileLabels: true,
+                    onExit: onClose)
+            }
+            DSButton(title: "Done") { onClose() }
+        }
+    }
+
+    private var ideasEditor: some View {
+        VStack(alignment: .leading, spacing: DS.Space.md) {
+            field("Ideas") {
+                PillEditor(
+                    placeholder: "Add an idea…", tint: DS.accentSoft, selected: $ideaOptions,
+                    load: { q in ((try? await state.client.autocompleteIdeas(q)) ?? []).compactMap { i in i._id.map { PickOption(id: $0, name: i.name ?? "", subtitle: yearsLabel(i)) } } },
+                    onAdd: { opt in runImmediate("Add idea") { try await state.client.addIdeaToNote(noteId: noteId, ideaId: opt.id) } },
+                    onRemove: { opt in runImmediate("Remove idea") { try await state.client.removeIdeaFromNote(noteId: noteId, ideaId: opt.id) } },
+                    onCreateNew: { name in runImmediate("Create idea") { try await state.client.createIdeaForNote(noteId: noteId, name: name) } },
+                    focusSignal: $focusTickIdeas,
+                    onExit: onClose)
+            }
+            DSButton(title: "Done") { onClose() }
+        }
+    }
+
+    private var linksEditor: some View {
+        VStack(alignment: .leading, spacing: DS.Space.md) {
+            DSLabel(text: "Linked notes")
+            ForEach(linked, id: \.stableId) { n in
+                HStack {
+                    NoteRow(note: n)
+                    Spacer()
+                    DSButton(title: "Unlink") { unlink(n) }
+                }
+            }
+            HStack {
+                TextField("Link by nick (e.g. n123456)", text: $linkNick)
+                    .onSubmit { linkByNick() }
+                DSButton(title: "Link") { linkByNick() }
+                    .disabled(linkNick.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            DSButton(title: "Done") { onClose() }
+        }
+    }
+
+    /// The one staged PUT, identical to the detail page's save.
+    private func save() {
+        let body = NotePutBody(
+            title: title, text: text, take: take,
+            urlField: urlField, yearField: yearField, pageField: pageField,
+            workId: stagedWorkId,
+            authorIds: authorOptions.map(\.id), peopleIds: peopleOptions.map(\.id))
+        Task {
+            do {
+                let updated = try await state.client.updateNote(id: noteId, body: body)
+                await MainActor.run { onUpdated(updated); onClose() }
+            } catch {
+                await MainActor.run { self.error = "Save failed — still editing: \(describe(error))" }
+            }
+        }
+    }
+
+    private func adoptImmediate(_ updated: Note) {
+        current = updated
+        pileOptions = (updated.piles ?? []).map { PickOption(id: $0.id, name: $0.name ?? "") }
+        ideaOptions = (updated.ideas ?? []).map { PickOption(id: $0.id, name: $0.name ?? "") }
+        onUpdated(updated)
+    }
+
+    private func runImmediate(_ label: String, _ operation: @escaping () async throws -> Note) {
+        Task {
+            do { let updated = try await operation(); await MainActor.run { adoptImmediate(updated) } }
+            catch {
+                await MainActor.run {
+                    self.error = "\(label) failed: \(describe(error))"
+                    adoptImmediate(current)
+                }
+            }
+        }
+    }
+
+    private func createAuthorNamed(_ name: String, people: Bool) {
+        Task {
+            do {
+                let a = try await state.client.createAuthor(name: name)
+                guard let id = a._id else {
+                    await MainActor.run { self.error = "Author create returned no id." }; return
+                }
+                await MainActor.run {
+                    let opt = PickOption(id: id, name: a.name ?? name)
+                    if people { peopleOptions.append(opt) } else { authorOptions.append(opt) }
+                }
+            } catch { await MainActor.run { self.error = "Author create failed: \(describe(error))" } }
+        }
+    }
+
+    private func createWorkNamed(_ name: String) {
+        Task {
+            do {
+                let created = try await state.client.createWork(name: name)
+                await MainActor.run {
+                    changingWork = false; stagedWorkId = created._id; stagedWorkName = created.name ?? name
+                }
+            } catch { await MainActor.run { self.error = "Work create failed: \(describe(error))" } }
+        }
+    }
+
+    private func reloadLinked() {
+        Task {
+            do { let links = try await state.client.linkedNotes(noteId: noteId); await MainActor.run { linked = links } }
+            catch { await MainActor.run { self.error = "Linked notes failed: \(describe(error))" } }
+        }
+    }
+
+    private func linkByNick() {
+        let nick = linkNick.trimmingCharacters(in: .whitespaces)
+        guard !nick.isEmpty else { return }
+        Task {
+            do {
+                let own = try await state.client.nickFor(type: "note", id: noteId)
+                guard let ownKey = own.key, !ownKey.isEmpty else {
+                    await MainActor.run { self.error = "Could not resolve this note's nick." }; return
+                }
+                _ = try await state.client.linkNotes(leftNick: ownKey, rightNick: nick)
+                await MainActor.run { linkNick = "" }
+                reloadLinked()
+            } catch { await MainActor.run { self.error = "Link failed — check the nick." } }
+        }
+    }
+
+    private func unlink(_ n: Note) {
+        guard let other = n._id else { return }
+        Task {
+            do { try await state.client.unlinkNotes(a: noteId, b: other); reloadLinked() }
+            catch { await MainActor.run { self.error = "Unlink failed: \(describe(error))" } }
+        }
     }
 }
 

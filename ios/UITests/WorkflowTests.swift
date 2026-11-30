@@ -44,6 +44,36 @@ final class WorkflowTests: ParityTestCase {
                       "search did not land on the seeded note")
     }
 
+    /// U8 remainder: Edit on a list card edits inline — the
+    /// editor replaces the card in the list (no navigation to
+    /// the note page), Cancel restores the card untouched.
+    func testInlineEditOpensInList() {
+        launchSignedIn(theme: "light")
+        XCTAssertTrue(longNote.waitForExistence(timeout: 15),
+                      "seeded long note not on home")
+        // The first card starts selected, so its action bar is
+        // hittable (hover on Mac, selection everywhere).
+        let edit = app.buttons["Edit"].firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 10), "card Edit button missing")
+        edit.tap()
+        // Witness: the editor's Save button (a container
+        // accessibilityIdentifier does not surface through the
+        // row's note.row identifier — first inline run).
+        let save = app.buttons["Save"].firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 10),
+                      "inline editor did not replace the card")
+        // Still in the list: sibling rows remain on screen and
+        // no detail navigation happened (Notes bar, no Back).
+        XCTAssertTrue(app.descendants(matching: .any)["note.row"].exists,
+                      "list rows vanished under the inline editor")
+        XCTAssertTrue(app.textFields["notes.search"].exists,
+                       "Edit left the notes home instead of editing inline")
+        app.buttons["Cancel"].firstMatch.tap()
+        XCTAssertTrue(longNote.waitForExistence(timeout: 10),
+                      "card did not return after Cancel")
+        XCTAssertFalse(save.exists, "inline editor stayed after Cancel")
+    }
+
     func testStarToggleOnNoteDetail() {
         launchSignedIn(theme: "light")
         let row = app.descendants(matching: .any)["note.row"].firstMatch
