@@ -208,9 +208,13 @@ struct NoteStatusLine: View {
     }}
 
 /// Worn stripe (web wornClass, thresholds 5/20/50): a 4pt amber
-/// stripe down the row's left edge drawn as a background, so it
-/// never shifts layout (plan §2.4/U6). Tooltip/accessibility carry
-/// the count (web wornTitle).
+/// stripe showing how often the note/work has been opened,
+/// drawn as a background so it never shifts layout
+/// (plan §2.4/U6). It sits centered in the 20pt content-margin
+/// gutter left of the text — at the content's own leading edge
+/// it overprinted the first glyphs and clipped against the
+/// sidebar divider. Tooltip/accessibility carry the count
+/// (web wornTitle).
 struct WornBackground: ViewModifier {
     let openCount: Int?
 
@@ -220,6 +224,7 @@ struct WornBackground: ViewModifier {
                 Rectangle()
                     .fill(DS.worn.opacity(opacity))
                     .frame(width: 4)
+                    .offset(x: -(DS.Space.contentMargin / 2 + 2))
             }
         }
         if let title = wornTitle(openCount: openCount), DS.wornOpacity(openCount: openCount) != nil {
