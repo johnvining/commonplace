@@ -16,7 +16,8 @@ struct PileDetailView: View {
     var startNotesOnly: Bool = false
     @State private var pile: Pile?
     @State private var editor = EntityEditor<PileDraft>(empty: PileDraft())
-    @State private var notes: [Note] = []
+    /// Identity of the shared notes list (U7 embedded).
+    @State private var listGeneration = 0
     @State private var works: [Work] = []
     @State private var worksLoaded = false
     @State private var timeTotals: (total: Int, reading: Int, writing: Int, count: Int)?
@@ -142,12 +143,21 @@ struct PileDetailView: View {
             }
             if pile != nil {
             Section {
-                ForEach(notes, id: \.stableId) { n in
-                    NavigationLink { NoteDetailView(noteId: n._id ?? "") } label: {
-                        NoteFlowRow(note: n)
-                    }
-                }
-                if notes.count >= 500 { DSButton(title: "Load more") { loadMoreNotes() } }
+                NoteListView(
+                    fetchPage: { page in
+                        let r = try await state.client.pileNotesPaged(
+                            id: pileId,
+                            skip: (page - 1) * entityNotesPageSize,
+                            limit: entityNotesPageSize)
+                        return (r.value, r.total)
+                    },
+                    pageSize: entityNotesPageSize,
+                    embedded: true
+                )
+                .id(listGeneration)
+                .listRowInsets(EdgeInsets())
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
             }
             .navigationDestination(isPresented: $showingNewNote) {
                 NoteDetailView(noteId: newNoteId ?? "", editFirst: true)
@@ -219,9 +229,7 @@ struct PileDetailView: View {
             if let w = try? await state.client.pileWorks(id: pileId) {
                 await MainActor.run { works = w; worksLoaded = true }
             }
-            if let n = try? await state.client.pileNotes(id: pileId) {
-                await MainActor.run { notes = n }
-            }
+            // Notes fetch themselves in the shared list below.
             let tt = (try? await state.client.listTimeEntries(pile: pileId, limit: 1000)) ?? []
             let totals = pileTimeTotals(tt)
             await MainActor.run {
@@ -245,13 +253,6 @@ struct PileDetailView: View {
             } catch {
                 await MainActor.run { self.error = "Save failed — still editing: \(describe(error))" }
             }
-        }
-    }
-
-    private func loadMoreNotes() {
-        Task {
-            do { let more = try await state.client.pileNotes(id: pileId, skip: notes.count, limit: 500); await MainActor.run { notes += more } }
-            catch { await MainActor.run { self.error = "Load more failed: \(describe(error))" } }
         }
     }
 
