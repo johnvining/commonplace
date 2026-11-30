@@ -1,0 +1,32 @@
+[
+  {
+    "pass": true,
+    "platform": "ios",
+    "probe": "help-opens",
+    "note": "via More → Help & shortcuts — no hardware '?' on iPhone"
+  },
+  {
+    "pass": true,
+    "note": "via × button — no hardware Escape on iPhone",
+    "probe": "help-escape-closes",
+    "platform": "ios"
+  },
+  {
+    "probe": "quickbar-opens",
+    "platform": "ios",
+    "note": "",
+    "pass": true
+  },
+  {
+    "platform": "ios",
+    "note": "field keeps focus while typing",
+    "probe": "letters-type-in-field",
+    "pass": true
+  },
+  {
+    "pass": true,
+    "note": "via × button — no hardware Escape on iPhone",
+    "platform": "ios",
+    "probe": "escape-closes-quickbar"
+  }
+]

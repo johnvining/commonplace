@@ -57,10 +57,15 @@ with the U0 seams: `-UITesting -UITestServerURL <api>
 -UITestTheme light|dark` (fixed en_US locale, animations off).
 
 ```sh
-# Mac (host run; needs the seed serving on :3000)
+# Mac (host run; needs the seed serving on :3000). Ad-hoc sign:
+# CODE_SIGNING_ALLOWED=NO builds but Gatekeeper refuses to launch
+# the runner ("…is damaged"). First host run also needs TCC
+# Accessibility/Input Monitoring for the hosting terminal (or run
+# once from Xcode) — without it the runner hangs before connecting.
 xcodebuild test -project ios/Commonplace.xcodeproj -scheme ParityMac \
   -destination 'platform=macOS' -derivedDataPath ios/DerivedData \
-  -resultBundlePath /tmp/parity-mac.xcresult CODE_SIGNING_ALLOWED=NO
+  -resultBundlePath /tmp/parity-mac.xcresult \
+  CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY="-"
 
 # Extract named shots + keyboard results into parity/
 xcrun xcresulttool export attachments --path /tmp/parity-mac.xcresult \

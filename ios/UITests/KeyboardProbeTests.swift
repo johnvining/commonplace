@@ -29,7 +29,15 @@ final class KeyboardProbeTests: ParityTestCase {
         super.tearDown()
     }
 
-    func testNoteListKeyboardWalk() {
+    func testNoteListKeyboardWalk() throws {
+        #if os(iOS)
+        // Plain keys with no focused field need a hardware
+        // keyboard: XCUITest cannot synthesize them on iPhone
+        // ("Neither element nor any descendant has keyboard
+        // focus", first ParityIOS run 2026-11-29). Mac covers
+        // this walk; iPad needs a keyboard-attached run.
+        throw XCTSkip("hardware-keyboard walk — Mac (or iPad + keyboard) only")
+        #endif
         launchSignedIn(theme: "light")
         let firstRow = app.descendants(matching: .any)["note.row"].firstMatch
         XCTAssertTrue(firstRow.waitForExistence(timeout: 15))
@@ -63,17 +71,43 @@ final class KeyboardProbeTests: ParityTestCase {
         // Letters type (never trigger note-list keys behind it).
         app.typeText("jkoe")
         record("letters-type-in-field", field.exists, "field keeps focus while typing")
+        #if os(macOS)
         app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
         record("escape-closes-quickbar", !field.waitForExistence(timeout: 3) || !field.isHittable)
+        #else
+        // No hardware Escape on iPhone: the typeKey never reaches
+        // SwiftUI's onKeyPress(.escape) (first ParityIOS run).
+        // The touch dismiss is the × button (quickbar.close).
+        app.descendants(matching: .any)["quickbar.close"].firstMatch.tap()
+        record("escape-closes-quickbar", !field.waitForExistence(timeout: 3) || !field.isHittable,
+               "via × button — no hardware Escape on iPhone")
+        #endif
     }
 
-    func testHelpOverlayKeyboard() {
+    func testHelpOverlayKeyboard() throws {
         launchSignedIn(theme: "light")
-        app.typeText("?")
         let help = app.staticTexts.containing(
             NSPredicate(format: "label CONTAINS[c] 'keyboard shortcuts'")).firstMatch
+        #if os(macOS)
+        app.typeText("?")
         record("help-opens", help.waitForExistence(timeout: 10))
         app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
         record("help-escape-closes", !help.waitForExistence(timeout: 3))
+        #else
+        // '?' needs a hardware keyboard (see note-list walk).
+        // Touch path: More tab → "Help & shortcuts" (ContentView
+        // MoreView), close with the overlay's × (HelpOverlayView).
+        let more = app.tabBars.buttons["More"].firstMatch
+        guard more.exists else {
+            throw XCTSkip("no More tab bar on this size class — help touch path unmapped")
+        }
+        more.tap()
+        app.buttons["Help & shortcuts"].firstMatch.tap()
+        record("help-opens", help.waitForExistence(timeout: 10),
+               "via More → Help & shortcuts — no hardware '?' on iPhone")
+        app.buttons["×"].firstMatch.tap()
+        record("help-escape-closes", !help.waitForExistence(timeout: 3),
+               "via × button — no hardware Escape on iPhone")
+        #endif
     }
 }
