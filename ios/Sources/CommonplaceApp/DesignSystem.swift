@@ -319,8 +319,10 @@ struct InstantHelpModifier: ViewModifier {
 // area resolves the cursor (frontmost area wins) — this replaces
 // the old `handPointer` NSCursor push/pop stack, which could leave
 // the hand stuck when pushes/pops unbalanced on unmount/nesting
-// (plan §7). Runtime cursor behaviour stays probe-pending until
-// the U15 harness can look at it.
+// (plan §7). The tracking view must OVERLAY the control: as a
+// background it sits behind the button's opaque shaped fill, the
+// window discards its hidden cursor area, and the cursor never
+// changes (reported 2026-12-01 on sidebar rows and DS buttons).
 
 #if os(macOS)
 private final class DSCursorView: NSView {
@@ -332,6 +334,10 @@ private final class DSCursorView: NSView {
             options: [.cursorUpdate, .activeInKeyWindow, .inVisibleRect],
             owner: self
         ))
+    }
+    override func resetCursorRects() {
+        discardCursorRects()
+        addCursorRect(bounds, cursor: .pointingHand)
     }
     override func cursorUpdate(with event: NSEvent) {
         NSCursor.pointingHand.set()
@@ -352,7 +358,7 @@ extension View {
     @ViewBuilder func dsHandCursor(enabled: Bool = true) -> some View {
         #if os(macOS)
         if enabled {
-            background(DSCursorTracking().allowsHitTesting(false))
+            overlay(DSCursorTracking().allowsHitTesting(false))
         } else {
             self
         }

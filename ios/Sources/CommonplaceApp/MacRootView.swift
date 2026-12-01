@@ -77,6 +77,9 @@ struct MacRootView: View {
                     .help("\(state.maintenancePending) open maintenance tasks")
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .dsHandCursor()
         .tag(s.id)
     }
 
@@ -128,6 +131,7 @@ struct MacRootView: View {
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
+                                .dsHandCursor()
                                 if pin.pending == true {
                                     Text("Not synced yet")
                                         .font(DS.ui(DS.FontSize.micro)).foregroundStyle(DS.faint)
@@ -356,6 +360,7 @@ struct SidebarTimerView: View {
                     }
                 }
                 .buttonStyle(.plain)
+                .dsHandCursor()
                 .help("Open the Time section")
                 Spacer()
                 Button("Stop") {
@@ -373,6 +378,7 @@ struct SidebarTimerView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .buttonStyle(.plain)
+            .dsHandCursor()
             .help("Open the Time section")
         }
         .padding(.horizontal, DS.Space.lg)
