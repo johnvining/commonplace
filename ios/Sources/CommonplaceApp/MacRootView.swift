@@ -375,8 +375,8 @@ struct SidebarTimerView: View {
             .buttonStyle(.plain)
             .help("Open the Time section")
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, DS.Space.lg)
+        .padding(.vertical, DS.Space.md)
         .background(DS.hover)
         .overlay(Rectangle().fill(DS.hairline).frame(height: 1), alignment: .top)
         .task(id: state.timerSubjectKey) { await resolveSubject() }

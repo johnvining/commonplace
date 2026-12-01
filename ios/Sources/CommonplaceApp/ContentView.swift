@@ -22,7 +22,7 @@ struct ContentView: View {
                     Button("Retry") { Task { await state.validateSession(); await state.refreshPins() } }
                         .font(DS.ui(12, weight: .medium))
                 }
-                .padding(.horizontal, 12).padding(.vertical, 6)
+                .padding(.horizontal, DS.Space.lg).padding(.vertical, DS.Space.sm)
                 .background(DS.hover)
             }
             // Compact widths have no sidebar timer: the running

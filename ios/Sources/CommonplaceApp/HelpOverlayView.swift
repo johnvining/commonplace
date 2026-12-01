@@ -44,7 +44,7 @@ struct HelpOverlayView: View {
                                     HStack(spacing: 12) {
                                         Text(row.display)
                                             .font(DS.mono(11))
-                                            .padding(.horizontal, 5).padding(.vertical, 1)
+                                            .padding(.horizontal, DS.Space.kbdPadH).padding(.vertical, 1)
                                             .background(DS.surface)
                                             .overlay(RoundedRectangle(cornerRadius: DS.Radius.input).stroke(DS.hairline, lineWidth: 1))
                                             .clipShape(RoundedRectangle(cornerRadius: DS.Radius.input))

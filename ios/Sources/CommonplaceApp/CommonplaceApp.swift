@@ -225,7 +225,7 @@ struct ToastHostView: View {
                 Text(toast.message)
                     .font(DS.ui(DS.FontSize.lg))
                     .foregroundStyle(Color.white)
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, DS.Space.toastPadH)
                     .padding(.vertical, 10)
                     .background(DS.toastColor(toast.kind), in: RoundedRectangle(cornerRadius: DS.Radius.focusRing))
                     .shadow(color: .black.opacity(0.25), radius: 4, y: 2)

@@ -56,7 +56,7 @@ struct QuickBarView: View {
                             Text(searchError)
                                 .font(DS.ui(12)).foregroundStyle(DS.danger)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.top, 2).padding(.horizontal, 8)
+                                .padding(.top, 2).padding(.horizontal, DS.Space.md)
                         }
                         if dbType != nil && (!engine.matches.isEmpty || canCreateSuggestion) {
                             suggestionsList
@@ -99,7 +99,7 @@ struct QuickBarView: View {
                     .font(DS.ui(12, weight: .semibold))
                     .tracking(0.5)
                     .foregroundStyle(DS.accent)
-                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .padding(.horizontal, DS.Space.sm).padding(.vertical, 2)
                     .background(DS.accentSoft)
                     .clipShape(RoundedRectangle(cornerRadius: DS.Radius.pill))
             }
@@ -109,7 +109,7 @@ struct QuickBarView: View {
                 .font(DS.ui(16))
                 .focused($focused)
                 .dsNoAutofill()
-                .padding(.horizontal, 10)
+                .padding(.horizontal, DS.Space.buttonPadH)
                 .onChange(of: typedText) { onTextChange() }
                 .onSubmit { execute() }
                 .onKeyPress(.downArrow) { move(1); return .handled }
@@ -127,7 +127,7 @@ struct QuickBarView: View {
             }
             .buttonStyle(DSButtonStyle(size: .labelOnly))
             .accessibilityIdentifier(A11yID.quickBarClose)
-            .padding(.horizontal, 6)
+            .padding(.horizontal, DS.Space.sm)
         }
         .frame(height: DS.Space.topbarHeight)
         .overlay(alignment: .bottom) { Rectangle().fill(DS.hairline).frame(height: 1) }

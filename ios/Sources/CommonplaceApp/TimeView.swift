@@ -318,7 +318,7 @@ struct TimeView: View {
                             .foregroundStyle(opt.isUseRow ? DS.accent : DS.ink)
                             .lineLimit(1)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 10).padding(.vertical, 5)
+                            .padding(.horizontal, DS.Space.buttonPadH).padding(.vertical, 5)
                     }
                     .background(idx == subjectHighlight ? DS.accentSoft : Color.clear)
                     .contentShape(Rectangle())
@@ -331,7 +331,7 @@ struct TimeView: View {
                 Text("No matches — type a name and press Enter.")
                     .font(DS.ui(DS.FontSize.md))
                     .foregroundStyle(DS.muted)
-                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .padding(.horizontal, DS.Space.buttonPadH).padding(.vertical, 5)
             }
         }
         .background(DS.surface)

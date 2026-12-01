@@ -36,8 +36,8 @@ struct SearchView: View {
                 DSButton(title: "Search", submit: true) { submit() }
                     .disabled(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
+            .padding(.horizontal, DS.Space.buttonPadH)
+            .padding(.vertical, DS.Space.md)
             .background(DS.surface)
             .overlay(RoundedRectangle(cornerRadius: DS.Radius.focusRing).stroke(DS.hairline, lineWidth: 1))
             .clipShape(RoundedRectangle(cornerRadius: DS.Radius.focusRing))

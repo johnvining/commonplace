@@ -113,6 +113,8 @@ enum DS {
         static let sidebarWidth: CGFloat = 190
         static let buttonHeight: CGFloat = 28
         static let buttonPadH: CGFloat = 10
+        static let toastPadH: CGFloat = 14
+        static let kbdPadH: CGFloat = 5
         static let inputPadV: CGFloat = 6
         static let inputPadH: CGFloat = 8
         static let tagHeight: CGFloat = 19

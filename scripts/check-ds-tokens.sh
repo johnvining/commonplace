@@ -9,10 +9,12 @@
 #   - numeric cornerRadius literals (use DS.Radius.*)
 #   - the untokenized worn amber and raw .lineSpacing /
 #     .monospacedDigit (use DS.worn / .dsLineHeight / .tabularDigits)
+#   - raw horizontal margin literals (use DS.Space.*) so side
+#     margins stay on the one token scale
 #
 # Not yet enforced: on-scale font literals spelled as numbers instead
-# of DS.FontSize.* and generic spacing literals — they migrate as
-# their owning components are rebuilt (U2+).
+# of DS.FontSize.* and other generic spacing literals — they migrate
+# as their owning components are rebuilt (U2+).
 set -u
 cd "$(dirname "$0")/.." || exit 2
 SRC="ios/Sources/CommonplaceApp"
@@ -36,6 +38,7 @@ check "numeric cornerRadius (use DS.Radius.*)" 'cornerRadius: [0-9]'
 check "untokenized worn amber (use DS.worn)" '0\.769|196 / 255'
 check "raw lineSpacing (use .dsLineHeight)" '\.lineSpacing\('
 check "raw monospacedDigit (use .tabularDigits)" '\.monospacedDigit\(\)'
+check "raw horizontal margin literal (use DS.Space.*)" '\.padding\(\.horizontal, [0-9]'
 # U2 primitives: one owner each — deleted types and cursor/input
 # shortcuts must not come back (Components.swift included here; the
 # Tag component itself lives there, hence the constructor patterns).
