@@ -1779,6 +1779,9 @@ struct TypeaheadField: View {
         TextField(placeholder, text: $query)
             .font(DS.ui(DS.FontSize.lg))
             .dsNoAutofill()
+            // Same input chrome as every other form field: without
+            // it "Link a work…" rendered as bare placeholder text.
+            .dsInput(focused: $textFocused)
             .focused($textFocused)
             .onChange(of: focusSignal?.wrappedValue) { _, newValue in
                 if let newValue, newValue > 0 { textFocused = true }
