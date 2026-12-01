@@ -761,6 +761,51 @@ struct Tag: View {
     }
 }
 
+/// One linked note (web `.link.label` in Note.tsx): the nick
+/// alone in mono, muted, underline on hover — no chip, no
+/// preview row. In link-editing modes it carries a × that
+/// removes the link (web `.pill-remove.link-remove`).
+/// Height matches the tag row (19) so mixes of tags and nicks
+/// share one centre line.
+struct LinkedNick: View {
+    let nick: String
+    var action: (() -> Void)? = nil
+    var onRemove: (() -> Void)? = nil
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 2) {
+            Button {
+                action?()
+            } label: {
+                Text(nick)
+                    .font(DS.mono(DS.FontSize.xs))
+                    .foregroundStyle(DS.muted)
+                    .underline(hovering)
+                    .lineLimit(1)
+            }
+            .buttonStyle(.plain)
+            .disabled(action == nil)
+            .dsHandCursor(enabled: action != nil)
+            .help("Open linked note \(nick)")
+            .accessibilityLabel("Open linked note \(nick)")
+            if let onRemove {
+                Button(action: onRemove) {
+                    Text("×")
+                        .font(DS.ui(DS.FontSize.sm))
+                        .foregroundStyle(DS.muted)
+                }
+                .buttonStyle(.plain)
+                .dsHandCursor()
+                .help("Remove link")
+                .accessibilityLabel("Remove link to \(nick)")
+            }
+        }
+        .frame(height: DS.Space.tagHeight)
+        .onHover { hovering = $0 }
+    }
+}
+
 /// All idea/pile tags for a note on one clipped line (web clips the
 /// row instead of counting "+N").
 struct NoteTagRow: View {

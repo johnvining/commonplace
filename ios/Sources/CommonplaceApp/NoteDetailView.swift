@@ -60,13 +60,14 @@ struct NoteDetailView: View {
     /// anywhere in a List row makes the whole row navigate, so
     /// clicking the note text used to open the work.
     private enum CardRoute: Identifiable, Hashable {
-        case author(String), work(String), idea(String), pile(String)
+        case author(String), work(String), idea(String), pile(String), note(String)
         var id: String {
             switch self {
             case .author(let v): return "author-" + v
             case .work(let v): return "work-" + v
             case .idea(let v): return "idea-" + v
             case .pile(let v): return "pile-" + v
+            case .note(let v): return "note-" + v
             }
         }
     }
@@ -386,15 +387,15 @@ struct NoteDetailView: View {
                 }
                 // (Read-mode tags live in the reading card now, right-
                 // aligned under the text — nothing more to render here.)
-                if mode == .editLinks || !linked.isEmpty {
+                if mode == .editLinks {
                     Section("Linked notes") {
-                        ForEach(linked, id: \.stableId) { n in
-                            HStack {
-                                NavigationLink { NoteDetailView(noteId: n._id ?? "") } label: {
-                                    NoteRow(note: n)
-                                }
-                                if mode == .editLinks {
-                                    DSButton(title: "Unlink") { unlink(n) }
+                        if !linked.isEmpty {
+                            FlowLayout(spacing: 8) {
+                                ForEach(linked, id: \.stableId) { n in
+                                    if let id = n._id, let nick = n.nick, !nick.isEmpty {
+                                        LinkedNick(nick: nick, action: { cardRoute = .note(id) },
+                                                   onRemove: { unlink(n) })
+                                    }
                                 }
                             }
                         }
@@ -431,6 +432,7 @@ struct NoteDetailView: View {
             case .work(let id): WorkDetailView(workId: id)
             case .idea(let id): IdeaDetailView(ideaId: id)
             case .pile(let id): PileDetailView(pileId: id)
+            case .note(let id): NoteDetailView(noteId: id)
             }
         }
         .navigationTitle(note.map { notePageTitle(title: $0.title, text: $0.text, nick: $0.nick) } ?? "Note")
@@ -897,13 +899,13 @@ struct NoteDetailView: View {
             // YearUrlCombo (web form) — no separate lines,
             // and the citation follows the take (web order).
             citationLine(note: note)
-            // Piles/ideas (and people/work) tags at
-            // the top of the page, right-aligned, in
-            // the web's square kind-tag format. In edit-piles/
-            // edit-ideas the pill editor below owns that row, so
-            // the card skips it (web does the same).
+            // Piles/ideas/people tags plus linked-note nicks,
+            // right-aligned in the web's formats (square kind
+            // tags, mono plain links). The active mode's editor
+            // below owns its kind: piles, ideas, or links.
             if !(note.piles ?? []).isEmpty || !(note.ideas ?? []).isEmpty
-                || !(note.people ?? []).isEmpty {
+                || !(note.people ?? []).isEmpty
+                || (mode != .editLinks && !linked.isEmpty) {
                 HStack(alignment: .top, spacing: 0) {
                     Spacer(minLength: 24)
                     FlowLayout(spacing: 4) {
@@ -919,6 +921,13 @@ struct NoteDetailView: View {
                         }
                         ForEach(note.people ?? [], id: \.id) { a in
                             Tag(kind: .person, name: a.name ?? "") { cardRoute = .author(a.id) }
+                        }
+                        if mode != .editLinks {
+                            ForEach(linked, id: \.stableId) { n in
+                                if let id = n._id, let nick = n.nick, !nick.isEmpty {
+                                    LinkedNick(nick: nick) { cardRoute = .note(id) }
+                                }
+                            }
                         }
                     }
                 }

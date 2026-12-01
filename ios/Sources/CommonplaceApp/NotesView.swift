@@ -1339,8 +1339,8 @@ struct NoteCardView: View {
                         Tag(kind: .person, name: a.name ?? "") { router.push(.author(id: a.id)) }
                     }
                     ForEach(linked, id: \.stableId) { n in
-                        if let id = n._id {
-                            Tag(kind: .person, name: notePinLabel(n)) {
+                        if let id = n._id, let nick = n.nick, !nick.isEmpty {
+                            LinkedNick(nick: nick) {
                                 router.push(.note(id: id, editFirst: false))
                             }
                         }
@@ -1676,11 +1676,16 @@ struct NoteInlineEditor: View {
     private var linksEditor: some View {
         VStack(alignment: .leading, spacing: DS.Space.md) {
             DSLabel(text: "Linked notes")
-            ForEach(linked, id: \.stableId) { n in
-                HStack {
-                    NoteRow(note: n)
-                    Spacer()
-                    DSButton(title: "Unlink") { unlink(n) }
+            if !linked.isEmpty {
+                FlowLayout(spacing: 8) {
+                    ForEach(linked, id: \.stableId) { n in
+                        if let id = n._id, let nick = n.nick, !nick.isEmpty {
+                            LinkedNick(nick: nick, action: {
+                                onClose()
+                                router.push(.note(id: id, editFirst: false))
+                            }, onRemove: { unlink(n) })
+                        }
+                    }
                 }
             }
             HStack {
