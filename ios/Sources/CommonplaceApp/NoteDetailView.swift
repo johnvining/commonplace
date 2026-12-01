@@ -221,7 +221,11 @@ struct NoteDetailView: View {
                         }
                         if dirty { Text("Unsaved changes").font(DS.ui(11)).foregroundStyle(DS.danger) }
                     } else {
+                        // Same row insets as the reading card below
+                        // so status/title/text share one left edge
+                        // (default List insets left them staggered).
                         NoteStatusLine(note: note)
+                        .listRowInsets(EdgeInsets(top: DS.Space.sm, leading: DS.Space.contentMargin, bottom: 0, trailing: DS.Space.contentMargin))
                         // Reading card like the web note: image on top,
                         // serif title, take in italics. (No accent edge:
                         // on the web the blue bar means keyboard-selected,
@@ -899,15 +903,13 @@ struct NoteDetailView: View {
             // YearUrlCombo (web form) — no separate lines,
             // and the citation follows the take (web order).
             citationLine(note: note)
-            // Piles/ideas/people tags plus linked-note nicks,
-            // right-aligned in the web's formats (square kind
-            // tags, mono plain links). The active mode's editor
-            // below owns its kind: piles, ideas, or links.
+            // Piles/ideas/people tags plus linked-note nicks at
+            // the text's own left edge, like list cards and the
+            // web (square kind tags, mono plain links). The
+            // active mode's editor below owns its kind.
             if !(note.piles ?? []).isEmpty || !(note.ideas ?? []).isEmpty
                 || !(note.people ?? []).isEmpty
                 || (mode != .editLinks && !linked.isEmpty) {
-                HStack(alignment: .top, spacing: 0) {
-                    Spacer(minLength: 24)
                     FlowLayout(spacing: 4) {
                         if mode != .editPiles {
                             ForEach(note.piles ?? [], id: \.id) { p in
@@ -930,7 +932,6 @@ struct NoteDetailView: View {
                             }
                         }
                     }
-                }
             }
         }
         .padding(.vertical, 2)
