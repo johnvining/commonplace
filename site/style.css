@@ -1556,6 +1556,8 @@ div .top-bar {
   display: flex;
   align-items: center;
   gap: 4px;
+  flex: 1;
+  min-width: 0;
 }
 .note-mode-edit > :first-child {
   flex: 1;
