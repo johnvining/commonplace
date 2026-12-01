@@ -227,7 +227,11 @@ struct NoteDetailView: View {
                         // and this note is not in a selection.)
                         readingCard(note: note)
                         .listRowInsets(.readingRow)
-                        .listRowBackground(DS.background)
+                        // Clear, like the embedded-list sections:
+                        // forcing the page token (#111214 dark)
+                        // on this one row made it a black slab
+                        // against the List's own dark-grey rows.
+                        .listRowBackground(Color.clear)
                     }
                 }
                 .listRowSeparator(.hidden)
