@@ -256,25 +256,21 @@ struct ThemeToggleButton: View {
     }
 }
 
-/// Wordmark/home affordance per the native-toolbar default (§6.3):
-/// the web's "commonplace" title-link as a toolbar item, beside
-/// the visible Theme control. Applied to section/tab roots only.
+/// Visible Theme control in the toolbar (§6.3 native toolbar,
+/// minus the wordmark: native has the sidebar Notes item plus
+/// the `h` Home key, so a "commonplace" Home pill — the web's
+/// only home link — was redundant chrome). Applied to
+/// section/tab roots only.
 struct ChromeToolbarModifier: ViewModifier {
-    @EnvironmentObject var state: AppState
-    @EnvironmentObject var router: AppRouter
-    /// MacRoot keeps visited sections mounted (hidden) for speed;
-    /// SwiftUI still merges their toolbar items into the window,
-    /// so only the active section may contribute the wordmark and
-    /// Theme control — otherwise each prewarmed section adds a pair.
+    /// Shells that keep inactive sections/tabs mounted pass false
+    /// for them: SwiftUI merges toolbar items from hidden stacks
+    /// into the window, which duplicated this control per section.
     var isActive: Bool = true
 
     func body(content: Content) -> some View {
         if isActive {
             content.toolbar {
                 ToolbarItemGroup(placement: .automatic) {
-                    Button("commonplace") { router.navigate(to: .notes) }
-                        .font(DS.ui(DS.FontSize.md, weight: .semibold))
-                        .help("Home (h)")
                     ThemeToggleButton()
                 }
             }
