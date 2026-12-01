@@ -952,7 +952,8 @@ struct NoteDetailView: View {
             takeStyle: takeStyle,
             isFocused: focusedField == field,
             onFocus: { focusedField = field },
-            onTab: { backward in advanceFromMultiline(field, backward: backward) }
+            onTab: { backward in advanceFromMultiline(field, backward: backward) },
+            onToggleQuickBar: { state.quickBarOpen.toggle() }
         )
         .dsInput(isFocused: focusedField == field)
         #else
@@ -1463,6 +1464,7 @@ private struct MacMultilineField: NSViewRepresentable {
     var isFocused: Bool
     var onFocus: () -> Void
     var onTab: (Bool) -> Void
+    var onToggleQuickBar: (() -> Void)? = nil
 
     private var effectiveFont: NSFont {
         guard takeStyle else { return font }
@@ -1532,6 +1534,19 @@ private struct MacMultilineField: NSViewRepresentable {
             }
             if commandSelector == #selector(NSResponder.insertBacktab(_:)) {
                 parent.onTab(true); return true
+            }
+            // Ctrl+O reaches NSTextView as insertNewlineIgnoring-
+            // FieldEditor and never reaches SwiftUI's onKeyPress;
+            // the web's document handler toggles the quick bar for
+            // it even inside textareas, so forward it when the
+            // originating event really is Ctrl+O (keyCode 31).
+            if commandSelector == #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)),
+               let event = NSApp.currentEvent,
+               event.keyCode == 31,
+               event.modifierFlags.intersection([.control, .command, .option]) == .control,
+               let onToggleQuickBar = parent.onToggleQuickBar {
+                onToggleQuickBar()
+                return true
             }
             return false
         }
