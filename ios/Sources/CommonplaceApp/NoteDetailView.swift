@@ -925,7 +925,7 @@ struct NoteDetailView: View {
                         if mode != .editLinks {
                             ForEach(linked, id: \.stableId) { n in
                                 if let id = n._id, let nick = n.nick, !nick.isEmpty {
-                                    LinkedNick(nick: nick) { cardRoute = .note(id) }
+                                    LinkedNick(nick: nick, action: { cardRoute = .note(id) })
                                 }
                             }
                         }

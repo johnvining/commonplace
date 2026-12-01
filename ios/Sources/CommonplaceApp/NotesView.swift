@@ -1340,9 +1340,9 @@ struct NoteCardView: View {
                     }
                     ForEach(linked, id: \.stableId) { n in
                         if let id = n._id, let nick = n.nick, !nick.isEmpty {
-                            LinkedNick(nick: nick) {
+                            LinkedNick(nick: nick, action: {
                                 router.push(.note(id: id, editFirst: false))
-                            }
+                            })
                         }
                     }
                 }
