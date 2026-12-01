@@ -112,6 +112,17 @@ struct QuickBarView: View {
                 .padding(.horizontal, DS.Space.buttonPadH)
                 .onChange(of: typedText) { onTextChange() }
                 .onSubmit { execute() }
+                // Web Tab moves DOM focus into the option buttons
+                // (panel rows are unfocusable; field keeps focus).
+                // First Tab chooses the highlight; further Tabs
+                // cycle with wraparound. The phases form (not
+                // the exact-key form) so Shift is visible for
+                // Shift+Tab going backwards.
+                .onKeyPress(phases: .down) { press in
+                    guard press.key == .tab, suggestionRowCount > 0 else { return .ignored }
+                    tabMove(backward: press.modifiers.contains(.shift))
+                    return .handled
+                }
                 .onKeyPress(.downArrow) { move(1); return .handled }
                 .onKeyPress(.upArrow) { move(-1); return .handled }
                 .onKeyPress(.escape) { escape(); return .handled }
@@ -177,6 +188,25 @@ struct QuickBarView: View {
     private func move(_ delta: Int) {
         if suggestionRowCount > 0 { highlightChosen = true }
         engine.move(delta, count: suggestionRowCount)
+    }
+
+    /// Web Tab focus semantics (Autocomplete.tsx): Tab enters the
+    /// option list, further Tabs cycle with wraparound (Shift+Tab
+    /// backwards), Enter picks the focused row. Native rows are
+    /// unfocusable, so the highlight plays the focused row and Enter
+    /// still picks it via `highlightChosen`; arrows clamp as before.
+    private func tabMove(backward: Bool) {
+        let count = suggestionRowCount
+        guard count > 0 else { return }
+        if !highlightChosen {
+            highlightChosen = true
+            engine.highlighted = backward ? count - 1 : 0
+            engine.isOpen = true
+            return
+        }
+        let delta = backward ? -1 : 1
+        engine.highlighted = (engine.highlighted + delta + count) % count
+        engine.isOpen = true
     }
 
     private func onTextChange() {
