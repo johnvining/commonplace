@@ -182,6 +182,7 @@ struct MenuTimerView: View {
                     }
                 }
                 .buttonStyle(.plain)
+                .dsHandCursor()
                 .help(state.timerIsRunning ? "Log current timer and start this one" : "Start timer")
             }
         }

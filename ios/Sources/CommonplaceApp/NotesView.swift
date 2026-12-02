@@ -1320,6 +1320,7 @@ struct NoteCardView: View {
                                     .clipShape(RoundedRectangle(cornerRadius: DS.Radius.panel))
                             }
                             .buttonStyle(.plain)
+                            .dsHandCursor()
                             .focusable(isSelected)
                             .help("Image beside text (Ctrl+I)")
                             .accessibilityLabel("Open image \(i) beside text")
@@ -1850,6 +1851,7 @@ struct ClampedNoteText: View {
             if overflows && !expanded {
                 Button("Show more") { onExpand() }
                     .buttonStyle(.plain)
+                    .dsHandCursor()
                     .font(DS.ui(DS.FontSize.sm))
                     .foregroundStyle(DS.accent)
                     .focusable(linksFocusable)
@@ -2324,6 +2326,7 @@ struct NoteLightboxView: View {
                             .background(Circle().fill(.white.opacity(0.12)))
                     }
                     .buttonStyle(.plain)
+                    .dsHandCursor()
                     .keyboardShortcut(.escape)
                     .help("Close (Esc)")
                     .accessibilityLabel("Close lightbox")
@@ -2346,6 +2349,7 @@ struct NoteLightboxView: View {
                 .background(Circle().fill(.white.opacity(0.12)))
         }
         .buttonStyle(.plain)
+        .dsHandCursor(enabled: !disabled)
         .disabled(disabled)
         .opacity(disabled ? 0.2 : 1)
         .help(label)

@@ -31,6 +31,7 @@ struct SearchView: View {
                         Image(systemName: "xmark.circle.fill").foregroundStyle(DS.faint)
                     }
                     .buttonStyle(.plain)
+                    .dsHandCursor()
                     .accessibilityLabel("Clear search")
                 }
                 DSButton(title: "Search", submit: true) { submit() }

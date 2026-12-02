@@ -140,6 +140,7 @@ struct ClickableLabel: View {
     var body: some View {
         Button(title, action: action)
             .buttonStyle(.plain)
+            .dsHandCursor()
             .font(DS.ui(DS.FontSize.xs))
             .foregroundStyle(DS.ink)
             .padding(.horizontal, DS.Space.sm)

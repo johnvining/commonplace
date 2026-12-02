@@ -108,6 +108,7 @@ struct PileDetailView: View {
                             Text("Open in Time log").font(DS.ui(DS.FontSize.sm)).foregroundStyle(DS.accent)
                         }
                         .buttonStyle(.plain)
+                        .dsHandCursor()
                     }
                     .padding(.horizontal, DS.Space.xl)
                     .padding(.vertical, DS.Space.md)

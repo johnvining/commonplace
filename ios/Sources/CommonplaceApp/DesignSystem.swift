@@ -330,39 +330,41 @@ struct InstantHelpModifier: ViewModifier {
 // MARK: - Cursor ownership (shared styles only, plan §2.2)
 //
 // The pointing-hand cursor is owned here, by the shared button/tag
-// styles, never sprinkled per page. On macOS an AppKit tracking
-// area resolves the cursor (frontmost area wins) — this replaces
-// the old `handPointer` NSCursor push/pop stack, which could leave
-// the hand stuck when pushes/pops unbalanced on unmount/nesting
-// (plan §7). The tracking view must OVERLAY the control: as a
-// background it sits behind the button's opaque shaped fill, the
-// window discards its hidden cursor area, and the cursor never
-// changes (reported 2026-12-01 on sidebar rows and DS buttons).
+// styles, never sprinkled per page. Two mechanisms that looked
+// right did nothing (verified by cursor-in-frame captures,
+// 2026-12): a hit-test-transparent AppKit tracking view (behind
+// opaque fills as a background, still ignored as an overlay) and
+// SwiftUI pointerStyle(.link), which does not drive the macOS
+// cursor shape over Buttons. What the platform honors everywhere
+// is the thing hover already drives for fills — so the modifier
+// pushes the hand on hover entry and pops it on exit/disappear,
+// with per-instance state so pushes and pops stay balanced when
+// nested or unmounted (the old `handPointer` bug, plan §7).
 
 #if os(macOS)
-private final class DSCursorView: NSView {
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        trackingAreas.forEach { removeTrackingArea($0) }
-        addTrackingArea(NSTrackingArea(
-            rect: bounds,
-            options: [.cursorUpdate, .activeInKeyWindow, .inVisibleRect],
-            owner: self
-        ))
-    }
-    override func resetCursorRects() {
-        discardCursorRects()
-        addCursorRect(bounds, cursor: .pointingHand)
-    }
-    override func cursorUpdate(with event: NSEvent) {
-        NSCursor.pointingHand.set()
-    }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-}
+private struct DSHandCursor: ViewModifier {
+    var enabled: Bool
+    @State private var pushed = false
 
-private struct DSCursorTracking: NSViewRepresentable {
-    func makeNSView(context: Context) -> DSCursorView { DSCursorView() }
-    func updateNSView(_ nsView: DSCursorView, context: Context) {}
+    func body(content: Content) -> some View {
+        content
+            .onHover { inside in
+                guard enabled else { return }
+                if inside, !pushed {
+                    NSCursor.pointingHand.push()
+                    pushed = true
+                } else if !inside, pushed {
+                    NSCursor.pop()
+                    pushed = false
+                }
+            }
+            .onDisappear {
+                if pushed {
+                    NSCursor.pop()
+                    pushed = false
+                }
+            }
+    }
 }
 #endif
 
@@ -372,20 +374,7 @@ extension View {
     /// cursor by using those primitives (plan §2.2).
     @ViewBuilder func dsHandCursor(enabled: Bool = true) -> some View {
         #if os(macOS)
-        if enabled {
-            if #available(macOS 15.0, *) {
-                // System pointer style: SwiftUI resolves it per
-                // view, including inside List rows where AppKit
-                // cursor rects get overridden by the table.
-                pointerStyle(.link)
-            } else {
-                overlay(DSCursorTracking()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .allowsHitTesting(false))
-            }
-        } else {
-            self
-        }
+        modifier(DSHandCursor(enabled: enabled))
         #else
         self
         #endif
@@ -629,6 +618,7 @@ struct DSButton: View {
     var disabledOpacity: Double = DS.disabledOpacity
     var action: () -> Void
     @FocusState private var focused: Bool
+    @Environment(\.isEnabled) private var isEnabled
 
     private var helpText: String? {
         if let help { return help }
@@ -646,6 +636,10 @@ struct DSButton: View {
             size: size, selected: selected, position: position,
             disabledOpacity: disabledOpacity, isFocused: focused
         ))
+        // On the Button itself, not only inside the style's label:
+        // pointerStyle on the styled label never took (buttons
+        // stayed arrow while sidebar rows got the hand).
+        .dsHandCursor(enabled: isEnabled)
         .focused($focused)
         .dsTabbable(tabbable)
         .dsSubmit(submit)
@@ -672,6 +666,7 @@ struct DSIconButton: View {
                 .font(DS.ui(15, weight: .medium))
         }
         .buttonStyle(DSButtonStyle(size: .icon, selected: selected, isFocused: focused))
+        .dsHandCursor()
         .focused($focused)
         .dsTabbable(tabbable)
         .instantHelp(shortcut.map { "\(label) (\($0))" } ?? label)
