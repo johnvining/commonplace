@@ -2378,7 +2378,7 @@ mark.search-highlight {
 }
 .time-scope-when { margin-left: auto; font-size: var(--font-size-sm); color: var(--muted); }
 .time-total { font-family: $reading_font; font-size: 19px; }
-.time-table th { font-size: var(--font-size-xs); }
+.time-table th { font-size: var(--font-size-sm); }
 .time-table td { font-size: var(--font-size-md); }
 .time-table td:nth-child(n+2) { font-family: $sans_font; }
 
@@ -2584,7 +2584,7 @@ mark.search-highlight {
   font-family: $sans_font;
 }
 .time-table th {
-  font-size: var(--font-size-xs); font-family: $sans_font;
+  font-size: var(--font-size-sm); font-family: $sans_font;
   text-transform: uppercase; letter-spacing: 0.04em; color: $grey3;
   font-weight: normal; text-align: left; padding: 4px 16px 4px 0;
 }

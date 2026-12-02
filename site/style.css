@@ -4432,7 +4432,7 @@ a.grid-link > a {
 }
 
 .time-table th {
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
 }
 
 .time-table td {
@@ -4896,7 +4896,7 @@ a.grid-link > a {
 }
 
 .time-table th {
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   text-transform: uppercase;
   letter-spacing: 0.04em;
