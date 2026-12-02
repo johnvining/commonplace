@@ -227,16 +227,22 @@ struct NoteDetailView: View {
                         NoteStatusLine(note: note)
                         .listRowInsets(EdgeInsets(top: DS.Space.sm, leading: DS.Space.contentMargin, bottom: 0, trailing: DS.Space.contentMargin))
                         // Reading card like the web note: image on top,
-                        // serif title, take in italics. (No accent edge:
-                        // on the web the blue bar means keyboard-selected,
-                        // and this note is not in a selection.)
+                        // serif title, take in italics. On its own page
+                        // the web note IS the selected note, so it
+                        // carries the selected ground, accent bar,
+                        // and worn stripe here too.
                         readingCard(note: note)
+                        .wornBackground(openCount: note.openCount)
+                        // Bar at the row edge, like HairlineRow: the
+                        // card's own leading edge is the text edge
+                        // (row insets sit outside), so step back by
+                        // the margin instead of striking the glyphs.
+                        .overlay(alignment: .leading) {
+                            Rectangle().fill(DS.accent).frame(width: 2)
+                                .offset(x: -DS.Space.contentMargin)
+                        }
                         .listRowInsets(.readingRow)
-                        // Clear, like the embedded-list sections:
-                        // forcing the page token (#111214 dark)
-                        // on this one row made it a black slab
-                        // against the List's own dark-grey rows.
-                        .listRowBackground(Color.clear)
+                        .listRowBackground(DS.hover)
                     }
                 }
                 .listRowSeparator(.hidden)
