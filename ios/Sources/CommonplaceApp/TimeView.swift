@@ -519,7 +519,7 @@ struct TimeView: View {
                     HStack(spacing: 0) {
                         Rectangle().fill(DS.accent)
                             .frame(width: proxy.size.width * CGFloat(pct) / 100)
-                        Rectangle().fill(DS.faint)
+                        Rectangle().fill(DS.pile)
                             .frame(width: proxy.size.width * CGFloat(100 - pct) / 100)
                     }
                 }
@@ -601,9 +601,16 @@ struct TimeView: View {
         .timeCard()
     }
 
+    /// Slight per-kind tint (#419, shared with web): Reading is
+    /// the accent blue, Writing the pile purple. Text/bars only —
+    /// no new grounds, so rows stay quiet.
+    private func kindColor(_ kind: String?) -> Color {
+        kind == "writing" ? DS.pile : DS.accent
+    }
+
     private func kindPill(kind: String, minutes: Int) -> some View {
         Text("\(formatMinutes(minutes)) \(kind.capitalized)")
-            .font(DS.ui(DS.FontSize.sm)).tabularDigits().foregroundStyle(DS.ink)
+            .font(DS.ui(DS.FontSize.sm)).tabularDigits().foregroundStyle(kindColor(kind))
             .padding(.horizontal, DS.Space.tagPadH)
             .frame(height: DS.Space.tagHeight)
             .overlay(RoundedRectangle(cornerRadius: DS.Radius.pill).stroke(DS.hairline, lineWidth: 1))
@@ -616,6 +623,7 @@ struct TimeView: View {
             Spacer()
             ForEach(["Reading", "Writing", "Total"], id: \.self) { label in
                 Text(label).frame(width: 56, alignment: .trailing)
+                    .foregroundStyle(label == "Total" ? DS.faint : kindColor(label.lowercased()))
             }
         }
         .font(DS.ui(10, weight: .semibold)).tracking(0.6).foregroundStyle(DS.faint)
@@ -999,6 +1007,7 @@ private struct TimeEntryRowView: View {
         HStack(spacing: DS.Space.md) {
             Text((entry.kind ?? "").capitalized)
                 .font(DS.ui(12))
+                .foregroundStyle(entry.kind == "writing" ? DS.pile : DS.accent)
                 .frame(width: 64, height: DS.Space.tagHeight)
                 .overlay(RoundedRectangle(cornerRadius: DS.Radius.pill).stroke(DS.hairline, lineWidth: 1))
                 .clipShape(RoundedRectangle(cornerRadius: DS.Radius.pill))

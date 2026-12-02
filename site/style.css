@@ -4414,7 +4414,7 @@ a.grid-link > a {
 }
 
 .time-split-writing {
-  background: var(--faint);
+  background: var(--pile);
 }
 
 .time-scope-tabs {
@@ -4814,6 +4814,15 @@ a.grid-link > a {
   white-space: nowrap;
 }
 
+/* Kinds are told apart by a slight text colour only (#419). */
+.time-kind-reading {
+  color: var(--accent);
+}
+
+.time-kind-writing {
+  color: var(--pile);
+}
+
 .time-scope-tabs {
   display: flex;
   align-items: center;
@@ -4864,7 +4873,7 @@ a.grid-link > a {
 }
 
 .time-split-writing {
-  background: var(--faint);
+  background: var(--pile);
 }
 
 .time-table-title {

@@ -2376,7 +2376,7 @@ mark.search-highlight {
   overflow: hidden; background: var(--hairline); margin: 2px 0 6px;
 }
 .time-split-reading { background: var(--accent); }
-.time-split-writing { background: var(--faint); }
+.time-split-writing { background: var(--pile); }
 
 .time-scope-tabs {
   display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 10px;
@@ -2558,6 +2558,9 @@ mark.search-highlight {
   color: var(--muted); background: transparent;
   border: 1px solid var(--hairline); border-radius: 2px; white-space: nowrap;
 }
+/* Kinds are told apart by a slight text colour only (#419). */
+.time-kind-reading { color: var(--accent); }
+.time-kind-writing { color: var(--pile); }
 
 // Analysis
 .time-scope-tabs { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
@@ -2573,7 +2576,7 @@ mark.search-highlight {
   overflow: hidden; background: var(--hairline); margin: 2px 0 6px;
 }
 .time-split-reading { background: var(--accent); }
-.time-split-writing { background: var(--faint); }
+.time-split-writing { background: var(--pile); }
 .time-table-title { margin: 16px 0 4px; }
 .time-table {
   border-collapse: collapse; margin-bottom: 8px;
