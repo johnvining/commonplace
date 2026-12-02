@@ -709,8 +709,11 @@ struct NoteListView: View {
     }
 
     private func tileBody(_ notes: [Note]) -> some View {
+        // 210 fits exactly four tiles across the capped measure
+        // (962pt), so wide windows show four up like the web's
+        // tiles while narrow widths still collapse to 1-2.
         LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 240), spacing: 12)],
+            columns: [GridItem(.adaptive(minimum: 210), spacing: 12)],
             alignment: .leading, spacing: 12
         ) {
             ForEach(Array(notes.enumerated()), id: \.element.stableId) { idx, n in
