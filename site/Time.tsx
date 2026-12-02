@@ -289,7 +289,7 @@ function Time(props: any) {
 
   const subjectLabelForKey = (key: string): string => {
     const s = subjects.find((x: any) => x.key === key)
-    if (s) return s.pile ? s.pile.name + (s.title ? ` — ${s.title}` : '') : s.work ? s.work.name + (s.title ? ` — ${s.title}` : '') : s.title ?? key
+    if (s) return s.pile ? s.pile.name : s.work ? s.work.name : s.title ?? key
     const pin = starred.find((p: any) => p.id === key)
     if (pin?.label) return pin.label
     if (key.startsWith('title:')) return key.slice(6)
@@ -816,14 +816,12 @@ function Time(props: any) {
                                 </Link>
                               </>
                             ) : null}
-                            {e.title ? ` — ${e.title}` : null}
                           </>
                         ) : e.work?._id ? (
                           <>
                             <Link to={'/work/' + e.work._id}>
                               <em>{e.work.name ?? 'Work'}</em>
                             </Link>
-                            {e.title ? ` — ${e.title}` : null}
                           </>
                         ) : (
                           e.title || 'Untitled'

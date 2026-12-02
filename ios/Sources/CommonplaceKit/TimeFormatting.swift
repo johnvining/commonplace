@@ -212,11 +212,13 @@ public func resolveTimeSubject(
 /// The composite display label for a recent subject (web:
 /// `pile.name — title` / `work.name — title` / title).
 public func timeSubjectLabel(_ subject: RecentSubject) -> String {
+    // Pile/work IS the subject: appending its title reads the
+    // subject twice (#407). Titles show only for title subjects.
     if let pile = subject.pile?.name {
-        return subject.title.map { "\(pile) — \($0)" } ?? pile
+        return pile
     }
     if let work = subject.work?.name {
-        return subject.title.map { "\(work) — \($0)" } ?? work
+        return work
     }
     return subject.title ?? subject.key
 }

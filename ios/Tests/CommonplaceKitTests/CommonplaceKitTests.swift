@@ -117,7 +117,7 @@ final class TimeSubjectServiceTests: XCTestCase {
         let recents = [RecentSubject(key: "pile:\(pileHex)", title: "Notes",
                                      pile: .init(id: pileHex, name: "Reading Pile"))]
         XCTAssertEqual(timeSubjectLabel(key: "pile:\(pileHex)", recents: recents),
-                       "Reading Pile — Notes")
+                       "Reading Pile")
     }
 
     func testEntrySubjectKeyPileWinsAndUntitledFallback() throws {

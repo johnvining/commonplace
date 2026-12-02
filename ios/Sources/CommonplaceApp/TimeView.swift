@@ -1047,18 +1047,10 @@ private struct TimeEntryRowView: View {
                     Text("·").foregroundStyle(DS.muted)
                     workLink(work)
                 }
-                if let title = entry.title, !title.isEmpty {
-                    Text("— \(title)").font(DS.reading(DS.FontSize.md))
-                        .foregroundStyle(DS.ink).lineLimit(1)
-                }
             }
         } else if let work = entry.work {
             HStack(spacing: DS.Space.xs) {
                 workLink(work)
-                if let title = entry.title, !title.isEmpty {
-                    Text("— \(title)").font(DS.reading(DS.FontSize.md))
-                        .foregroundStyle(DS.ink).lineLimit(1)
-                }
             }
         } else {
             Text(entry.title?.isEmpty == false ? entry.title! : "Untitled")
