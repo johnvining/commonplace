@@ -1443,38 +1443,69 @@ struct UnifiedViewSelector: View {
 struct FlowLayout: Layout {
     var spacing: CGFloat = 6
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let maxWidth = proposal.width ?? .infinity
+    /// Rows of (subview, measured size) wrapped at `maxWidth`.
+    /// Items are vertically centred in their row (web flex
+    /// `align-items: center`), so mixed-height rows (a 36pt field
+    /// beside 28pt buttons) share one centre line instead of
+    /// stair-stepping from the top.
+    private func rows(maxWidth: CGFloat, subviews: Subviews) -> [[(LayoutSubview, CGSize)]] {
+        var all: [[(LayoutSubview, CGSize)]] = []
+        var row: [(LayoutSubview, CGSize)] = []
         var x: CGFloat = 0
-        var y: CGFloat = 0
-        var rowHeight: CGFloat = 0
         for sub in subviews {
             let size = sub.sizeThatFits(.unspecified)
             if x > 0 && x + size.width > maxWidth {
+                all.append(row)
+                row = []
                 x = 0
-                y += rowHeight + spacing
-                rowHeight = 0
             }
+            row.append((sub, size))
             x += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
         }
-        return CGSize(width: maxWidth == .infinity ? x : maxWidth, height: y + rowHeight)
+        if !row.isEmpty { all.append(row) }
+        return all
+    }
+
+    private func rowHeight(_ row: [(LayoutSubview, CGSize)]) -> CGFloat {
+        row.map(\.1.height).max() ?? 0
+    }
+
+    private func rowWidth(_ row: [(LayoutSubview, CGSize)]) -> CGFloat {
+        row.map(\.1.width).reduce(0, +) + spacing * CGFloat(max(0, row.count - 1))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        let rows = rows(maxWidth: maxWidth, subviews: subviews)
+        let height = rows.map(rowHeight).reduce(0, +)
+            + spacing * CGFloat(max(0, rows.count - 1))
+        let width = maxWidth == .infinity
+            ? (rows.map(rowWidth).max() ?? 0)
+            : maxWidth
+        return CGSize(width: width, height: height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX
+        let rows = rows(maxWidth: bounds.width, subviews: subviews)
         var y = bounds.minY
-        var rowHeight: CGFloat = 0
-        for sub in subviews {
-            let size = sub.sizeThatFits(.unspecified)
-            if x > bounds.minX && x + size.width > bounds.maxX {
-                x = bounds.minX
-                y += rowHeight + spacing
-                rowHeight = 0
+        for row in rows {
+            let height = rowHeight(row)
+            // A priority subview flex-fills the row's leftover
+            // width (web `flex: 1 1 200px` subject picker).
+            let flexIndex = row.firstIndex { $0.0.priority > 0 }
+            let leftover = max(0, bounds.width - rowWidth(row))
+            var x = bounds.minX
+            for (index, pair) in row.enumerated() {
+                let (sub, size) = pair
+                let placed = index == flexIndex
+                    ? CGSize(width: size.width + leftover, height: size.height)
+                    : size
+                sub.place(
+                    at: CGPoint(x: x, y: y + (height - placed.height) / 2),
+                    proposal: ProposedViewSize(placed))
+                x += placed.width + spacing
             }
-            sub.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
-            x += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
+            y += height + spacing
         }
     }
 }
