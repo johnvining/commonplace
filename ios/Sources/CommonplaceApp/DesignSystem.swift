@@ -158,6 +158,15 @@ enum DS {
     /// rebuild rather than letterboxing the current Lists.
     static let maxContentWidth: CGFloat = 1180
 
+    /// Detail-column measure: the web content column inside the
+    /// 1180 shell (1180 − sidebar 190 − shell gap 28 = 962).
+    /// Note lists and the reading card cap to this, left-aligned
+    /// beside the native sidebar, so text lines stop stretching
+    /// across wide Mac windows the way the web never does.
+    static var detailContentMaxWidth: CGFloat {
+        maxContentWidth - Space.sidebarWidth - Space.shellGap
+    }
+
     static func ui(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
         .system(size: size, weight: weight)
     }

@@ -324,7 +324,7 @@ struct FindView: View {
                         .font(DS.ui(13)).foregroundStyle(DS.muted)
                         .frame(width: 16, height: 16)
                     entityLine(entry)
-                        .font(DS.reading(DS.FontSize.lg))
+                        .font(DS.ui(DS.FontSize.lg))
                         .foregroundStyle(DS.ink)
                         .lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)

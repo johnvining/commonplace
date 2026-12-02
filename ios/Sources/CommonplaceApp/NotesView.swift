@@ -64,12 +64,12 @@ struct NotesView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            // Home is the bare recent list, as on web (RecentList):
+            // search lives in QuickBar/Find and filtering on the
+            // Filter section, so no search field, New Note button,
+            // or filter disclosure sits above the list here.
             if isFilterPage {
                 filterHeader
-                    .padding(.horizontal, DS.Space.contentMargin)
-                    .padding(.vertical, DS.Space.md)
-            } else {
-                headerControls
                     .padding(.horizontal, DS.Space.contentMargin)
                     .padding(.vertical, DS.Space.md)
             }
@@ -91,6 +91,8 @@ struct NotesView: View {
                     .id(listKey)
             }
         }
+        .frame(maxWidth: DS.detailContentMaxWidth, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .onChange(of: router.newNoteToken) {
             if handlesNewNote { createNote() }
         }
@@ -504,6 +506,11 @@ struct NoteListView: View {
                     .padding(.vertical, DS.Space.sm)
             }
         }
+        // Web measure: rows never stretch past the detail
+        // column of the 1180 shell. Left-aligned, beside the
+        // sidebar, like .app-content.
+        .frame(maxWidth: DS.detailContentMaxWidth, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     var body: some View {
@@ -1861,7 +1868,7 @@ struct NoteFlowRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            NoteFlowText(note: note, lines: 4, hideCitation: hideCitation)
+            NoteFlowText(note: note, size: DS.FontSize.md, lines: 4, hideCitation: hideCitation, sans: true)
             if (note.ideas?.isEmpty == false) || (note.piles?.isEmpty == false) {
                 NoteTagRow(note: note)
             }
@@ -1881,7 +1888,7 @@ struct NoteRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            NoteFlowText(note: note, lines: 1)
+            NoteFlowText(note: note, size: DS.FontSize.md, lines: 1, sans: true)
             if (note.ideas?.isEmpty == false) || (note.piles?.isEmpty == false) {
                 NoteTagRow(note: note, slim: true)
             }
@@ -1911,17 +1918,17 @@ struct NoteGridRow: View {
                     .frame(width: 64, alignment: .leading)
                     .lineLimit(1)
                 Text(joinAuthorNames(note.displayAuthors))
-                    .font(DS.reading(DS.FontSize.md))
+                    .font(DS.ui(DS.FontSize.md))
                     .foregroundStyle(DS.ink)
                     .lineLimit(1)
                     .frame(width: geo.size.width * 0.14, alignment: .leading)
                 Text(note.title ?? "")
-                    .font(DS.reading(DS.FontSize.md, weight: .medium))
+                    .font(DS.ui(DS.FontSize.md, weight: .medium))
                     .foregroundStyle(DS.ink)
                     .lineLimit(1)
                     .frame(width: geo.size.width * 0.22, alignment: .leading)
                 Text(imageCountLabel(note.images?.count) + (note.text ?? ""))
-                    .font(DS.reading(DS.FontSize.md))
+                    .font(DS.ui(DS.FontSize.md))
                     .foregroundStyle(DS.muted)
                     .dsLineHeight(1.6, fontSize: DS.FontSize.md)
                     .lineLimit(1)
@@ -1972,9 +1979,9 @@ struct NoteTileView: View {
             if let text = note.text, !text.isEmpty {
                 // Tiles preview raw text (web NoteTile), not markdown.
                 Text(text)
-                    .font(DS.reading(DS.FontSize.noteText))
+                    .font(DS.ui(DS.FontSize.lg))
                     .foregroundStyle(DS.ink)
-                    .dsLineHeight(DS.LineHeight.noteText, fontSize: DS.FontSize.noteText)
+                    .dsLineHeight(DS.LineHeight.noteText, fontSize: DS.FontSize.lg)
                     .textSelection(.enabled)
                     .lineLimit(hasImages ? 2 : 9)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -2032,7 +2039,7 @@ struct NoteResultRow: View {
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: "doc.text").font(DS.ui(12)).foregroundStyle(DS.faint)
                 primaryLine(plan)
-                    .font(DS.reading(DS.FontSize.lg))
+                    .font(DS.ui(DS.FontSize.lg))
                     .foregroundStyle(DS.ink)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -2048,7 +2055,7 @@ struct NoteResultRow: View {
             }
             if let secondary = plan.secondary {
                 snippetText(secondary)
-                    .font(DS.reading(DS.FontSize.md))
+                    .font(DS.ui(DS.FontSize.md))
                     .foregroundStyle(DS.muted)
                     .lineLimit(2)
                     .padding(.leading, 20)

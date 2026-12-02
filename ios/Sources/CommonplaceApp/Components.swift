@@ -1061,10 +1061,14 @@ struct NoteFlowText: View {
     var size: CGFloat = DS.FontSize.noteText
     var lines: Int? = nil
     var hideCitation: Bool = false
+    /// Compact rows (slim/flow) are UI sans on web, not the
+    /// reading serif full cards use; the work segment stays
+    /// italic either way.
+    var sans: Bool = false
 
     var body: some View {
         flow
-            .font(DS.reading(size))
+            .font(sans ? DS.ui(size) : DS.reading(size))
             .foregroundStyle(DS.ink)
             .dsLineHeight(DS.LineHeight.noteText, fontSize: size)
             .textSelection(.enabled)

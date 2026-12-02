@@ -79,12 +79,12 @@ struct PinsView: View {
                         .foregroundStyle(DS.faint)
                 }
                 Text(parts.value)
-                    .font(DS.reading(DS.FontSize.lg))
+                    .font(DS.ui(DS.FontSize.md))
                     .foregroundStyle(DS.ink)
                     .lineLimit(1)
             } else {
                 Text(label)
-                    .font(p.type == "work" ? DS.reading(DS.FontSize.lg).italic() : DS.reading(DS.FontSize.lg))
+                    .font(p.type == "work" ? DS.ui(DS.FontSize.md).italic() : DS.ui(DS.FontSize.md))
                     .foregroundStyle(DS.ink)
                     .lineLimit(1)
             }

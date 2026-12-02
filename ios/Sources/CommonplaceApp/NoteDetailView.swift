@@ -935,6 +935,10 @@ struct NoteDetailView: View {
             }
         }
         .padding(.vertical, 2)
+        // Same web measure as the lists, inside the row insets:
+        // text never stretches across a wide detail pane.
+        .frame(maxWidth: DS.detailContentMaxWidth - DS.Space.contentMargin * 2, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
     }
 
