@@ -4849,8 +4849,9 @@ a.grid-link > a {
   font-size: 19px;
 }
 
+/* Faint meta is one treatment site-wide (#414): 12px, faint, full opacity. */
 .time-count {
-  opacity: 0.6;
+  color: var(--faint);
   font-size: var(--font-size-sm);
 }
 
