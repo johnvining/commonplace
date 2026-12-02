@@ -373,7 +373,16 @@ extension View {
     @ViewBuilder func dsHandCursor(enabled: Bool = true) -> some View {
         #if os(macOS)
         if enabled {
-            overlay(DSCursorTracking().allowsHitTesting(false))
+            if #available(macOS 15.0, *) {
+                // System pointer style: SwiftUI resolves it per
+                // view, including inside List rows where AppKit
+                // cursor rects get overridden by the table.
+                pointerStyle(.link)
+            } else {
+                overlay(DSCursorTracking()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .allowsHitTesting(false))
+            }
         } else {
             self
         }
