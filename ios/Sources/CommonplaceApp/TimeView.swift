@@ -245,7 +245,11 @@ struct TimeView: View {
                 .dsInput(focused: $subjectFocused)
                 .font(DS.ui(DS.FontSize.md))
                 .dsNoAutofill()
-                .frame(minWidth: 220)
+                // Fills the row's leftover width (web picker
+                // flex 1 1 200px) and anchors the 36pt row height
+                // the other controls centre against.
+                .frame(minWidth: 220, minHeight: 36)
+                .layoutPriority(1)
                 .onTapGesture { pickingSubject = true }
                 .onChange(of: subjectFocused) { _, focused in if focused { pickingSubject = true } }
                 .onChange(of: subjectQuery) { subjectHighlight = 0; scheduleSubjectSearch() }
