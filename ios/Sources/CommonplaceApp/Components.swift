@@ -350,48 +350,58 @@ struct Citation: View {
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            authorsView
-            if let workTitle, !workTitle.isEmpty {
-                if !authors.isEmpty { Text(", ") }
-                if let workID, !plain {
-                    Button { onOpenWork?(workID) ?? router.push(.work(id: workID)) } label: {
-                        Text(workTitle).italic()
-                    }
-                    .buttonStyle(DSButtonStyle(size: .labelOnly))
-                    .dsTabbable(tabbable)
-                } else {
-                    Text(workTitle).italic()
-                }
-            }
-            YearUrlCombo(year: year, url: url)
-            if let page, !page.isEmpty { Text(", \(page)") }
-        }
-        .font(DS.ui(DS.FontSize.sm))
-        .foregroundStyle(DS.muted)
-        .textSelection(.enabled)
+        // ONE flowing Text (web .citation is a single paragraph):
+        // an HStack of buttons lays authors and work out as
+        // separate columns that shatter into vertical strips in
+        // narrow tiles. Links ride as runs; `tabbable` no longer
+        // gates individual stops (a flowing line has none).
+        Text(flowing)
+            .font(DS.ui(DS.FontSize.sm))
+            .foregroundStyle(DS.muted)
+            .textSelection(.enabled)
+            .environment(\.openURL, OpenURLAction { url in
+                guard url.scheme == "commonplacecite" else { return .systemAction }
+                let id = url.lastPathComponent
+                if url.host == "author" { onOpenAuthor?(id) ?? router.push(.author(id: id)) }
+                else if url.host == "work" { onOpenWork?(id) ?? router.push(.work(id: id)) }
+                return .handled
+            })
     }
 
-    @ViewBuilder
-    private var authorsView: some View {
-        if plain {
-            Text(joinAuthorNames(authors))
-        } else {
-            HStack(spacing: 0) {
-                ForEach(Array(authors.enumerated()), id: \.element.id) { index, author in
-                    if index > 0 {
-                        Text(index == authors.count - 1 ? " & " : ", ")
-                    }
-                    if let name = author.name, !name.isEmpty {
-                        Button { onOpenAuthor?(author.id) ?? router.push(.author(id: author.id)) } label: {
-                            Text(name)
-                        }
-                        .buttonStyle(DSButtonStyle(size: .labelOnly))
-                        .dsTabbable(tabbable)
-                    }
-                }
-            }
+    private var flowing: AttributedString {
+        var result = AttributedString()
+        func append(_ string: String, link: URL? = nil, italic: Bool = false) {
+            var run = AttributedString(string)
+            if italic { run.font = DS.ui(DS.FontSize.sm).italic() }
+            if let link { run.link = link }
+            result += run
         }
+        let named = authors.filter { $0.name?.isEmpty == false }
+        for (index, author) in named.enumerated() {
+            if index > 0 { append(index == named.count - 1 ? " & " : ", ") }
+            append(author.name ?? "",
+                   link: plain ? nil : URL(string: "commonplacecite://author/\(author.id)"))
+        }
+        if let workTitle, !workTitle.isEmpty {
+            if !named.isEmpty { append(", ") }
+            append(workTitle,
+                   link: (!plain && workID != nil) ? URL(string: "commonplacecite://work/\(workID!)") : nil,
+                   italic: true)
+        }
+        let validURL = (url?.isEmpty == false) ? URL(string: url!) : nil
+        if let year, validURL == nil {
+            append(" (\(formatYear(year)))")
+        } else if let year, let validURL {
+            append(" (")
+            append(formatYear(year), link: validURL)
+            append(")")
+        } else if let validURL {
+            append(" (")
+            append("link", link: validURL)
+            append(")")
+        }
+        if let page, !page.isEmpty { append(", \(page)") }
+        return result
     }
 }
 
@@ -404,20 +414,29 @@ struct AuthorLinks: View {
     let authors: [PopulatedRef]
 
     var body: some View {
-        HStack(spacing: 0) {
-            ForEach(Array(authors.enumerated()), id: \.element.id) { index, author in
-                if index > 0 {
-                    Text(index == authors.count - 1 ? " & " : ", ")
-                }
-                if let name = author.name, !name.isEmpty {
-                    Button { router.push(.author(id: author.id)) } label: {
-                        Text(name)
-                    }
-                    .buttonStyle(DSButtonStyle(size: .labelOnly))
-                }
+        // One flowing Text like Citation: HStack buttons would
+        // lay the names out as columns in narrow headers.
+        Text(flowing)
+            .textSelection(.enabled)
+            .environment(\.openURL, OpenURLAction { url in
+                guard url.scheme == "commonplacecite" else { return .systemAction }
+                router.push(.author(id: url.lastPathComponent))
+                return .handled
+            })
+    }
+
+    private var flowing: AttributedString {
+        var result = AttributedString()
+        let named = authors.filter { $0.name?.isEmpty == false }
+        for (index, author) in named.enumerated() {
+            if index > 0 {
+                result += AttributedString(index == named.count - 1 ? " & " : ", ")
             }
+            var run = AttributedString(author.name ?? "")
+            run.link = URL(string: "commonplacecite://author/\(author.id)")
+            result += run
         }
-        .textSelection(.enabled)
+        return result
     }
 }
 
