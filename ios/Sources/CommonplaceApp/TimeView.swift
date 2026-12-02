@@ -1004,6 +1004,15 @@ private struct TimeEntryRowView: View {
     }
 
     var body: some View {
+        // Narrow widths wrap the actions to their own row (web
+        // #416) instead of crushing the subject into a strip.
+        ViewThatFits(in: .horizontal) {
+            wideRow
+            wrappedRow
+        }
+    }
+
+    private var wideRow: some View {
         HStack(spacing: DS.Space.md) {
             Text((entry.kind ?? "").capitalized)
                 .font(DS.ui(12))
@@ -1027,6 +1036,39 @@ private struct TimeEntryRowView: View {
                     Button("Delete", role: .destructive, action: onDelete)
                     Button("Cancel", role: .cancel) {}
                 }
+        }
+    }
+
+    private var wrappedRow: some View {
+        VStack(alignment: .leading, spacing: DS.Space.xs) {
+            HStack(spacing: DS.Space.md) {
+                Text((entry.kind ?? "").capitalized)
+                    .font(DS.ui(12))
+                    .foregroundStyle(entry.kind == "writing" ? DS.pile : DS.accent)
+                    .frame(width: 64, height: DS.Space.tagHeight)
+                    .overlay(RoundedRectangle(cornerRadius: DS.Radius.pill).stroke(DS.hairline, lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: DS.Radius.pill))
+                Text(formatMinutes(entry.minutes ?? 0))
+                    .font(DS.ui(13)).tabularDigits()
+                    .frame(width: 64, alignment: .trailing)
+                    .foregroundStyle(DS.muted)
+                subjectLine
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .layoutPriority(1)
+            }
+            HStack(spacing: DS.Space.md) {
+                Spacer()
+                StarButton(starred: isStarred, variant: .iconOnly) { onToggleStar() }
+                DSButton(title: "Start again") { onStartAgain() }
+                    .disabled(state.timerIsRunning)
+                    .help(state.timerIsRunning ? "Stop the running timer first" : "Start this again")
+                DSButton(title: "Edit") { onEdit() }
+                DSButton(title: "Delete") { confirming = true }
+                    .confirmationDialog(deletePrompt, isPresented: $confirming, titleVisibility: .visible) {
+                        Button("Delete", role: .destructive, action: onDelete)
+                        Button("Cancel", role: .cancel) {}
+                    }
+            }
         }
     }
 
