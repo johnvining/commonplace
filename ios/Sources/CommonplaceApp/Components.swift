@@ -1081,6 +1081,41 @@ final class FlowTextBox {
     init(_ value: AttributedString) { self.value = value }
 }
 
+/// Slim clamp fade (web mask-image over the last two clamped
+/// lines): applied only to the sans 3-line flow. When enabled,
+/// measures the content so short text keeps no gradient: the
+/// mask starts two line heights above the bottom edge.
+private struct FlowFade: ViewModifier {
+    let enabled: Bool
+    let lineHeight: CGFloat
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.mask(fadeMask)
+        } else {
+            content
+        }
+    }
+
+    private var fadeMask: some View {
+        GeometryReader { geo in
+            let total = geo.size.height
+            let fade = lineHeight * 2
+            if total > fade {
+                LinearGradient(
+                    stops: [
+                        .init(color: .black, location: 0),
+                        .init(color: .black, location: (total - fade) / total),
+                        .init(color: .clear, location: 1),
+                    ],
+                    startPoint: .top, endPoint: .bottom)
+            } else {
+                Color.black
+            }
+        }
+    }
+}
+
 /// The web's flowing note paragraph at one size: authors, work in
 /// italics, bold title, then the text — all the same serif size, so
 /// rows never mix 12pt labels with 15pt titles. Flow text is plain
@@ -1105,6 +1140,7 @@ struct NoteFlowText: View {
             .dsLineHeight(DS.LineHeight.noteText, fontSize: size)
             .textSelection(.enabled)
             .lineLimit(lines)
+            .modifier(FlowFade(enabled: sans && lines == 3, lineHeight: size * DS.LineHeight.noteText))
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 

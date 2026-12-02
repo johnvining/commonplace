@@ -678,7 +678,8 @@ struct NoteListView: View {
                 isSelected: idx == focusedIndex,
                 isChecked: selectedIds.contains(n._id ?? ""),
                 selectionStyle: mode == .full || mode == .result ? .standard : .slim,
-                verticalPadding: mode == .full ? DS.Space.lg : DS.Space.md
+                verticalPadding: mode == .full ? DS.Space.lg
+                    : mode == .result ? DS.Space.buttonPadH : DS.Space.md
             ) {
                 focusedIndex = idx
                 open(n)
@@ -1889,7 +1890,7 @@ struct NoteFlowRow: View {
     }
 }
 
-/// Slim note row (web NoteSlim): one truncated flowing line —
+/// Slim note row (web NoteSlim): flowing paragraph clamped to three lines —
 /// citation, bold "Title. "/"no title. ", "[N images] " inline,
 /// raw text — then the tag line. The SelectToggle circle is
 /// added by NoteListView; hosts without multi-select show the
@@ -1899,7 +1900,7 @@ struct NoteRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            NoteFlowText(note: note, size: DS.FontSize.md, lines: 1, sans: true)
+            NoteFlowText(note: note, size: DS.FontSize.md, lines: 3, sans: true)
             if (note.ideas?.isEmpty == false) || (note.piles?.isEmpty == false) {
                 NoteTagRow(note: note, slim: true)
             }
