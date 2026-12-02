@@ -140,6 +140,11 @@ struct TimeView: View {
                     }
                     DSButton(title: "Stop") { stopTimer() }
                         .accessibilityIdentifier(A11yID.timerStop)
+                    // Discard without logging (the only way out of
+                    // an accidentally left-on timer besides Stop).
+                    DSButton(title: "Discard") { state.clearTimer() }
+                        .accessibilityIdentifier("timer.discard")
+                        .help("Discard the running timer without logging it")
                 } else {
                     DSButton(title: "Start") {
                         state.startTimer(key: selection, kind: kind,

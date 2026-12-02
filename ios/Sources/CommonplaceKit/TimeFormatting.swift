@@ -313,3 +313,57 @@ public func formatServerISO8601(_ date: Date) -> String {
 public func runningTimerIdentity(key: String, startedAt: Date) -> String {
     key + "|" + String(Int((startedAt.timeIntervalSince1970 * 1000).rounded()))
 }
+
+/// One logged chunk when a timer stop spans local days.
+public struct TimerStopChunk: Equatable, Sendable {
+    public var date: String
+    public var minutes: Int
+    public var startedAt: Date
+    public var endedAt: Date
+
+    public init(date: String, minutes: Int, startedAt: Date, endedAt: Date) {
+        self.date = date
+        self.minutes = minutes
+        self.startedAt = startedAt
+        self.endedAt = endedAt
+    }
+}
+
+/// Split [start, end] at local midnights so every chunk fits the
+/// server's 1440-minute entry cap. Chunk minutes sum to the
+/// stop's rounded total (minimum 1): intermediate days floor to
+/// whole minutes and the last chunk carries the remainder, so a
+/// 90-second same-day run logs 2 minutes exactly as before.
+public func splitTimerStop(start: Date, end: Date, calendar: Calendar = .current) -> [TimerStopChunk] {
+    guard end >= start else { return [] }
+    var bounds: [(Date, Date)] = []
+    var cursor = start
+    while cursor < end {
+        let dayStart = calendar.startOfDay(for: cursor)
+        let next = calendar.date(byAdding: .day, value: 1, to: dayStart) ?? end
+        let chunkEnd = min(next, end)
+        bounds.append((cursor, chunkEnd))
+        cursor = chunkEnd
+    }
+    if bounds.isEmpty { bounds = [(start, end)] }
+    let total = max(1, Int((end.timeIntervalSince(start) / 60).rounded()))
+    var chunks: [TimerStopChunk] = []
+    var allocated = 0
+    for (index, bound) in bounds.enumerated() {
+        let minutes: Int
+        if index == bounds.count - 1 {
+            minutes = max(1, total - allocated)
+        } else {
+            minutes = min(1440, max(1, Int(bound.1.timeIntervalSince(bound.0) / 60)))
+        }
+        allocated += minutes
+        let day = calendar.dateComponents([.year, .month, .day], from: bound.0)
+        chunks.append(TimerStopChunk(
+            date: String(format: "%04d-%02d-%02d", day.year ?? 0, day.month ?? 0, day.day ?? 0),
+            // A midnight-to-midnight day floors to 1440 exactly; the
+            // clamp only guards DST-length anomalies.
+            minutes: min(1440, minutes),
+            startedAt: bound.0, endedAt: bound.1))
+    }
+    return chunks
+}

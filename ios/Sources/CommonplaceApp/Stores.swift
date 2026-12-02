@@ -262,6 +262,9 @@ final class TimerStore: ObservableObject {
             timerSubjectLabel = obj["label"]
             timerKind = kind
             timerStartedAt = date
+            // A copy already known to be on the server must not be
+            // pushed back after a server-side delete (#417).
+            pushedTimerIdentity = obj["pushedIdentity"]
         }
     }
 
@@ -279,6 +282,9 @@ final class TimerStore: ObservableObject {
         let s = formatServerISO8601(at)
         var obj = ["key": key, "kind": timerKind, "startedAt": s]
         if let label = timerSubjectLabel { obj["label"] = label }
+        if pushedTimerIdentity == runningTimerIdentity(key: key, startedAt: at) {
+            obj["pushedIdentity"] = pushedTimerIdentity
+        }
         if let data = try? JSONEncoder().encode(obj) {
             UserDefaults.standard.set(data, forKey: "time_timer_v1")
         }
@@ -321,12 +327,17 @@ final class TimerStore: ObservableObject {
                 return timerStopFailed("That work is gone; pick something else.")
             }
         }
-        let minutes = max(1, Int((Date().timeIntervalSince(at) / 60).rounded()))
-        let body = TimeEntryBody(title: subject.title, pile: subject.pileId, work: subject.workId,
-                                 kind: timerKind, minutes: minutes, date: localDayString(),
-                                 startedAt: formatServerISO8601(at), endedAt: formatServerISO8601(Date()))
+        // Entries cap at 1440 minutes: a stop spanning local days
+        // logs one entry per day (GitHub #418) instead of failing
+        // and leaving the timer stuck running.
         do {
-            _ = try await client.createTimeEntry(body)
+            for chunk in splitTimerStop(start: at, end: Date()) {
+                let body = TimeEntryBody(title: subject.title, pile: subject.pileId, work: subject.workId,
+                                         kind: timerKind, minutes: chunk.minutes, date: chunk.date,
+                                         startedAt: formatServerISO8601(chunk.startedAt),
+                                         endedAt: formatServerISO8601(chunk.endedAt))
+                _ = try await client.createTimeEntry(body)
+            }
         } catch {
             if isCancellation(error) { return nil }
             return timerStopFailed(serverMessage(error) ?? "Could not save that entry.")
@@ -381,6 +392,7 @@ final class TimerStore: ObservableObject {
             if (try? await client.setRunningTimer(
                 RunningTimerState(key: key, kind: kind, label: label, startedAt: iso))) != nil {
                 pushedTimerIdentity = runningTimerIdentity(key: key, startedAt: started)
+                persistTimer()
             }
         }
         onSnapshotNeeded?()
@@ -450,6 +462,7 @@ final class TimerStore: ObservableObject {
                                   label: timerSubjectLabel,
                                   startedAt: formatServerISO8601(at)))
             pushedTimerIdentity = identity
+            persistTimer()
         } catch { /* keep local; next poll retries the push */ }
         return false
     }

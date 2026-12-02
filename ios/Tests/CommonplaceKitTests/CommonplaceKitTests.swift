@@ -172,6 +172,27 @@ final class TimeSubjectServiceTests: XCTestCase {
                        base.timeIntervalSince1970, accuracy: 0.001)
     }
 
+    /// #418: stops spanning days split at local midnights so each
+    /// entry respects the server's 1440-minute cap, minutes sum
+    /// to the rounded total, and same-day stops stay one entry.
+    func testSplitTimerStopAcrossLocalDays() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: -6 * 3600)!
+        let start = cal.date(from: DateComponents(year: 2026, month: 11, day: 27, hour: 22, minute: 30))!
+        let end = cal.date(from: DateComponents(year: 2026, month: 11, day: 29, hour: 1, minute: 30))!
+        let chunks = splitTimerStop(start: start, end: end, calendar: cal)
+        XCTAssertEqual(chunks.map(\.date), ["2026-11-27", "2026-11-28", "2026-11-29"])
+        XCTAssertEqual(chunks.map(\.minutes), [90, 1440, 90])
+        XCTAssertEqual(chunks.first?.startedAt, start)
+        XCTAssertEqual(chunks.last?.endedAt, end)
+        // 90 seconds same-day still logs the rounded 2 minutes.
+        let short = splitTimerStop(start: start, end: start.addingTimeInterval(90), calendar: cal)
+        XCTAssertEqual(short.count, 1)
+        XCTAssertEqual(short.first?.minutes, 2)
+        XCTAssertEqual(short.first?.date, "2026-11-27")
+        XCTAssertTrue(splitTimerStop(start: end, end: start, calendar: cal).isEmpty)
+    }
+
     func testReadingPercent() {
         XCTAssertEqual(timeReadingPercent(total: 0, reading: 0), 0)
         XCTAssertEqual(timeReadingPercent(total: 3, reading: 1), 33)
