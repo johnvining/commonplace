@@ -203,7 +203,7 @@ function Time(props: any) {
   // reconcile with the server's shared timer (a timer started in the
   // app shows here too; a local-only one is pushed up).
   useEffect(() => {
-    let local: { key: string; kind: string; startedAt: number } | null = null
+    let local: { key: string; kind: string; startedAt: number; pushed?: boolean } | null = null
     try {
       const raw = localStorage.getItem(TIMER_STORAGE_KEY)
       const t = raw ? JSON.parse(raw) : null
@@ -233,15 +233,33 @@ function Time(props: any) {
           try {
             localStorage.setItem(
               TIMER_STORAGE_KEY,
-              JSON.stringify({ key: remote.key, kind: remote.kind, startedAt, label: remote.label ?? '' })
+              JSON.stringify({ key: remote.key, kind: remote.kind, startedAt, label: remote.label ?? '', pushed: true })
             )
           } catch {}
         } else if (local) {
-          db.setRunningTimer({
-            key: local.key,
-            kind: local.kind,
-            startedAt: new Date(local.startedAt).toISOString(),
-          }).catch(() => {})
+          if (local.pushed) {
+            // Was on the server; its absence now means it was
+            // stopped/deleted there — do not resurrect it (#417).
+            setTimerStartedAt(null)
+            try {
+              localStorage.removeItem(TIMER_STORAGE_KEY)
+            } catch {}
+          } else {
+            db.setRunningTimer({
+              key: local.key,
+              kind: local.kind,
+              startedAt: new Date(local.startedAt).toISOString(),
+            })
+              .then(() => {
+                try {
+                  localStorage.setItem(
+                    TIMER_STORAGE_KEY,
+                    JSON.stringify({ ...local, pushed: true })
+                  )
+                } catch {}
+              })
+              .catch(() => {})
+          }
         }
       })
       .catch(() => {})
@@ -400,7 +418,25 @@ function Time(props: any) {
       kind,
       label: subjectLabelForKey(key),
       startedAt: new Date(startedAt).toISOString(),
-    }).catch(() => {})
+    })
+      .then(() => {
+        try {
+          localStorage.setItem(
+            TIMER_STORAGE_KEY,
+            JSON.stringify({ key, kind, startedAt, label: subjectLabelForKey(key), pushed: true })
+          )
+        } catch {}
+      })
+      .catch(() => {})
+  }
+
+  // Discard without logging (#417): clear everywhere, no entry.
+  const discardTimer = () => {
+    setTimerStartedAt(null)
+    try {
+      localStorage.removeItem(TIMER_STORAGE_KEY)
+    } catch {}
+    db.clearRunningTimer().catch(() => {})
   }
 
   const startTimer = () => startTimerFor(timerKey, timerKind)
@@ -439,18 +475,42 @@ function Time(props: any) {
       }
     }
     setError(null)
-    const body: any = {
-      kind: timerKind,
-      minutes: elapsedMin,
-      date: todayLocal(),
-      startedAt: new Date(timerStartedAt).toISOString(),
-      endedAt: new Date().toISOString(),
+    // Entries cap at 1440 minutes: log one entry per local day
+    // so a multi-day run can always stop (#418).
+    const chunks: { date: string; minutes: number; start: number; end: number }[] = []
+    {
+      let cursor = timerStartedAt
+      const stopAt = Date.now()
+      while (cursor < stopAt) {
+        const nextMidnight = new Date(cursor)
+        nextMidnight.setHours(24, 0, 0, 0)
+        const chunkEnd = Math.min(nextMidnight.getTime(), stopAt)
+        chunks.push({ date: toLocalDay(new Date(cursor)), minutes: 0, start: cursor, end: chunkEnd })
+        cursor = chunkEnd
+      }
+      if (!chunks.length) chunks.push({ date: todayLocal(), minutes: 0, start: timerStartedAt, end: timerStartedAt })
+      let allocated = 0
+      chunks.forEach((chunk, i) => {
+        chunk.minutes = i === chunks.length - 1
+          ? Math.max(1, elapsedMin - allocated)
+          : Math.min(1440, Math.max(1, Math.floor((chunk.end - chunk.start) / 60000)))
+        allocated += chunk.minutes
+      })
     }
-    if (subject.pileId) body.pile = subject.pileId
-    if (subject.workId) body.work = subject.workId
-    if (subject.title) body.title = subject.title
     try {
-      await db.createTimeEntry(body)
+      for (const chunk of chunks) {
+        const body: any = {
+          kind: timerKind,
+          minutes: chunk.minutes,
+          date: chunk.date,
+          startedAt: new Date(chunk.start).toISOString(),
+          endedAt: new Date(chunk.end).toISOString(),
+        }
+        if (subject.pileId) body.pile = subject.pileId
+        if (subject.workId) body.work = subject.workId
+        if (subject.title) body.title = subject.title
+        await db.createTimeEntry(body)
+      }
     } catch (e: any) {
       setError(e?.response?.data?.message ?? 'Could not save that entry.')
       return
@@ -739,6 +799,7 @@ function Time(props: any) {
             <>
               <span className="time-elapsed">{formatElapsed(now - timerStartedAt)}</span>
               <TopLevelStandardButton name="Stop" className="compact" onClick={stopTimer} />
+              <button className="button compact" onClick={discardTimer}>Discard</button>
             </>
           ) : (
             <button
