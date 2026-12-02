@@ -511,7 +511,7 @@ struct TimeView: View {
                 kindPill(kind: "reading", minutes: analysis.reading)
                 kindPill(kind: "writing", minutes: analysis.writing)
                 Text("\(analysis.count) \(analysis.count == 1 ? "entry" : "entries")")
-                    .font(DS.ui(11)).foregroundStyle(DS.faint)
+                    .font(DS.ui(12)).foregroundStyle(DS.faint)
             }
             if analysis.total > 0 {
                 let pct = timeReadingPercent(total: analysis.total, reading: analysis.reading)
@@ -626,7 +626,7 @@ struct TimeView: View {
                     .foregroundStyle(label == "Total" ? DS.faint : kindColor(label.lowercased()))
             }
         }
-        .font(DS.ui(10, weight: .semibold)).tracking(0.6).foregroundStyle(DS.faint)
+        .font(DS.ui(12, weight: .semibold)).tracking(0.6).foregroundStyle(DS.faint)
     }
 
     private func tableRow<Name: View>(reading: Int, writing: Int, total: Int,
