@@ -1029,6 +1029,11 @@ struct NoteListView: View {
             }
         }
         if mode.isCompact {
+            // Enter/o open the focused note in every mode; checking
+            // is x. Before this, Return was bound in Full only, so a
+            // focused slim/grid/tile/result row did nothing on Enter.
+            actions[ShortcutID.noteListOpenReturn] = { openFocused() }
+            actions[ShortcutID.noteListOpen] = { openFocused() }
             actions[ShortcutID.noteListToggleSelect] = {
                 if let focusedIndex { markChecked(focusedIndex) }
             }
