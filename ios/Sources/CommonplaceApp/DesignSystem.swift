@@ -241,15 +241,19 @@ struct DSLabel: View {
 /// whose background tap navigates. Nested Buttons/Links win
 /// hit-testing over the background tap (they are real controls;
 /// the tap lives on the row's content shape behind them), text
-/// stays selectable, hover paints `DS.hover`, and the selected
+/// stays selectable, hover paints `DS.hover`, and the focused
 /// state is the hover background plus a 2pt inset accent bar at
-/// the leading edge — slim rows select with accent-soft + bar.
+/// the leading edge — checked rows tint accent-soft instead.
 /// Content lists are `ScrollView` + `LazyVStack` of these;
 /// `List(selection:)` survives only in the Mac sidebar.
 struct HairlineRow<Content: View>: View {
     enum SelectionStyle { case standard, slim }
 
     var isSelected: Bool = false
+    /// Checked for bulk action (compact modes): the web tints the
+    /// whole checked row accent-soft. Independent of keyboard
+    /// focus (isSelected = focused), which only carries the bar.
+    var isChecked: Bool = false
     var selectionStyle: SelectionStyle = .standard
     var verticalPadding: CGFloat = DS.Space.sm
     let action: () -> Void
@@ -257,9 +261,11 @@ struct HairlineRow<Content: View>: View {
     @State private var hovering = false
 
     private var background: Color {
-        if isSelected {
-            return selectionStyle == .slim ? DS.accentSoft : DS.hover
-        }
+        // Checked (bulk) tint is accent-soft in every mode (web
+        // semantic-selection); keyboard focus alone is only the
+        // hover ground plus the leading accent bar below.
+        if isChecked { return DS.accentSoft }
+        if isSelected { return DS.hover }
         return hovering ? DS.hover : Color.clear
     }
 

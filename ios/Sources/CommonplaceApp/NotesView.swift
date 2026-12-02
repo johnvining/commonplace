@@ -535,8 +535,9 @@ struct NoteListView: View {
         .task { await loadFirstPage() }
         .onChange(of: storedMode) {
             // Switching into Full keeps a focused note, or else
-            // focuses the first (web componentDidUpdate).
-            if focusedIndex == nil, let notes, !notes.isEmpty { focusedIndex = 0 }
+            // focuses the first (web componentDidUpdate). Only
+            // Full pre-focuses; compact modes start unfocused.
+            if mode == .full, focusedIndex == nil, let notes, !notes.isEmpty { focusedIndex = 0 }
         }
         .keyboardShortcuts(.noteList, isActive: scopesActive, actions: noteListActions)
         .keyboardShortcuts(.noteSelected, isActive: scopesActive && mode == .full && focusedNote != nil,
@@ -675,6 +676,7 @@ struct NoteListView: View {
         ForEach(Array(notes.enumerated()), id: \.element.stableId) { idx, n in
             HairlineRow(
                 isSelected: idx == focusedIndex,
+                isChecked: selectedIds.contains(n._id ?? ""),
                 selectionStyle: mode == .full || mode == .result ? .standard : .slim,
                 verticalPadding: mode == .full ? DS.Space.lg : DS.Space.md
             ) {
@@ -806,7 +808,7 @@ struct NoteListView: View {
         loadFailed = false
         if notes == nil && !seedNotes.isEmpty {
             notes = seedNotes
-            focusedIndex = 0
+            if mode == .full { focusedIndex = 0 }
         }
         let result = await fetchTwice { try await fetchPage(1) }
         // Cancellation is silent: a superseded load never paints
@@ -824,7 +826,7 @@ struct NoteListView: View {
         page = 1
         atEnd = false
         clearSelection()
-        focusedIndex = result.notes.isEmpty ? nil : 0
+        focusedIndex = (result.notes.isEmpty || mode != .full) ? nil : 0
         onFirstPageLoaded?(result.notes)
     }
 
@@ -1339,25 +1341,26 @@ struct NoteCardView: View {
                 }
             }
             if Citation.isVisible(note: note, hideCitation: hideCitation) {
-                Citation(note: note)
+                Citation(note: note, tabbable: isSelected)
             }
             if !(note.piles ?? []).isEmpty || !(note.ideas ?? []).isEmpty
                 || !(note.people ?? []).isEmpty || !linked.isEmpty {
                 FlowLayout(spacing: 4) {
                     ForEach(note.piles ?? [], id: \.id) { p in
-                        Tag(kind: .pile, name: p.name ?? "") { router.push(.pile(id: p.id)) }
+                        Tag(kind: .pile, name: p.name ?? "", action: { router.push(.pile(id: p.id)) }, tabbable: isSelected)
                     }
                     ForEach(note.ideas ?? [], id: \.id) { i in
-                        Tag(kind: .idea, name: i.name ?? "") { router.push(.idea(id: i.id)) }
+                        Tag(kind: .idea, name: i.name ?? "", action: { router.push(.idea(id: i.id)) }, tabbable: isSelected)
                     }
                     ForEach(note.people ?? [], id: \.id) { a in
-                        Tag(kind: .person, name: a.name ?? "") { router.push(.author(id: a.id)) }
+                        Tag(kind: .person, name: a.name ?? "", action: { router.push(.author(id: a.id)) }, tabbable: isSelected)
                     }
                     ForEach(linked, id: \.stableId) { n in
                         if let id = n._id, let nick = n.nick, !nick.isEmpty {
                             LinkedNick(nick: nick, action: {
                                 router.push(.note(id: id, editFirst: false))
                             })
+                            .dsTabbable(isSelected)
                         }
                     }
                 }

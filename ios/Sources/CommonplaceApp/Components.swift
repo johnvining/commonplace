@@ -298,6 +298,9 @@ struct Citation: View {
     /// shared router.
     var onOpenAuthor: ((String) -> Void)? = nil
     var onOpenWork: ((String) -> Void)? = nil
+    /// Keyboard gate: author/work links are Tab stops only on
+    /// the selected note (web selectedLinks gate).
+    var tabbable: Bool = true
 
     /// Web visibility rule for a note's citation block (Note.tsx):
     /// hidden under `hideCitation`, else shown when there is any
@@ -313,7 +316,8 @@ struct Citation: View {
 
     init(authors: [PopulatedRef], workTitle: String? = nil, workID: String? = nil,
          year: Int? = nil, url: String? = nil, page: String? = nil, plain: Bool = false,
-         onOpenAuthor: ((String) -> Void)? = nil, onOpenWork: ((String) -> Void)? = nil) {
+         onOpenAuthor: ((String) -> Void)? = nil, onOpenWork: ((String) -> Void)? = nil,
+         tabbable: Bool = true) {
         self.authors = authors
         self.workTitle = workTitle
         self.workID = workID
@@ -323,12 +327,14 @@ struct Citation: View {
         self.plain = plain
         self.onOpenAuthor = onOpenAuthor
         self.onOpenWork = onOpenWork
+        self.tabbable = tabbable
     }
 
     /// A note's citation: its own authors or its work's, its work,
     /// year/url falling back to the work's (web Note.tsx), its page.
     init(note: Note, plain: Bool = false,
-         onOpenAuthor: ((String) -> Void)? = nil, onOpenWork: ((String) -> Void)? = nil) {
+         onOpenAuthor: ((String) -> Void)? = nil, onOpenWork: ((String) -> Void)? = nil,
+         tabbable: Bool = true) {
         self.init(
             authors: note.displayAuthors,
             workTitle: note.work?.name,
@@ -338,7 +344,8 @@ struct Citation: View {
             page: note.page,
             plain: plain,
             onOpenAuthor: onOpenAuthor,
-            onOpenWork: onOpenWork
+            onOpenWork: onOpenWork,
+            tabbable: tabbable
         )
     }
 
@@ -352,6 +359,7 @@ struct Citation: View {
                         Text(workTitle).italic()
                     }
                     .buttonStyle(DSButtonStyle(size: .labelOnly))
+                    .dsTabbable(tabbable)
                 } else {
                     Text(workTitle).italic()
                 }
@@ -379,6 +387,7 @@ struct Citation: View {
                             Text(name)
                         }
                         .buttonStyle(DSButtonStyle(size: .labelOnly))
+                        .dsTabbable(tabbable)
                     }
                 }
             }
@@ -708,6 +717,9 @@ struct Tag: View {
     let name: String
     var slim: Bool = false
     var action: (() -> Void)? = nil
+    /// Keyboard gate: web makes a card's pile/idea/person links
+    /// Tabbable only while that note is selected.
+    var tabbable: Bool = true
     @State private var hovering = false
 
     private var foreground: Color {
@@ -733,6 +745,7 @@ struct Tag: View {
         if let action {
             Button(action: action) { content }
                 .buttonStyle(.plain)
+                .dsTabbable(tabbable)
                 .onHover { hovering = $0 }
                 .dsHandCursor()
         } else {
