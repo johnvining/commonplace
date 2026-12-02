@@ -81,6 +81,14 @@ function SearchBar(props: any) {
       return
     }
 
+    // Time-log phrases go straight to the log (#420)
+    if (!currentModifier && ['writing time', 'reading time', 'time log'].includes(currentText)) {
+      setTypedText('')
+      props.beforeNavigate()
+      navigate('/time')
+      return
+    }
+
     // Direct navigation commands
     if (
       !currentModifier &&

@@ -15,6 +15,7 @@ public func quickBarDirectRoute(rawText: String) -> Route? {
     case "flip": return .flip
     case "file": return .files
     case "home": return .notes
+    case "writing time", "reading time", "time log": return .time(subject: nil)
     case "load": return .load
     case "maintenance": return .maintenance
     default: return nil
