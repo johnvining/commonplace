@@ -942,11 +942,6 @@ div .top-bar {
   white-space: nowrap;
 }
 
-.sidebar-muted {
-  font-size: var(--font-size-xs);
-  opacity: 0.5;
-}
-
 .button.pin-button {
   background: transparent;
   border: 1px solid var(--low-intensity-border);
