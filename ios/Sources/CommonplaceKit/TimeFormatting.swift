@@ -286,3 +286,30 @@ public func timeEntryValidationError(
 public func timeReadingPercent(total: Int, reading: Int) -> Int {
     total > 0 ? Int((Double(reading) / Double(total) * 100).rounded()) : 0
 }
+
+/// Parse a server instant. The server serializes dates with
+/// `Date.toISOString()` — always fractional seconds (`.sssZ`) —
+/// which a plain `ISO8601DateFormatter` rejects. Accepts both
+/// the fractional server form and the plain form older native
+/// builds persisted locally.
+public func parseServerISO8601(_ string: String) -> Date? {
+    let fractional = ISO8601DateFormatter()
+    fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    if let date = fractional.date(from: string) { return date }
+    return ISO8601DateFormatter().date(from: string)
+}
+
+/// Format an instant the way the server round-trips it (fractional
+/// seconds), so timer identity strings compare equal by instant.
+public func formatServerISO8601(_ date: Date) -> String {
+    let formatter = ISO8601DateFormatter()
+    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    return formatter.string(from: date)
+}
+
+/// Running-timer identity compared across clients. Keyed by epoch
+/// milliseconds so textual ISO variants of the same instant
+/// (plain, `Z`, `+00:00`, fractional digits) compare equal.
+public func runningTimerIdentity(key: String, startedAt: Date) -> String {
+    key + "|" + String(Int((startedAt.timeIntervalSince1970 * 1000).rounded()))
+}

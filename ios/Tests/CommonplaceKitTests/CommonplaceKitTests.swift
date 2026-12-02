@@ -155,6 +155,23 @@ final class TimeSubjectServiceTests: XCTestCase {
         XCTAssertNil(parseLocalDay("bogus"))
     }
 
+    /// Server instants are always .sssZ (JS toISOString); parsing
+    /// them must succeed and identities compare by instant.
+    func testServerInstantParseAndIdentity() {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let noon = utc.date(from: DateComponents(year: 2026, month: 12, day: 1, hour: 12))
+        XCTAssertEqual(parseServerISO8601("2026-12-01T12:00:00.123Z")?.timeIntervalSince1970 ?? 0,
+                       (noon?.timeIntervalSince1970 ?? 0) + 0.123, accuracy: 0.001)
+        XCTAssertEqual(parseServerISO8601("2026-12-01T12:00:00Z"), noon)
+        XCTAssertNil(parseServerISO8601("bogus"))
+        let base = Date(timeIntervalSince1970: 1_764_588_000.123)
+        XCTAssertEqual(runningTimerIdentity(key: "title:x", startedAt: base),
+                       "title:x|1764588000123")
+        XCTAssertEqual(parseServerISO8601(formatServerISO8601(base))?.timeIntervalSince1970 ?? 0,
+                       base.timeIntervalSince1970, accuracy: 0.001)
+    }
+
     func testReadingPercent() {
         XCTAssertEqual(timeReadingPercent(total: 0, reading: 0), 0)
         XCTAssertEqual(timeReadingPercent(total: 3, reading: 1), 33)

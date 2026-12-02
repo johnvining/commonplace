@@ -257,7 +257,7 @@ final class TimerStore: ObservableObject {
         if let data = UserDefaults.standard.data(forKey: "time_timer_v1"),
            let obj = try? JSONDecoder().decode([String: String].self, from: data),
            let key = obj["key"], let kind = obj["kind"],
-           let at = obj["startedAt"], let date = ISO8601DateFormatter().date(from: at) {
+           let at = obj["startedAt"], let date = parseServerISO8601(at) {
             timerSubjectKey = key
             timerSubjectLabel = obj["label"]
             timerKind = kind
@@ -276,7 +276,7 @@ final class TimerStore: ObservableObject {
 
     func persistTimer() {
         guard let key = timerSubjectKey, let at = timerStartedAt else { return }
-        let s = ISO8601DateFormatter().string(from: at)
+        let s = formatServerISO8601(at)
         var obj = ["key": key, "kind": timerKind, "startedAt": s]
         if let label = timerSubjectLabel { obj["label"] = label }
         if let data = try? JSONEncoder().encode(obj) {
@@ -322,10 +322,9 @@ final class TimerStore: ObservableObject {
             }
         }
         let minutes = max(1, Int((Date().timeIntervalSince(at) / 60).rounded()))
-        let iso = ISO8601DateFormatter()
         let body = TimeEntryBody(title: subject.title, pile: subject.pileId, work: subject.workId,
                                  kind: timerKind, minutes: minutes, date: localDayString(),
-                                 startedAt: iso.string(from: at), endedAt: iso.string(from: Date()))
+                                 startedAt: formatServerISO8601(at), endedAt: formatServerISO8601(Date()))
         do {
             _ = try await client.createTimeEntry(body)
         } catch {
@@ -376,11 +375,12 @@ final class TimerStore: ObservableObject {
         timerKind = kind
         timerStartedAt = Date()
         persistTimer()
-        let iso = ISO8601DateFormatter().string(from: timerStartedAt!)
+        let started = timerStartedAt!
+        let iso = formatServerISO8601(started)
         Task {
             if (try? await client.setRunningTimer(
                 RunningTimerState(key: key, kind: kind, label: label, startedAt: iso))) != nil {
-                pushedTimerIdentity = key + "|" + iso
+                pushedTimerIdentity = runningTimerIdentity(key: key, startedAt: started)
             }
         }
         onSnapshotNeeded?()
@@ -422,8 +422,8 @@ final class TimerStore: ObservableObject {
         } catch {
             return false
         }
-        if let remote, let at = ISO8601DateFormatter().date(from: remote.startedAt) {
-            pushedTimerIdentity = remote.key + "|" + remote.startedAt
+        if let remote, let at = parseServerISO8601(remote.startedAt) {
+            pushedTimerIdentity = runningTimerIdentity(key: remote.key, startedAt: at)
             if timerSubjectKey != remote.key || timerKind != remote.kind
                 || timerStartedAt != at || timerSubjectLabel != remote.label {
                 timerSubjectKey = remote.key
@@ -439,7 +439,7 @@ final class TimerStore: ObservableObject {
         }
         // Server has no timer.
         guard let key = timerSubjectKey, let at = timerStartedAt else { return false }
-        let identity = key + "|" + ISO8601DateFormatter().string(from: at)
+        let identity = runningTimerIdentity(key: key, startedAt: at)
         if pushedTimerIdentity == identity {
             clearTimer(clearServer: false)
             return true
@@ -448,7 +448,7 @@ final class TimerStore: ObservableObject {
             _ = try await client.setRunningTimer(
                 RunningTimerState(key: key, kind: timerKind,
                                   label: timerSubjectLabel,
-                                  startedAt: ISO8601DateFormatter().string(from: at)))
+                                  startedAt: formatServerISO8601(at)))
             pushedTimerIdentity = identity
         } catch { /* keep local; next poll retries the push */ }
         return false
