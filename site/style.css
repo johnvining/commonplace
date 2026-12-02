@@ -4116,6 +4116,24 @@ mark.search-highlight {
     position: fixed;
     z-index: 1;
   }
+  .time-entry {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  .time-entry .time-subject {
+    flex: 1 1 55%;
+    display: inline-flex;
+    align-items: center;
+    min-width: 0;
+  }
+  .time-subject .pill-input {
+    width: auto;
+    flex: none;
+  }
+  .time-entry-actions {
+    flex: 1 1 100%;
+    justify-content: flex-end;
+  }
 }
 .multi-select-top-bar {
   top: 44px;

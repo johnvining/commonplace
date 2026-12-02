@@ -1396,6 +1396,28 @@ mark.search-highlight {
     position: fixed;
     z-index: 1;
   }
+
+  // Time day rows wrap instead of overflowing (#416): the subject
+  // keeps most of the first row, actions drop to their own row,
+  // and the subject pill never collapses to a one-letter strip.
+  .time-entry {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  .time-entry .time-subject {
+    flex: 1 1 55%;
+    display: inline-flex;
+    align-items: center;
+    min-width: 0;
+  }
+  .time-subject .pill-input {
+    width: auto;
+    flex: none;
+  }
+  .time-entry-actions {
+    flex: 1 1 100%;
+    justify-content: flex-end;
+  }
 }
 
 // The list pager: compact, sticking under the 44px top bar; repeated,
