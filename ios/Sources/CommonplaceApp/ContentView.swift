@@ -52,7 +52,7 @@ struct ContentView: View {
                 .onAppear {
                     router.sectionRedirect = [
                         .works: .more, .authors: .more, .ideas: .more,
-                        .flip: .more, .starred: .more, .files: .more,
+                        .flip: .more, .files: .more,
                         .importLoad: .more, .maintenance: .more,
                         .settings: .more, .filter: .notes,
                     ]
@@ -66,7 +66,7 @@ struct ContentView: View {
         switch section {
         case .notes, .filter: return .notes
         case .time: return .time
-        case .piles: return .piles
+        case .starred: return .starred
         case .search: return .search
         default: return .more
         }
@@ -89,9 +89,11 @@ struct ContentView: View {
             tabStack(.time) { TimeView(preselectSubject: router.timePreselect) }
                 .tabItem { Label("Time", systemImage: "timer") }
                 .tag(SectionID.time)
-            tabStack(.piles) { PileListView() }
-                .tabItem { Label("Piles", systemImage: "tray.full") }
-                .tag(SectionID.piles)
+            // Starred owns this tab slot (user, 2026-12-03);
+            // Piles stays one tap away in More > Library.
+            tabStack(.starred) { PinsView() }
+                .tabItem { Label("Starred", systemImage: "star") }
+                .tag(SectionID.starred)
             tabStack(.search) { SearchView() }
                 .tabItem { Label("Search", systemImage: "magnifyingglass") }
                 .tag(SectionID.search)
