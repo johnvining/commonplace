@@ -298,13 +298,13 @@ struct TimeView: View {
             : selectionLabel
         switch TimeSubjectKey.parse(selection) {
         case .pile:
-            PileLabel(name: label)
-                .font(DS.ui(DS.FontSize.md))
+            // Pile reads as plain sans text here (web
+            // .time-pile-pill drops the box); work/title
+            // subjects keep the chip below.
+            Text(label)
+                .font(DS.ui(12))
                 .foregroundStyle(DS.pile)
-                .padding(.horizontal, DS.Space.tagPadH)
                 .frame(height: DS.Space.tagHeight)
-                .background(DS.pileSoft)
-                .clipShape(RoundedRectangle(cornerRadius: DS.Radius.pill))
         case .work:
             Text(label).italic()
                 .font(DS.reading(DS.FontSize.md)).lineLimit(1).foregroundStyle(DS.ink)
@@ -540,7 +540,7 @@ struct TimeView: View {
                         if let pileId = r.pile {
                             Button { router.navigate(to: .pile(id: pileId)) } label: {
                                 PileLabel(name: r.name ?? "")
-                                    .font(DS.reading(DS.FontSize.md)).foregroundStyle(DS.pile)
+                                    .font(DS.ui(12)).foregroundStyle(DS.pile)
                                     .padding(.horizontal, DS.Space.tagPadH)
                                     .frame(height: DS.Space.tagHeight)
                                     .background(DS.pileSoft)
@@ -1082,7 +1082,7 @@ private struct TimeEntryRowView: View {
             HStack(spacing: DS.Space.xs) {
                 Button { router.navigate(to: .pile(id: pile.id)) } label: {
                     PileLabel(name: pile.name ?? "Pile")
-                        .font(DS.reading(DS.FontSize.md)).foregroundStyle(DS.pile)
+                        .font(DS.ui(12)).foregroundStyle(DS.pile)
                         .padding(.horizontal, DS.Space.tagPadH)
                         .frame(height: DS.Space.tagHeight)
                         .background(DS.pileSoft)
