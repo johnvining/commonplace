@@ -236,12 +236,18 @@ function Time(props: any) {
               JSON.stringify({ key: remote.key, kind: remote.kind, startedAt, label: remote.label ?? '' })
             )
           } catch {}
-        } else if (local) {
-          db.setRunningTimer({
-            key: local.key,
-            kind: local.kind,
-            startedAt: new Date(local.startedAt).toISOString(),
-          }).catch(() => {})
+        } else {
+          // Server is the source of truth (#417): a timer stopped or
+          // deleted on another client must stay gone. A local copy is
+          // only a stale mirror of it, so drop it instead of pushing
+          // it back up. (A timer started here also PUTs to the server
+          // at start, so a local-only timer is just a failed PUT.)
+          try {
+            localStorage.removeItem(TIMER_STORAGE_KEY)
+          } catch {}
+          setTimerKey('')
+          setTimerLabel('')
+          setTimerStartedAt(null)
         }
       })
       .catch(() => {})
@@ -416,6 +422,15 @@ function Time(props: any) {
     if (timerStartedAt === null) return
     const subject = resolveTimerSubject(timerKey)
     const elapsedMin = Math.max(1, Math.round((Date.now() - timerStartedAt) / 60000))
+    // Entries cap at 1440 minutes (#418): a timer past 24 hours cannot
+    // be logged as one entry, so do not try — that only fails and leaves
+    // the timer stuck. Discard it and log the real minutes by hand.
+    if (elapsedMin > 1440) {
+      setError(
+        `This timer ran ${formatMinutes(elapsedMin)} — past 24 hours, so it cannot be logged as one entry (entries cap at 24 hours). Discard it and log the real minutes below.`
+      )
+      return
+    }
     // Validate before clearing: a failed stop keeps the timer running.
     if (!subject || (!subject.pileId && !subject.workId && !subject.title)) {
       setError('Pick what this time was for first.')
@@ -461,6 +476,19 @@ function Time(props: any) {
     } catch {}
     db.clearRunningTimer().catch(() => {})
     load(selectedDate)
+  }
+
+  // Discard a running timer without logging anything (#417). This is the
+  // way out for a timer left running by mistake, including one past 24
+  // hours that Stop cannot log.
+  const discardTimer = () => {
+    if (timerStartedAt === null) return
+    if (!confirm('Discard this timer without logging any time?')) return
+    setTimerStartedAt(null)
+    try {
+      localStorage.removeItem(TIMER_STORAGE_KEY)
+    } catch {}
+    db.clearRunningTimer().catch(() => {})
   }
 
   // A sidebar star lands here via /time?subject=...: select it in the
@@ -739,6 +767,9 @@ function Time(props: any) {
             <>
               <span className="time-elapsed">{formatElapsed(now - timerStartedAt)}</span>
               <TopLevelStandardButton name="Stop" className="compact" onClick={stopTimer} />
+              <button className="button compact" onClick={discardTimer}>
+                Discard
+              </button>
             </>
           ) : (
             <button
@@ -752,7 +783,7 @@ function Time(props: any) {
           )}
         </div>
         {timerStartedAt !== null ? (
-          <div className="sidebar-muted">Timing {timerKind} — stopping logs it to today.</div>
+          <div className="sidebar-muted">Timing {timerKind} — stopping logs it to today, discarding logs nothing.</div>
         ) : null}
         {error ? <div className="time-error">{error}</div> : null}
       </div>
