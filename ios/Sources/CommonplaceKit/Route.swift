@@ -248,18 +248,22 @@ public func retiredNickMessage(key: String, name: String?, retiredAt: Date?) -> 
 
 // MARK: - Titles and counts (web site/utils.ts)
 
-/// "<nick> — <title>", so windows and history can be found by nick.
+/// Page/window title: the name alone. Nicks stay on the page
+/// (copy-nick chips), not prefixed to every title
+/// (user, 2026-12-03). Name kept so call sites read the same.
 public func titleWithNick(_ title: String, nick: String?) -> String {
-    nick.map { "\($0) — \(title)" } ?? title
+    title
 }
 
-/// Note window/navigation title: title, else text, else "Untitled Note".
+/// Note navigation title: title, else text, else "Untitled Note".
+/// No nick prefix — the page already shows the nick chip in its
+/// action bar (user, 2026-12-03). `nick` stays in the signature
+/// so call sites read the same; standalone window titles keep
+/// `titleWithNick` where finding-by-nick was the point.
 public func notePageTitle(title: String?, text: String?, nick: String?) -> String {
-    let label: String
-    if let title, !title.isEmpty { label = title }
-    else if let text, !text.isEmpty { label = text }
-    else { label = "Untitled Note" }
-    return titleWithNick(label, nick: nick)
+    if let title, !title.isEmpty { return title }
+    if let text, !text.isEmpty { return text }
+    return "Untitled Note"
 }
 
 /// Grouped count for sidebar stats (web uses locale grouping).

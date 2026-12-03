@@ -629,10 +629,10 @@ final class NickResolutionTests: XCTestCase {
     }
 
     func testTitlesAndGroupedCounts() {
-        XCTAssertEqual(titleWithNick("My Note", nick: "n123456"), "n123456 — My Note")
+        XCTAssertEqual(titleWithNick("My Note", nick: "n123456"), "My Note")
         XCTAssertEqual(titleWithNick("My Note", nick: nil), "My Note")
         XCTAssertEqual(notePageTitle(title: "T", text: "x", nick: nil), "T")
-        XCTAssertEqual(notePageTitle(title: "", text: "body text", nick: "n000002"), "n000002 — body text")
+        XCTAssertEqual(notePageTitle(title: "", text: "body text", nick: "n000002"), "body text")
         XCTAssertEqual(notePageTitle(title: nil, text: nil, nick: nil), "Untitled Note")
         XCTAssertEqual(groupedCount(999), "999")
         XCTAssertEqual(groupedCount(1234567).filter(\.isNumber), "1234567")
