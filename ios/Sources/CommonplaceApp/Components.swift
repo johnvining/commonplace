@@ -359,6 +359,7 @@ struct Citation: View {
         Text(flowing)
             .font(DS.ui(DS.FontSize.sm))
             .foregroundStyle(DS.muted)
+            .tint(DS.muted)
             .textSelection(.enabled)
             .environment(\.openURL, OpenURLAction { url in
                 guard url.scheme == "commonplacecite" else { return .systemAction }
@@ -374,7 +375,12 @@ struct Citation: View {
         func append(_ string: String, link: URL? = nil, italic: Bool = false) {
             var run = AttributedString(string)
             if italic { run.font = DS.ui(DS.FontSize.sm).italic() }
-            if let link { run.link = link }
+            if let link {
+                run.link = link
+                // Web citation links inherit muted; SwiftUI would
+                // otherwise paint link runs system blue.
+                run.foregroundColor = DS.muted
+            }
             result += run
         }
         let named = authors.filter { $0.name?.isEmpty == false }
@@ -418,6 +424,8 @@ struct AuthorLinks: View {
         // One flowing Text like Citation: HStack buttons would
         // lay the names out as columns in narrow headers.
         Text(flowing)
+            .foregroundStyle(DS.muted)
+            .tint(DS.muted)
             .textSelection(.enabled)
             .environment(\.openURL, OpenURLAction { url in
                 guard url.scheme == "commonplacecite" else { return .systemAction }
@@ -435,6 +443,7 @@ struct AuthorLinks: View {
             }
             var run = AttributedString(author.name ?? "")
             run.link = URL(string: "commonplacecite://author/\(author.id)")
+            run.foregroundColor = DS.muted
             result += run
         }
         return result
