@@ -104,15 +104,6 @@ struct NotesView: View {
                 ToolbarItem(placement: .primaryAction) {
                     UnifiedViewSelector(mode: $viewMode)
                 }
-                #if os(iOS)
-                ToolbarItem(placement: .primaryAction) {
-                    Button { state.quickBarOpen = true } label: {
-                        Image(systemName: "magnifyingglass")
-                    }
-                    .help("Quick search")
-                    .accessibilityLabel("Quick search")
-                }
-                #endif
             }
         }
         .task {

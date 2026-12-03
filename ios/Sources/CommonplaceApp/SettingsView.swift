@@ -61,16 +61,6 @@ struct SettingsView: View {
             } header: { DSLabel(text: "Server") }
 
             Section {
-                Picker("Appearance", selection: Binding(get: { state.themeMode }, set: { state.themeMode = $0 })) {
-                    Text("System").tag("system")
-                    Text("Day").tag("day")
-                    Text("Night").tag("night")
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-            } header: { DSLabel(text: "Appearance") }
-
-            Section {
                 Picker("Reading size", selection: $readingScale) {
                     Text("Small").tag(0.9)
                     Text("Default").tag(1.0)

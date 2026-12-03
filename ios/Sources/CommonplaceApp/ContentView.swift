@@ -113,7 +113,6 @@ struct ContentView: View {
     private func tabStack<Root: View>(_ section: SectionID, @ViewBuilder root: () -> Root) -> some View {
         NavigationStack(path: router.pathBinding(section)) {
             root()
-                .chromeToolbar()
                 .navigationDestination(for: Route.self) { RouteDestination(route: $0) }
         }
         .environment(\.isKeyboardScopeActive, tabSection(router.section) == section)

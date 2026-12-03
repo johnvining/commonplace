@@ -304,7 +304,6 @@ struct MacRootView: View {
         // survive; only the active root contributes chrome.
         NavigationStack(path: router.pathBinding(router.section)) {
             sectionView(router.section)
-                .chromeToolbar()
                 .navigationDestination(for: Route.self) { RouteDestination(route: $0) }
         }
         .id(router.section)

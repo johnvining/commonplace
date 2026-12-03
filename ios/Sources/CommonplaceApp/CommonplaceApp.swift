@@ -74,7 +74,9 @@ struct CommonplaceApp: App {
                 }
                 ToastHostView().environmentObject(state)
             }
-            .preferredColorScheme(state.preferredColorScheme)
+            // Appearance follows the OS (user, 2026-12-03): no
+            // manual day/night selector anywhere. DS tokens keep
+            // light/dark variants keyed off the system scheme.
             .environmentObject(state.router)
             // Deep links land at the app root so a signed-out link
             // still queues its exact route for after login (U5):
@@ -239,49 +241,4 @@ struct ToastHostView: View {
     }
 }
 
-/// Visible Theme control (web ThemeToggle): sun/moon/half icon,
-/// "Theme: … (d)" help, cycles follow-system → day → night. The
-/// `d` key itself stays with the App-level global scope.
-struct ThemeToggleButton: View {
-    @EnvironmentObject var state: AppState
 
-    var body: some View {
-        Button {
-            state.cycleTheme()
-        } label: {
-            Image(systemName: themeSymbol(mode: state.themeMode))
-        }
-        .help("\(themeLabel(mode: state.themeMode)) (d)")
-        .accessibilityLabel(themeLabel(mode: state.themeMode))
-    }
-}
-
-/// Visible Theme control in the toolbar (§6.3 native toolbar,
-/// minus the wordmark: native has the sidebar Notes item plus
-/// the `h` Home key, so a "commonplace" Home pill — the web's
-/// only home link — was redundant chrome). Applied to
-/// section/tab roots only.
-struct ChromeToolbarModifier: ViewModifier {
-    /// Shells that keep inactive sections/tabs mounted pass false
-    /// for them: SwiftUI merges toolbar items from hidden stacks
-    /// into the window, which duplicated this control per section.
-    var isActive: Bool = true
-
-    func body(content: Content) -> some View {
-        if isActive {
-            content.toolbar {
-                ToolbarItemGroup(placement: .automatic) {
-                    ThemeToggleButton()
-                }
-            }
-        } else {
-            content
-        }
-    }
-}
-
-extension View {
-    func chromeToolbar(isActive: Bool = true) -> some View {
-        modifier(ChromeToolbarModifier(isActive: isActive))
-    }
-}
