@@ -865,11 +865,16 @@ a {
   }
 }
 
-// A note's ideas, piles or links input with its Done button (#340)
+// A note's ideas, piles or links input with its Done button (#340).
+// The row lives inside .action-bar, which right-aligns its children, so
+// the row itself must grow to fill the row (#389): without this the pill
+// input stays as narrow as its content, pushed to the right.
 .note-mode-edit {
   display: flex;
   align-items: center;
   gap: 4px;
+  flex: 1;
+  min-width: 0;
 
   > :first-child {
     flex: 1;

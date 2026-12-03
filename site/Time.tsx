@@ -203,7 +203,7 @@ function Time(props: any) {
   // reconcile with the server's shared timer (a timer started in the
   // app shows here too; a local-only one is pushed up).
   useEffect(() => {
-    let local: { key: string; kind: string; startedAt: number; pushed?: boolean } | null = null
+    let local: { key: string; kind: string; startedAt: number } | null = null
     try {
       const raw = localStorage.getItem(TIMER_STORAGE_KEY)
       const t = raw ? JSON.parse(raw) : null
@@ -233,33 +233,21 @@ function Time(props: any) {
           try {
             localStorage.setItem(
               TIMER_STORAGE_KEY,
-              JSON.stringify({ key: remote.key, kind: remote.kind, startedAt, label: remote.label ?? '', pushed: true })
+              JSON.stringify({ key: remote.key, kind: remote.kind, startedAt, label: remote.label ?? '' })
             )
           } catch {}
-        } else if (local) {
-          if (local.pushed) {
-            // Was on the server; its absence now means it was
-            // stopped/deleted there — do not resurrect it (#417).
-            setTimerStartedAt(null)
-            try {
-              localStorage.removeItem(TIMER_STORAGE_KEY)
-            } catch {}
-          } else {
-            db.setRunningTimer({
-              key: local.key,
-              kind: local.kind,
-              startedAt: new Date(local.startedAt).toISOString(),
-            })
-              .then(() => {
-                try {
-                  localStorage.setItem(
-                    TIMER_STORAGE_KEY,
-                    JSON.stringify({ ...local, pushed: true })
-                  )
-                } catch {}
-              })
-              .catch(() => {})
-          }
+        } else {
+          // Server is the source of truth (#417): a timer stopped or
+          // deleted on another client must stay gone. A local copy is
+          // only a stale mirror of it, so drop it instead of pushing
+          // it back up. (A timer started here also PUTs to the server
+          // at start, so a local-only timer is just a failed PUT.)
+          try {
+            localStorage.removeItem(TIMER_STORAGE_KEY)
+          } catch {}
+          setTimerKey('')
+          setTimerLabel('')
+          setTimerStartedAt(null)
         }
       })
       .catch(() => {})
@@ -307,7 +295,7 @@ function Time(props: any) {
 
   const subjectLabelForKey = (key: string): string => {
     const s = subjects.find((x: any) => x.key === key)
-    if (s) return s.pile ? s.pile.name : s.work ? s.work.name : s.title ?? key
+    if (s) return s.pile ? s.pile.name + (s.title ? ` — ${s.title}` : '') : s.work ? s.work.name + (s.title ? ` — ${s.title}` : '') : s.title ?? key
     const pin = starred.find((p: any) => p.id === key)
     if (pin?.label) return pin.label
     if (key.startsWith('title:')) return key.slice(6)
@@ -418,25 +406,7 @@ function Time(props: any) {
       kind,
       label: subjectLabelForKey(key),
       startedAt: new Date(startedAt).toISOString(),
-    })
-      .then(() => {
-        try {
-          localStorage.setItem(
-            TIMER_STORAGE_KEY,
-            JSON.stringify({ key, kind, startedAt, label: subjectLabelForKey(key), pushed: true })
-          )
-        } catch {}
-      })
-      .catch(() => {})
-  }
-
-  // Discard without logging (#417): clear everywhere, no entry.
-  const discardTimer = () => {
-    setTimerStartedAt(null)
-    try {
-      localStorage.removeItem(TIMER_STORAGE_KEY)
-    } catch {}
-    db.clearRunningTimer().catch(() => {})
+    }).catch(() => {})
   }
 
   const startTimer = () => startTimerFor(timerKey, timerKind)
@@ -452,6 +422,15 @@ function Time(props: any) {
     if (timerStartedAt === null) return
     const subject = resolveTimerSubject(timerKey)
     const elapsedMin = Math.max(1, Math.round((Date.now() - timerStartedAt) / 60000))
+    // Entries cap at 1440 minutes (#418): a timer past 24 hours cannot
+    // be logged as one entry, so do not try — that only fails and leaves
+    // the timer stuck. Discard it and log the real minutes by hand.
+    if (elapsedMin > 1440) {
+      setError(
+        `This timer ran ${formatMinutes(elapsedMin)} — past 24 hours, so it cannot be logged as one entry (entries cap at 24 hours). Discard it and log the real minutes below.`
+      )
+      return
+    }
     // Validate before clearing: a failed stop keeps the timer running.
     if (!subject || (!subject.pileId && !subject.workId && !subject.title)) {
       setError('Pick what this time was for first.')
@@ -475,42 +454,18 @@ function Time(props: any) {
       }
     }
     setError(null)
-    // Entries cap at 1440 minutes: log one entry per local day
-    // so a multi-day run can always stop (#418).
-    const chunks: { date: string; minutes: number; start: number; end: number }[] = []
-    {
-      let cursor = timerStartedAt
-      const stopAt = Date.now()
-      while (cursor < stopAt) {
-        const nextMidnight = new Date(cursor)
-        nextMidnight.setHours(24, 0, 0, 0)
-        const chunkEnd = Math.min(nextMidnight.getTime(), stopAt)
-        chunks.push({ date: toLocalDay(new Date(cursor)), minutes: 0, start: cursor, end: chunkEnd })
-        cursor = chunkEnd
-      }
-      if (!chunks.length) chunks.push({ date: todayLocal(), minutes: 0, start: timerStartedAt, end: timerStartedAt })
-      let allocated = 0
-      chunks.forEach((chunk, i) => {
-        chunk.minutes = i === chunks.length - 1
-          ? Math.max(1, elapsedMin - allocated)
-          : Math.min(1440, Math.max(1, Math.floor((chunk.end - chunk.start) / 60000)))
-        allocated += chunk.minutes
-      })
+    const body: any = {
+      kind: timerKind,
+      minutes: elapsedMin,
+      date: todayLocal(),
+      startedAt: new Date(timerStartedAt).toISOString(),
+      endedAt: new Date().toISOString(),
     }
+    if (subject.pileId) body.pile = subject.pileId
+    if (subject.workId) body.work = subject.workId
+    if (subject.title) body.title = subject.title
     try {
-      for (const chunk of chunks) {
-        const body: any = {
-          kind: timerKind,
-          minutes: chunk.minutes,
-          date: chunk.date,
-          startedAt: new Date(chunk.start).toISOString(),
-          endedAt: new Date(chunk.end).toISOString(),
-        }
-        if (subject.pileId) body.pile = subject.pileId
-        if (subject.workId) body.work = subject.workId
-        if (subject.title) body.title = subject.title
-        await db.createTimeEntry(body)
-      }
+      await db.createTimeEntry(body)
     } catch (e: any) {
       setError(e?.response?.data?.message ?? 'Could not save that entry.')
       return
@@ -521,6 +476,19 @@ function Time(props: any) {
     } catch {}
     db.clearRunningTimer().catch(() => {})
     load(selectedDate)
+  }
+
+  // Discard a running timer without logging anything (#417). This is the
+  // way out for a timer left running by mistake, including one past 24
+  // hours that Stop cannot log.
+  const discardTimer = () => {
+    if (timerStartedAt === null) return
+    if (!confirm('Discard this timer without logging any time?')) return
+    setTimerStartedAt(null)
+    try {
+      localStorage.removeItem(TIMER_STORAGE_KEY)
+    } catch {}
+    db.clearRunningTimer().catch(() => {})
   }
 
   // A sidebar star lands here via /time?subject=...: select it in the
@@ -799,7 +767,9 @@ function Time(props: any) {
             <>
               <span className="time-elapsed">{formatElapsed(now - timerStartedAt)}</span>
               <TopLevelStandardButton name="Stop" className="compact" onClick={stopTimer} />
-              <button className="button compact" onClick={discardTimer}>Discard</button>
+              <button className="button compact" onClick={discardTimer}>
+                Discard
+              </button>
             </>
           ) : (
             <button
@@ -813,7 +783,7 @@ function Time(props: any) {
           )}
         </div>
         {timerStartedAt !== null ? (
-          <div className="sidebar-muted">Timing {timerKind} — stopping logs it to today.</div>
+          <div className="sidebar-muted">Timing {timerKind} — stopping logs it to today, discarding logs nothing.</div>
         ) : null}
         {error ? <div className="time-error">{error}</div> : null}
       </div>
@@ -877,12 +847,14 @@ function Time(props: any) {
                                 </Link>
                               </>
                             ) : null}
+                            {e.title ? ` — ${e.title}` : null}
                           </>
                         ) : e.work?._id ? (
                           <>
                             <Link to={'/work/' + e.work._id}>
                               <em>{e.work.name ?? 'Work'}</em>
                             </Link>
+                            {e.title ? ` — ${e.title}` : null}
                           </>
                         ) : (
                           e.title || 'Untitled'
