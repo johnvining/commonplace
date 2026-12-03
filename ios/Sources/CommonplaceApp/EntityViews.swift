@@ -382,6 +382,9 @@ struct WorkDetailView: View {
     @State private var didRecordOpen = false
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var showUploader = false
+    #if os(iOS)
+    @State private var showCamera = false
+    #endif
     @State private var uploading = false
     @State private var uploadDone = 0
     @State private var uploadTotal = 0
@@ -523,6 +526,14 @@ struct WorkDetailView: View {
         .keyboardTextInput(focusedField != nil)
         #if os(iOS)
         .photosPicker(isPresented: $showUploader, selection: $photoItems, matching: .images)
+        #if os(iOS)
+        .sheet(isPresented: $showCamera) {
+            CameraPicker(isPresented: $showCamera) { data in
+                Task { await createNotesFromImages([(data, "photo.jpg")], quickTitles: true) }
+            }
+            .ignoresSafeArea()
+        }
+        #endif
         .onChange(of: photoItems) { uploadPickedPhotos() }
         #else
         .fileImporter(isPresented: $showUploader, allowedContentTypes: [.image],
@@ -721,6 +732,10 @@ struct WorkDetailView: View {
                 HStack(spacing: DS.Space.sm) {
                     DSButton(title: "Read", shortcut: "r") { router.push(.read(workId: workId)) }
                     DSButton(title: "Add Note", shortcut: "Ctrl+N") { addNoteForWork() }
+                    #if os(iOS)
+                    DSButton(title: "+ Photo") { showCamera = true }
+                        .help("Take a photo note for this work")
+                    #endif
                     DSButton(title: uploading ? uploadingLabel(done: uploadDone, total: uploadTotal) : "Upload Images",
                              shortcut: "Ctrl+U") { showUploader = true }
                         .disabled(uploading)
@@ -958,14 +973,17 @@ struct WorkDetailView: View {
     /// Sequential (web order): create a note for the work, then
     /// upload the image into it (the server auto-OCRs it into
     /// the note text); the Upload button counts "Uploading n/m".
-    private func createNotesFromImages(_ files: [(data: Data, name: String)]) async {
+    /// Camera shots carry the Quick Photo Note title (Read does
+    /// the same); library/file uploads stay title-less.
+    private func createNotesFromImages(_ files: [(data: Data, name: String)], quickTitles: Bool = false) async {
         guard !files.isEmpty, !uploading else { return }
         uploading = true
         uploadTotal = files.count
         uploadDone = 0
         for file in files {
             do {
-                let created = try await state.client.createNote(work: workId)
+                let created = try await state.client.createNote(
+                    title: quickTitles ? quickPhotoNoteTitle(Date()) : nil, work: workId)
                 if let id = created._id {
                     try await state.client.uploadNoteImage(noteId: id, data: file.data, filename: file.name)
                 }

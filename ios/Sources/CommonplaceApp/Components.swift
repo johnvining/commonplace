@@ -125,6 +125,49 @@ struct StarButton: View {
     }
 }
 
+#if os(iOS)
+/// Camera capture sheet (Work +Photo): one shot becomes JPEG
+/// Data for the caller's upload flow. Library picking stays
+/// PhotosPicker; this exists only because direct capture has
+/// no SwiftUI picker. Cancelling just dismisses.
+struct CameraPicker: UIViewControllerRepresentable {
+    @Binding var isPresented: Bool
+    var onImage: (Data) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let picker = UIImagePickerController()
+        picker.sourceType = .camera
+        picker.allowsEditing = false
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ controller: UIImagePickerController, context: Context) {
+        context.coordinator.parent = self
+    }
+
+    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+        var parent: CameraPicker
+        init(parent: CameraPicker) { self.parent = parent }
+
+        func imagePickerController(_ picker: UIImagePickerController,
+                                   didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+            if let image = info[.originalImage] as? UIImage,
+               let data = image.jpegData(compressionQuality: 0.9), !data.isEmpty {
+                parent.onImage(data)
+            }
+            parent.isPresented = false
+        }
+
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+            parent.isPresented = false
+        }
+    }
+}
+#endif
+
 /// The small label-button beside a form label (web
 /// ClickableLabelButton, plan §2.2): 11px, pad 1/6, hairline border
 /// r4, hover fill, help with shortcut. A real Button natively, but
