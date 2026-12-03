@@ -422,18 +422,40 @@ struct TimeView: View {
 
     // MARK: - Day entries
 
+    private var dayTitle: some View {
+        Text(day == localDayString() ? "Today" : day)
+            .font(DS.ui(15, weight: .semibold)).foregroundStyle(DS.ink)
+    }
+
+    private var daySwitcher: some View {
+        HStack(spacing: DS.Space.md) {
+            DSButton(title: "‹") { shift(-1) }
+            DatePicker("", selection: dayBinding, displayedComponents: .date)
+                .labelsHidden()
+            DSButton(title: "›") { shift(1) }
+            DSButton(title: "Today", selected: day == localDayString()) {
+                day = localDayString(); reload()
+            }
+        }
+    }
+
     private var entriesSection: some View {
         VStack(alignment: .leading, spacing: DS.Space.md) {
-            HStack(spacing: DS.Space.md) {
-                Text(day == localDayString() ? "Today" : day)
-                    .font(DS.ui(15, weight: .semibold)).foregroundStyle(DS.ink)
-                Spacer()
-                DSButton(title: "‹") { shift(-1) }
-                DatePicker("", selection: dayBinding, displayedComponents: .date)
-                    .labelsHidden()
-                DSButton(title: "›") { shift(1) }
-                DSButton(title: "Today", selected: day == localDayString()) {
-                    day = localDayString(); reload()
+            // Wide: title and switcher share a row. Narrow: the
+            // switcher drops to its own right-aligned row instead
+            // of squeezing the title off the left edge.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: DS.Space.md) {
+                    dayTitle
+                    Spacer()
+                    daySwitcher
+                }
+                VStack(alignment: .leading, spacing: DS.Space.sm) {
+                    dayTitle
+                    HStack(spacing: DS.Space.md) {
+                        Spacer()
+                        daySwitcher
+                    }
                 }
             }
             if entries.isEmpty {
@@ -493,21 +515,36 @@ struct TimeView: View {
 
     // MARK: - Analysis (KindTotals + tables)
 
+    private var scopePicker: some View {
+        Picker("Scope", selection: $scope) {
+            Text("Today").tag("today")
+            Text("This week").tag("week")
+            Text("Last 7 days").tag("last7")
+            Text("This month").tag("month")
+        }
+        .pickerStyle(.segmented).labelsHidden().fixedSize()
+    }
+
+    private func scopeWhenText(_ when: String) -> some View {
+        Text(when).font(DS.ui(11)).foregroundStyle(DS.muted)
+    }
+
     private var analysisCard: some View {
         VStack(alignment: .leading, spacing: DS.Space.md) {
             DSLabel(text: "Analysis")
-            HStack(spacing: DS.Space.sm) {
-                Picker("Scope", selection: $scope) {
-                    Text("Today").tag("today")
-                    Text("This week").tag("week")
-                    Text("Last 7 days").tag("last7")
-                    Text("This month").tag("month")
+            // Wide: picker + range date on one line. Narrow: the
+            // segmented picker takes the full row and the date drops
+            // under it instead of clipping "This month" off-screen.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: DS.Space.sm) {
+                    scopePicker
+                    if let scopeWhen { scopeWhenText(scopeWhen) }
+                    Spacer()
                 }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
-                if let scopeWhen {
-                    Text(scopeWhen).font(DS.ui(11)).foregroundStyle(DS.muted)
+                VStack(alignment: .leading, spacing: DS.Space.sm) {
+                    scopePicker
+                    if let scopeWhen { scopeWhenText(scopeWhen) }
                 }
-                Spacer()
             }
             FlowLayout(spacing: DS.Space.md) {
                 Text(formatMinutes(analysis.total) + " total")
