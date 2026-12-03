@@ -262,9 +262,6 @@ final class TimerStore: ObservableObject {
             timerSubjectLabel = obj["label"]
             timerKind = kind
             timerStartedAt = date
-            // A copy already known to be on the server must not be
-            // pushed back after a server-side delete (#417).
-            pushedTimerIdentity = obj["pushedIdentity"]
         }
     }
 
@@ -273,7 +270,6 @@ final class TimerStore: ObservableObject {
         timerSubjectKey = nil
         timerSubjectLabel = nil
         timerStartedAt = nil
-        pushedTimerIdentity = nil
         UserDefaults.standard.removeObject(forKey: "time_timer_v1")
     }
 
@@ -282,9 +278,6 @@ final class TimerStore: ObservableObject {
         let s = formatServerISO8601(at)
         var obj = ["key": key, "kind": timerKind, "startedAt": s]
         if let label = timerSubjectLabel { obj["label"] = label }
-        if pushedTimerIdentity == runningTimerIdentity(key: key, startedAt: at) {
-            obj["pushedIdentity"] = pushedTimerIdentity
-        }
         if let data = try? JSONEncoder().encode(obj) {
             UserDefaults.standard.set(data, forKey: "time_timer_v1")
         }
@@ -303,6 +296,13 @@ final class TimerStore: ObservableObject {
     @discardableResult
     func stopAndLogTimer() async -> String? {
         guard let key = timerSubjectKey, let at = timerStartedAt else { return nil }
+        // Entries cap at 1440 minutes (#418): past 24 hours Stop
+        // refuses instead of logging, exactly as the web now does.
+        // Discard stays the way out; real minutes go in by hand.
+        let elapsedMinutes = max(1, Int((Date().timeIntervalSince(at) / 60).rounded()))
+        if elapsedMinutes > 1440 {
+            return timerStopFailed("This timer ran \(formatMinutes(elapsedMinutes)) — past 24 hours, so it cannot be logged as one entry (entries cap at 24 hours). Discard it and log the real minutes below.")
+        }
         let recents = (try? await client.recentSubjects(limit: 20)) ?? []
         // For title subjects the label kept at Start IS the
         // original-case title; for pile/work it never feeds the
@@ -327,17 +327,11 @@ final class TimerStore: ObservableObject {
                 return timerStopFailed("That work is gone; pick something else.")
             }
         }
-        // Entries cap at 1440 minutes: a stop spanning local days
-        // logs one entry per day (GitHub #418) instead of failing
-        // and leaving the timer stuck running.
+        let body = TimeEntryBody(title: subject.title, pile: subject.pileId, work: subject.workId,
+                                 kind: timerKind, minutes: elapsedMinutes, date: localDayString(),
+                                 startedAt: formatServerISO8601(at), endedAt: formatServerISO8601(Date()))
         do {
-            for chunk in splitTimerStop(start: at, end: Date()) {
-                let body = TimeEntryBody(title: subject.title, pile: subject.pileId, work: subject.workId,
-                                         kind: timerKind, minutes: chunk.minutes, date: chunk.date,
-                                         startedAt: formatServerISO8601(chunk.startedAt),
-                                         endedAt: formatServerISO8601(chunk.endedAt))
-                _ = try await client.createTimeEntry(body)
-            }
+            _ = try await client.createTimeEntry(body)
         } catch {
             if isCancellation(error) { return nil }
             return timerStopFailed(serverMessage(error) ?? "Could not save that entry.")
@@ -369,7 +363,6 @@ final class TimerStore: ObservableObject {
         timerSubjectKey = nil
         timerSubjectLabel = nil
         timerStartedAt = nil
-        pushedTimerIdentity = nil
         UserDefaults.standard.removeObject(forKey: "time_timer_v1")
         if clearServer { Task { try? await client.clearRunningTimer() } }
         onSnapshotNeeded?()
@@ -389,21 +382,14 @@ final class TimerStore: ObservableObject {
         let started = timerStartedAt!
         let iso = formatServerISO8601(started)
         Task {
-            if (try? await client.setRunningTimer(
-                RunningTimerState(key: key, kind: kind, label: label, startedAt: iso))) != nil {
-                pushedTimerIdentity = runningTimerIdentity(key: key, startedAt: started)
-                persistTimer()
-            }
+            _ = try? await client.setRunningTimer(
+                RunningTimerState(key: key, kind: kind, label: label, startedAt: iso))
         }
         onSnapshotNeeded?()
         syncLiveActivity()
     }
 
     private var timerPollTask: Task<Void, Never>?
-    /// Identity of the local timer last known to be on the server, so
-    /// a later empty server read means "stopped elsewhere", not
-    /// "push it back up forever".
-    private var pushedTimerIdentity: String?
 
     /// Poll the shared timer every 5s so a timer started/stopped on
     /// another client (web, phone, Mac) shows up here without a relaunch.
@@ -420,11 +406,10 @@ final class TimerStore: ObservableObject {
     }
 
     /// Reconcile with the server's running timer. Returns true when
-    /// local timer state changed. The server copy wins when it exists;
-    /// a local-only timer is pushed up ONCE — after that, an empty
-    /// server read means another client stopped it, so the local
-    /// timer clears instead of resurrecting every poll. Transport
-    /// failures change nothing.
+    /// local timer state changed. The server is the source of
+    /// truth (#417): its timer replaces the local copy, and its
+    /// absence drops the local copy instead of pushing a stale
+    /// mirror back up. Transport failures change nothing.
     @discardableResult
     func syncRunningTimer() async -> Bool {
         guard isSignedIn else { return false }
@@ -435,7 +420,6 @@ final class TimerStore: ObservableObject {
             return false
         }
         if let remote, let at = parseServerISO8601(remote.startedAt) {
-            pushedTimerIdentity = runningTimerIdentity(key: remote.key, startedAt: at)
             if timerSubjectKey != remote.key || timerKind != remote.kind
                 || timerStartedAt != at || timerSubjectLabel != remote.label {
                 timerSubjectKey = remote.key
@@ -449,22 +433,11 @@ final class TimerStore: ObservableObject {
             }
             return false
         }
-        // Server has no timer.
-        guard let key = timerSubjectKey, let at = timerStartedAt else { return false }
-        let identity = runningTimerIdentity(key: key, startedAt: at)
-        if pushedTimerIdentity == identity {
-            clearTimer(clearServer: false)
-            return true
-        }
-        do {
-            _ = try await client.setRunningTimer(
-                RunningTimerState(key: key, kind: timerKind,
-                                  label: timerSubjectLabel,
-                                  startedAt: formatServerISO8601(at)))
-            pushedTimerIdentity = identity
-            persistTimer()
-        } catch { /* keep local; next poll retries the push */ }
-        return false
+        // Server has no timer: the local copy is a stale mirror of
+        // one stopped or discarded elsewhere. Drop it (#417).
+        guard timerSubjectKey != nil || timerStartedAt != nil else { return false }
+        clearTimer(clearServer: false)
+        return true
     }
 
     /// Today's logged total for the menu bar / timer displays.

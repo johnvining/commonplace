@@ -155,8 +155,8 @@ final class TimeSubjectServiceTests: XCTestCase {
         XCTAssertNil(parseLocalDay("bogus"))
     }
 
-    /// Server instants are always .sssZ (JS toISOString); parsing
-    /// them must succeed and identities compare by instant.
+    /// Server instants are always .sssZ (JS toISOString) and must
+    /// parse; the plain form older native builds persisted parses too.
     func testServerInstantParseAndIdentity() {
         var utc = Calendar(identifier: .gregorian)
         utc.timeZone = TimeZone(secondsFromGMT: 0)!
@@ -166,31 +166,8 @@ final class TimeSubjectServiceTests: XCTestCase {
         XCTAssertEqual(parseServerISO8601("2026-12-01T12:00:00Z"), noon)
         XCTAssertNil(parseServerISO8601("bogus"))
         let base = Date(timeIntervalSince1970: 1_764_588_000.123)
-        XCTAssertEqual(runningTimerIdentity(key: "title:x", startedAt: base),
-                       "title:x|1764588000123")
         XCTAssertEqual(parseServerISO8601(formatServerISO8601(base))?.timeIntervalSince1970 ?? 0,
                        base.timeIntervalSince1970, accuracy: 0.001)
-    }
-
-    /// #418: stops spanning days split at local midnights so each
-    /// entry respects the server's 1440-minute cap, minutes sum
-    /// to the rounded total, and same-day stops stay one entry.
-    func testSplitTimerStopAcrossLocalDays() {
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = TimeZone(secondsFromGMT: -6 * 3600)!
-        let start = cal.date(from: DateComponents(year: 2026, month: 11, day: 27, hour: 22, minute: 30))!
-        let end = cal.date(from: DateComponents(year: 2026, month: 11, day: 29, hour: 1, minute: 30))!
-        let chunks = splitTimerStop(start: start, end: end, calendar: cal)
-        XCTAssertEqual(chunks.map(\.date), ["2026-11-27", "2026-11-28", "2026-11-29"])
-        XCTAssertEqual(chunks.map(\.minutes), [90, 1440, 90])
-        XCTAssertEqual(chunks.first?.startedAt, start)
-        XCTAssertEqual(chunks.last?.endedAt, end)
-        // 90 seconds same-day still logs the rounded 2 minutes.
-        let short = splitTimerStop(start: start, end: start.addingTimeInterval(90), calendar: cal)
-        XCTAssertEqual(short.count, 1)
-        XCTAssertEqual(short.first?.minutes, 2)
-        XCTAssertEqual(short.first?.date, "2026-11-27")
-        XCTAssertTrue(splitTimerStop(start: end, end: start, calendar: cal).isEmpty)
     }
 
     func testReadingPercent() {
