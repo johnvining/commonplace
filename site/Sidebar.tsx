@@ -124,6 +124,9 @@ function Sidebar({ open = false, onClose }: { open?: boolean; onClose?: () => vo
         <Link to="/time" className="sidebar-link sidebar-link-compact">
           <span className="sidebar-item">Time log</span>
         </Link>
+        <Link to="/timeline" className="sidebar-link sidebar-link-compact">
+          <span className="sidebar-item">Timeline</span>
+        </Link>
       </div>
       <div className="sidebar-section">
         <div className="sidebar-title">Starred Items</div>

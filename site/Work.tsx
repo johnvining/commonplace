@@ -61,6 +61,7 @@ function Work(props: any) {
   const [ideas, setIdeas] = useState<any[]>([])
   const [nick, setNick] = useState<any>()
   const [notesRefreshKey, setNotesRefreshKey] = useState(0)
+  const [scans, setScans] = useState<any[]>([])
   // Set when the work doesn't exist (#384)
   const [missing, setMissing] = useState<{ name?: string | null } | null>(null)
   const navigate = useNavigate()
@@ -114,6 +115,13 @@ function Work(props: any) {
 
   useEffect(() => {
     fetchWorkInfo(id)
+  }, [id])
+
+  useEffect(() => {
+    if (!id) return
+    db.getScansForWork(id)
+      .then((res) => setScans(res.data.data ?? []))
+      .catch(console.error)
   }, [id])
 
   useEffect(() => {
@@ -284,6 +292,31 @@ function Work(props: any) {
     }
 
     setNotesRefreshKey((prev: any) => prev + 1)
+  }
+
+  // Photographed pages → a scan batch. Extraction splits each page
+  // into draft notes by its pencil marks; the review page works
+  // through them before any notes exist.
+  const createScanFromImages = async (images: any, onProgress: any) => {
+    if (!images?.length) return
+    const created = await db.createScanBatch(id)
+    const batchId = created.data.data?._id
+    if (!batchId) {
+      console.error('Create scan response missing id', created)
+      return
+    }
+    let completed = 0
+    for (const image of images) {
+      try {
+        await db.addPageToScan(batchId, image)
+      } catch (error: any) {
+        console.error('Error adding page to scan', error)
+      }
+      completed += 1
+      if (onProgress) onProgress(completed, images.length)
+    }
+    await db.extractScan(batchId)
+    navigate(`/work/${id}/scan/${batchId}`)
   }
 
   const toggleStar = () => {
@@ -560,6 +593,12 @@ function Work(props: any) {
                       buttonClassName="button left-right"
                       shortcut="Ctrl+U"
                     />
+                    <ImageUploader
+                      onImagesUpload={createScanFromImages}
+                      allowMultiple={true}
+                      buttonClassName="button left-right"
+                      label="Scan Pages"
+                    />
                     <TopLevelStandardButton
                       name="Import"
                       shortcut="i"
@@ -568,6 +607,22 @@ function Work(props: any) {
                       }}
                     />
                   </TopLevelStandardButtonContainer>
+                  {scans.filter((s: any) => s.status !== 'done' || s.pendingDrafts > 0)
+                    .length > 0 && (
+                    <div className="scan-batches">
+                      {scans
+                        .filter((s: any) => s.status !== 'done' || s.pendingDrafts > 0)
+                        .map((s: any) => (
+                          <Link key={s._id} to={`/work/${id}/scan/${s._id}`}>
+                            <button className="button label">
+                              Page scan — {s.pendingDrafts ?? 0} draft
+                              {s.pendingDrafts === 1 ? '' : 's'} to review, {s.pageCount ?? 0}{' '}
+                              page{s.pageCount === 1 ? '' : 's'}
+                            </button>
+                          </Link>
+                        ))}
+                    </div>
+                  )}
                   {piles && piles.length > 0 && (
                     <div className="entity-page-piles">
                       <PileListForItem piles={piles} allowTabbing={true} />

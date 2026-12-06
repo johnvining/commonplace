@@ -247,6 +247,66 @@ export async function getImagesForNote(noteId: string, imageN: number) {
   })
 }
 
+// Page scans: photographed pages of a work → draft notes for review
+export async function createScanBatch(workId: string) {
+  return axios.post(url_api + 'scan', { work: workId })
+}
+
+export async function addPageToScan(batchId: string, image: File | Blob) {
+  const data = new FormData()
+  data.append('image', image)
+  return axios.put(url_api + 'scan/' + batchId + '/pages', data)
+}
+
+export async function getScan(batchId: string) {
+  return axios.get(url_api + 'scan/' + batchId)
+}
+
+export async function getScansForWork(workId: string) {
+  return axios.get(url_api + 'scan/work/' + workId)
+}
+
+export async function deleteScan(batchId: string) {
+  return axios.delete(url_api + 'scan/' + batchId)
+}
+
+export async function extractScan(batchId: string, rerun = false) {
+  return axios.post(url_api + 'scan/' + batchId + '/extract', { rerun })
+}
+
+export async function getScanPageImage(batchId: string, pageId: string) {
+  return axios.get(url_api + `scan/${batchId}/pages/${pageId}/image`, {
+    responseType: 'blob',
+  })
+}
+
+export async function updateScanDraft(
+  draftId: string,
+  fields: { text?: string; take?: string; pageLabel?: string }
+) {
+  return axios.put(url_api + 'scan/drafts/' + draftId, fields)
+}
+
+export async function splitScanDraft(draftId: string, at: number) {
+  return axios.post(url_api + `scan/drafts/${draftId}/split`, { at })
+}
+
+export async function mergeScanDraftWithNext(draftId: string) {
+  return axios.post(url_api + `scan/drafts/${draftId}/merge-next`, {})
+}
+
+export async function discardScanDraft(draftId: string) {
+  return axios.delete(url_api + 'scan/drafts/' + draftId)
+}
+
+export async function approveScanDraft(draftId: string, allowNoPage = false) {
+  return axios.post(url_api + `scan/drafts/${draftId}/approve`, { allowNoPage })
+}
+
+export async function approveAllScanDrafts(batchId: string, allowNoPage = false) {
+  return axios.post(url_api + `scan/${batchId}/approve-all`, { allowNoPage })
+}
+
 // Generic Note Functions
 export async function createNewNoteFromTitle(title: string) {
   const data = { title: title }
@@ -331,6 +391,10 @@ export function recordOpened(type: string, id: string) {
 
 export async function getStats() {
   return axios.get(url_api + 'stats')
+}
+
+export async function getTimeline() {
+  return axios.get(url_api + 'stats/timeline')
 }
 
 export async function getRecentItems(type: string) {
@@ -422,6 +486,11 @@ export async function importNotesCsv(importList: string) {
 export async function importNotesInstapaper(importList: string) {
   const data = { importList: importList }
   return axios.put(url_api + 'note/import/instapaper', data)
+}
+
+export async function importNotesKindle(importList: string) {
+  const data = { importList: importList }
+  return axios.put(url_api + 'note/import/kindle', data)
 }
 
 

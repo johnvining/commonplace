@@ -2,6 +2,11 @@ import React from 'react'
 import { withShortcut } from './TopLevelStandardButton'
 import upload from 'url:./icons/upload.svg'
 
+// Several uploaders can share a page (note lists, the work toolbar),
+// so each instance needs its own input id or every label would
+// activate the first input in the document.
+let uploaderCount = 0
+
 class ImageUploader extends React.Component<any, any> {
   state: any = {
     uploading: false,
@@ -10,6 +15,7 @@ class ImageUploader extends React.Component<any, any> {
     uploadDone: 0,
   }
   inputRef = React.createRef<HTMLInputElement>()
+  inputId = `fileUploadInput-${++uploaderCount}`
 
   onFileSelect(event: any) {
     this.handleFiles(event.target.files)
@@ -92,7 +98,8 @@ class ImageUploader extends React.Component<any, any> {
   }
 
   render() {
-    const uploadLabel = this.props.allowMultiple ? 'Upload Images' : 'Upload Image'
+    const uploadLabel =
+      this.props.label || (this.props.allowMultiple ? 'Upload Images' : 'Upload Image')
     const dropLabel = this.props.allowMultiple ? 'Drop Images' : 'Drop Image'
     const { uploadDone, uploadTotal, uploading } = this.state
     const uploadingLabel =
@@ -114,13 +121,13 @@ class ImageUploader extends React.Component<any, any> {
           className="upload-form hidden"
           type="file"
           name="file"
-          id="fileUploadInput"
+          id={this.inputId}
           ref={this.inputRef}
           multiple={this.props.allowMultiple}
           onChange={this.onFileSelect.bind(this)}
         />
         <label
-          htmlFor="fileUploadInput"
+          htmlFor={this.inputId}
           className="upload-label left-right"
           onBlur={this.onFileSelect.bind(this)}
         >

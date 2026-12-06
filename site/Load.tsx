@@ -20,6 +20,7 @@ function Load(props: any) {
   const [importing, setImporting] = useState(false)
   const [importProgress, setImportProgress] = useState<any>(null)
   const [importError, setImportError] = useState<any>(null)
+  const [importFileNonce, setImportFileNonce] = useState(0)
   const cancelRef = React.useRef(false)
   const navigate = useNavigate()
 
@@ -112,6 +113,8 @@ function Load(props: any) {
         // TODO: Validate CSV then load all records, rather than erroring midway through
       } else if (importFormat === 'instapaper') {
         showImportResult((await db.importNotesInstapaper(importText)).data.data)
+      } else if (importFormat === 'kindle') {
+        showImportResult((await db.importNotesKindle(importText)).data.data)
       } else {
         await importUrlsAsNotes()
       }
@@ -120,7 +123,10 @@ function Load(props: any) {
       if (status === 413) {
         setImportError('The import text is too large. Try splitting it into smaller batches.')
       } else {
-        setImportError('Import failed. Check that the format matches the selected import type.')
+        setImportError(
+          e?.response?.data?.message ||
+            'Import failed. Check that the format matches the selected import type.'
+        )
       }
     } finally {
       setImporting(false)
@@ -129,6 +135,18 @@ function Load(props: any) {
 
   const handleCancel = () => {
     cancelRef.current = true
+  }
+
+  const handleKindleFile = async (file: File | null) => {
+    if (!file) return
+    const text = await file.text()
+    setPendingImportText(text)
+    // The textarea is uncontrolled, so remount it with the file's
+    // contents as its new default value.
+    setImportFileNonce((n) => n + 1)
+    requestAnimationFrame(() =>
+      autosize(document.querySelector('#import-text') as HTMLElement)
+    )
   }
 
   // Ctrl+Enter submits (even from the text box); Esc cancels a running import.
@@ -157,6 +175,12 @@ function Load(props: any) {
           <pre>
             Paste TSV from the IFTTT Instapaper Google Sheet. Columns: Article, Text, Note Url, Image Url, Title.{'\n'}
             To export: select all rows in Google Sheets and copy (Cmd+C), then paste here. Or use File → Download → Tab Separated Values (.tsv) and paste the file contents.
+          </pre>
+        ) : importFormat === 'kindle' ? (
+          <pre>
+            Choose a Kindle Notebook HTML export or My Clippings.txt, or paste its contents below.{'\n'}
+            Each highlight becomes a note on its book (created if needed), with its page;{'\n'}
+            your own Kindle note on a highlight becomes that note's take.
           </pre>
         ) : (
           <pre>
@@ -190,6 +214,16 @@ function Load(props: any) {
           <input
             type="radio"
             name="import-format"
+            value="kindle"
+            checked={importFormat === 'kindle'}
+            onChange={() => setImportFormat('kindle')}
+          />
+          Kindle Notebook (HTML / My Clippings.txt)
+        </label>
+        <label className="note-full form-label">
+          <input
+            type="radio"
+            name="import-format"
             value="urls"
             checked={importFormat === 'urls'}
             onChange={() => setImportFormat('urls')}
@@ -198,8 +232,19 @@ function Load(props: any) {
         </label>
       </div>
       <div data-name="text" className="width-100">
+        {importFormat === 'kindle' && (
+          <p>
+            <input
+              type="file"
+              accept=".html,.htm,.txt,text/html,text/plain"
+              aria-label="Choose Kindle export file"
+              onChange={(e: any) => handleKindleFile(e.target.files?.[0] ?? null)}
+            />
+          </p>
+        )}
         <TopLevelFormTextArea
-          name={importFormat === 'csv' ? 'Import CSV' : importFormat === 'instapaper' ? 'Import Instapaper TSV' : 'Import URLs'}
+          key={importFileNonce}
+          name={importFormat === 'csv' ? 'Import CSV' : importFormat === 'instapaper' ? 'Import Instapaper TSV' : importFormat === 'kindle' ? 'Import Kindle' : 'Import URLs'}
           id="import-text"
           defaultValue={pendingImportText}
           onChange={(e: any) => {

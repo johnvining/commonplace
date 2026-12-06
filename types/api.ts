@@ -84,6 +84,74 @@ export interface Note {
   updatedAt?: string
 }
 
+// --- Page scans (photographed pages → draft notes) ---
+
+export interface ScanBBox {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export interface ScanBatch {
+  _id: EntityId
+  work: EntityId
+  status: 'uploading' | 'extracting' | 'review' | 'done'
+  createdAt?: string
+  updatedAt?: string
+  // Annotated by GET /scan/work/:workId:
+  pageCount?: number
+  pendingDrafts?: number
+}
+
+export interface ScanPage {
+  _id: EntityId
+  batch: EntityId
+  work: EntityId
+  order: number
+  image: string
+  width?: number
+  height?: number
+  pageLabel?: string
+  pageGuessed?: boolean
+  duplicateSuspected?: boolean
+  extractionStatus: 'pending' | 'extracting' | 'extracted' | 'failed'
+  extractionError?: string
+}
+
+export interface ScanDraft {
+  _id: EntityId
+  batch: EntityId
+  order: number
+  kind: 'passage' | 'marginalia'
+  text: string
+  take: string
+  pageLabel?: string
+  pageGuessed?: boolean
+  pages: Array<{ page: EntityId; bbox?: ScanBBox | null }>
+  status: 'pending' | 'approved' | 'discarded'
+  note?: EntityId
+}
+
+export interface ScanData {
+  batch: ScanBatch
+  pages: ScanPage[]
+  drafts: ScanDraft[]
+}
+
+// Personal API tokens (#422): list/create metadata. The create
+// response additionally carries `token`, the plaintext shown once.
+export interface ApiTokenSummary {
+  id: EntityId
+  name: string
+  prefix: string
+  expiresAt: string
+  lastUsedAt?: string | null
+  revokedAt?: string | null
+  createdAt?: string | null
+  token?: string
+}
+
 export interface Nick {
   _id: EntityId
   key: string

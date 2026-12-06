@@ -1,0 +1,202 @@
+import { useEffect, useState } from 'react'
+import type { CSSProperties } from 'react'
+import { Link } from 'react-router-dom'
+import * as db from './Database'
+import { formatYear } from './utils'
+import {
+  TopLevelTitle,
+  TopLevelTitleContainer,
+  TopLevelSubTitle,
+} from './TopLevelHeadings'
+
+// One axis for everything dated in the library (#187): author
+// lifespans, idea and pile periods, work years, and note counts
+// by year. Years are filled in by the authors'/ideas' own fields
+// (the fill-years maintenance task can suggest the missing ones).
+
+export interface TimelineRange { min: number; max: number }
+
+export function yearToPercent(year: number, range: TimelineRange): number {
+  if (range.max <= range.min) return 0
+  const pct = ((year - range.min) / (range.max - range.min)) * 100
+  return Math.min(100, Math.max(0, pct))
+}
+
+export function spanStyle(
+  span: { start: number; end: number | null },
+  range: TimelineRange
+): CSSProperties {
+  const left = yearToPercent(span.start, range)
+  const right = yearToPercent(span.end ?? range.max, range)
+  return { left: `${left}%`, width: `${Math.max(0.6, right - left)}%` }
+}
+
+// Round axis steps (1/2/5 × a power of ten), roughly `count` ticks.
+export function tickYears(range: TimelineRange, count = 8): number[] {
+  const span = range.max - range.min
+  if (span <= 0) return [range.min]
+  const rough = span / count
+  const magnitude = 10 ** Math.floor(Math.log10(rough))
+  const step = [1, 2, 5, 10].map((m) => m * magnitude).find((s) => s >= rough) ?? 10 * magnitude
+  const ticks: number[] = []
+  for (let y = Math.ceil(range.min / step) * step; y <= range.max; y += step) {
+    ticks.push(y)
+  }
+  return ticks
+}
+
+interface SpanRow { id: string; name: string; start: number; end: number | null }
+
+function SpanSection({
+  title, rows, range, hrefFor,
+}: {
+  title: string
+  rows: SpanRow[]
+  range: TimelineRange
+  hrefFor: (id: string) => string
+}) {
+  if (!rows.length) return null
+  return (
+    <section className="timeline-section">
+      <h3>{title}</h3>
+      {rows.map((row) => (
+        <div className="timeline-row" key={row.id}>
+          <Link className="timeline-name" to={hrefFor(row.id)}>
+            {row.name}
+            <span className="timeline-years">
+              {formatYear(row.start)}{row.end != null && row.end !== row.start ? `–${formatYear(row.end)}` : row.end == null && row.start != null ? '–' : ''}
+            </span>
+          </Link>
+          <div className="timeline-track">
+            <div
+              className={'timeline-bar' + (row.end == null ? ' open' : '') + ((row as any).estimated ? ' estimated' : '')}
+              style={spanStyle(row, range)}
+              title={`${row.name}: ${formatYear(row.start)}${row.end != null ? `–${formatYear(row.end)}` : '–'}${(row as any).estimated ? ' (AI-filled)' : ''}`}
+            />
+          </div>
+        </div>
+      ))}
+    </section>
+  )
+}
+
+function Timeline(props: any) {
+  const [data, setData] = useState<any>(null)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    db.getTimeline()
+      .then((res: any) => setData(res.data.data))
+      .catch(() => setError('Could not load the timeline.'))
+  }, [])
+
+  props.setPageTitle('Timeline')
+
+  if (error) return <div className="timeline-empty">{error}</div>
+  if (!data) return <div className="timeline-empty">Loading…</div>
+
+  const range: TimelineRange | null = data.range
+  const total =
+    data.authors.length + data.ideas.length + data.piles.length +
+    data.works.length + data.noteYears.length
+  if (!range || total === 0) {
+    return (
+      <div>
+        <TopLevelTitleContainer>
+          <TopLevelTitle>Timeline</TopLevelTitle>
+        </TopLevelTitleContainer>
+        <p className="timeline-empty">
+          Nothing is dated yet. Add birth/death years to authors, start/end years to
+          ideas and piles, or years to works and notes — or run “Fill in missing
+          author and idea years (AI)” from Maintenance — and they will appear here.
+        </p>
+      </div>
+    )
+  }
+
+  const ticks = tickYears(range)
+  const maxNoteCount = Math.max(1, ...data.noteYears.map((n: any) => n.count))
+
+  return (
+    <div className="timeline">
+      <TopLevelTitleContainer>
+        <TopLevelTitle>Timeline</TopLevelTitle>
+        <TopLevelSubTitle>
+          {formatYear(range.min)} – {formatYear(range.max)}
+        </TopLevelSubTitle>
+      </TopLevelTitleContainer>
+
+      <div className="timeline-axis" aria-hidden="true">
+        <div className="timeline-name" />
+        <div className="timeline-track axis">
+          {ticks.map((year) => (
+            <span
+              key={year}
+              className="timeline-tick"
+              style={{ left: `${yearToPercent(year, range)}%` }}
+            >
+              {formatYear(year)}
+            </span>
+          ))}
+        </div>
+      </div>
+
+      <SpanSection title="Authors" rows={data.authors} range={range} hrefFor={(id) => `/auth/${id}`} />
+      <SpanSection title="Ideas" rows={data.ideas} range={range} hrefFor={(id) => `/idea/${id}`} />
+      <SpanSection title="Piles" rows={data.piles} range={range} hrefFor={(id) => `/pile/${id}`} />
+
+      {data.works.length > 0 && (
+        <section className="timeline-section">
+          <h3>Works</h3>
+          {data.works.map((work: any) => (
+            <div className="timeline-row" key={work.id}>
+              <Link className="timeline-name" to={`/work/${work.id}`}>
+                <em>{work.name}</em>
+                <span className="timeline-years">{formatYear(work.year)}</span>
+              </Link>
+              <div className="timeline-track">
+                <div
+                  className={'timeline-point' + (work.estimated ? ' estimated' : '')}
+                  style={{ left: `${yearToPercent(work.year, range)}%` }}
+                  title={`${work.name} (${formatYear(work.year)})${work.estimated ? ' (AI-filled)' : ''}`}
+                />
+              </div>
+            </div>
+          ))}
+        </section>
+      )}
+
+      {data.noteYears.length > 0 && (
+        <section className="timeline-section">
+          <h3>Notes by year</h3>
+          {(data.derivedNoteCount > 0 || [...data.authors, ...data.ideas, ...data.works].some((r: any) => r.estimated)) && (
+            <p className="timeline-note">
+              {data.derivedNoteCount > 0
+                ? `${data.derivedNoteCount} note${data.derivedNoteCount === 1 ? '' : 's'} dated by their work's year (the notes themselves have no year set). `
+                : ''}
+              Faded bars and hollow points are AI-filled years.
+            </p>
+          )}
+          <div className="timeline-row">
+            <div className="timeline-name" />
+            <div className="timeline-track density">
+              {data.noteYears.map((n: any) => (
+                <div
+                  key={n.year}
+                  className="timeline-density-bar"
+                  style={{
+                    left: `${yearToPercent(n.year, range)}%`,
+                    height: `${Math.max(12, Math.sqrt(n.count / maxNoteCount) * 100)}%`,
+                  }}
+                  title={`${n.count} note${n.count === 1 ? '' : 's'} from ${formatYear(n.year)}`}
+                />
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
+    </div>
+  )
+}
+
+export default Timeline

@@ -17,6 +17,16 @@ import * as constants from './constants'
 // real run asks for confirmation first.
 // A task's last real run (#376): it may still be going, or have been cut
 // off by a restart, as well as finished or failed
+// Done tasks are hidden (#425) — the page lists only work still to
+// do. A task with a job from this session stays visible so its
+// output doesn't vanish the moment the run that finished it lands.
+export function visibleMaintenanceTasks<T extends { id: string; pending?: boolean }>(
+  tasks: T[] | null,
+  jobs: Record<string, unknown>
+): T[] {
+  return (tasks ?? []).filter((t) => t.pending || jobs[t.id])
+}
+
 function lastRunLabel(run: { status?: string; ok?: boolean; startedAt?: string; finishedAt?: string | null }) {
   const at = (when?: string | null) => (when ? ' ' + new Date(when).toLocaleString() : '')
   switch (run.status ?? (run.ok ? 'done' : 'failed')) {
@@ -117,7 +127,7 @@ function Maintenance(props: any) {
         </TopLevelSubTitle>
       </TopLevelTitleContainer>
 
-      {tasks?.map((task) => {
+      {visibleMaintenanceTasks(tasks, jobs).map((task) => {
         const job = jobs[task.id]
         const running = job?.status === 'running'
         return (
