@@ -11,6 +11,7 @@ import CommonplaceKit
 struct PileListView: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var router: AppRouter
+    @Environment(\.dismissSearch) private var dismissSearch
     /// False while this section is mounted-but-hidden in MacRoot
     /// (or an unselected tab): its toolbar must not leak into the
     /// active section's window toolbar. Defaults true elsewhere.
@@ -31,7 +32,7 @@ struct PileListView: View {
                         .padding(.horizontal, DS.Space.contentMargin)
                         .padding(.vertical, DS.Space.sm)
                 }
-                PileBrowseList(piles: piles) { router.push(.pile(id: $0)) }
+                PileBrowseList(piles: piles) { openPile($0) }
             }
         }
         .refreshable { load() }
@@ -55,6 +56,20 @@ struct PileListView: View {
             Button("Cancel", role: .cancel) {}
         }
         .task { load() }
+    }
+
+    /// While the search field is active (the list is filtered) a
+    /// programmatic push is dropped by the searchable
+    /// presentation (#427): dismiss the search first, then push
+    /// on the next runloop once it has stood down. The query is
+    /// kept, so Back returns to the filtered list.
+    private func openPile(_ id: String) {
+        if query.isEmpty {
+            router.push(.pile(id: id))
+        } else {
+            dismissSearch()
+            Task { @MainActor in router.push(.pile(id: id)) }
+        }
     }
 
     private func scheduleSearch() {

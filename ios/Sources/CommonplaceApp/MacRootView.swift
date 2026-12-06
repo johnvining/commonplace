@@ -26,8 +26,10 @@ private struct WindowCapture: NSViewRepresentable {
 struct MacRootView: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var router: AppRouter
+    @Environment(\.keyboardRouter) private var keyboardRouter
     @Environment(\.openWindow) private var openWindow
     @State private var query = ""
+    @State private var confirmingRefresh = false
     #if os(macOS)
     @State private var mainWindow: NSWindow?
     #endif
@@ -80,6 +82,7 @@ struct MacRootView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .dsHandCursor()
+        .simultaneousGesture(TapGesture().onEnded { keyboardRouter?.requestRootFocus() })
         .tag(s.id)
     }
 
@@ -198,8 +201,47 @@ struct MacRootView: View {
             }
             .navigationSplitViewColumnWidth(min: 180, ideal: DS.Space.sidebarWidth, max: 240)
             .safeAreaInset(edge: .bottom) {
-                if state.timerIsRunning {
-                    SidebarTimerView()
+                VStack(spacing: 0) {
+                    // Visible refresh (#431): pull-to-refresh has
+                    // no Mac affordance, and the web's button lives
+                    // in its top bar. Rebuilding the detail stack
+                    // (below) re-fetches the current view; while a
+                    // field is being edited it asks first, like
+                    // the web's reload guard.
+                    Button {
+                        if keyboardRouter?.inTextInput == true {
+                            confirmingRefresh = true
+                        } else {
+                            state.requestRefresh()
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "arrow.clockwise")
+                                .font(DS.ui(11)).foregroundStyle(DS.muted)
+                                .frame(width: 16, height: 16)
+                            Text("Refresh").font(DS.ui(12)).foregroundStyle(DS.ink)
+                            Spacer()
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .dsHandCursor()
+                    .keyboardShortcut("r", modifiers: .command)
+                    .help("Reload the current view from the server (Cmd+R)")
+                    .accessibilityLabel("Refresh")
+                    .accessibilityIdentifier("sidebar.refresh")
+                    .padding(.horizontal, DS.Space.lg)
+                    .padding(.vertical, DS.Space.sm)
+                    .confirmationDialog(
+                        "Reload? Anything you are editing will be lost.",
+                        isPresented: $confirmingRefresh
+                    ) {
+                        Button("Refresh") { state.requestRefresh() }
+                        Button("Cancel", role: .cancel) {}
+                    }
+                    if state.timerIsRunning {
+                        SidebarTimerView()
+                    }
                 }
             }
         } detail: {
@@ -207,6 +249,7 @@ struct MacRootView: View {
                 .frame(minWidth: 560, minHeight: 480)
         }
         .onChange(of: router.section) { _, _ in
+            keyboardRouter?.requestRootFocus()
             // Bring this (main) window forward: menu shortcuts
             // (Ctrl+O, Cmd+1…) also fire while a detached note
             // window has focus, and switching an invisible window
@@ -306,7 +349,10 @@ struct MacRootView: View {
             sectionView(router.section)
                 .navigationDestination(for: Route.self) { RouteDestination(route: $0) }
         }
-        .id(router.section)
+        // A refresh (#431) rebuilds the stack's views so the
+        // current screen re-fetches; the router's per-section
+        // paths survive, so Back still goes where it did.
+        .id("\(router.section.rawValue)-\(state.refreshToken)")
     }
 
     @ViewBuilder

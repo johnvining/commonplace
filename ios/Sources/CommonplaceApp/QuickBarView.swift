@@ -1,5 +1,99 @@
 import SwiftUI
 import CommonplaceKit
+#if os(macOS)
+import AppKit
+
+/// Single-line AppKit field for the quick bar on Mac. SwiftUI's
+/// TextField on macOS swallows Escape, Backspace-on-empty, arrows
+/// and Return in its field editor before `.onKeyPress` can see
+/// them — the pill could not be removed and Enter never opened a
+/// chosen suggestion (#423, #424, #426). The field-editor delegate
+/// hook (`control(_:textView:doCommandBy:)`) is where those
+/// commands can reliably be intercepted, the same mechanism
+/// MacMultilineField uses for Tab. iOS keeps the SwiftUI field.
+private struct MacQuickBarField: NSViewRepresentable {
+    @Binding var text: String
+    var onSubmit: () -> Void
+    var onEscape: () -> Void
+    var onDeleteEmpty: () -> Bool
+    var onMove: (Int) -> Void
+    var onTab: (Bool) -> Bool
+    var onToggleQuickBar: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSTextField {
+        let field = NSTextField()
+        field.delegate = context.coordinator
+        field.isBordered = false
+        field.isBezeled = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.font = .systemFont(ofSize: 16)
+        field.stringValue = text
+        field.cell?.isScrollable = true
+        field.cell?.wraps = false
+        field.setAccessibilityIdentifier(A11yID.quickBarField)
+        DispatchQueue.main.async { field.window?.makeFirstResponder(field) }
+        return field
+    }
+
+    func updateNSView(_ field: NSTextField, context: Context) {
+        context.coordinator.parent = self
+        if field.stringValue != text {
+            field.stringValue = text
+        }
+        if field.window?.firstResponder !== field.currentEditor() && field.window?.firstResponder !== field {
+            DispatchQueue.main.async { field.window?.makeFirstResponder(field) }
+        }
+    }
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: MacQuickBarField
+        init(_ parent: MacQuickBarField) { self.parent = parent }
+
+        func controlTextDidChange(_ obj: Notification) {
+            guard let field = obj.object as? NSTextField else { return }
+            parent.text = field.stringValue
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            switch commandSelector {
+            case #selector(NSResponder.cancelOperation(_:)):
+                parent.onEscape()
+                return true
+            case #selector(NSResponder.deleteBackward(_:)):
+                return parent.text.isEmpty && parent.onDeleteEmpty()
+            case #selector(NSResponder.moveDown(_:)):
+                parent.onMove(1)
+                return true
+            case #selector(NSResponder.moveUp(_:)):
+                parent.onMove(-1)
+                return true
+            case #selector(NSResponder.insertTab(_:)):
+                return parent.onTab(false)
+            case #selector(NSResponder.insertBacktab(_:)):
+                return parent.onTab(true)
+            case #selector(NSResponder.insertNewline(_:)):
+                parent.onSubmit()
+                return true
+            case #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)):
+                // Ctrl+O (keyCode 31) inside the field toggles the
+                // bar shut, like the web's document handler.
+                if let event = NSApp.currentEvent, event.keyCode == 31,
+                   event.modifierFlags.intersection([.control, .command, .option]) == .control {
+                    parent.onToggleQuickBar()
+                    return true
+                }
+                parent.onSubmit()
+                return true
+            default:
+                return false
+            }
+        }
+    }
+}
+#endif
 
 /// The quick bar — the web's Ctrl+O search bar, in the window: a dim
 /// backdrop and a centred card, never a sheet. Keyword modifiers work
@@ -33,6 +127,16 @@ struct QuickBarView: View {
 
     private static let keywordModifiers = ["auth", "find", "idea", "list", "note", "pile", "work", "read"]
     private static let entityModifiers = ["auth", "idea", "work", "read", "pile"]
+
+    /// The bar is always being typed in while it is open; on Mac
+    /// the AppKit field has no SwiftUI focus state to report.
+    private var fieldIsEditing: Bool {
+        #if os(macOS)
+        return true
+        #else
+        return focused
+        #endif
+    }
 
     private var dbType: String? {
         switch modifier {
@@ -78,13 +182,17 @@ struct QuickBarView: View {
             #endif
         .task { focused = true }
         .onDisappear { engine.cancel() }
-        .onChange(of: engine.matches) { highlightChosen = false }
+        // No highlightChosen reset on matches change: the debounced
+        // fetch landing after an arrow press used to silently
+        // un-choose the row, so Enter fell through to exact-match
+        // or category find instead of opening it (#424). Typing
+        // already resets the choice in onTextChange.
         // Search-bar scope (U4 router): arrows/Return/Backspace
         // and real Escape stay field-local above (the focused
         // field sees keys first, like the web); this registration
         // carries the Cmd+./Ctrl+[ escape-alias path through the
         // router and puts the scope in Help's live context.
-        .keyboardTextInput(focused)
+        .keyboardTextInput(fieldIsEditing)
         .keyboardScope(.searchBar) { chord in
             guard chord == .escape else { return false }
             escape()
@@ -92,17 +200,57 @@ struct QuickBarView: View {
         }
     }
 
+    /// Leaving a keyword pill: the word goes back into the field
+    /// as plain text (web searchBack). Shared by Escape,
+    /// Backspace-on-empty, and the pill's × (#423).
+    private func popModifier() {
+        typedText = modifier
+        modifier = ""
+        engine.reset()
+    }
+
     private var bar: some View {
         HStack(spacing: 0) {
             if !modifier.isEmpty {
-                Text(modifier.uppercased())
-                    .font(DS.ui(12, weight: .semibold))
-                    .tracking(0.5)
-                    .foregroundStyle(DS.accent)
-                    .padding(.horizontal, DS.Space.sm).padding(.vertical, 2)
-                    .background(DS.accentSoft)
-                    .clipShape(RoundedRectangle(cornerRadius: DS.Radius.pill))
+                HStack(spacing: 2) {
+                    Text(modifier.uppercased())
+                        .font(DS.ui(12, weight: .semibold))
+                        .tracking(0.5)
+                    Button { popModifier() } label: {
+                        Text("×").font(DS.ui(12, weight: .semibold))
+                    }
+                    .buttonStyle(.plain)
+                    .dsHandCursor()
+                    .help("Remove \(modifier) (Backspace or Escape)")
+                    .accessibilityLabel("Remove \(modifier)")
+                }
+                .foregroundStyle(DS.accent)
+                .padding(.horizontal, DS.Space.sm).padding(.vertical, 2)
+                .background(DS.accentSoft)
+                .clipShape(RoundedRectangle(cornerRadius: DS.Radius.pill))
             }
+            #if os(macOS)
+            MacQuickBarField(
+                text: $typedText,
+                onSubmit: { execute() },
+                onEscape: { escape() },
+                onDeleteEmpty: {
+                    guard !modifier.isEmpty else { return false }
+                    popModifier()
+                    return true
+                },
+                onMove: { move($0) },
+                onTab: { backward in
+                    guard suggestionRowCount > 0 else { return false }
+                    tabMove(backward: backward)
+                    return true
+                },
+                onToggleQuickBar: { close() }
+            )
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, DS.Space.buttonPadH)
+            .onChange(of: typedText) { onTextChange() }
+            #else
             TextField("", text: $typedText)
                 .accessibilityIdentifier(A11yID.quickBarField)
                 .textFieldStyle(.plain)
@@ -128,11 +276,12 @@ struct QuickBarView: View {
                 .onKeyPress(.escape) { escape(); return .handled }
                 .onKeyPress(.delete) {
                     if typedText.isEmpty && !modifier.isEmpty {
-                        typedText = modifier; modifier = ""; engine.reset()
+                        popModifier()
                         return .handled
                     }
                     return .ignored
                 }
+            #endif
             Button { close() } label: {
                 Text("×").font(DS.ui(14)).foregroundStyle(DS.muted.opacity(0.6))
             }
@@ -179,7 +328,7 @@ struct QuickBarView: View {
 
     private func escape() {
         if !modifier.isEmpty {
-            typedText = modifier; modifier = ""; engine.reset()
+            popModifier()
         } else {
             close()
         }

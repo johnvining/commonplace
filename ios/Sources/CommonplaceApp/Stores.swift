@@ -69,8 +69,9 @@ final class SessionStore: ObservableObject {
 
 // MARK: - Preferences
 
-/// Client-owned display preferences. Theme cycle is web parity:
-/// system -> day -> night.
+/// Client-owned display preferences. The theme mode survives
+/// only as the UI-test seam's fixed appearance; the app itself
+/// follows the OS (2026-12-03), with no manual cycle.
 @MainActor
 final class PrefsStore: ObservableObject {
     @Published var themeMode: String {
@@ -90,9 +91,6 @@ final class PrefsStore: ObservableObject {
         }
     }
 
-    func cycleTheme() {
-        themeMode = themeMode == "system" ? "day" : themeMode == "day" ? "night" : "system"
-    }
 }
 
 // MARK: - Pins

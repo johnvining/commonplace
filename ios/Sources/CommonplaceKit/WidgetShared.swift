@@ -10,6 +10,7 @@ import ActivityKit
 public enum WidgetSharing {
     public static let appGroup = "group.com.commonplacejv.app"
     public static let snapshotKey = "timer_widget_snapshot_v1"
+    public static let notesSnapshotKey = "notes_widget_snapshot_v1"
 
     public static var defaults: UserDefaults? {
         UserDefaults(suiteName: appGroup)
@@ -64,6 +65,65 @@ public struct TimerWidgetSnapshot: Codable, Sendable {
         guard let data = try? JSONEncoder().encode(self) else { return }
         WidgetSharing.defaults?.set(data, forKey: WidgetSharing.snapshotKey)
     }
+}
+
+/// One note as the home-screen widget shows it: display strings
+/// are computed by the app (title fallback, excerpt), so the
+/// extension only renders.
+public struct WidgetNote: Codable, Sendable, Hashable {
+    public var id: String
+    public var title: String
+    public var excerpt: String
+    public var workName: String?
+
+    public init(id: String, title: String, excerpt: String, workName: String? = nil) {
+        self.id = id
+        self.title = title
+        self.excerpt = excerpt
+        self.workName = workName
+    }
+}
+
+/// Snapshot for the notes home-screen widget, written by the app
+/// at warmup/refresh: today's review deck (featured, rotating
+/// hourly) and the latest notes. No network in the extension for
+/// display; review intents reuse the timer snapshot's session.
+public struct NotesWidgetSnapshot: Codable, Sendable {
+    public var updatedAt: Date
+    public var reviewNotes: [WidgetNote]
+    public var recentNotes: [WidgetNote]
+
+    public init(updatedAt: Date, reviewNotes: [WidgetNote], recentNotes: [WidgetNote]) {
+        self.updatedAt = updatedAt
+        self.reviewNotes = reviewNotes
+        self.recentNotes = recentNotes
+    }
+
+    public static func load() -> NotesWidgetSnapshot? {
+        guard let data = WidgetSharing.defaults?.data(forKey: WidgetSharing.notesSnapshotKey)
+        else { return nil }
+        return try? JSONDecoder().decode(NotesWidgetSnapshot.self, from: data)
+    }
+
+    public func save() {
+        guard let data = try? JSONEncoder().encode(self) else { return }
+        WidgetSharing.defaults?.set(data, forKey: WidgetSharing.notesSnapshotKey)
+    }
+
+    public mutating func removeReviewNote(id: String) {
+        reviewNotes.removeAll { $0.id == id }
+    }
+}
+
+/// The featured review note rotates hourly so the widget keeps
+/// offering a next card without the app running.
+public func featuredReviewNote(
+    in snapshot: NotesWidgetSnapshot?,
+    at date: Date
+) -> WidgetNote? {
+    guard let notes = snapshot?.reviewNotes, !notes.isEmpty else { return nil }
+    let hour = Int(date.timeIntervalSince1970 / 3600)
+    return notes[((hour % notes.count) + notes.count) % notes.count]
 }
 
 #if os(iOS)

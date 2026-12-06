@@ -2,8 +2,10 @@ import SwiftUI
 import CommonplaceKit
 #if os(iOS)
 import UIKit
+import PhotosUI
 #elseif os(macOS)
 import AppKit
+import UniformTypeIdentifiers
 #endif
 
 /// Recent notes home (web RecentList) + the Filter section's
@@ -104,6 +106,10 @@ struct NotesView: View {
                 ToolbarItem(placement: .primaryAction) {
                     UnifiedViewSelector(mode: $viewMode)
                 }
+                // The segmented picker draws its own outline; the
+                // toolbar's shared glass pill behind it read as a
+                // second one (#428, iOS 26+).
+                .sharedBackgroundVisibilityIfAvailable(.hidden)
             }
         }
         .task {
@@ -1453,6 +1459,18 @@ struct NoteInlineEditor: View {
     @State private var focusTickWork = 0
     @State private var focusTickPiles = 0
     @State private var focusTickIdeas = 0
+    @State private var serverText: String
+    @State private var fetchingTitle = false
+    @State private var fetchingOcr = false
+    @State private var suggestBusy = false
+    @State private var suggestedIdeas: [String] = []
+    @State private var showUploader = false
+    @State private var uploading = false
+    @State private var showReader = false
+    @State private var readerIndex = 0
+    #if os(iOS)
+    @State private var photoItems: [PhotosPickerItem] = []
+    #endif
 
     private enum EditField: Hashable { case title, text, take, url, year, page }
     @FocusState private var focusedField: EditField?
@@ -1491,6 +1509,7 @@ struct NoteInlineEditor: View {
         _ideaOptions = State(initialValue: (note.ideas ?? []).map { PickOption(id: $0.id, name: $0.name ?? "") })
         _stagedWorkId = State(initialValue: note.work?.id)
         _stagedWorkName = State(initialValue: note.work?.name ?? "")
+        _serverText = State(initialValue: note.text ?? "")
     }
 
     private var noteId: String { note._id ?? "" }
@@ -1526,6 +1545,187 @@ struct NoteInlineEditor: View {
         }
     }
 
+    private var inlineKeyboardActions: [String: () -> Void] {
+        let imageCount = current.images?.count ?? 0
+        let toggleReader: () -> Void = {
+            if showReader { showReader = false }
+            else if imageCount > 0 { showReader = true }
+        }
+        let stepImage: (Int) -> Void = { delta in
+            guard imageCount > 0, !showReader else { return }
+            readerIndex = delta > 0 ? 0 : imageCount - 1
+            showReader = true
+        }
+        let prev = { stepImage(-1) }
+        let next = { stepImage(1) }
+        let exit: () -> Void = {
+            if showReader { showReader = false } else { onClose() }
+        }
+
+        switch mode {
+        case .edit:
+            return [
+                ShortcutID.noteEditSave: { save() },
+                ShortcutID.noteEditExit: exit,
+                ShortcutID.noteEditFormat: { text = formatNoteText(text) },
+                ShortcutID.noteEditSuggest: { suggestTitle() },
+                ShortcutID.noteEditOcr: { runOCR() },
+                ShortcutID.noteEditUpload: { showUploader = true },
+                ShortcutID.noteEditReader: toggleReader,
+                ShortcutID.noteEditToggleFields: { fewerFields.toggle() },
+                ShortcutID.noteEditPrevImage: prev,
+                ShortcutID.noteEditNextImage: next,
+                ShortcutID.noteEditPrevImageKey: prev,
+                ShortcutID.noteEditNextImageKey: next,
+            ]
+        case .editIdeas:
+            return [
+                ShortcutID.noteIdeasSave: { save() },
+                ShortcutID.noteIdeasExit: exit,
+                ShortcutID.noteIdeasSuggest: { suggestIdeas() },
+                ShortcutID.noteIdeasReader: toggleReader,
+                ShortcutID.noteIdeasPrevImage: prev,
+                ShortcutID.noteIdeasNextImage: next,
+                ShortcutID.noteIdeasPrevImageKey: prev,
+                ShortcutID.noteIdeasNextImageKey: next,
+            ]
+        case .editPiles:
+            return [
+                ShortcutID.notePilesModeSave: { save() },
+                ShortcutID.notePilesModeExit: exit,
+                ShortcutID.notePilesModeReader: toggleReader,
+                ShortcutID.notePilesModePrevImage: prev,
+                ShortcutID.notePilesModeNextImage: next,
+                ShortcutID.notePilesModePrevImageKey: prev,
+                ShortcutID.notePilesModeNextImageKey: next,
+            ]
+        case .editLinks:
+            return [
+                ShortcutID.noteLinksModeSave: { save() },
+                ShortcutID.noteLinksModeExit: exit,
+                ShortcutID.noteLinksModeReader: toggleReader,
+                ShortcutID.noteLinksModePrevImage: prev,
+                ShortcutID.noteLinksModeNextImage: next,
+                ShortcutID.noteLinksModePrevImageKey: prev,
+                ShortcutID.noteLinksModeNextImageKey: next,
+            ]
+        case .view, .selected:
+            return [:]
+        }
+    }
+
+    /// While the reader sheet is up it owns image stepping; the
+    /// host must not offer no-op step actions that claim the keys.
+    private var effectiveInlineKeyboardActions: [String: () -> Void] {
+        guard showReader else { return inlineKeyboardActions }
+        return inlineKeyboardActions.filter {
+            !$0.key.localizedCaseInsensitiveContains("previmage")
+                && !$0.key.localizedCaseInsensitiveContains("nextimage")
+        }
+    }
+
+    private func suggestTitle() {
+        guard !fetchingTitle else { return }
+        fetchingTitle = true
+        Task {
+            do {
+                let suggestion = try await state.client.suggestTitle(noteId: noteId)
+                await MainActor.run {
+                    if let suggested = suggestion.suggested_title { title = suggested }
+                }
+            } catch { await MainActor.run { self.error = "Title suggestion failed: \(describe(error))" } }
+            await MainActor.run { fetchingTitle = false }
+        }
+    }
+
+    private func runOCR() {
+        guard !fetchingOcr else { return }
+        fetchingOcr = true
+        Task {
+            do {
+                let result = try await state.client.ocrText(noteId: noteId)
+                await MainActor.run {
+                    if !result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        text = result
+                    }
+                }
+            } catch { await MainActor.run { self.error = "OCR failed: \(describe(error))" } }
+            await MainActor.run { fetchingOcr = false }
+        }
+    }
+
+    private func suggestIdeas() {
+        guard !suggestBusy else { return }
+        suggestBusy = true
+        Task {
+            do {
+                let suggestion = try await state.client.suggestIdeas(noteId: noteId)
+                await MainActor.run {
+                    suggestedIdeas = (suggestion.suggested_ideas ?? []).filter { name in
+                        !ideaOptions.contains { $0.name.lowercased() == name.lowercased() }
+                    }
+                }
+            } catch { await MainActor.run { self.error = "Idea suggestions failed: \(describe(error))" } }
+            await MainActor.run { suggestBusy = false }
+        }
+    }
+
+    #if os(iOS)
+    private func uploadPickedPhotos() {
+        let items = photoItems
+        guard !items.isEmpty else { return }
+        Task {
+            var files: [(data: Data, name: String)] = []
+            for item in items {
+                if let data = try? await item.loadTransferable(type: Data.self), !data.isEmpty {
+                    files.append((data, "photo.jpg"))
+                }
+            }
+            await MainActor.run { photoItems = [] }
+            uploadImageFiles(files)
+        }
+    }
+    #else
+    private func handleFileImport(_ result: Result<[URL], Error>) {
+        guard case .success(let urls) = result, !urls.isEmpty else { return }
+        var files: [(data: Data, name: String)] = []
+        for url in urls {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            if let data = try? Data(contentsOf: url), !data.isEmpty {
+                files.append((data, url.lastPathComponent))
+            }
+        }
+        uploadImageFiles(files)
+    }
+    #endif
+
+    private func uploadImageFiles(_ files: [(data: Data, name: String)]) {
+        guard !files.isEmpty, !uploading else { return }
+        uploading = true
+        Task {
+            do {
+                for file in files {
+                    let newText = try await state.client.uploadNoteImageText(
+                        noteId: noteId, data: file.data, filename: file.name)
+                    await MainActor.run {
+                        if let adopted = ocrAdoptedText(
+                            draft: text, lastServer: serverText, newServer: newText) {
+                            text = adopted
+                        }
+                        if let newText { serverText = newText }
+                    }
+                }
+                if let refreshed = try await state.client.note(id: noteId).first {
+                    await MainActor.run { adoptImmediate(refreshed) }
+                }
+            } catch {
+                await MainActor.run { self.error = "Photo upload failed: \(describe(error))" }
+            }
+            await MainActor.run { uploading = false }
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.md) {
             if let error { Text(error).font(DS.ui(12)).foregroundStyle(DS.danger) }
@@ -1538,6 +1738,23 @@ struct NoteInlineEditor: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .keyboardTextInput(focusedField != nil)
+        // The list editor is a full note-edit surface, so it owns
+        // the same mode scopes and action ids as the note page.
+        // The surrounding list scopes are inactive while inline
+        // editing, so exactly one handler claims each chord.
+        .keyboardShortcuts(mode.keyboardScope ?? .noteEdit, isActive: true, actions: effectiveInlineKeyboardActions)
+        #if os(iOS)
+        .photosPicker(isPresented: $showUploader, selection: $photoItems, matching: .images)
+        .onChange(of: photoItems) { uploadPickedPhotos() }
+        #else
+        .fileImporter(isPresented: $showUploader, allowedContentTypes: [.image],
+                      allowsMultipleSelection: true) { result in
+            handleFileImport(result)
+        }
+        #endif
+        .sheet(isPresented: $showReader) {
+            NoteImageReaderView(note: current, initialIndex: readerIndex)
+        }
         .task {
             if mode == .editLinks { reloadLinked() }
             if mode == .edit { focusedField = .title }
@@ -1674,10 +1891,11 @@ struct NoteInlineEditor: View {
                 PillEditor(
                     placeholder: "Add an idea…", tint: DS.accentSoft, selected: $ideaOptions,
                     load: { q in ((try? await state.client.autocompleteIdeas(q)) ?? []).compactMap { i in i._id.map { PickOption(id: $0, name: i.name ?? "", subtitle: yearsLabel(i)) } } },
-                    onAdd: { opt in runImmediate("Add idea") { try await state.client.addIdeaToNote(noteId: noteId, ideaId: opt.id) } },
+                    onAdd: { opt in suggestedIdeas = []; runImmediate("Add idea") { try await state.client.addIdeaToNote(noteId: noteId, ideaId: opt.id) } },
                     onRemove: { opt in runImmediate("Remove idea") { try await state.client.removeIdeaFromNote(noteId: noteId, ideaId: opt.id) } },
-                    onCreateNew: { name in runImmediate("Create idea") { try await state.client.createIdeaForNote(noteId: noteId, name: name) } },
+                    onCreateNew: { name in suggestedIdeas = []; runImmediate("Create idea") { try await state.client.createIdeaForNote(noteId: noteId, name: name) } },
                     focusSignal: $focusTickIdeas,
+                    extraSuggestions: suggestedIdeas.map { PickOption(id: "", name: $0, tag: "AI") },
                     onExit: onClose)
             }
             DSButton(title: "Done") { onClose() }

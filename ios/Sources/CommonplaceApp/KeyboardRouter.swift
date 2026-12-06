@@ -40,6 +40,19 @@ final class KeyboardRouter: ObservableObject {
     /// reported via `.keyboardTextInput` — drives the input shield.
     private var textInputTokens: Set<UUID> = []
     @Published private(set) var inTextInput = false
+    /// Bumped when a shell asks the host to take keyboard focus
+    /// back (a sidebar click leaves AppKit's table as first
+    /// responder, which would otherwise eat plain-letter keys).
+    @Published private(set) var rootFocusToken = 0
+
+    func requestRootFocus() {
+        // Next runloop: a click that asked for this has settled,
+        // and a closing overlay has released its text-input token.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.inTextInput else { return }
+            self.rootFocusToken += 1
+        }
+    }
 
     func register(scope: KeyboardScopeID, handler: @escaping (KeyChord) -> Bool) -> UUID {
         let id = UUID()
@@ -159,6 +172,9 @@ struct KeyboardRouterHost<Content: View>: View {
                 return router.dispatch(chord) ? .handled : .ignored
             }
             .onAppear { rootFocused = true }
+            .onChange(of: router.rootFocusToken) {
+                if !router.inTextInput { rootFocused = true }
+            }
     }
 }
 

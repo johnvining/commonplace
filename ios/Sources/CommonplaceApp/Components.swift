@@ -1219,24 +1219,42 @@ struct NoteFlowText: View {
 }
 
 /// One note image rendered from API data on both platforms.
+/// The bitmap is decoded once per data value, not on every
+/// parent re-render (hover/focus churn in lists re-evaluates
+/// bodies constantly, and full-size decodes were repeated there).
 struct NoteImageView: View {
     let data: Data?
     var contentMode: ContentMode = .fill
 
+    #if os(macOS)
+    @State private var decoded: NSImage?
+    #else
+    @State private var decoded: UIImage?
+    #endif
+
     var body: some View {
-        #if os(macOS)
-        if let data, let img = NSImage(data: data) {
-            Image(nsImage: img).resizable().aspectRatio(contentMode: contentMode)
-        } else {
-            placeholder
+        Group {
+            #if os(macOS)
+            if let decoded {
+                Image(nsImage: decoded).resizable().aspectRatio(contentMode: contentMode)
+            } else {
+                placeholder
+            }
+            #else
+            if let decoded {
+                Image(uiImage: decoded).resizable().aspectRatio(contentMode: contentMode)
+            } else {
+                placeholder
+            }
+            #endif
         }
-        #else
-        if let data, let img = UIImage(data: data) {
-            Image(uiImage: img).resizable().aspectRatio(contentMode: contentMode)
-        } else {
-            placeholder
+        .onChange(of: data, initial: true) { _, newData in
+            #if os(macOS)
+            decoded = newData.flatMap { NSImage(data: $0) }
+            #else
+            decoded = newData.flatMap { UIImage(data: $0) }
+            #endif
         }
-        #endif
     }
 
     private var placeholder: some View {

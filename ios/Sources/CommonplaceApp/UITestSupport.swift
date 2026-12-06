@@ -45,10 +45,19 @@ enum UITestConfig {
 /// Root seams: fixed locale + no SwiftUI animations while UI-testing.
 /// (UIKit-level animations are disabled in CommonplaceApp.init.)
 struct UITestSeamsModifier: ViewModifier {
+    private var testColorScheme: ColorScheme? {
+        switch UITestConfig.themeMode {
+        case "day": return .light
+        case "night": return .dark
+        default: return nil
+        }
+    }
+
     func body(content: Content) -> some View {
         if UITestConfig.isUITesting {
             content
                 .environment(\.locale, Locale(identifier: "en_US"))
+                .preferredColorScheme(testColorScheme)
                 .transaction { $0.animation = nil }
         } else {
             content

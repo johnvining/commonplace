@@ -140,7 +140,6 @@ public enum ShortcutID {
     public static let globalHelpCtrlSlash = "global.help.ctrlSlash"
     public static let globalHome = "global.home"
     public static let globalCreateNote = "global.createNote"
-    public static let globalTheme = "global.theme"
     public static let globalEscape = "global.escape"
     public static let globalViewFull = "global.view.full"
     public static let globalViewSlim = "global.view.slim"
@@ -203,6 +202,7 @@ public enum ShortcutID {
     public static let noteEditSuggest = "noteEdit.suggest"
     public static let noteEditOcr = "noteEdit.ocr"
     public static let noteEditUpload = "noteEdit.upload"
+    public static let noteEditReader = "noteEdit.reader"
     public static let noteEditToggleFields = "noteEdit.toggleFields"
     public static let noteEditPrevImage = "noteEdit.prevImage"
     public static let noteEditNextImage = "noteEdit.nextImage"
@@ -343,8 +343,8 @@ public enum ShortcutTable {
               display: "h", action: "Home (Notes)", help: [.global]),
         .init(id: ShortcutID.globalCreateNote, scope: .global, chord: .plain("c"),
               display: "c", action: "Create a note", help: [.global]),
-        .init(id: ShortcutID.globalTheme, scope: .global, chord: .plain("d"),
-              display: "d", action: "Day / night / system", help: [.global]),
+        // No native `d` theme cycle: appearance follows the OS
+        // (user decision 2026-12-03), so Help must not promise it.
         .init(id: ShortcutID.globalEscape, scope: .global, chord: .escape,
               display: "⌘. or Ctrl+[", action: "Same as Escape", help: [.global]),
         .init(id: ShortcutID.globalViewFull, scope: .global, chord: .ctrlShift("1"),
@@ -478,6 +478,8 @@ public enum ShortcutTable {
               display: "Ctrl+R", action: "Run OCR", help: [.noteEditing]),
         .init(id: ShortcutID.noteEditUpload, scope: .noteEdit, chord: .ctrl("u"),
               display: "Ctrl+U", action: "Upload images", help: [.noteEditing]),
+        .init(id: ShortcutID.noteEditReader, scope: .noteEdit, chord: .ctrl("i"),
+              display: "Ctrl+I", action: "Image beside text", help: [.noteEditing]),
         .init(id: ShortcutID.noteEditToggleFields, scope: .noteEdit, chord: .ctrl("m"),
               display: "Ctrl+M", action: "Fewer / all fields", help: [.noteEditing]),
         .init(id: ShortcutID.noteEditPrevImage, scope: .noteEdit, chord: .ctrl("j"),

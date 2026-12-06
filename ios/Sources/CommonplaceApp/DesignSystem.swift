@@ -368,6 +368,20 @@ private struct DSHandCursor: ViewModifier {
 }
 #endif
 
+extension ToolbarContent {
+    /// Hide the toolbar's shared glass background where the OS
+    /// has one (iOS/macOS 26+): controls that draw their own
+    /// outline — the segmented view selector — otherwise show
+    /// two (#428). No-op on older systems.
+    @ToolbarContentBuilder func sharedBackgroundVisibilityIfAvailable(_ visibility: Visibility) -> some ToolbarContent {
+        if #available(iOS 26.0, macOS 26.0, *) {
+            sharedBackgroundVisibility(visibility)
+        } else {
+            self
+        }
+    }
+}
+
 extension View {
     /// Pointing-hand cursor while the pointer is over this view.
     /// For the shared DS/Components primitives only — pages get the

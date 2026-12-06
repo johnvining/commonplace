@@ -606,6 +606,7 @@ struct NoteDetailView: View {
                 ShortcutID.noteEditSuggest: { suggestTitle() },
                 ShortcutID.noteEditOcr: { runOCR() },
                 ShortcutID.noteEditUpload: { showUploader = true },
+                ShortcutID.noteEditReader: toggleReader,
                 ShortcutID.noteEditToggleFields: { fewerFields.toggle() },
                 ShortcutID.noteEditPrevImage: prev,
                 ShortcutID.noteEditNextImage: next,
@@ -660,6 +661,26 @@ struct NoteDetailView: View {
                 ShortcutID.noteSelectedPrevImageKey: prev,
                 ShortcutID.noteSelectedNextImageKey: next,
             ]
+        }
+        if showReader {
+            // The reader sheet registers its own stepping keys.
+            // A host action that merely no-ops while the reader is
+            // up would still claim the chord and starve it, so the
+            // host stops offering image-step keys until it closes.
+            for id in [
+                ShortcutID.noteEditPrevImage, ShortcutID.noteEditNextImage,
+                ShortcutID.noteEditPrevImageKey, ShortcutID.noteEditNextImageKey,
+                ShortcutID.noteIdeasPrevImage, ShortcutID.noteIdeasNextImage,
+                ShortcutID.noteIdeasPrevImageKey, ShortcutID.noteIdeasNextImageKey,
+                ShortcutID.notePilesModePrevImage, ShortcutID.notePilesModeNextImage,
+                ShortcutID.notePilesModePrevImageKey, ShortcutID.notePilesModeNextImageKey,
+                ShortcutID.noteLinksModePrevImage, ShortcutID.noteLinksModeNextImage,
+                ShortcutID.noteLinksModePrevImageKey, ShortcutID.noteLinksModeNextImageKey,
+                ShortcutID.noteSelectedPrevImage, ShortcutID.noteSelectedNextImage,
+                ShortcutID.noteSelectedPrevImageKey, ShortcutID.noteSelectedNextImageKey,
+            ] {
+                actions.removeValue(forKey: id)
+            }
         }
         return actions
     }

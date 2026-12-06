@@ -99,7 +99,6 @@ struct CommonplaceApp: App {
                 ShortcutID.globalQuickSearch: { state.quickBarOpen = true },
                 ShortcutID.globalHelpQuestion: { state.helpOpen.toggle() },
                 ShortcutID.globalHelpCtrlSlash: { state.helpOpen.toggle() },
-                ShortcutID.globalTheme: { state.cycleTheme() },
                 ShortcutID.globalEscape: { state.escapeShortcut() },
                 ShortcutID.globalViewFull: { UserDefaults.standard.set("full", forKey: "notesViewMode") },
                 ShortcutID.globalViewSlim: { UserDefaults.standard.set("slim", forKey: "notesViewMode") },

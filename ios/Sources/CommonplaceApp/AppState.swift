@@ -76,7 +76,6 @@ final class AppState: ObservableObject {
         set { prefs.themeMode = newValue }
     }
     var preferredColorScheme: ColorScheme? { prefs.preferredColorScheme }
-    func cycleTheme() { prefs.cycleTheme() }
 
     // MARK: Forwarded pins
 
@@ -175,6 +174,24 @@ final class AppState: ObservableObject {
     @Published var recentPiles: [Pile] = []
     private var countsFetchedAt: Date?
     private var recentsFetchedAt: Date?
+
+    /// Manual refresh asks (Mac refresh button, #431): shells
+    /// key their detail stack's identity on this so the current
+    /// view is rebuilt and re-fetched, and sidebar data resyncs
+    /// alongside, like a foreground resync without the TTL.
+    @Published var refreshToken = 0
+
+    func requestRefresh() {
+        refreshToken += 1
+        guard isSignedIn else { return }
+        Task { await refreshNotesWidgetSnapshot() }
+        Task { await refreshPins() }
+        countsFetchedAt = nil
+        recentsFetchedAt = nil
+        refreshCountsIfStale()
+        refreshRecentsIfStale()
+        Task { await refreshMaintenancePending() }
+    }
 
     /// Quick-bar overlay visibility (Cmd+K).
     @Published var quickBarOpen = false
@@ -346,6 +363,7 @@ final class AppState: ObservableObject {
     func resyncOnForeground() {
         guard isSignedIn else { return }
         Task { await refreshPins() }
+        Task { await refreshNotesWidgetSnapshot() }
         refreshCountsIfStale()
         refreshRecentsIfStale()
     }
@@ -385,6 +403,59 @@ final class AppState: ObservableObject {
         snap.runningStartedAt = timerStartedAt.map { ISO8601DateFormatter().string(from: $0) }
         snap.save()
         WidgetCenter.shared.reloadAllTimelines()
+        #endif
+    }
+
+    /// Notes widget snapshot: today's review deck first (the
+    /// widget rotates it hourly and can rate from the home
+    /// screen), then the latest notes. Display strings are
+    /// flattened here so the extension only renders.
+    /// A rating made in the app leaves the widget deck at once,
+    /// without waiting for the next snapshot refresh.
+    func removeFromNotesWidgetSnapshot(noteId: String) {
+        #if os(iOS)
+        guard var snapshot = NotesWidgetSnapshot.load() else { return }
+        let before = snapshot.reviewNotes.count
+        snapshot.removeReviewNote(id: noteId)
+        guard snapshot.reviewNotes.count != before else { return }
+        snapshot.save()
+        WidgetCenter.shared.reloadTimelines(ofKind: "NotesHomeWidget")
+        #endif
+    }
+
+    func refreshNotesWidgetSnapshot() async {
+        #if os(iOS)
+        guard isSignedIn else { return }
+        async let deckFetch = try? client.flipDeck()
+        async let recentFetch = try? client.recentNotes(page: 1)
+        let deck = await deckFetch ?? []
+        let recent = await recentFetch ?? []
+        if deck.isEmpty && recent.isEmpty { return }
+
+        func widgetNote(_ note: Note) -> WidgetNote? {
+            guard let id = note._id else { return nil }
+            let flat = (note.text ?? note.take ?? "")
+                .split(whereSeparator: \.isWhitespace)
+                .joined(separator: " ")
+            let title = (note.title?.isEmpty == false ? note.title! : String(flat.prefix(60)))
+            return WidgetNote(
+                id: id,
+                title: title.isEmpty ? "Untitled Note" : title,
+                excerpt: String(flat.prefix(280)),
+                workName: note.work?.name
+            )
+        }
+        let reviewNotes = deck.prefix(8).compactMap(widgetNote)
+        let reviewIds = Set(reviewNotes.map(\.id))
+        let snapshot = NotesWidgetSnapshot(
+            updatedAt: Date(),
+            reviewNotes: reviewNotes,
+            recentNotes: recent.filter { !reviewIds.contains($0._id ?? "") }
+                .prefix(5)
+                .compactMap(widgetNote)
+        )
+        snapshot.save()
+        WidgetCenter.shared.reloadTimelines(ofKind: "NotesHomeWidget")
         #endif
     }
 
@@ -432,6 +503,7 @@ final class AppState: ObservableObject {
         await refreshMaintenancePending()
         await syncRunningTimer()
         await refreshTodayTotal()
+        await refreshNotesWidgetSnapshot()
         startTimerPolling()
     }
 }
