@@ -1,5 +1,6 @@
 import Note from '../resources/note/note.model.js'
 import { autoOcrNote, isOcrConfigured } from './autoOcr.js'
+import { UnsupportedImageError } from './imageSniff.js'
 import { embedNoteIfStale } from './embeddings.js'
 import { saveEmbedding } from './embeddingRefresh.js'
 
@@ -38,10 +39,11 @@ export async function runOcrBacklog({
     `${total} image notes without text; ${dryRun ? 'would process' : 'processing'} ${notes.length} ` +
       `(${cached} from stored OCR, ${imagesToRead} images to read)`
   )
-  if (dryRun) return { filled: 0, failed: 0 }
+  if (dryRun) return { filled: 0, failed: 0, skippedUnsupported: 0 }
 
   let filled = 0
   let failed = 0
+  let skippedUnsupported = 0
   for (const [i, { _id }] of notes.entries()) {
     const label = `[${i + 1}/${notes.length}] ${_id}`
     try {
@@ -56,10 +58,21 @@ export async function runOcrBacklog({
       filled++
       log(`${label} filled (${updated.text?.length ?? 0} chars)`)
     } catch (e) {
+      // Bytes that aren't an image at all (#405) will fail the same
+      // way on every run; report them as skipped so the task itself
+      // can succeed and the reason stays visible in the output.
+      if (e instanceof UnsupportedImageError) {
+        skippedUnsupported++
+        log(`${label} skipped (${e.message})`)
+        continue
+      }
       failed++
       log(`${label} failed: ${e instanceof Error ? e.message : e}`)
     }
   }
-  log(`Done: ${filled} filled, ${failed} failed`)
-  return { filled, failed }
+  log(
+    `Done: ${filled} filled, ${failed} failed` +
+      (skippedUnsupported ? `, ${skippedUnsupported} skipped (unsupported image)` : '')
+  )
+  return { filled, failed, skippedUnsupported }
 }

@@ -1,6 +1,6 @@
 import config from '../config'
 import { NO_TEXT, cleanOcrText } from './ocrText.js'
-import fs from 'fs'
+import { imageFileAsDataUri } from './imageSniff.js'
 
 import OpenAI from 'openai'
 // The SDK defaults to a 10-minute timeout and 2 retries. 10 minutes is
@@ -96,7 +96,9 @@ export const OCR_PROMPT = [
 export const getOpenAiOCR = async function (
   image_location: string
 ): Promise<string | null> {
-  const imageAsBase64 = fs.readFileSync(image_location, 'base64')
+  // Sniffed data URI: HTML saved as an image (#405) is refused here
+  // with UnsupportedImageError, never sent to the provider.
+  const imageDataUri = await imageFileAsDataUri(image_location)
   const chatCompletion = await openai.chat.completions.create({
     messages: [
       {
@@ -109,7 +111,7 @@ export const getOpenAiOCR = async function (
           {
             type: 'image_url',
             image_url: {
-              url: 'data:image/jpeg;base64,' + imageAsBase64,
+              url: imageDataUri,
             },
           },
         ],

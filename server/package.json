@@ -37,7 +37,8 @@
     "mongoose": "^8.24.8",
     "morgan": "^1.10.0",
     "openai": "^5",
-    "rimraf": "^5.0.5"
+    "rimraf": "^5.0.5",
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "@eslint/js": "^9",
