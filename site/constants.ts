@@ -44,6 +44,8 @@ export const modifiers = {
   load: 'load',
   read: 'read',
   maintenance: 'maintenance',
+  time: 'time',
+  scan: 'scan',
 }
 
 export const keyCodes = {

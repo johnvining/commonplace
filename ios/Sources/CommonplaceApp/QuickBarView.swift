@@ -97,7 +97,7 @@ private struct MacQuickBarField: NSViewRepresentable {
 
 /// The quick bar — the web's Ctrl+O search bar, in the window: a dim
 /// backdrop and a centred card, never a sheet. Keyword modifiers work
-/// like the site's: type `auth`, `idea`, `work`, `read`, `pile` (or
+/// like the site's: type `auth`, `idea`, `work`, `read`, `scan`, `pile` (or
 /// `note`, `find`, `list`) and the word becomes a pill; suggestions run
 /// for entity keywords. Enter applies the web's rules in web order
 /// (U10): an arrow-chosen suggestion wins, `note` creates (even
@@ -124,9 +124,10 @@ struct QuickBarView: View {
     /// the engine's default first-row highlight never does (U10).
     @State private var highlightChosen = false
     @FocusState private var focused: Bool
+    @Environment(\.openURL) private var openURL
 
-    private static let keywordModifiers = ["auth", "find", "idea", "list", "note", "pile", "work", "read"]
-    private static let entityModifiers = ["auth", "idea", "work", "read", "pile"]
+    private static let keywordModifiers = ["auth", "find", "idea", "list", "note", "pile", "work", "read", "scan"]
+    private static let entityModifiers = ["auth", "idea", "work", "read", "pile", "scan"]
 
     /// The bar is always being typed in while it is open; on Mac
     /// the AppKit field has no SwiftUI focus state to report.
@@ -142,7 +143,7 @@ struct QuickBarView: View {
         switch modifier {
         case "auth": return "auth"
         case "idea": return "idea"
-        case "work", "read": return "work"
+        case "work", "read", "scan": return "work"
         case "pile": return "pile"
         default: return nil
         }
@@ -401,15 +402,38 @@ struct QuickBarView: View {
     }
 
     private func pick(_ option: PickOption) {
-        if modifier == "read" {
+        if modifier == "scan" {
+            openScan(workId: option.id)
+        } else if modifier == "read" {
             navigate(type: "read", id: option.id)
         } else if let type = dbType {
             navigate(type: type, id: option.id)
         }
     }
 
+    /// Scan review lives on the web (native capture is still the
+    /// work page's photo flow), so `scan <work>` opens that work's
+    /// web scan flow, which resumes its in-progress review or
+    /// starts a new batch. Without a web base it lands on the
+    /// native work page instead of nowhere.
+    private func openScan(workId: String) {
+        close()
+        if let base = state.webURL,
+           var components = URLComponents(
+             url: base.appendingPathComponent("work").appendingPathComponent(workId),
+             resolvingAgainstBaseURL: false) {
+            components.queryItems = [URLQueryItem(name: "scan", value: "1")]
+            if let url = components.url {
+                openURL(url)
+                return
+            }
+        }
+        router.navigate(to: .work(id: workId))
+    }
+
     private func createEntity(name: String) {
         guard let type = dbType else { return }
+        let forScan = modifier == "scan"
         Task {
             do {
                 let id: String?
@@ -422,7 +446,12 @@ struct QuickBarView: View {
                 }
                 // Web handleCreate lands on the record's own page
                 // ('/' + dbType), even for the `read` modifier.
-                if let id { await MainActor.run { navigate(type: type, id: id) } }
+                if let id {
+                    await MainActor.run {
+                        if forScan { openScan(workId: id) }
+                        else { navigate(type: type, id: id) }
+                    }
+                }
             } catch { await MainActor.run { searchError = "Could not create that." } }
         }
     }
@@ -551,7 +580,8 @@ struct QuickBarView: View {
                 options.map { (id: $0.id, name: $0.name) }, text: text)
             await MainActor.run {
                 if let exactId {
-                    navigate(type: modifier == "read" ? "read" : type, id: exactId)
+                    if modifier == "scan" { openScan(workId: exactId) }
+                    else { navigate(type: modifier == "read" ? "read" : type, id: exactId) }
                 } else {
                     find(text, category: type)
                 }

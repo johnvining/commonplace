@@ -15,7 +15,7 @@ class ImageUploader extends React.Component<any, any> {
     uploadDone: 0,
   }
   inputRef = React.createRef<HTMLInputElement>()
-  inputId = `fileUploadInput-${++uploaderCount}`
+  inputId = this.props.inputId ?? `fileUploadInput-${++uploaderCount}`
 
   onFileSelect(event: any) {
     this.handleFiles(event.target.files)

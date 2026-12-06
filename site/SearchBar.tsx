@@ -9,6 +9,13 @@ import { NO_AUTOFILL, retiredNickMessage } from './utils'
 // A nick is a type letter (note, work, idea, pile) and six digits.
 const NICK_PATTERN = /^[nwipa]\d{6}$/
 
+// Where an entity pick or exact match lands. `scan` is a work
+// action, not a page of its own: the work page opens its scan
+// flow (in-progress review, else the page picker).
+export function entityDestinationForModifier(modifier: string, id: string): string {
+  return modifier === constants.modifiers.scan ? `/work/${id}?scan=1` : `/${modifier}/${id}`
+}
+
 function SearchBar(props: any) {
   const [modifier, setModifier] = useState('')
   const [typedText, setTypedText] = useState('')
@@ -31,7 +38,7 @@ function SearchBar(props: any) {
       const id = exactMatch?._id || exactMatch?.id
       props.beforeNavigate()
       if (id) {
-        navigate('/' + currentModifier + '/' + id)
+        navigate(entityDestinationForModifier(currentModifier, id))
       } else {
         navigate('/find/' + encodeURIComponent(text) + '/' + findCategory(dbType))
       }
@@ -82,7 +89,7 @@ function SearchBar(props: any) {
     }
 
     // Time-log phrases go straight to the log (#420)
-    if (!currentModifier && ['writing time', 'reading time', 'time log'].includes(currentText)) {
+    if (!currentModifier && [constants.modifiers.time, 'writing time', 'reading time', 'time log'].includes(currentText)) {
       setTypedText('')
       props.beforeNavigate()
       navigate('/time')
@@ -242,6 +249,7 @@ function SearchBar(props: any) {
         case constants.modifiers.pile:
         case constants.modifiers.work:
         case constants.modifiers.read:
+        case constants.modifiers.scan:
           setModifier(text)
           setTypedText('')
           break
@@ -256,8 +264,9 @@ function SearchBar(props: any) {
       case constants.modifiers.work:
       case constants.modifiers.pile:
       case constants.modifiers.read:
+      case constants.modifiers.scan:
         props.beforeNavigate()
-        navigate('/' + modifier + '/' + id)
+        navigate(entityDestinationForModifier(modifier, id))
         return
     }
 
@@ -284,7 +293,11 @@ function SearchBar(props: any) {
         return
       }
       props.beforeNavigate()
-      navigate('/' + dbType + '/' + newId)
+      navigate(
+        modifier === constants.modifiers.scan
+          ? entityDestinationForModifier(modifier, newId)
+          : '/' + dbType + '/' + newId
+      )
     } catch (error: any) {
       console.error('Error creating record', error)
     }
@@ -298,6 +311,7 @@ function SearchBar(props: any) {
         return db.types.idea
       case constants.modifiers.work:
       case constants.modifiers.read:
+      case constants.modifiers.scan:
         return db.types.work
       case constants.modifiers.pile:
         return db.types.pile
@@ -321,6 +335,7 @@ function SearchBar(props: any) {
       case constants.modifiers.idea:
       case constants.modifiers.work:
       case constants.modifiers.read:
+      case constants.modifiers.scan:
       case constants.modifiers.pile:
         return true
     }

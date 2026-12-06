@@ -1,4 +1,4 @@
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useKeyboardShortcuts } from './KeyboardContext'
 import * as db from './Database'
 import { titleWithNick } from './utils'
@@ -7,7 +7,7 @@ import Autocomplete from './Autocomplete'
 import NoteList from './NoteList'
 import PileListForItem from './PileListForItem'
 import YearUrlComboSpan from './YearUrlComboSpan'
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import autosize from 'autosize'
 import WorkCitationSpan from './WorkCitationSpan'
 import { renderMarkdown } from './safeMarkdown'
@@ -62,6 +62,9 @@ function Work(props: any) {
   const [nick, setNick] = useState<any>()
   const [notesRefreshKey, setNotesRefreshKey] = useState(0)
   const [scans, setScans] = useState<any[]>([])
+  const [scansLoaded, setScansLoaded] = useState(false)
+  const [searchParams, setSearchParams] = useSearchParams()
+  const scanParamHandled = useRef('')
   // Set when the work doesn't exist (#384)
   const [missing, setMissing] = useState<{ name?: string | null } | null>(null)
   const navigate = useNavigate()
@@ -119,10 +122,32 @@ function Work(props: any) {
 
   useEffect(() => {
     if (!id) return
+    setScansLoaded(false)
     db.getScansForWork(id)
       .then((res) => setScans(res.data.data ?? []))
       .catch(console.error)
+      .finally(() => setScansLoaded(true))
   }, [id])
+
+  // QuickBar `scan <work>` lands here with ?scan=1: resume the
+  // in-progress review when there is one, else start a new scan
+  // by opening the page picker. The param is consumed either way.
+  useEffect(() => {
+    if (searchParams.get('scan') !== '1') {
+      scanParamHandled.current = ''
+      return
+    }
+    if (!id || !scansLoaded) return
+    if (scanParamHandled.current === id) return
+    scanParamHandled.current = id
+    setSearchParams({}, { replace: true })
+    const inProgress = scans.find((s: any) => s.status !== 'done' || s.pendingDrafts > 0)
+    if (inProgress) {
+      navigate(`/work/${id}/scan/${inProgress._id}`)
+    } else {
+      document.getElementById('scanFileUploadInput')?.click()
+    }
+  }, [id, scansLoaded, scans, searchParams])
 
   useEffect(() => {
     if (id) db.recordOpened(db.types.work, id)
@@ -598,6 +623,7 @@ function Work(props: any) {
                       allowMultiple={true}
                       buttonClassName="button left-right"
                       label="Scan Pages"
+                      inputId="scanFileUploadInput"
                     />
                     <TopLevelStandardButton
                       name="Import"

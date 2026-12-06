@@ -1197,6 +1197,8 @@ final class QuickBarCoreTests: XCTestCase {
         XCTAssertEqual(quickBarDirectRoute(rawText: "flip"), .flip)
         XCTAssertEqual(quickBarDirectRoute(rawText: "file"), .files)
         XCTAssertEqual(quickBarDirectRoute(rawText: "home"), .notes)
+        XCTAssertEqual(quickBarDirectRoute(rawText: "time"), .time(subject: nil))
+        XCTAssertNil(quickBarDirectRoute(rawText: "Time"))
         XCTAssertEqual(quickBarDirectRoute(rawText: "writing time"), .time(subject: nil))
         XCTAssertEqual(quickBarDirectRoute(rawText: "reading time"), .time(subject: nil))
         XCTAssertEqual(quickBarDirectRoute(rawText: "time log"), .time(subject: nil))
