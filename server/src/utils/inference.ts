@@ -8,6 +8,7 @@
 // A filled-in value is then an ordinary value: it isn't revisited.
 import mongoose from 'mongoose'
 import { guessYearFromUrl } from './urls.js'
+import { fetchTweet, isTweetStatusUrl, type TweetFetcher } from './tweetFetch.js'
 
 const isEmpty = (v: unknown) => v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0)
 
@@ -15,15 +16,33 @@ const isEmpty = (v: unknown) => v === undefined || v === null || v === '' || (Ar
 // sets. A field counts as empty only if the update leaves it empty: an
 // update without a year keeps the stored one. Mutates and returns `updates`.
 export async function fillFromUrl(
-  existing: { year?: unknown; authors?: unknown } | null,
-  updates: Record<string, unknown>
+  existing: { year?: unknown; authors?: unknown; text?: unknown } | null,
+  updates: Record<string, unknown>,
+  {
+    tweetText = false,
+    tweetFetcher = fetchTweet,
+  }: { tweetText?: boolean; tweetFetcher?: TweetFetcher } = {}
 ) {
   const url = typeof updates.url === 'string' ? updates.url : null
   if (!url || !existing) return updates
-  const after = (field: 'year' | 'authors') => (field in updates ? updates[field] : existing[field])
+  const after = (field: 'year' | 'authors' | 'text') =>
+    field in updates ? updates[field] : existing[field]
+
+  // A bare tweet link setting a note's URL fills its empty text
+  // with the tweet itself (#344), and the year from the tweet's
+  // date rather than a guess at the URL. Works have no text, so
+  // only the note path asks for this.
+  let tweetYear: number | null = null
+  if (tweetText && isEmpty(after('text')) && isTweetStatusUrl(url)) {
+    const tweet = await tweetFetcher(url)
+    if (tweet) {
+      updates.text = tweet.text
+      tweetYear = tweet.year
+    }
+  }
 
   if (isEmpty(after('year'))) {
-    const year = guessYearFromUrl(url)
+    const year = tweetYear ?? guessYearFromUrl(url)
     if (year !== null) updates.year = year
   }
   // Authors only when the record had none and none are being set, so

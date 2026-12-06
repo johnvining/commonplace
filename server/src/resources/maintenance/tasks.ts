@@ -3,6 +3,8 @@ import Work from '../work/work.model.js'
 import Idea from '../idea/idea.model.js'
 import Pile from '../pile/pile.model.js'
 import { runOcrBacklog } from '../../utils/ocrBacklog.js'
+import { runTweetBacklog } from '../../utils/tweetFetch.js'
+import { runFillYears } from '../../utils/fillYears.js'
 import Note from '../note/note.model.js'
 import { cleanOcrText } from '../../utils/ocrText.js'
 import Pin from '../pin/pin.model.js'
@@ -101,6 +103,20 @@ const ocrBacklog: MaintenanceTask = {
   async run({ dryRun, log }) {
     const { failed } = await runOcrBacklog({ dryRun, log })
     if (failed) throw new Error(`${failed} notes failed`)
+  },
+}
+
+const tweetBacklog: MaintenanceTask = {
+  id: 'tweet-backlog',
+  title: 'Fill in text for bare tweet links',
+  issue: 344,
+  description:
+    'Notes whose URL is a tweet and whose text is empty get the tweet ' +
+    'fetched into their text (and the year from its date). Tweets that ' +
+    'are gone or private are skipped with the reason logged; notes with ' +
+    'text are never touched. Dry run counts them without fetching.',
+  async run({ dryRun, log }) {
+    await runTweetBacklog({ dryRun, log })
   },
 }
 
@@ -437,11 +453,30 @@ const clearUnratedReviewDates: MaintenanceTask = {
   },
 }
 
+const fillYears: MaintenanceTask = {
+  id: 'fill-years',
+  title: 'Fill in missing author, idea, and work years (AI)',
+  issue: 329,
+  description:
+    'Authors get birth/death years, ideas get clear start/end years, and ' +
+    'works get publication years from the model, for the timeline. Only ' +
+    'empty fields are filled — a year already there is never replaced — ' +
+    'and anything the model will not stand behind is skipped with the ' +
+    'reason logged. New records are also filled in the background as ' +
+    'they are created; this backfills the existing library and re-checks ' +
+    'records the background jobs already stamped. Uses OpenAI, one call ' +
+    'per record. Dry run counts the records without calling it.',
+  async run({ dryRun, log }) {
+    await runFillYears({ dryRun, log })
+  },
+}
+
 // In the order they should be run.
 export const TASKS: MaintenanceTask[] = [
   trimEntityNames,
   addWorkIdeas,
   ocrBacklog,
+  tweetBacklog,
   clearOcrRefusals,
   removeMissingAuthors,
   tidyNoteLinks,
@@ -449,6 +484,7 @@ export const TASKS: MaintenanceTask[] = [
   reconcileImages,
   refreshEmbeddings,
   clearUnratedReviewDates,
+  fillYears,
 ]
 
 export const findTask = (id: string) => TASKS.find((t) => t.id === id)

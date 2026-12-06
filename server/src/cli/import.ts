@@ -12,6 +12,8 @@ import * as IdeaControllers from '../resources/idea/idea.controllers.js'
 import * as NoteControllers from '../resources/note/note.controllers.js'
 import * as PileControllers from '../resources/pile/pile.controllers.js'
 import { mintNick, type NickEntityType } from '../resources/nick/nickLifecycle.js'
+import { sniffImageType } from '../utils/imageSniff.js'
+import { groupKindleEntries, parseKindleExport } from '../utils/kindleImport.js'
 
 // What happened to one imported row (#374): the stages it completed
 // (parsed, created, nicks, images), the record it made, and the error
@@ -82,6 +84,56 @@ export async function importCsvFromString(string: unknown, recordType: number) {
   return importRows(Readable.from(typeof string === 'string' ? string : ''), recordType)
 }
 
+// Kindle Notebook HTML / My Clippings.txt (#64): each grouped
+// clipping becomes one note on its book, in export order, with the
+// reader's own notes attached to their highlights as takes. Row
+// results match the CSV imports, so the web page reports them the
+// same way.
+export async function importKindleFromString(content: unknown): Promise<ImportResult> {
+  const books = parseKindleExport(typeof content === 'string' ? content : '')
+  const rows: RowResult[] = []
+  for (const book of books) {
+    for (const clipping of groupKindleEntries(book.entries)) {
+      const result: RowResult = { row: rows.length + 1, ok: false, stages: ['parsed'] }
+      try {
+        await importNote(
+          {
+            authorName: '',
+            authorNames: book.authors,
+            title: '',
+            text: clipping.text,
+            workName: book.title,
+            url: '',
+            ideas: [],
+            externalImageUrls: [],
+            piles: [],
+            year: null,
+            page: clipping.page,
+            take: clipping.take,
+          },
+          result
+        )
+        result.ok = true
+      } catch (e) {
+        result.error = e instanceof Error ? e.message : String(e)
+        console.error(`Kindle import row ${result.row} stopped after ${result.stages.at(-1) ?? 'nothing'}: ${result.error}`)
+      }
+      rows.push(result)
+    }
+  }
+  if (!rows.length) {
+    throw Object.assign(
+      new Error('No Kindle highlights found — export the Notebook HTML or My Clippings.txt and try again'),
+      { status: 400 }
+    )
+  }
+  return {
+    imported: rows.filter((r) => r.ok).length,
+    failed: rows.filter((r) => !r.ok).length,
+    rows,
+  }
+}
+
 // Rejects on a parse error, which ends the stream without an 'end' event
 function streamComplete(stream: any) {
   return new Promise<void>(function c(res, rej) {
@@ -121,6 +173,9 @@ function getProcessor(dataType: number): Processor | null {
 // numeric string, or null — and gets normalized inside the importers.
 interface NoteImportObject {
   authorName: string
+  // Multi-author sources (Kindle) name every author; when set it
+  // replaces the single CSV author column.
+  authorNames?: string[]
   title: string
   text: string
   workName: string
@@ -181,24 +236,29 @@ function parseInstapaper(tsvLine: CsvRow): NoteImportObject {
 // worked (#374).
 export async function getImageFromURL(url: string | undefined, dest: string) {
   if (!url) throw new Error('No image URL')
-  await new Promise<void>((resolve, reject) => {
-    const fail = (e: Error) => {
-      fs.promises.unlink(dest).catch(() => {})
-      reject(e)
-    }
+  // Buffer and sniff the bytes before anything reaches disk: share
+  // links can answer 200 with an HTML preview page, which must never
+  // be stored under an image name (#405).
+  const bytes = await new Promise<Buffer>((resolve, reject) => {
     const request = https.get(url, (response) => {
       if (response.statusCode !== 200) {
         response.resume()
-        fail(new Error(`HTTP ${response.statusCode} for ${url}`))
+        reject(new Error(`HTTP ${response.statusCode} for ${url}`))
         return
       }
-      const file = fs.createWriteStream(dest)
-      response.pipe(file)
-      file.on('finish', () => file.close(() => resolve()))
-      file.on('error', fail)
+      const chunks: Buffer[] = []
+      response.on('data', (chunk) => chunks.push(chunk as Buffer))
+      response.on('end', () => resolve(Buffer.concat(chunks)))
+      response.on('error', reject)
     })
-    request.on('error', fail)
+    request.on('error', reject)
   })
+  if (!sniffImageType(bytes)) {
+    throw new Error(
+      `Download from ${url} is not a supported image (png, jpeg, gif, or webp) — refusing to save it as one`
+    )
+  }
+  await fs.promises.writeFile(dest, bytes)
   return dest
 }
 
@@ -230,7 +290,13 @@ export async function downloadImageForNote(
     )
   }
 
-  const fileName = imageUrl?.split('/').pop()
+  // The last URL segment only, without its query string — a share
+  // link's "?rlkey=…&dl=1" is not part of the file's name (#405).
+  const fileName = imageUrl
+    ?.split('/')
+    .pop()
+    ?.split(/[?#]/)[0]
+    .replace(/[^a-zA-Z0-9._-]/g, '_')
   // TODO: Switch on http/s
   const dest = noteId + '/' + imageN + '-' + fileName
   await createDirIfNeeded(config.imageStorePath + '/' + noteId)
@@ -276,10 +342,18 @@ async function attachImages(result: RowResult, noteId: string, urls: string[], u
 }
 
 async function importNote(importObject: NoteImportObject, result: RowResult) {
-  const [author, work] = await Promise.all([
-    AuthControllers.findOrCreateAuthor(importObject.authorName),
-    WorkControllers.findOrCreateWork(importObject.workName),
-  ])
+  const work = await WorkControllers.findOrCreateWork(importObject.workName)
+  const authorNames = importObject.authorNames?.length
+    ? importObject.authorNames
+    : importObject.authorName
+      ? [importObject.authorName]
+      : []
+  const authorRecords = await Promise.all(
+    authorNames.map((name) => AuthControllers.findOrCreateAuthor(name))
+  )
+  const authorIds = authorRecords
+    .filter((a): a is NonNullable<typeof a> => Boolean(a?._id))
+    .map((a) => String(a._id))
   const ideas = await Promise.all(
     importObject.ideas.map((idea) => IdeaControllers.findOrCreateIdea(idea))
   )
@@ -291,7 +365,7 @@ async function importNote(importObject: NoteImportObject, result: RowResult) {
   const year = yearForImport(importObject.year, importObject.url)
 
   const newNote: NewNoteFields = {
-    authors: author?._id ? [String(author._id)] : [],
+    authors: authorIds,
     work: work?._id ? String(work._id) : undefined,
     ideas: ideas.filter((x): x is NonNullable<typeof x> => Boolean(x)).map((i) => String(i._id)),
     piles: piles.filter((x): x is NonNullable<typeof x> => Boolean(x)).map((p) => String(p._id)),

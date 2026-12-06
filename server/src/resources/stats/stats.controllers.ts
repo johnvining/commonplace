@@ -5,6 +5,7 @@ import Work from '../work/work.model'
 import Pile from '../pile/pile.model'
 import type { Request, Response } from 'express'
 import type { Types } from 'mongoose'
+import { getTimelineData } from '../../utils/timeline.js'
 
 export const getStats = async (_req: Request, res: Response) => {
   try {
@@ -167,5 +168,14 @@ export const getRecentItems = async (req: Request, res: Response) => {
   } catch (error) {
     console.error('Error getting recent items:', error)
     res.status(500).json({ success: false, message: 'Error retrieving recent items' })
+  }
+}
+
+export const getTimeline = async (_req: Request, res: Response) => {
+  try {
+    res.json({ success: true, data: await getTimelineData() })
+  } catch (error) {
+    console.error('Error getting timeline:', error)
+    res.status(500).json({ success: false, message: 'Error retrieving timeline' })
   }
 }

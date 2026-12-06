@@ -41,8 +41,8 @@ describe('maintenance tasks', () => {
     const agent = await authedAgent()
     const res = await agent.get('/api/maintenance/').expect(200)
     expect(res.body.data.map((t) => t.id)).toEqual([
-      'trim-entity-names', 'add-work-ideas', 'ocr-backlog', 'clear-ocr-refusals', 'remove-missing-authors',
-      'tidy-note-links', 'repair-nicks', 'reconcile-images', 'refresh-embeddings', 'clear-unrated-review-dates',
+      'trim-entity-names', 'add-work-ideas', 'ocr-backlog', 'tweet-backlog', 'clear-ocr-refusals', 'remove-missing-authors',
+      'tidy-note-links', 'repair-nicks', 'reconcile-images', 'refresh-embeddings', 'clear-unrated-review-dates', 'fill-years',
     ])
     expect(res.body.data.every((t) => t.pending && t.lastRun === null)).toBe(true)
   })

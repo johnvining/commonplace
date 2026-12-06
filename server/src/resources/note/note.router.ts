@@ -28,6 +28,7 @@ import controllers, {
   reqBulkGetNotesForMarkdown,
   reqBulkImportForWork,
   reqBulkImportInstapaper,
+  reqBulkImportKindle,
   reqBulkImportNotesCSV,
   reqBulkEmbedNotes,
   reqUnifiedSearch,
@@ -102,6 +103,8 @@ router.route('/import/work/:work').put(asyncWrapper(reqBulkImportForWork, 200))
 router.route('/import/csv').put(asyncWrapper(reqBulkImportNotesCSV, 200))
 
 router.route('/import/instapaper').put(asyncWrapper(reqBulkImportInstapaper, 200))
+
+router.route('/import/kindle').put(asyncWrapper(reqBulkImportKindle, 200))
 
 // Many notes in one call (#356)
 router.route('/bulk-update').post(asyncWrapper(async (req) => bulkUpdateNotes(req.body), 200))

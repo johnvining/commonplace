@@ -1,6 +1,7 @@
 import mongoose, { Schema, Types } from 'mongoose'
 import { mintNickOnCreate } from '../nick/nickLifecycle.js'
 import { markNotesStaleOnRename } from '../../utils/embeddingFreshness.js'
+import { scheduleYearsFillOnCreate } from '../../utils/yearsFreshness.js'
 
 export interface WorkDoc {
   _id: Types.ObjectId
@@ -11,6 +12,9 @@ export interface WorkDoc {
   translators: Types.ObjectId[]
   url?: string
   year?: number
+  yearsCheckedAt?: Date
+  yearsSource?: string
+  yearsBasis?: string
   citation_information?: string
   summary?: string
   piles: Types.ObjectId[]
@@ -33,6 +37,9 @@ const workSchema = new Schema<WorkDoc>(
     translators: [{ type: Schema.Types.ObjectId, ref: 'author' }],
     url: String,
     year: Number,
+    yearsCheckedAt: Date,
+    yearsSource: String,
+    yearsBasis: String,
     citation_information: String,
     summary: String,
     piles: [{ type: Schema.Types.ObjectId, ref: 'pile' }],
@@ -54,5 +61,7 @@ workSchema.index({ ideas: 1 })
 mintNickOnCreate(workSchema, 'work')
 // Its name is part of its notes' embeddings (#373)
 markNotesStaleOnRename(workSchema, ['work'])
+// A missing publication year is filled in the background (#329)
+scheduleYearsFillOnCreate(workSchema, 'work', ['year'])
 
 export default mongoose.model<WorkDoc>('work', workSchema)

@@ -3,7 +3,7 @@ import { Auth } from '../auth/auth.model.js'
 import Pile from '../pile/pile.model.js'
 import Idea from '../idea/idea.model.js'
 import Work from '../work/work.model.js'
-import { importCsvFromString } from '../../cli/import.js'
+import { importCsvFromString, importKindleFromString } from '../../cli/import.js'
 import { defaultControllers } from '../../utils/default.controllers.js'
 import * as IdeaControllers from '../idea/idea.controllers.js'
 import * as WorkControllers from '../work/work.controllers.js'
@@ -282,7 +282,7 @@ export const reqUpdateNote = async (req: Request, res: Response) => {
   // An empty year and authors are filled from the URL, and a work with no
   // URL gets its notes' shared site, by the shared rule (#377)
   const url = typeof updates.url === 'string' ? updates.url : null
-  if (url) await fillFromUrl(await Note.findById(req.params.id).lean(), updates)
+  if (url) await fillFromUrl(await Note.findById(req.params.id).lean(), updates, { tweetText: true })
 
   const updated = await updateNote(req.params.id, updates)
 
@@ -529,6 +529,10 @@ export const reqBulkImportInstapaper = async (req: Request, res: Response) => {
   let tsv = req.body.importList
   const recordsImported = await importCsvFromString(tsv, 3)
   return recordsImported
+}
+
+export const reqBulkImportKindle = async (req: Request, res: Response) => {
+  return importKindleFromString(req.body.importList)
 }
 
 export const reqBulkOcrForNotes = async (req: Request, res: Response) => {
