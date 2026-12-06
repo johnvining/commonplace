@@ -140,7 +140,10 @@ struct FlipView: View {
         Task {
             do {
                 _ = try await state.client.reviewNote(id: id, rating: ratingValue)
-                await MainActor.run { move(1); rating = false }
+                await MainActor.run {
+                    state.removeFromNotesWidgetSnapshot(noteId: id)
+                    move(1); rating = false
+                }
             } catch {
                 await MainActor.run {
                     state.showToast(.error, "Could not save the review")

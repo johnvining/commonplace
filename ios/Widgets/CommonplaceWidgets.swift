@@ -7,6 +7,7 @@ import CommonplaceKit
 struct CommonplaceWidgets: WidgetBundle {
     var body: some Widget {
         TimerHomeWidget()
+        NotesHomeWidget()
         TimerLiveActivityWidget()
     }
 }
@@ -140,6 +141,208 @@ struct TimerHomeWidget: Widget {
         .configurationDisplayName("Timer")
         .description("See the running timer, or start a recent one.")
         .supportedFamilies([.systemSmall, .systemMedium])
+    }
+}
+
+// MARK: - Notes home-screen widget
+
+/// Rates the featured review note from the widget. Honesty rules
+/// match StartTimerIntent: the deck only changes when the server
+/// accepted the rating.
+struct ReviewNoteIntent: AppIntent {
+    static var title: LocalizedStringResource = "Review Note"
+    static var description = IntentDescription("Rate a Commonplace review note.")
+    static var openAppWhenRun: Bool = false
+
+    @Parameter(title: "Note ID") var noteId: String
+    @Parameter(title: "Rating") var rating: String
+
+    init() {}
+    init(noteId: String, rating: String) {
+        self.noteId = noteId
+        self.rating = rating
+    }
+
+    func perform() async throws -> some IntentResult {
+        guard let snap = TimerWidgetSnapshot.load(),
+              let jwt = snap.jwt,
+              let base = URL(string: snap.serverURL) else {
+            return .result()
+        }
+        var req = URLRequest(url: base.appendingPathComponent("note/\(noteId)/review"))
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
+        req.setValue("jwt=\(jwt)", forHTTPHeaderField: "Cookie")
+        req.httpBody = try JSONEncoder().encode(["rating": rating])
+        guard let (_, response) = try? await URLSession.shared.data(for: req),
+              let http = response as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode),
+              var notes = NotesWidgetSnapshot.load() else {
+            return .result()
+        }
+        notes.removeReviewNote(id: noteId)
+        notes.save()
+        WidgetCenter.shared.reloadTimelines(ofKind: "NotesHomeWidget")
+        return .result()
+    }
+}
+
+struct NotesEntry: TimelineEntry {
+    let date: Date
+    let snapshot: NotesWidgetSnapshot?
+    let featured: WidgetNote?
+}
+
+struct NotesProvider: TimelineProvider {
+    func placeholder(in context: Context) -> NotesEntry {
+        NotesEntry(date: Date(), snapshot: nil, featured: nil)
+    }
+
+    func getSnapshot(in context: Context, completion: @escaping (NotesEntry) -> Void) {
+        let now = Date()
+        let snapshot = NotesWidgetSnapshot.load()
+        completion(NotesEntry(date: now, snapshot: snapshot, featured: featuredReviewNote(in: snapshot, at: now)))
+    }
+
+    func getTimeline(in context: Context, completion: @escaping (Timeline<NotesEntry>) -> Void) {
+        let snapshot = NotesWidgetSnapshot.load()
+        let now = Date()
+        // One entry per hour so the featured card rotates through
+        // today's deck; the app refreshes the snapshot itself.
+        var entries: [NotesEntry] = []
+        for offset in 0..<6 {
+            let date = now.addingTimeInterval(Double(offset) * 3600)
+            entries.append(NotesEntry(date: date, snapshot: snapshot, featured: featuredReviewNote(in: snapshot, at: date)))
+        }
+        completion(Timeline(entries: entries, policy: .after(now.addingTimeInterval(6 * 3600))))
+    }
+}
+
+private func noteURL(_ note: WidgetNote) -> URL {
+    URL(string: "commonplace://note/\(note.id)")!
+}
+
+struct NotesWidgetView: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: NotesEntry
+
+    private var reviewCount: Int { entry.snapshot?.reviewNotes.count ?? 0 }
+
+    var body: some View {
+        Group {
+            if family == .accessoryRectangular {
+                accessoryBody
+            } else {
+                homeBody
+            }
+        }
+        .containerBackground(for: .widget) { Color(.systemBackground) }
+    }
+
+    private var accessoryBody: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(reviewCount > 0 ? "\(reviewCount) to review" : "Commonplace")
+                .font(.headline)
+            Text(entry.featured?.title ?? entry.snapshot?.recentNotes.first?.title ?? "Open to load your notes")
+                .font(.caption)
+                .lineLimit(2)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .widgetURL(URL(string: "commonplace://flip")!)
+    }
+
+    private var homeBody: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 5) {
+                Text("C").font(.custom("Georgia", size: 14).weight(.bold))
+                Text("Commonplace").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                Spacer()
+                if reviewCount > 0 {
+                    Text("\(reviewCount) TO REVIEW")
+                        .font(.system(size: 9, weight: .semibold)).tracking(0.7).foregroundStyle(.secondary)
+                }
+            }
+            if let featured = entry.featured {
+                featuredBlock(featured)
+            } else if let recent = entry.snapshot?.recentNotes.first {
+                noteBlock(recent, label: "LATEST")
+            } else {
+                Text("Open Commonplace to load your notes.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Spacer()
+            }
+            if family != .systemSmall, let snapshot = entry.snapshot, !snapshot.recentNotes.isEmpty {
+                Divider()
+                ForEach(snapshot.recentNotes.prefix(family == .systemLarge ? 4 : 2), id: \.id) { note in
+                    Link(destination: noteURL(note)) {
+                        HStack(spacing: 6) {
+                            Text(note.title)
+                                .font(.system(.footnote, design: .serif))
+                                .lineLimit(1)
+                            Spacer()
+                            if let work = note.workName {
+                                Text(work).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(4)
+    }
+
+    @ViewBuilder
+    private func featuredBlock(_ note: WidgetNote) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            noteBlock(note, label: "TO REVIEW")
+            if family != .systemSmall {
+                HStack(spacing: 6) {
+                    ForEach(["fast", "med", "slow"], id: \.self) { rating in
+                        Button(intent: ReviewNoteIntent(noteId: note.id, rating: rating)) {
+                            Text(rating == "fast" ? "Fast" : rating == "med" ? "Med" : "Slow")
+                                .font(.caption.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                }
+            }
+        }
+        .widgetURL(noteURL(note))
+    }
+
+    private func noteBlock(_ note: WidgetNote, label: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(label)
+                .font(.system(size: 9, weight: .semibold)).tracking(0.7).foregroundStyle(.secondary)
+            Text(note.title)
+                .font(.system(.body, design: .serif).weight(.semibold))
+                .lineLimit(2)
+            if !note.excerpt.isEmpty {
+                Text(note.excerpt)
+                    .font(.system(.footnote, design: .serif))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(family == .systemLarge ? 5 : 3)
+            }
+            if let work = note.workName {
+                Text(work).font(.caption2).italic().foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+    }
+}
+
+struct NotesHomeWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "NotesHomeWidget", provider: NotesProvider()) { entry in
+            NotesWidgetView(entry: entry)
+        }
+        .configurationDisplayName("Notes & Review")
+        .description("A note to revisit, plus your latest notes.")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular])
     }
 }
 

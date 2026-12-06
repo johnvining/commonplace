@@ -1446,3 +1446,26 @@ final class DataStoresCoreTests: XCTestCase {
         XCTAssertNil(Paged(value: "x", total: nil).total)
     }
 }
+
+final class NotesWidgetSnapshotTests: XCTestCase {
+    func testFeaturedReviewNoteRotatesHourlyAndWraps() {
+        let notes = (0..<3).map { WidgetNote(id: "n\($0)", title: "Note \($0)", excerpt: "") }
+        let snapshot = NotesWidgetSnapshot(updatedAt: Date(), reviewNotes: notes, recentNotes: [])
+        let base = Date(timeIntervalSince1970: 3600 * 100)
+        XCTAssertEqual(featuredReviewNote(in: snapshot, at: base)?.id, "n1")
+        XCTAssertEqual(featuredReviewNote(in: snapshot, at: base.addingTimeInterval(3600))?.id, "n2")
+        XCTAssertEqual(featuredReviewNote(in: snapshot, at: base.addingTimeInterval(7200))?.id, "n0")
+        XCTAssertNil(featuredReviewNote(in: nil, at: base))
+    }
+
+    func testRemoveReviewNote() {
+        var snapshot = NotesWidgetSnapshot(
+            updatedAt: Date(),
+            reviewNotes: [WidgetNote(id: "a", title: "A", excerpt: ""), WidgetNote(id: "b", title: "B", excerpt: "")],
+            recentNotes: [WidgetNote(id: "a", title: "A", excerpt: "")]
+        )
+        snapshot.removeReviewNote(id: "a")
+        XCTAssertEqual(snapshot.reviewNotes.map(\.id), ["b"])
+        XCTAssertEqual(snapshot.recentNotes.map(\.id), ["a"], "recents are history, not the deck")
+    }
+}
