@@ -5,5 +5,8 @@
   "bin": {
     "cplace": "./cp.js"
   },
+  "scripts": {
+    "test": "node --test cp.test.js"
+  },
   "dependencies": {}
 }

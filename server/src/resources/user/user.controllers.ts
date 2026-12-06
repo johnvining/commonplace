@@ -1,6 +1,8 @@
 import User from '../user/user.model.js'
 import Session from './session.model.js'
+import ApiToken from './apiToken.model.js'
 import Setting from './setting.model.js'
+import { pickAllowed } from '../../utils/pickAllowed.js'
 import crypto from 'crypto'
 import mongoose from 'mongoose'
 import bcrypt from 'bcryptjs'
@@ -43,6 +45,33 @@ function jwtSecret(): string {
 }
 
 const expiry = () => new Date(Date.now() + TOKEN_LIFETIME_SECONDS * 1000)
+
+// Personal access tokens (#422) live a year by default, far beyond
+// a session's sliding week, so the CLI signs in once and stays in.
+const API_TOKEN_PREFIX = 'cpat_'
+const API_TOKEN_DEFAULT_DAYS = 365
+const API_TOKEN_MAX_DAYS = 3650
+
+const hashApiToken = (plain: string) =>
+  crypto.createHash('sha256').update(plain).digest('hex')
+
+const apiTokenView = (doc: {
+  _id: unknown
+  name: string
+  prefix: string
+  expiresAt: Date
+  lastUsedAt?: Date
+  revokedAt?: Date
+  createdAt?: Date
+}) => ({
+  id: String(doc._id),
+  name: doc.name,
+  prefix: doc.prefix,
+  expiresAt: doc.expiresAt,
+  lastUsedAt: doc.lastUsedAt ?? null,
+  revokedAt: doc.revokedAt ?? null,
+  createdAt: doc.createdAt ?? null,
+})
 
 // Sign a token for a session and set it as the cookie (#375). A new
 // sign-in makes a session; a sliding refresh keeps the same one and
@@ -132,6 +161,29 @@ export const reqAuthorizeUser = async (req: Request, res: Response) => {
   }
 }
 
+async function authenticateApiToken(plain: string, res: Response, next: NextFunction) {
+  const record = await ApiToken.findOne({ tokenHash: hashApiToken(plain) }).lean()
+  if (!record || record.revokedAt || record.expiresAt < new Date()) {
+    return res.status(401).json({ message: 'Signed out; please log in again' })
+  }
+  const user = await User.findById(record.user, { username: 1, tokenVersion: 1 }).lean()
+  if (!user || user.username !== 'commonplace' || (user.tokenVersion ?? 0) !== record.tokenVersion) {
+    return res.status(401).json({ message: 'Signed out; please log in again' })
+  }
+  res.locals.session = {
+    id: String(record._id),
+    user,
+    authMethod: 'api-token',
+    apiTokenId: String(record._id),
+  }
+  // Last-used is bookkeeping, not worth a write per request.
+  const hourAgo = new Date(Date.now() - 60 * 60 * 1000)
+  if (!record.lastUsedAt || record.lastUsedAt < hourAgo) {
+    await ApiToken.updateOne({ _id: record._id }, { $set: { lastUsedAt: new Date() } })
+  }
+  next()
+}
+
 // Express middleware. Errors go to next(): Express 4 doesn't catch a
 // rejected promise from middleware, so one would leave the request hanging.
 export const reqAuthenticate = (req: Request, res: Response, next: NextFunction) => {
@@ -139,9 +191,16 @@ export const reqAuthenticate = (req: Request, res: Response, next: NextFunction)
 }
 
 async function authenticate(req: Request, res: Response, next: NextFunction) {
-  const token = req.cookies.jwt
+  // A personal access token may arrive as a Bearer credential or
+  // in the jwt cookie slot (the CLI has always sent its credential
+  // that way); its cpat_ prefix tells it from a session JWT.
+  const bearer = req.headers.authorization?.match(/^Bearer\s+(.+)$/i)?.[1]
+  const token = bearer ?? req.cookies.jwt
   if (!token) {
     return res.status(401).json({ message: 'Not authorized, token not available' })
+  }
+  if (token.startsWith(API_TOKEN_PREFIX)) {
+    return authenticateApiToken(token, res, next)
   }
   let decodedToken: JwtPayload | string
   try {
@@ -166,7 +225,7 @@ async function authenticate(req: Request, res: Response, next: NextFunction) {
   if (!session || session.revokedAt || session.expiresAt < new Date() || !user || (user.tokenVersion ?? 0) !== decodedToken.ver) {
     return res.status(401).json({ message: 'Signed out; please log in again' })
   }
-  res.locals.session = { id: session._id, user }
+  res.locals.session = { id: session._id, user, authMethod: 'session' }
 
   // Sliding refresh: if the token has been around for more than the
   // refresh threshold, re-issue it for the same session. Steady use keeps
@@ -183,9 +242,17 @@ export const reqCheckAuth = (req: Request, res: Response) => {
   res.status(200).end()
 }
 
-// Ends this session: its token stops working at once, wherever it is
+// Ends this session: its token stops working at once, wherever it is.
+// For a personal access token, logging out revokes that token itself.
 export const reqLogout = async (req: Request, res: Response) => {
-  await Session.updateOne({ _id: res.locals.session?.id }, { $set: { revokedAt: new Date() } })
+  if (res.locals.session?.authMethod === 'api-token') {
+    await ApiToken.updateOne(
+      { _id: res.locals.session.apiTokenId },
+      { $set: { revokedAt: new Date() } }
+    )
+  } else {
+    await Session.updateOne({ _id: res.locals.session?.id }, { $set: { revokedAt: new Date() } })
+  }
   res.clearCookie('jwt', clearCookieOptions(config))
   res.status(200).end()
 }
@@ -233,4 +300,73 @@ export const reqChangePassword = async (req: Request, res: Response) => {
   return res.status(201).json({
     message: 'User successfully updated',
   })
+}
+
+// --- Personal access tokens (#422) ---------------------------------
+// Minting and listing require a real session: a stolen token must
+// not be able to create more tokens or enumerate the others.
+
+const httpError = (status: number, message: string) =>
+  Object.assign(new Error(message), { status })
+
+const requireSessionAuth = (res: Response) => {
+  if (res.locals.session?.authMethod === 'api-token') {
+    throw httpError(403, 'API tokens cannot manage API tokens; sign in with a password')
+  }
+}
+
+export const reqCreateApiToken = async (req: Request, res: Response) => {
+  requireSessionAuth(res)
+  const body = pickAllowed<{ name?: string; expiresInDays?: number }>(req.body, [
+    'name',
+    'expiresInDays',
+  ])
+  const name = typeof body.name === 'string' && body.name.trim()
+    ? body.name.trim()
+    : 'API token'
+  const days = body.expiresInDays ?? API_TOKEN_DEFAULT_DAYS
+  if (!Number.isInteger(days) || days < 1 || days > API_TOKEN_MAX_DAYS) {
+    throw httpError(400, `expiresInDays must be a whole number between 1 and ${API_TOKEN_MAX_DAYS}`)
+  }
+  const userId = res.locals.session?.user?._id
+  const user = await User.findById(userId, { tokenVersion: 1 }).lean()
+  if (!user) throw httpError(401, 'Signed out; please log in again')
+
+  const plain = API_TOKEN_PREFIX + crypto.randomBytes(32).toString('base64url')
+  const record = await ApiToken.create({
+    user: user._id,
+    name: name.slice(0, 80),
+    prefix: plain.slice(0, API_TOKEN_PREFIX.length + 8),
+    tokenHash: hashApiToken(plain),
+    tokenVersion: user.tokenVersion ?? 0,
+    expiresAt: new Date(Date.now() + days * 24 * 60 * 60 * 1000),
+  })
+  // The plaintext is shown exactly once, here.
+  return { ...apiTokenView(record.toObject()), token: plain }
+}
+
+export const reqListApiTokens = async (req: Request, res: Response) => {
+  requireSessionAuth(res)
+  const rows = await ApiToken.find({ user: res.locals.session?.user?._id })
+    .sort({ createdAt: -1 })
+    .lean()
+  return rows.map(apiTokenView)
+}
+
+export const reqRevokeApiToken = async (req: Request, res: Response) => {
+  const id = req.params.id
+  // A token may revoke itself; revoking any other needs a session.
+  if (
+    res.locals.session?.authMethod === 'api-token' &&
+    res.locals.session.apiTokenId !== id
+  ) {
+    throw httpError(403, 'API tokens cannot manage API tokens; sign in with a password')
+  }
+  const updated = await ApiToken.findOneAndUpdate(
+    { _id: id, user: res.locals.session?.user?._id, revokedAt: null },
+    { $set: { revokedAt: new Date() } },
+    { new: true }
+  ).lean()
+  if (!updated) throw httpError(404, 'API token not found')
+  return apiTokenView(updated)
 }

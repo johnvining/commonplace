@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { readFileSync, writeFileSync, existsSync } from 'fs'
-import { homedir } from 'os'
+import { homedir, hostname } from 'os'
 import { basename, join } from 'path'
 import { createInterface } from 'readline'
 import { exec } from 'child_process'
@@ -14,8 +14,24 @@ const DEFAULT_URL = process.env.NODE_ENV === 'development' ? DEV_URL : PROD_URL
 
 function loadConfig() {
   if (!existsSync(CONFIG_PATH)) return { token: null }
-  try { return JSON.parse(readFileSync(CONFIG_PATH, 'utf8')) } catch { return { token: null } }
+  let parsed
+  try { parsed = JSON.parse(readFileSync(CONFIG_PATH, 'utf8')) } catch { return { token: null } }
+  if (!parsed || typeof parsed !== 'object') return { token: null }
+  // A saved token that isn't a string (stored as an object by some
+  // earlier write) would be stringified into every request and fail
+  // confusingly (#421). Flag it here; api() turns the flag into a
+  // clear "log in again" error, while login itself stays possible.
+  // The flag is recomputed on every load — never trusted from disk,
+  // so a successful re-login clears it for good.
+  const { tokenInvalid: _fromDisk, ...config } = parsed
+  if (config.token != null && (typeof config.token !== 'string' || !config.token.trim())) {
+    return { ...config, token: null, tokenInvalid: true }
+  }
+  return config
 }
+
+const INVALID_TOKEN_MESSAGE =
+  `The saved token in ${CONFIG_PATH} is invalid (it is not a string). Log in again: cplace login`
 
 function saveConfig(config) {
   writeFileSync(CONFIG_PATH, JSON.stringify(config, null, 2))
@@ -24,6 +40,7 @@ function saveConfig(config) {
 // ── HTTP ──────────────────────────────────────────────────────────────────────
 
 async function api(method, path, body, config) {
+  if (config.tokenInvalid && path !== 'user/auth') throw new Error(INVALID_TOKEN_MESSAGE)
   const url = (config.url || DEFAULT_URL) + path
   const headers = {
     'Content-Type': 'application/json',
@@ -64,6 +81,7 @@ async function api(method, path, body, config) {
 const IMAGE_TYPES = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp', heic: 'image/heic', heif: 'image/heif', tif: 'image/tiff', tiff: 'image/tiff' }
 
 async function uploadImage(noteId, filePath, config) {
+  if (config.tokenInvalid) throw new Error(INVALID_TOKEN_MESSAGE)
   const name = basename(filePath)
   const ext = name.split('.').pop().toLowerCase()
   const form = new FormData()
@@ -326,8 +344,24 @@ async function cmdLogin(args, config) {
 
   const res = await api('POST', 'user/auth', { username: 'commonplace', password }, config)
   if (config._newToken) {
-    config.token = config._newToken
+    const sessionToken = config._newToken
+    config.token = sessionToken
     delete config._newToken
+    delete config.tokenInvalid
+    // Trade the short-lived session JWT for a long-lived,
+    // revocable personal token (#422) and store only that. An
+    // older server without token support leaves the session JWT
+    // in place, exactly as login worked before.
+    try {
+      const created = await api('POST', 'user/api-tokens', { name: `CLI on ${hostname()}` }, config)
+      const personal = created?.data?.token
+      if (typeof personal === 'string' && personal.startsWith('cpat_')) {
+        config.token = personal
+        // Best-effort: end the password session we just traded in,
+        // using a throwaway config so the stored token survives.
+        try { await api('POST', 'user/logout', null, { ...config, token: sessionToken }) } catch {}
+      }
+    } catch { /* keep the session token */ }
     saveConfig(config)
     console.log(`${GREEN}Logged in.${RESET}`)
   } else {
