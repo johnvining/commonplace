@@ -52,7 +52,7 @@ struct ContentView: View {
                 .onAppear {
                     router.sectionRedirect = [
                         .works: .more, .authors: .more, .ideas: .more,
-                        .flip: .more, .files: .more,
+                        .flip: .more, .files: .more, .timeline: .more,
                         .importLoad: .more, .maintenance: .more,
                         .settings: .more, .filter: .notes,
                     ]
@@ -135,6 +135,7 @@ struct MoreView: View {
                 NavigationLink { PileListView() } label: { Text("Piles: \(groupedCount(state.counts?.piles ?? 0))") }
             }
             NavigationLink(value: Route.flip) { Text("Review (Flip)") }
+            NavigationLink(value: Route.timeline) { Text("Timeline") }
             NavigationLink(value: Route.files) { Text("Notes to file") }
             NavigationLink(value: Route.load) { Text("Import / Load") }
             NavigationLink(value: Route.maintenance) { Text("Maintenance") }

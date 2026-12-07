@@ -944,6 +944,10 @@ public final class APIClient: Sendable {
         return try await get("time/summary", query: q)
     }
 
+    public func timeline() async throws -> TimelineData {
+        try await get("stats/timeline")
+    }
+
     public func recentSubjects(limit: Int = 20) async throws -> [RecentSubject] {
         try await get("time/recent-subjects", query: ["limit": String(limit)])
     }

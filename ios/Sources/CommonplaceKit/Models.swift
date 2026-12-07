@@ -286,6 +286,43 @@ public struct ScanData: Codable, Sendable {
     public var drafts: [ScanDraft]
 }
 
+// MARK: - Timeline (`GET /stats/timeline`)
+
+public struct TimelineSpan: Codable, Sendable, Identifiable {
+    public var id: String
+    public var name: String
+    public var start: Int
+    public var end: Int?
+    public var estimated: Bool?
+}
+
+public struct TimelinePoint: Codable, Sendable, Identifiable {
+    public var id: String
+    public var name: String
+    public var year: Int
+    public var estimated: Bool?
+}
+
+public struct TimelineNoteYear: Codable, Sendable {
+    public var year: Int
+    public var count: Int
+}
+
+public struct TimelineRange: Codable, Sendable {
+    public var min: Int
+    public var max: Int
+}
+
+public struct TimelineData: Codable, Sendable {
+    public var authors: [TimelineSpan]
+    public var ideas: [TimelineSpan]
+    public var piles: [TimelineSpan]
+    public var works: [TimelinePoint]
+    public var noteYears: [TimelineNoteYear]
+    public var derivedNoteCount: Int
+    public var range: TimelineRange?
+}
+
 // MARK: - Author / Work / Idea / Pile
 
 public struct Author: Codable, Sendable {

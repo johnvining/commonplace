@@ -537,6 +537,7 @@ final class RouteTests: XCTestCase {
         XCTAssertEqual(Route(path: "/read/w1"), .read(workId: "w1"))
         XCTAssertEqual(Route(path: "/recent/works"), .recent(type: "works"))
         XCTAssertEqual(Route(path: "/time"), .time(subject: nil))
+        XCTAssertEqual(Route(path: "/timeline"), .timeline)
         XCTAssertNil(Route(path: "/nope/deep/path"))
     }
 
@@ -553,7 +554,7 @@ final class RouteTests: XCTestCase {
             .authorNotes(id: "a"), .idea(id: "i"), .pile(id: "p"), .pileNotes(id: "p"), .piles,
             .find(query: "a b", category: nil), .find(query: "q", category: "idea"),
             .filter(pileIds: ["p1"], ideaIds: ["i1", "i2"]), .recent(type: "notes"),
-            .time(subject: nil), .time(subject: "title:my book"),
+            .time(subject: nil), .time(subject: "title:my book"), .timeline,
             .flip, .files, .load, .maintenance, .starred, .search, .settings,
         ]
         for route in routes {

@@ -7,7 +7,7 @@ import Foundation
 /// (Mac sidebar / iPad split / compact tabs) that own the stacks.
 
 public enum SectionID: String, CaseIterable, Hashable, Sendable {
-    case notes, time, piles, works, authors, ideas, filter, search
+    case notes, time, timeline, piles, works, authors, ideas, filter, search
     case flip, starred, files
     case importLoad = "import"
     case maintenance, settings, more
@@ -36,6 +36,7 @@ public enum Route: Hashable, Sendable {
     case filter(pileIds: [String], ideaIds: [String])
     case recent(type: String)
     case time(subject: String?)
+    case timeline
     case flip, files, load, maintenance, starred, search, settings
 
     /// The shell section whose stack shows this route.
@@ -57,6 +58,7 @@ public enum Route: Hashable, Sendable {
             default: return .notes
             }
         case .time: return .time
+        case .timeline: return .timeline
         case .flip: return .flip
         case .files: return .files
         case .load: return .importLoad
@@ -95,6 +97,7 @@ public enum Route: Hashable, Sendable {
             guard let subject else { return "/time" }
             let s = subject.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? subject
             return "/time?subject=\(s)"
+        case .timeline: return "/timeline"
         case .flip: return "/flip"
         case .files: return "/file"
         case .load: return "/load"
@@ -166,6 +169,7 @@ public enum Route: Hashable, Sendable {
             case "settings": self = .settings
             case "filter": self = .filter(pileIds: idList("piles"), ideaIds: idList("ideas"))
             case "time": self = .time(subject: queryValue("subject"))
+            case "timeline": self = .timeline
             case let only where isNickShape(only): self = .noteByNick(only)
             default: return nil
             }

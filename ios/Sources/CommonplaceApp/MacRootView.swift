@@ -45,6 +45,9 @@ struct MacRootView: View {
         (.search, "Search", "magnifyingglass"),
         (.flip, "Review", "rectangle.stack"),
         (.starred, "Starred", "star"),
+        // After the digit-shortcut first ten, so adding Timeline
+        // doesn't renumber existing section shortcuts.
+        (.timeline, "Timeline", "chart.bar.xaxis"),
         (.files, "Notes to file", "tray"),
         (.importLoad, "Import", "square.and.arrow.down"),
         (.maintenance, "Maintenance", "wrench"),
@@ -359,6 +362,7 @@ struct MacRootView: View {
     private func sectionView(_ id: SectionID) -> some View {
         switch id {
         case .time: TimeView(preselectSubject: router.timePreselect)
+        case .timeline: LibraryTimelineView()
         case .piles: PileListView()
         case .works: WorksListView()
         case .authors: AuthorsListView()

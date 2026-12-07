@@ -72,6 +72,7 @@ final class AppRouter: ObservableObject {
         if let top = currentStack.last { return top }
         switch section {
         case .time: return .time(subject: timePreselect)
+        case .timeline: return .timeline
         case .piles: return .piles
         case .search: return .search
         case .flip: return .flip
@@ -218,6 +219,8 @@ struct RouteDestination: View {
             RecentListView(type: type)
         case .time(let subject):
             TimeView(preselectSubject: subject)
+        case .timeline:
+            LibraryTimelineView()
         case .find(let query, let category):
             FindView(query: query, category: category)
         case .filter(let pileIds, let ideaIds):
