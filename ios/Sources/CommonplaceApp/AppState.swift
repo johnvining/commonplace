@@ -124,6 +124,37 @@ final class AppState: ObservableObject {
     func refreshTodayTotal() async { await timerStore.refreshTodayTotal() }
     func syncLiveActivity() { timerStore.syncLiveActivity() }
 
+    // MARK: Spotlight
+
+    private var spotlightIndexedAt: Date? {
+        get {
+            let t = UserDefaults.standard.double(forKey: "spotlightIndexedAt")
+            return t > 0 ? Date(timeIntervalSince1970: t) : nil
+        }
+        set {
+            if let newValue {
+                UserDefaults.standard.set(newValue.timeIntervalSince1970, forKey: "spotlightIndexedAt")
+            } else {
+                UserDefaults.standard.removeObject(forKey: "spotlightIndexedAt")
+            }
+        }
+    }
+
+    func refreshSpotlightIndexIfStale() {
+        guard isSignedIn else { return }
+        if let at = spotlightIndexedAt, Date().timeIntervalSince(at) < 6 * 3600 { return }
+        Task {
+            if await SpotlightIndexer.refresh(client: client) {
+                spotlightIndexedAt = Date()
+            }
+        }
+    }
+
+    func clearSpotlightIndex() {
+        spotlightIndexedAt = nil
+        SpotlightIndexer.clear()
+    }
+
     /// One pending App Shortcut ask, run now that the app is in
     /// front and signed in. Cleared before running so it fires
     /// exactly once even if the action re-enters foreground code.
@@ -392,6 +423,7 @@ final class AppState: ObservableObject {
         consumePendingShortcutAction()
         Task { await refreshPins() }
         Task { await refreshNotesWidgetSnapshot() }
+        refreshSpotlightIndexIfStale()
         refreshCountsIfStale()
         refreshRecentsIfStale()
     }
@@ -503,6 +535,7 @@ final class AppState: ObservableObject {
         await syncRunningTimer()
         await refreshTodayTotal()
         await refreshNotesWidgetSnapshot()
+        refreshSpotlightIndexIfStale()
         startTimerPolling()
         consumePendingShortcutAction()
     }

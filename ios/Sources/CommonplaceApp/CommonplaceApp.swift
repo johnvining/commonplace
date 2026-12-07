@@ -1,4 +1,5 @@
 import SwiftUI
+import CoreSpotlight
 import CommonplaceKit
 #if os(iOS)
 import UIKit
@@ -88,6 +89,15 @@ struct CommonplaceApp: App {
             .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
                 if let url = activity.webpageURL {
                     state.router.open(url: url, signedIn: state.isSignedIn)
+                }
+            }
+            .onContinueUserActivity(CSSearchableItemActionType) { activity in
+                if let route = SpotlightIndexer.route(forActivityInfo: activity.userInfo) {
+                    if state.isSignedIn {
+                        state.router.navigate(to: route)
+                    } else {
+                        state.router.pendingRoute = route
+                    }
                 }
             }
             .uiTestSeams()

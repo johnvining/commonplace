@@ -114,6 +114,7 @@ struct SettingsView: View {
                                 // Publish now so the widget JWT
                                 // clears with the session (U14).
                                 state.publishWidgetSnapshot()
+                                state.clearSpotlightIndex()
                                 message = "Logged out."
                             }
                         }
@@ -124,6 +125,7 @@ struct SettingsView: View {
                             await MainActor.run {
                                 state.isSignedIn = false
                                 state.publishWidgetSnapshot()
+                                state.clearSpotlightIndex()
                                 message = "Logged out everywhere."
                             }
                         }
