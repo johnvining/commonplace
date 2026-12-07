@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFileSync, writeFileSync, existsSync } from 'fs'
+import { chmodSync, readFileSync, writeFileSync, existsSync } from 'fs'
 import { homedir, hostname } from 'os'
 import { basename, join } from 'path'
 import { createInterface } from 'readline'
@@ -34,7 +34,10 @@ const INVALID_TOKEN_MESSAGE =
   `The saved token in ${CONFIG_PATH} is invalid (it is not a string). Log in again: cplace login`
 
 function saveConfig(config) {
-  writeFileSync(CONFIG_PATH, JSON.stringify(config, null, 2))
+  writeFileSync(CONFIG_PATH, JSON.stringify(config, null, 2), { mode: 0o600 })
+  // `mode` only applies while creating the file; an existing
+  // config may predate private token storage and be 0644.
+  try { chmodSync(CONFIG_PATH, 0o600) } catch { /* unsupported filesystems keep their mode */ }
 }
 
 // ── HTTP ──────────────────────────────────────────────────────────────────────
