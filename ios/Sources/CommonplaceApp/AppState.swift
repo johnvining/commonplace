@@ -279,7 +279,6 @@ final class AppState: ObservableObject {
         pinStore.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &storeCancellables)
         timerStore.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &storeCancellables)
         entities.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &storeCancellables)
-        networkMonitor.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &storeCancellables)
         // Store dependencies (closures, no AppState cycles).
         session.onServerURLEdited = { [weak self] in
             guard let self else { return }
