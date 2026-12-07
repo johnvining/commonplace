@@ -362,9 +362,12 @@ async function makeNoteImage(
   if (bbox) {
     const localPath = `${noteId}/${stem}-crop.jpg`
     try {
-      const meta = await sharp(src).metadata()
+      // Boxes are in displayed coordinates, so bake any EXIF
+      // rotation in before measuring or cutting.
+      const oriented = await sharp(src).rotate().toBuffer()
+      const meta = await sharp(oriented).metadata()
       if (!meta.width || !meta.height) throw new Error('no dimensions')
-      await sharp(src)
+      await sharp(oriented)
         .extract(bboxToPixels(bbox, meta.width, meta.height))
         .jpeg()
         .toFile(path.join(config.imageStorePath, localPath))

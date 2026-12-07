@@ -2675,6 +2675,17 @@ mark.search-highlight {
 .scan-draft {
   border: 1px solid var(--hairline); border-radius: 4px;
   background: var(--surface); padding: 10px 12px;
+  &.focused { border-color: var(--accent); }
+}
+.scan-draft-photos {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 4px;
+  margin: -2px 0 7px; font-size: var(--font-size-sm); color: var(--muted);
+}
+.scan-photo-link {
+  background: none; border: 0; padding: 0; cursor: pointer;
+  color: var(--accent); font: inherit; text-decoration: underline;
+  text-underline-offset: 2px;
+  &.selected { color: var(--ink); font-weight: 600; }
 }
 .scan-draft-head {
   display: flex; gap: 10px; align-items: baseline; margin-bottom: 6px;
@@ -2690,7 +2701,8 @@ mark.search-highlight {
 .scan-guessed { color: #9a5b00; }
 .scan-dirty { color: #9a5b00; }
 .scan-draft-text, .scan-draft-take {
-  display: block; width: 100%; box-sizing: border-box; resize: vertical;
+  display: block; width: 100%; box-sizing: border-box; resize: none;
+  overflow: hidden; height: auto;
   border: 1px solid var(--hairline); border-radius: 3px;
   background: var(--input-background); color: var(--ink); padding: 6px 8px;
 }

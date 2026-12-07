@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
+import autosize from 'autosize'
 import * as db from './Database'
 import type { ScanBBox, ScanData, ScanDraft, ScanPage } from '../types/api'
 import {
@@ -44,6 +45,32 @@ export function pageButtonLabel(page: ScanPage, index: number): string {
   return page.pageLabel ? `p. ${page.pageLabel}` : `Photo ${index + 1}`
 }
 
+export interface DraftPhotoRef {
+  pageId: string
+  label: string
+  pageIndex: number
+}
+
+// The distinct source photographs behind one draft, in the order
+// the draft draws on them. A stitched draft can repeat a page
+// (several regions), but the photo itself is named only once.
+export function draftPhotoRefs(draft: ScanDraft, pages: ScanPage[]): DraftPhotoRef[] {
+  const byId = new Map(pages.map((page, index) => [page._id, { page, index }]))
+  const seen = new Set<string>()
+  const refs: DraftPhotoRef[] = []
+  for (const ref of draft.pages ?? []) {
+    if (!ref.page || seen.has(ref.page)) continue
+    seen.add(ref.page)
+    const found = byId.get(ref.page)
+    refs.push({
+      pageId: ref.page,
+      label: found ? pageButtonLabel(found.page, found.index) : 'Photo ?',
+      pageIndex: found?.index ?? -1,
+    })
+  }
+  return refs
+}
+
 interface EditState {
   text: string
   take: string
@@ -57,10 +84,11 @@ export default function ScanReview() {
   const [edits, setEdits] = useState<Record<string, EditState>>({})
   const [dirty, setDirty] = useState<Record<string, boolean>>({})
   const [selectedPageId, setSelectedPageId] = useState<string>('')
-  const [highlightDraftId, setHighlightDraftId] = useState<string>('')
+  const [focusedDraftId, setFocusedDraftId] = useState<string>('')
   const [imageUrls, setImageUrls] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const objectUrls = useRef<string[]>([])
+  const pagePaneRef = useRef<HTMLDivElement | null>(null)
 
   const load = useCallback(async () => {
     const res = await db.getScan(batchId)
@@ -126,6 +154,35 @@ export default function ScanReview() {
     },
     []
   )
+
+  // Quotes and takes should read in full without dragging a
+  // resize handle; keep every visible edit field sized to its
+  // content as drafts load, split, merge, and change.
+  useEffect(() => {
+    document
+      .querySelectorAll<HTMLTextAreaElement>('.scan-draft-text, .scan-draft-take')
+      .forEach((el) => {
+        autosize(el)
+        autosize.update(el)
+      })
+  }, [data, edits])
+
+  // Explicit photo focus replaces the old hover behaviour (which
+  // flipped the photograph while merely moving across draft
+  // cards): only a photo link changes the shown page, and it
+  // brings the sticky photo pane into view when it is off-screen.
+  const focusDraftPhoto = (draftId: string, pageId: string) => {
+    setFocusedDraftId(draftId)
+    setSelectedPageId(pageId)
+    requestAnimationFrame(() => {
+      const pane = pagePaneRef.current
+      if (!pane) return
+      const rect = pane.getBoundingClientRect()
+      if (rect.bottom <= 0 || rect.top >= window.innerHeight) {
+        pane.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      }
+    })
+  }
 
   if (!data) return <div className="scan-review">Loading scan…</div>
 
@@ -245,7 +302,7 @@ export default function ScanReview() {
       </TopLevelStandardButtonContainer>
 
       <div className="scan-review-body">
-        <div className="scan-page-pane">
+        <div className="scan-page-pane" ref={pagePaneRef}>
           <div className="scan-page-rail">
             {pages.map((page, i) => (
               <button
@@ -296,7 +353,7 @@ export default function ScanReview() {
                     key={draft._id}
                     className={
                       'scan-overlay' +
-                      (draft._id === highlightDraftId ? ' highlighted' : '') +
+                      (draft._id === focusedDraftId ? ' highlighted' : '') +
                       (draft.status !== 'pending' ? ' resolved' : '')
                     }
                     style={bboxStyle(bbox) ?? undefined}
@@ -318,16 +375,12 @@ export default function ScanReview() {
           {pending.map((draft) => {
             const e = edits[draft._id] ?? { text: '', take: '', pageLabel: '' }
             const noPage = !e.pageLabel.trim()
+            const photoRefs = draftPhotoRefs(draft, pages)
             return (
               <div
                 key={draft._id}
-                className="scan-draft"
-                onMouseEnter={() => {
-                  setHighlightDraftId(draft._id)
-                  const first = draft.pages?.[0]?.page
-                  if (first) setSelectedPageId(first)
-                }}
-                onMouseLeave={() => setHighlightDraftId('')}
+                className={'scan-draft' + (draft._id === focusedDraftId ? ' focused' : '')}
+                onFocusCapture={() => setFocusedDraftId(draft._id)}
               >
                 <div className="scan-draft-head">
                   <label className="scan-page-label">
@@ -349,6 +402,33 @@ export default function ScanReview() {
                     <span className="scan-kind">margin note only</span>
                   )}
                   {dirty[draft._id] && <span className="scan-dirty">unsaved</span>}
+                </div>
+                <div className="scan-draft-photos">
+                  {photoRefs.length > 0 ? (
+                    <>
+                      <span>
+                        {photoRefs.length} photo{photoRefs.length === 1 ? '' : 's'}:
+                      </span>
+                      {photoRefs.map((ref, i) => (
+                        <span key={ref.pageId}>
+                          <button
+                            type="button"
+                            className={
+                              'scan-photo-link' +
+                              (ref.pageId === selectedPageId ? ' selected' : '')
+                            }
+                            aria-pressed={ref.pageId === selectedPageId}
+                            onClick={() => focusDraftPhoto(draft._id, ref.pageId)}
+                          >
+                            {ref.label}
+                          </button>
+                          {i < photoRefs.length - 1 ? ', ' : ''}
+                        </span>
+                      ))}
+                    </>
+                  ) : (
+                    <span>No source photos</span>
+                  )}
                 </div>
                 <textarea
                   id={`scan-text-${draft._id}`}

@@ -4,6 +4,7 @@
 // image to a vision model sniffs first, so HTML is refused locally
 // with a clear reason instead of a 400 from the provider.
 import fs from 'fs'
+import sharp from 'sharp'
 
 export type SniffedImageType = 'png' | 'jpeg' | 'gif' | 'webp'
 
@@ -35,10 +36,20 @@ export function sniffImageType(bytes: Buffer): SniffedImageType | null {
 }
 
 // Read a stored image into a data URI with its true media type, or
-// throw UnsupportedImageError before any provider is called.
+// throw UnsupportedImageError before any provider is called. EXIF
+// orientation is baked into the pixels first: phone photos are
+// usually stored landscape with a rotate flag, and every
+// coordinate a vision model reports (and every crop we make) must
+// refer to the displayed portrait grid, not the stored one.
 export async function imageFileAsDataUri(imagePath: string): Promise<string> {
   const bytes = await fs.promises.readFile(imagePath)
   const type = sniffImageType(bytes)
   if (!type) throw new UnsupportedImageError(imagePath.split('/').pop() ?? imagePath)
-  return `data:image/${type};base64,${bytes.toString('base64')}`
+  try {
+    const oriented = await sharp(bytes).rotate().toBuffer()
+    const orientedType = sniffImageType(oriented) ?? type
+    return `data:image/${orientedType};base64,${oriented.toString('base64')}`
+  } catch {
+    return `data:image/${type};base64,${bytes.toString('base64')}`
+  }
 }

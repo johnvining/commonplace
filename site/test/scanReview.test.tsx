@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   bboxStyle,
+  draftPhotoRefs,
   draftsMissingPage,
   overlaysForPage,
   pageButtonLabel,
@@ -57,6 +58,30 @@ describe('overlaysForPage', () => {
     expect(onP2).toHaveLength(1)
     expect(onP2[0].draft._id).toBe('s')
     expect(onP2[0].bbox.height).toBe(0.3)
+  })
+})
+
+describe('draftPhotoRefs', () => {
+  it('lists each source photo once, in draft order, with its page label', () => {
+    const pages = [
+      { _id: 'p1', pageLabel: 'vii' },
+      { _id: 'p2', pageLabel: 'xii' },
+      { _id: 'p3' },
+    ]
+    const spanning = draft({
+      pages: [
+        { page: 'p1', bbox: { x: 0, y: 0.8, width: 1, height: 0.2 } },
+        { page: 'p1', bbox: { x: 0, y: 0.9, width: 1, height: 0.1 } },
+        { page: 'p2', bbox: { x: 0, y: 0, width: 1, height: 0.3 } },
+        { page: 'p3', bbox: null },
+      ],
+    })
+
+    expect(draftPhotoRefs(spanning as any, pages as any)).toEqual([
+      { pageId: 'p1', label: 'p. vii', pageIndex: 0 },
+      { pageId: 'p2', label: 'p. xii', pageIndex: 1 },
+      { pageId: 'p3', label: 'Photo 3', pageIndex: 2 },
+    ])
   })
 })
 

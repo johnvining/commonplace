@@ -12,7 +12,7 @@
 import OpenAI from 'openai'
 import config from '../config'
 import { imageFileAsDataUri } from './imageSniff.js'
-import type { BBox, PageSegment } from './scanStitch.js'
+import type { BBox, ExtractedParagraph, PageSegment } from './scanStitch.js'
 
 const openai = new OpenAI({
   apiKey: config.secrets.openaikey,
@@ -27,15 +27,18 @@ export const SCAN_MODEL = 'gpt-4o'
 export const SCAN_EXTRACTION_PROMPT = [
   'You are reading a photograph of one page from a printed book that a reader has annotated in pencil.',
   'Reply with a single JSON object, no markdown, of this shape:',
-  '{"pageLabel": string|null, "segments": [{"kind": "passage"|"marginalia", "text": string,',
-  '"bbox": {"x": int, "y": int, "width": int, "height": int}, "continuesFromPrev": bool, "continuesToNext": bool}]}',
+  '{"pageLabel": string|null,',
+  '"paragraphs": [{"index": int, "text": string, "textBbox": {"x": int, "y": int, "width": int, "height": int}, "startsMidParagraph": bool, "endsMidParagraph": bool}],',
+  '"segments": [{"kind": "passage"|"marginalia", "text": string, "markType": "margin-bracket"|"margin-line"|"underline"|"highlight"|"other"|"none", "wholeParagraph": bool, "paragraphIndexes": [int], "textBbox": {"x": int, "y": int, "width": int, "height": int}, "markBbox": {"x": int, "y": int, "width": int, "height": int}|null, "continuesFromPrev": bool, "continuesToNext": bool}]}',
   'pageLabel is the printed page number visible on the page (usually a corner), exactly as printed, or null if none is visible.',
-  'bbox coordinates are on a 0-1000 grid over the whole image (x,y = top-left).',
-  'Passages: if any printed passages are marked (pencil brackets in the margin, underlining, highlighting, a vertical line beside the text), transcribe ONLY the marked passages, one segment per separately marked passage, in reading order.',
-  'If nothing is marked, transcribe all the printed body text, one segment per paragraph.',
-  'Set continuesFromPrev when a marked passage clearly begins mid-passage at the top of the page (the bracket started on the previous page), and continuesToNext when it runs off the bottom.',
-  'Marginalia: each handwritten note (often faint pencil in margins or between lines) is its own segment with kind "marginalia". Skip marks that are not words (lines, ticks, stars). Write [illegible] for a handwritten word you cannot read.',
-  'Join lines broken by the page width and rejoin hyphenated words. Segments are in reading order.',
+  'First divide the page into its printed paragraphs, in reading order, excluding running heads and the page number. Transcribe each paragraph exactly once in "paragraphs"; startsMidParagraph / endsMidParagraph say whether that paragraph began before this page or finishes after it.',
+  'All coordinates are on a 0-1000 grid over the WHOLE uncropped photograph, including anything visible around the page (x,y = top-left). A textBbox must tightly enclose ALL the printed words it names, from the leftmost word of the first line to the rightmost word of the last line. A markBbox must enclose ONLY the pencil strokes. Never swap them: a skinny box around a margin line is a markBbox, not a textBbox.',
+  'Then report the marked passages. READER CONVENTION — a pencil bracket or vertical line in either margin means WHOLE PARAGRAPH PLEASE: for such a mark set markType to "margin-bracket" (or "margin-line"), wholeParagraph to true, and list every paragraph index the mark runs beside, even if the pencil line itself only flanks part of a paragraph. The included text starts at that paragraph\'s first word visible on this page, never mid-paragraph at the height where the pencil happens to start.',
+  'Underlining or highlighting instead selects exactly the marked words (wholeParagraph false). One segment per separately marked passage, in reading order. For a segment tied to paragraphIndexes, its own "text" may be empty; the paragraph text is used.',
+  'If nothing is marked, produce one wholeParagraph segment per paragraph, each with its paragraphIndexes set.',
+  'Set continuesFromPrev when the selected text or its paragraph began on an earlier page, and continuesToNext when it runs off the bottom of this page.',
+  'Marginalia: each handwritten note (often faint pencil in margins or between lines) is its own segment with kind "marginalia", its textBbox around the handwriting, and paragraphIndexes naming the printed paragraph it comments on when that is clear. Skip marks that are not words (lines, ticks, stars). Write [illegible] for a handwritten word you cannot read.',
+  'Join lines broken by the page width and rejoin hyphenated words. Before answering, check that every textBbox actually contains the first and last words of its text; if you cannot locate the words on the page, set that box to null rather than guessing.',
 ].join(' ')
 
 export interface NormalizedExtraction {
@@ -80,23 +83,132 @@ const asLabel = (v: unknown): string | null => {
   return null
 }
 
+const asText = (v: unknown): string => (typeof v === 'string' ? v.trim() : '')
+
+const MARK_TYPES = new Set([
+  'margin-bracket', 'margin-line', 'underline', 'highlight', 'other', 'none',
+])
+
+function asMarkType(v: unknown): string | undefined {
+  if (typeof v !== 'string') return undefined
+  const normalized = v.trim().toLowerCase().replace(/[\s_]+/g, '-')
+  if (normalized === 'bracket' || normalized === 'vertical-line') return 'margin-bracket'
+  return MARK_TYPES.has(normalized) ? normalized : undefined
+}
+
+function asParagraphIndexes(v: unknown): number[] {
+  const raw = Array.isArray(v) ? v : v == null ? [] : [v]
+  const out: number[] = []
+  for (const item of raw) {
+    const n = typeof item === 'string' ? Number(item) : item
+    if (typeof n === 'number' && Number.isInteger(n) && n >= 0 && !out.includes(n)) {
+      out.push(n)
+    }
+  }
+  return out
+}
+
+function unionBBoxes(boxes: Array<BBox | null>): BBox | null {
+  const present = boxes.filter((b): b is BBox => b !== null)
+  if (!present.length) return null
+  const x1 = Math.min(...present.map((b) => b.x))
+  const y1 = Math.min(...present.map((b) => b.y))
+  const x2 = Math.max(...present.map((b) => b.x + b.width))
+  const y2 = Math.max(...present.map((b) => b.y + b.height))
+  const round = (n: number) => Math.round(n * 1_000_000) / 1_000_000
+  return { x: round(x1), y: round(y1), width: round(x2 - x1), height: round(y2 - y1) }
+}
+
+function asParagraphs(raw: unknown): ExtractedParagraph[] {
+  if (!Array.isArray(raw)) return []
+  const paragraphs: ExtractedParagraph[] = []
+  raw.forEach((item, position) => {
+    if (!item || typeof item !== 'object') return
+    const p = item as Record<string, unknown>
+    const text = asText(p.text)
+    if (!text) return
+    const index = num(p.index)
+    paragraphs.push({
+      index: index != null && Number.isInteger(index) && index >= 0 ? index : position,
+      text,
+      bbox: normalizeBBox(p.textBbox ?? p.bbox ?? p.box),
+      startsMidParagraph: Boolean(p.startsMidParagraph ?? p.starts_mid_paragraph),
+      endsMidParagraph: Boolean(p.endsMidParagraph ?? p.ends_mid_paragraph),
+    })
+  })
+  return paragraphs
+}
+
 export function normalizeExtraction(raw: unknown): NormalizedExtraction {
   const empty: NormalizedExtraction = { pageLabel: null, segments: [] }
   if (!raw || typeof raw !== 'object') return empty
   const r = raw as Record<string, unknown>
+  const paragraphs = asParagraphs(r.paragraphs)
+  const paragraphByIndex = new Map(paragraphs.map((p) => [p.index, p]))
   const list = Array.isArray(r.segments) ? r.segments : []
   const segments: PageSegment[] = []
+
   for (const item of list) {
     if (!item || typeof item !== 'object') continue
     const s = item as Record<string, unknown>
-    const text = typeof s.text === 'string' ? s.text.trim() : ''
+    const kind = s.kind === 'marginalia' || s.type === 'marginalia' ? 'marginalia' : 'passage'
+    const markType = asMarkType(s.markType ?? s.mark_type ?? s.selectionType ?? s.selection)
+    const wholeParagraph =
+      typeof s.wholeParagraph === 'boolean'
+        ? s.wholeParagraph
+        : s.selectionScope === 'whole-paragraph' ||
+          s.selection_scope === 'whole-paragraph' ||
+          markType === 'margin-bracket' ||
+          markType === 'margin-line'
+    const paragraphIndexes = asParagraphIndexes(
+      s.paragraphIndexes ?? s.paragraph_indices ?? s.paragraphIndex ?? s.paragraph_index
+    )
+    const referenced = paragraphIndexes
+      .map((i) => paragraphByIndex.get(i))
+      .filter((p): p is ExtractedParagraph => p !== undefined)
+
+    const modelText = asText(s.text)
+    let text = modelText
+    if (referenced.length && (wholeParagraph || !text)) {
+      text = referenced.map((p) => p.text).join('\n\n')
+    }
     if (!text) continue
+
+    // Paragraph geometry replaces a segment box only when the
+    // paragraph text itself is the selection. An underline inside
+    // a paragraph, and handwriting tied to one, keep their own.
+    const paragraphBox =
+      kind === 'passage' && (wholeParagraph || !modelText)
+        ? unionBBoxes(referenced.map((p) => p.bbox))
+        : null
+    const namedTextBox = normalizeBBox(s.textBbox ?? s.textBox ?? s.printedTextBbox)
+    let markBbox = normalizeBBox(s.markBbox ?? s.markBox)
+    // The old one-box shape stays readable, but a sliver of a box
+    // for a long passage is a pencil mark, not the words — never
+    // let it become the crop/overlay box.
+    let legacyBox = normalizeBBox(s.bbox ?? s.box)
+    if (!markBbox && !namedTextBox && legacyBox && legacyBox.width <= 0.04 && text.length > 40) {
+      markBbox = legacyBox
+      legacyBox = null
+    }
+    const bbox = paragraphBox ?? namedTextBox ?? legacyBox
+
     segments.push({
-      kind: s.kind === 'marginalia' || s.type === 'marginalia' ? 'marginalia' : 'passage',
+      kind,
       text,
-      bbox: normalizeBBox(s.bbox ?? s.box),
-      continuesFromPrev: Boolean(s.continuesFromPrev ?? s.continues_from_prev),
-      continuesToNext: Boolean(s.continuesToNext ?? s.continues_to_next),
+      bbox,
+      markBbox,
+      markType,
+      wholeParagraph,
+      paragraphIndexes,
+      continuesFromPrev: Boolean(
+        s.continuesFromPrev ?? s.continues_from_prev ?? referenced[0]?.startsMidParagraph
+      ),
+      continuesToNext: Boolean(
+        s.continuesToNext ??
+          s.continues_to_next ??
+          referenced[referenced.length - 1]?.endsMidParagraph
+      ),
     })
   }
   return {
@@ -126,7 +238,7 @@ export const extractPageWithVision: PageExtractor = async (imagePath) => {
     ],
     model: SCAN_MODEL,
     response_format: { type: 'json_object' },
-    max_tokens: 4000,
+    max_tokens: 8000,
   })
   const content = completion.choices[0]?.message.content ?? ''
   let parsed: unknown

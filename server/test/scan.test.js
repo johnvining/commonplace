@@ -74,9 +74,15 @@ describe('inferPageLabels', () => {
     expect(inferPageLabels([null, '10'])[0]).toEqual({ label: '9', guessed: true })
   })
 
-  it('keeps non-numeric folios and refuses to guess without anchors', () => {
+  it('refuses to guess a Roman folio without two anchors or a direction', () => {
     expect(inferPageLabels(['xii', null])).toEqual([
       { label: 'xii', guessed: false },
+      { label: 'xiii', guessed: true },
+    ])
+    expect(inferPageLabels([null, 'xii'])[0]).toEqual({ label: 'xi', guessed: true })
+    expect(inferPageLabels(['xiii', null, 'xv'])[1]).toEqual({ label: 'xiv', guessed: true })
+    expect(inferPageLabels(['frontispiece', null])).toEqual([
+      { label: 'frontispiece', guessed: false },
       { label: null, guessed: false },
     ])
   })
@@ -111,6 +117,85 @@ describe('normalizeExtraction / normalizeBBox', () => {
   it('tolerates junk', () => {
     expect(normalizeExtraction(null)).toEqual({ pageLabel: null, segments: [] })
     expect(normalizeExtraction('nope')).toEqual({ pageLabel: null, segments: [] })
+  })
+
+  it('expands a margin bracket to its whole printed paragraph and keeps mark/text boxes apart', () => {
+    const out = normalizeExtraction({
+      pageLabel: 'xii',
+      paragraphs: [
+        {
+          index: 0,
+          text: 'The whole paragraph starts here and finishes here.',
+          textBbox: { x: 180, y: 100, width: 650, height: 120 },
+          startsMidParagraph: false,
+          endsMidParagraph: false,
+        },
+        {
+          index: 1,
+          text: 'Another paragraph.',
+          textBbox: { x: 180, y: 250, width: 650, height: 80 },
+        },
+      ],
+      segments: [
+        {
+          kind: 'passage',
+          text: 'finishes here.',
+          markType: 'margin-bracket',
+          wholeParagraph: true,
+          paragraphIndexes: [0],
+          markBbox: { x: 850, y: 110, width: 12, height: 100 },
+          textBbox: { x: 500, y: 170, width: 330, height: 50 },
+        },
+      ],
+    })
+
+    expect(out.segments).toHaveLength(1)
+    expect(out.segments[0]).toMatchObject({
+      text: 'The whole paragraph starts here and finishes here.',
+      wholeParagraph: true,
+      markType: 'margin-bracket',
+      paragraphIndexes: [0],
+      bbox: { x: 0.18, y: 0.1, width: 0.65, height: 0.12 },
+      markBbox: { x: 0.85, y: 0.11, width: 0.012, height: 0.1 },
+    })
+  })
+
+  it('keeps exact underline and marginalia boxes when they only reference a paragraph', () => {
+    const out = normalizeExtraction({
+      paragraphs: [
+        {
+          index: 0,
+          text: 'A long printed paragraph with one underlined phrase.',
+          textBbox: { x: 100, y: 100, width: 700, height: 100 },
+        },
+      ],
+      segments: [
+        {
+          kind: 'passage',
+          text: 'one underlined phrase',
+          markType: 'underline',
+          wholeParagraph: false,
+          paragraphIndexes: [0],
+          textBbox: { x: 300, y: 140, width: 220, height: 25 },
+          markBbox: { x: 300, y: 165, width: 220, height: 4 },
+        },
+        {
+          kind: 'marginalia',
+          text: 'exactly',
+          paragraphIndexes: [0],
+          textBbox: { x: 850, y: 130, width: 100, height: 30 },
+        },
+      ],
+    })
+
+    expect(out.segments[0]).toMatchObject({
+      text: 'one underlined phrase',
+      bbox: { x: 0.3, y: 0.14, width: 0.22, height: 0.025 },
+    })
+    expect(out.segments[1]).toMatchObject({
+      text: 'exactly',
+      bbox: { x: 0.85, y: 0.13, width: 0.1, height: 0.03 },
+    })
   })
 })
 
@@ -173,6 +258,55 @@ describe('stitchPages', () => {
       pageGuessed: true,
     })
     expect(drafts[0].pages.map((r) => r.page)).toEqual(['p1', 'p2'])
+  })
+
+  it('does not stitch across a known page gap on one continuation flag alone', () => {
+    const drafts = stitchPages([
+      {
+        pageId: 'p1', pageLabel: 'vii',
+        segments: [passage('It begins on vii.', { continuesToNext: true })],
+      },
+      {
+        pageId: 'p2', pageLabel: 'xii',
+        segments: [passage('A separate later passage.')],
+      },
+    ])
+    expect(drafts).toHaveLength(2)
+    expect(drafts[0].pageLabel).toBe('vii')
+    expect(drafts[1].pageLabel).toBe('xii')
+  })
+
+  it('stitches across a known page gap only when both pages flag the same passage', () => {
+    const drafts = stitchPages([
+      {
+        pageId: 'p1', pageLabel: 'vii',
+        segments: [passage('A long paragraph begins-', { continuesToNext: true })],
+      },
+      {
+        pageId: 'p2', pageLabel: 'xii',
+        segments: [passage('and eventually ends.', { continuesFromPrev: true })],
+      },
+    ])
+    expect(drafts).toHaveLength(1)
+    expect(drafts[0]).toMatchObject({
+      text: 'A long paragraph beginsand eventually ends.',
+      pageLabel: 'vii–xii',
+    })
+  })
+
+  it('stitches consecutive Roman-folio pages on the existing one-flag rule', () => {
+    const drafts = stitchPages([
+      {
+        pageId: 'p1', pageLabel: 'xi',
+        segments: [passage('Across the turn-', { continuesToNext: true })],
+      },
+      {
+        pageId: 'p2', pageLabel: 'xii',
+        segments: [passage('it lands.')],
+      },
+    ])
+    expect(drafts).toHaveLength(1)
+    expect(drafts[0].pageLabel).toBe('xi–xii')
   })
 
   it('stands marginalia alone when the page has no marked passage', () => {
@@ -377,6 +511,39 @@ describe('scan batch API', () => {
     expect(meta.width).toBe(216)
     expect(meta.height).toBe(216)
     expect(res.body.data.note.images[0]).toContain('-crop.jpg')
+  })
+
+  it('crops an EXIF-rotated phone photo in displayed coordinates', async () => {
+    const agent = await authedAgent()
+    const work = await createWork(agent, { name: 'Oriented Crops' })
+    const created = await agent.post('/api/scan/').send({ work: work._id }).expect(201)
+    const batchId = created.body.data._id
+    extractionsByFile = {
+      'oriented.jpg': {
+        pageLabel: '8',
+        segments: [
+          passage('Portrait words.', { bbox: { x: 0.25, y: 0.25, width: 0.5, height: 0.5 } }),
+        ],
+      },
+    }
+    const sharp = (await import('sharp')).default
+    const jpeg = await sharp({
+      create: { width: 400, height: 200, channels: 3, background: '#888888' },
+    })
+      .withMetadata({ orientation: 6 })
+      .jpeg()
+      .toBuffer()
+    await agent.put(`/api/scan/${batchId}/pages`).attach('image', jpeg, 'oriented.jpg').expect(201)
+    await agent.post(`/api/scan/${batchId}/extract`).send({}).expect(200)
+    const { drafts } = await untilReview(agent, batchId)
+    const res = await agent.post(`/api/scan/drafts/${drafts[0]._id}/approve`).send({}).expect(201)
+    const cropPath = path.join(imageStoreRoot, res.body.data.note.images[0])
+    const meta = await sharp(cropPath).metadata()
+    // Displayed size is 200x400. The middle half, plus 2% padding
+    // on each side, is therefore portrait (108x216), not a
+    // landscape slice through the stored pixel grid.
+    expect(meta.width).toBe(108)
+    expect(meta.height).toBe(216)
   })
 
   it('edits a draft page number and clears its guessed flag', async () => {

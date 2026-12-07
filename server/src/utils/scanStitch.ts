@@ -18,9 +18,24 @@ export type SegmentKind = 'passage' | 'marginalia'
 export interface PageSegment {
   kind: SegmentKind
   text: string
+  // The printed words included in `text`, never the pencil mark
+  // itself. This is the crop/overlay box, so conflating the two
+  // puts the review rectangle over the margin instead of the quote.
   bbox: BBox | null
+  markBbox?: BBox | null
+  markType?: string
+  wholeParagraph?: boolean
+  paragraphIndexes?: number[]
   continuesToNext?: boolean
   continuesFromPrev?: boolean
+}
+
+export interface ExtractedParagraph {
+  index: number
+  text: string
+  bbox: BBox | null
+  startsMidParagraph?: boolean
+  endsMidParagraph?: boolean
 }
 
 export interface StitchPageInput {
@@ -75,11 +90,83 @@ export interface PageLabelGuess {
   guessed: boolean
 }
 
-// Fill missing printed page numbers from their neighbours. Only plain
-// integer folios anchor a guess ("xii" is kept but anchors nothing);
-// between two anchors the gap is stepped evenly, outside them pages
-// count by one — a photographed batch is in reading order, so +1 per
-// page is the honest default. Guesses are flagged, never silent.
+// Folios sequence in two notations: Arabic (body pages) and Roman
+// (front matter, as in a preface). Parsing both lets a photographed
+// batch prove — not assume — whether two pages turn directly into
+// each other, and lets a missed Roman folio be filled from anchors.
+type ParsedFolio = { family: 'arabic' | 'roman'; value: number; upper: boolean }
+
+const ROMAN_VALUES: Record<string, number> = {
+  i: 1, v: 5, x: 10, l: 50, c: 100, d: 500, m: 1000,
+}
+
+function parseRoman(raw: string): number | null {
+  const s = raw.toLowerCase()
+  if (!/^(m{0,3})(cm|cd|d?c{0,3})(xc|xl|l?x{0,3})(ix|iv|v?i{0,3})$/.test(s) || !s) {
+    return null
+  }
+  let value = 0
+  for (let i = 0; i < s.length; i++) {
+    const current = ROMAN_VALUES[s[i]]
+    const next = i + 1 < s.length ? ROMAN_VALUES[s[i + 1]] : 0
+    value += current < next ? -current : current
+  }
+  return value > 0 ? value : null
+}
+
+function formatRoman(value: number, upper: boolean): string | null {
+  if (!Number.isInteger(value) || value <= 0 || value > 3999) return null
+  const table: Array<[number, string]> = [
+    [1000, 'm'], [900, 'cm'], [500, 'd'], [400, 'cd'],
+    [100, 'c'], [90, 'xc'], [50, 'l'], [40, 'xl'],
+    [10, 'x'], [9, 'ix'], [5, 'v'], [4, 'iv'], [1, 'i'],
+  ]
+  let remaining = value
+  let out = ''
+  for (const [amount, glyph] of table) {
+    while (remaining >= amount) {
+      out += glyph
+      remaining -= amount
+    }
+  }
+  return upper ? out.toUpperCase() : out
+}
+
+export function parseFolio(label: string | null | undefined): ParsedFolio | null {
+  const s = label?.trim()
+  if (!s) return null
+  if (/^\d+$/.test(s)) return { family: 'arabic', value: parseInt(s, 10), upper: false }
+  const roman = parseRoman(s)
+  if (roman != null) {
+    return { family: 'roman', value: roman, upper: s === s.toUpperCase() }
+  }
+  return null
+}
+
+function formatFolio(value: number, like: ParsedFolio): string | null {
+  if (like.family === 'arabic') return value > 0 ? String(value) : null
+  return formatRoman(value, like.upper)
+}
+
+/// Signed distance from one printed folio to the next photographed
+/// one ("xii" after "xi" is 1; "xii" after "vii" is 5), or null
+/// when the notations can't be compared.
+export function folioDistance(
+  from: string | null | undefined,
+  to: string | null | undefined
+): number | null {
+  const a = parseFolio(from)
+  const b = parseFolio(to)
+  if (!a || !b || a.family !== b.family) return null
+  return b.value - a.value
+}
+
+// Fill missing printed page numbers from their neighbours. Parsed
+// folios (Arabic or Roman) anchor a guess; unparseable labels are
+// kept but anchor nothing. Between two anchors the gap is stepped
+// evenly, outside them pages count by one — a photographed batch
+// is in reading order, so +1 per page is the honest default.
+// Guesses are flagged, never silent.
 export function inferPageLabels(
   labels: readonly (string | null | undefined)[]
 ): PageLabelGuess[] {
@@ -87,25 +174,32 @@ export function inferPageLabels(
     const s = l?.trim()
     return s ? s : null
   })
-  const anchor = known.map((l) => (l && /^\d+$/.test(l) ? parseInt(l, 10) : null))
+  const parsed = known.map(parseFolio)
   return known.map((label, i) => {
     if (label) return { label, guessed: false }
     let prev = -1
-    for (let j = i - 1; j >= 0; j--) if (anchor[j] != null) { prev = j; break }
+    for (let j = i - 1; j >= 0; j--) if (parsed[j] != null) { prev = j; break }
     let next = -1
-    for (let j = i + 1; j < labels.length; j++) if (anchor[j] != null) { next = j; break }
-    if (prev >= 0 && next >= 0) {
-      const span = (anchor[next] as number) - (anchor[prev] as number)
+    for (let j = i + 1; j < labels.length; j++) if (parsed[j] != null) { next = j; break }
+    const prevFolio = prev >= 0 ? parsed[prev] : null
+    const nextFolio = next >= 0 ? parsed[next] : null
+
+    if (prevFolio && nextFolio && prevFolio.family === nextFolio.family) {
+      const span = nextFolio.value - prevFolio.value
       const steps = next - prev
-      if (span > 0) {
-        return { label: String(Math.round((anchor[prev] as number) + (span * (i - prev)) / steps)), guessed: true }
-      }
-      return { label: String(anchor[prev]), guessed: true }
+      const value = span > 0
+        ? Math.round(prevFolio.value + (span * (i - prev)) / steps)
+        : prevFolio.value
+      const formatted = formatFolio(value, prevFolio)
+      if (formatted) return { label: formatted, guessed: true }
     }
-    if (prev >= 0) return { label: String((anchor[prev] as number) + (i - prev)), guessed: true }
-    if (next >= 0) {
-      const value = (anchor[next] as number) - (next - i)
-      if (value > 0) return { label: String(value), guessed: true }
+    if (prevFolio && (!nextFolio || i - prev <= next - i)) {
+      const formatted = formatFolio(prevFolio.value + (i - prev), prevFolio)
+      if (formatted) return { label: formatted, guessed: true }
+    }
+    if (nextFolio) {
+      const formatted = formatFolio(nextFolio.value - (next - i), nextFolio)
+      if (formatted) return { label: formatted, guessed: true }
     }
     return { label: null, guessed: false }
   })
@@ -114,32 +208,48 @@ export function inferPageLabels(
 interface WorkingDraft extends StitchedDraft {
   continues: boolean
   firstLabel: string | null
+  lastLabel: string | null
+  paragraphIndexes: number[]
   sortKey: number
 }
 
-const centerY = (b: BBox) => b.y + b.height / 2
+// How far apart two printed regions sit vertically (0 when they
+// overlap), as a fraction of the page height.
+const verticalGap = (a: BBox, b: BBox) =>
+  Math.max(0, Math.max(a.y - (b.y + b.height), b.y - (a.y + a.height)))
 
-// The passage on this page a marginalium belongs to: nearest by
-// vertical centre when boxes are known, else the nearest in reading
-// order (the preceding passage wins ties — pencil usually comments on
-// what it sits beside or just below).
+// The passage on this page a marginalium belongs to: the one the
+// extractor tied it to by paragraph when it said so; else the
+// passage its ink actually sits beside (overlapping or nearly
+// touching vertically — a passage half a page away is not its
+// subject); else the nearest in reading order (the preceding
+// passage wins ties — pencil usually comments on what it sits
+// beside or just below).
 function marginaliaTarget(
   onPage: WorkingDraft[],
   seg: PageSegment,
   segIndex: number,
-  passageIndexes: number[]
+  passageIndexes: number[],
+  pageId: string
 ): WorkingDraft | null {
   if (!onPage.length) return null
+  if (seg.paragraphIndexes?.length) {
+    const tied = onPage.find((d) =>
+      d.paragraphIndexes.some((i) => seg.paragraphIndexes!.includes(i))
+    )
+    if (tied) return tied
+  }
   if (seg.bbox) {
     let best: WorkingDraft | null = null
-    let bestDist = Infinity
+    let bestGap = Infinity
     for (const draft of onPage) {
-      const box = draft.pages[draft.pages.length - 1]?.bbox
+      const box = draft.pages.find((r) => r.page === pageId)?.bbox
       if (!box) continue
-      const d = Math.abs(centerY(box) - centerY(seg.bbox))
-      if (d < bestDist) { bestDist = d; best = draft }
+      const gap = verticalGap(box, seg.bbox)
+      if (gap < bestGap) { bestGap = gap; best = draft }
     }
-    if (best) return best
+    if (best && bestGap <= 0.08) return best
+    if (best) return null
   }
   let best: WorkingDraft | null = null
   let bestDist = Infinity
@@ -177,12 +287,28 @@ export function stitchPages(pages: readonly StitchPageInput[]): StitchedDraft[] 
         return
       }
 
-      if (open && (open.continues || seg.continuesFromPrev)) {
+      // A continuation is claimed by flags, but photographed
+      // pages need not be printed neighbours: across a proven
+      // folio gap (vii → xii) one flag is just a passage running
+      // off an edge, so only both sides agreeing join. On a proven
+      // page turn — or when folios can't be compared — the old
+      // one-flag rule stands.
+      const distance = open ? folioDistance(open.lastLabel, page.pageLabel) : null
+      const knownGap = distance !== null && distance !== 1
+      const bothFlagged = Boolean(open?.continues && seg.continuesFromPrev)
+      const canJoin = Boolean(
+        open && (bothFlagged || (!knownGap && (open.continues || seg.continuesFromPrev)))
+      )
+      if (open && canJoin) {
         open.text = joinContinuation(open.text, text)
         open.pages.push({ page: page.pageId, bbox: seg.bbox })
         open.pageLabel = pageRangeLabel(open.firstLabel, page.pageLabel)
+        open.lastLabel = page.pageLabel
         open.pageGuessed = open.pageGuessed || Boolean(page.pageGuessed)
         open.continues = Boolean(seg.continuesToNext)
+        open.paragraphIndexes = [
+          ...new Set([...open.paragraphIndexes, ...(seg.paragraphIndexes ?? [])]),
+        ]
         onPage.push(open)
         passageIndexes.push(segIndex)
         return
@@ -197,6 +323,8 @@ export function stitchPages(pages: readonly StitchPageInput[]): StitchedDraft[] 
         pages: [{ page: page.pageId, bbox: seg.bbox }],
         continues: Boolean(seg.continuesToNext),
         firstLabel: page.pageLabel,
+        lastLabel: page.pageLabel,
+        paragraphIndexes: [...(seg.paragraphIndexes ?? [])],
         sortKey: key(segIndex),
       }
       drafts.push(draft)
@@ -207,7 +335,7 @@ export function stitchPages(pages: readonly StitchPageInput[]): StitchedDraft[] 
 
     for (const { seg, segIndex } of marginalia) {
       const text = seg.text.trim()
-      const target = marginaliaTarget(onPage, seg, segIndex, passageIndexes)
+      const target = marginaliaTarget(onPage, seg, segIndex, passageIndexes, page.pageId)
       if (target) {
         target.take = target.take ? target.take + '\n\n' + text : text
       } else {
@@ -220,6 +348,8 @@ export function stitchPages(pages: readonly StitchPageInput[]): StitchedDraft[] 
           pages: [{ page: page.pageId, bbox: seg.bbox }],
           continues: false,
           firstLabel: page.pageLabel,
+          lastLabel: page.pageLabel,
+          paragraphIndexes: [...(seg.paragraphIndexes ?? [])],
           sortKey: key(segIndex),
         })
       }
@@ -234,7 +364,7 @@ export function stitchPages(pages: readonly StitchPageInput[]): StitchedDraft[] 
 
   return drafts
     .sort((a, b) => a.sortKey - b.sortKey)
-    .map(({ continues: _c, firstLabel: _f, sortKey: _s, ...draft }) => draft)
+    .map(({ continues: _c, firstLabel: _f, lastLabel: _l, paragraphIndexes: _p, sortKey: _s, ...draft }) => draft)
 }
 
 // Pixel rect for a passage crop, with a little air around the model's
