@@ -426,36 +426,7 @@ final class AppState: ObservableObject {
     func refreshNotesWidgetSnapshot() async {
         #if os(iOS)
         guard isSignedIn else { return }
-        async let deckFetch = try? client.flipDeck()
-        async let recentFetch = try? client.recentNotes(page: 1)
-        let deck = await deckFetch ?? []
-        let recent = await recentFetch ?? []
-        if deck.isEmpty && recent.isEmpty { return }
-
-        func widgetNote(_ note: Note) -> WidgetNote? {
-            guard let id = note._id else { return nil }
-            let flat = (note.text ?? note.take ?? "")
-                .split(whereSeparator: \.isWhitespace)
-                .joined(separator: " ")
-            let title = (note.title?.isEmpty == false ? note.title! : String(flat.prefix(60)))
-            return WidgetNote(
-                id: id,
-                title: title.isEmpty ? "Untitled Note" : title,
-                excerpt: String(flat.prefix(280)),
-                workName: note.work?.name
-            )
-        }
-        let reviewNotes = deck.prefix(8).compactMap(widgetNote)
-        let reviewIds = Set(reviewNotes.map(\.id))
-        let snapshot = NotesWidgetSnapshot(
-            updatedAt: Date(),
-            reviewNotes: reviewNotes,
-            recentNotes: recent.filter { !reviewIds.contains($0._id ?? "") }
-                .prefix(5)
-                .compactMap(widgetNote)
-        )
-        snapshot.save()
-        WidgetCenter.shared.reloadTimelines(ofKind: "NotesHomeWidget")
+        _ = await NotesWidgetRefresher.refresh(client: client)
         #endif
     }
 

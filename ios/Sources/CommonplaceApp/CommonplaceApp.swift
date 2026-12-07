@@ -14,6 +14,9 @@ struct CommonplaceApp: App {
         // (tab/sheet transitions) that the SwiftUI transaction can't reach.
         #if os(iOS)
         if UITestConfig.isUITesting { UIView.setAnimationsEnabled(false) }
+        // Must register before launch finishes or the scheduler
+        // refuses the handler when a wake is delivered.
+        BackgroundRefresh.register()
         #endif
     }
 
@@ -116,6 +119,11 @@ struct CommonplaceApp: App {
                 if phase == .active && state.isSignedIn {
                     state.resyncOnForeground()
                 }
+                #if os(iOS)
+                if phase == .background {
+                    BackgroundRefresh.schedule()
+                }
+                #endif
             }
             }
         }
