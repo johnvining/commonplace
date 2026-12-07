@@ -124,6 +124,33 @@ final class AppState: ObservableObject {
     func refreshTodayTotal() async { await timerStore.refreshTodayTotal() }
     func syncLiveActivity() { timerStore.syncLiveActivity() }
 
+    /// One pending App Shortcut ask, run now that the app is in
+    /// front and signed in. Cleared before running so it fires
+    /// exactly once even if the action re-enters foreground code.
+    func consumePendingShortcutAction() {
+        guard isSignedIn,
+              let data = UserDefaults.standard.data(forKey: PendingShortcutAction.defaultsKey),
+              let pending = try? JSONDecoder().decode(PendingShortcutAction.self, from: data)
+        else { return }
+        UserDefaults.standard.removeObject(forKey: PendingShortcutAction.defaultsKey)
+        switch pending.action {
+        case "new-note":
+            router.requestNewNote()
+        case "quick-search":
+            quickBarOpen = true
+        case "review":
+            router.navigate(to: .flip)
+        case "start-timer":
+            if let key = pending.subjectKey {
+                startTimer(key: key, kind: pending.kind ?? "reading", label: pending.subjectLabel)
+            }
+        case "stop-timer":
+            Task { await stopAndLogTimer() }
+        default:
+            break
+        }
+    }
+
     // MARK: Toasts
 
     /// ToastHost items (web Toast): the one error/success surface.
@@ -362,6 +389,7 @@ final class AppState: ObservableObject {
     /// caches only when stale.
     func resyncOnForeground() {
         guard isSignedIn else { return }
+        consumePendingShortcutAction()
         Task { await refreshPins() }
         Task { await refreshNotesWidgetSnapshot() }
         refreshCountsIfStale()
@@ -476,5 +504,6 @@ final class AppState: ObservableObject {
         await refreshTodayTotal()
         await refreshNotesWidgetSnapshot()
         startTimerPolling()
+        consumePendingShortcutAction()
     }
 }
