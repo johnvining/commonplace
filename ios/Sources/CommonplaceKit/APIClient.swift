@@ -41,6 +41,7 @@ public final class APIClient: Sendable {
 
     /// Report-then-throw helper for the perform* plumbing.
     static func reported(_ error: APIError) -> APIError {
+        Log.api.error("API error: \(error.localizedDescription, privacy: .public)")
         errorReporter?(error)
         return error
     }

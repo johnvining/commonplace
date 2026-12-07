@@ -85,7 +85,13 @@ enum SpotlightIndexer {
         }
 
         guard landed else { return false }
-        try? await CSSearchableIndex.default().indexSearchableItems(items)
+        do {
+            try await CSSearchableIndex.default().indexSearchableItems(items)
+            Log.spotlight.debug("indexed \(items.count, privacy: .public) items")
+        } catch {
+            Log.spotlight.error("indexing failed: \(error.localizedDescription, privacy: .public)")
+            return false
+        }
         return true
     }
 

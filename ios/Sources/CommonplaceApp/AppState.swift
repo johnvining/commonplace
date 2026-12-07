@@ -30,6 +30,9 @@ final class AppState: ObservableObject {
     let pinStore = PinStore()
     let timerStore = TimerStore()
     let entities = EntityStore()
+    let networkMonitor = NetworkMonitor()
+
+    var networkIsReachable: Bool { networkMonitor.isReachable }
 
     private var storeCancellables = Set<AnyCancellable>()
     private var serverResetTask: Task<Void, Never>?
@@ -276,6 +279,7 @@ final class AppState: ObservableObject {
         pinStore.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &storeCancellables)
         timerStore.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &storeCancellables)
         entities.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &storeCancellables)
+        networkMonitor.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &storeCancellables)
         // Store dependencies (closures, no AppState cycles).
         session.onServerURLEdited = { [weak self] in
             guard let self else { return }

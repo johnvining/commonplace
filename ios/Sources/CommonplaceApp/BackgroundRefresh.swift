@@ -29,7 +29,11 @@ enum BackgroundRefresh {
     static func schedule() {
         let request = BGAppRefreshTaskRequest(identifier: notesWidgetTaskId)
         request.earliestBeginDate = Date(timeIntervalSinceNow: 4 * 60 * 60)
-        try? BGTaskScheduler.shared.submit(request)
+        do {
+            try BGTaskScheduler.shared.submit(request)
+        } catch {
+            Log.widgets.error("background refresh could not be scheduled: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     private static func handle(_ task: BGAppRefreshTask) {

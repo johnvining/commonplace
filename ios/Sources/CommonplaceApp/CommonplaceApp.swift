@@ -76,6 +76,7 @@ struct CommonplaceApp: App {
                 if state.helpOpen && state.isSignedIn {
                     HelpOverlayView().environmentObject(state)
                 }
+                OfflineBannerView().environmentObject(state)
                 ToastHostView().environmentObject(state)
             }
             // Appearance follows the OS (user, 2026-12-03): no
@@ -228,6 +229,39 @@ struct CommonplaceApp: App {
                     .frame(minWidth: 420, minHeight: 480)
                 }
             }
+        }
+    }
+}
+
+/// Offline banner: bottom-leading (toasts own bottom-trailing),
+/// non-interactive, and only while signed in with no network path.
+/// The server can still be down on a healthy path — that stays
+/// the Retry screen's and toasts' job.
+struct OfflineBannerView: View {
+    @EnvironmentObject var state: AppState
+
+    var body: some View {
+        if state.isSignedIn && !state.networkIsReachable {
+            VStack {
+                Spacer()
+                HStack {
+                    Label("Offline — changes can't reach the server", systemImage: "wifi.slash")
+                        .font(DS.ui(DS.FontSize.sm))
+                        .foregroundStyle(DS.ink)
+                        .padding(.horizontal, DS.Space.md)
+                        .padding(.vertical, 7)
+                        .background(DS.surface, in: RoundedRectangle(cornerRadius: DS.Radius.focusRing))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: DS.Radius.focusRing)
+                                .strokeBorder(DS.hairline, lineWidth: 1)
+                        )
+                    Spacer()
+                }
+            }
+            .padding(DS.Space.contentMargin)
+            .allowsHitTesting(false)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Offline. Changes can't reach the server.")
         }
     }
 }
