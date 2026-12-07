@@ -517,7 +517,11 @@ public final class APIClient: Sendable {
     }
 
     private func uploadNoteImageData(noteId: String, data: Data, filename: String) async throws -> Data {
-        var req = try request(path: "note/\(noteId)/image", method: "PUT")
+        try await uploadImageData(path: "note/\(noteId)/image", data: data, filename: filename)
+    }
+
+    private func uploadImageData(path: String, data: Data, filename: String) async throws -> Data {
+        var req = try request(path: path, method: "PUT")
         let boundary = "Boundary-\(UUID().uuidString)"
         req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         // MIME + extension come from the bytes (U14): a PNG from
@@ -558,6 +562,37 @@ public final class APIClient: Sendable {
 
     public func importNotesForWork(workId: String, notesText: String) async throws {
         let _: EmptyResponse = try await put("note/import/work/\(workId)", body: ["notesText": notesText])
+    }
+
+    public func importNotesKindle(_ importList: String) async throws -> TimeImportResult {
+        try await put("note/import/kindle", body: ["importList": importList])
+    }
+
+    // MARK: - Page scans (`/api/scan`)
+
+    public func createScanBatch(workId: String) async throws -> ScanBatch {
+        try await post("scan", body: ["work": workId])
+    }
+
+    public func scansForWork(_ workId: String) async throws -> [ScanBatch] {
+        try await get("scan/work/\(workId)")
+    }
+
+    public func scan(id: String) async throws -> ScanData {
+        try await get("scan/\(id)")
+    }
+
+    public func addScanPage(batchId: String, data: Data, filename: String = "scan.jpg") async throws -> ScanPage {
+        let respData = try await uploadImageData(path: "scan/\(batchId)/pages", data: data, filename: filename)
+        do {
+            return try Self.sharedDecoder.decode(APIEnvelope<ScanPage>.self, from: respData).data
+        } catch {
+            throw Self.reported(.decoding(error.localizedDescription))
+        }
+    }
+
+    public func extractScan(batchId: String, rerun: Bool = false) async throws -> ScanData {
+        try await post("scan/\(batchId)/extract", body: ["rerun": rerun])
     }
 
     // MARK: - Authors (`/api/auth`)

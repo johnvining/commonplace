@@ -353,6 +353,7 @@ struct WorkDetailView: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var router: AppRouter
     let workId: String
+    var startScanOnAppear: Bool = false
     @State private var work: Work?
     @State private var editor = EntityEditor<WorkDraft>(empty: WorkDraft())
     @State private var mode: WorkPageMode = .viewing
@@ -382,8 +383,15 @@ struct WorkDetailView: View {
     @State private var didRecordOpen = false
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var showUploader = false
+    @State private var scanPhotoItems: [PhotosPickerItem] = []
+    @State private var showScanPhotoPicker = false
+    @State private var showScanImporter = false
+    @State private var scanReadyBatchId: String?
+    @State private var showingScanReady = false
+    @Environment(\.openURL) private var openURL
     #if os(iOS)
     @State private var showCamera = false
+    @State private var showDocumentScanner = false
     #endif
     @State private var uploading = false
     @State private var uploadDone = 0
@@ -541,12 +549,40 @@ struct WorkDetailView: View {
             handleFileImport(result)
         }
         #endif
+        #if os(iOS)
+        .sheet(isPresented: $showDocumentScanner) {
+            DocumentScanner(isPresented: $showDocumentScanner) { pages in
+                Task {
+                    await createScanFromPages(pages.enumerated().map {
+                        (data: $0.element, name: "page-\($0.offset + 1).jpg")
+                    })
+                }
+            } onError: { self.error = $0 }
+            .ignoresSafeArea()
+        }
+        .photosPicker(isPresented: $showScanPhotoPicker, selection: $scanPhotoItems, matching: .images)
+        .onChange(of: scanPhotoItems) { uploadPickedScanPhotos() }
+        #else
+        .fileImporter(isPresented: $showScanImporter, allowedContentTypes: [.image],
+                      allowsMultipleSelection: true) { result in
+            handleScanFileImport(result)
+        }
+        #endif
+        .confirmationDialog("Pages scanned", isPresented: $showingScanReady) {
+            Button("Review scans") { openScanReview() }
+            Button("Later", role: .cancel) {}
+        } message: {
+            Text("The pages are uploaded and extraction has started. Review the drafts on the web.")
+        }
         .onDrop(of: [.image], isTargeted: nil) { providers in
             loadDroppedImages(providers)
             return !providers.isEmpty
         }
         .navigationTitle(work.map { titleWithNick($0.name ?? "Work", nick: nick) } ?? "Work")
-        .task { await load() }
+        .task {
+            await load()
+            if startScanOnAppear && work != nil { startScanCapture() }
+        }
         .onChange(of: mode) { focusModeField() }
     }
 
@@ -739,6 +775,9 @@ struct WorkDetailView: View {
                     DSButton(title: uploading ? uploadingLabel(done: uploadDone, total: uploadTotal) : "Upload Images",
                              shortcut: "Ctrl+U") { showUploader = true }
                         .disabled(uploading)
+                    DSButton(title: "Scan Pages") { startScanCapture() }
+                        .disabled(uploading)
+                        .help("Scan annotated pages into review drafts")
                     DSButton(title: "Import", shortcut: "i") {
                         enterMode(mode == .importing ? .viewing : .importing)
                     }
@@ -996,6 +1035,114 @@ struct WorkDetailView: View {
         uploadDone = 0
         uploadTotal = 0
         listGeneration += 1
+    }
+
+    // MARK: Page scans (VisionKit capture on iOS, files on Mac)
+
+    private func startScanCapture() {
+        #if os(iOS)
+        if DocumentScanner.isSupported {
+            showDocumentScanner = true
+        } else {
+            showScanPhotoPicker = true
+        }
+        #else
+        showScanImporter = true
+        #endif
+    }
+
+    private func uploadPickedScanPhotos() {
+        guard !scanPhotoItems.isEmpty else { return }
+        let items = scanPhotoItems
+        scanPhotoItems = []
+        Task {
+            var files: [(data: Data, name: String)] = []
+            for (offset, item) in items.enumerated() {
+                if let data = try? await item.loadTransferable(type: Data.self), !data.isEmpty {
+                    files.append((data, "page-\(offset + 1).jpg"))
+                }
+            }
+            await createScanFromPages(files)
+        }
+    }
+
+    #if os(macOS)
+    private func handleScanFileImport(_ result: Result<[URL], Error>) {
+        guard case .success(let urls) = result, !urls.isEmpty else { return }
+        var files: [(data: Data, name: String)] = []
+        for url in urls {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            if let data = try? Data(contentsOf: url), !data.isEmpty {
+                files.append((data, url.lastPathComponent))
+            }
+        }
+        Task { await createScanFromPages(files) }
+    }
+    #endif
+
+    /// One batch for this work, pages in capture order, then
+    /// extraction. A page that fails to upload does not lose the
+    /// rest: whatever arrived is extracted and the error says so.
+    private func createScanFromPages(_ files: [(data: Data, name: String)]) async {
+        guard !files.isEmpty, !uploading else { return }
+        uploading = true
+        uploadTotal = files.count
+        uploadDone = 0
+        defer {
+            uploading = false
+            uploadDone = 0
+            uploadTotal = 0
+        }
+
+        let batch: ScanBatch
+        do {
+            batch = try await state.client.createScanBatch(workId: workId)
+        } catch {
+            self.error = "Scan failed: \(describe(error))"
+            return
+        }
+        guard let batchId = batch._id else {
+            self.error = "Scan failed: the server returned no batch"
+            return
+        }
+
+        var uploaded = 0
+        var firstFailure: Error?
+        for file in files {
+            do {
+                _ = try await state.client.addScanPage(batchId: batchId, data: file.data, filename: file.name)
+                uploaded += 1
+            } catch {
+                if firstFailure == nil { firstFailure = error }
+            }
+            uploadDone += 1
+        }
+        guard uploaded > 0 else {
+            self.error = "Scan failed: \(firstFailure.map(describe) ?? "no pages uploaded")"
+            return
+        }
+        do {
+            _ = try await state.client.extractScan(batchId: batchId)
+        } catch {
+            self.error = "Pages uploaded, but extraction could not start: \(describe(error))"
+            return
+        }
+        if let firstFailure {
+            self.error = "\(files.count - uploaded) page(s) could not be uploaded: \(describe(firstFailure))"
+        }
+        scanReadyBatchId = batchId
+        showingScanReady = true
+    }
+
+    private func openScanReview() {
+        guard let batchId = scanReadyBatchId, let base = state.webURL else { return }
+        openURL(
+            base.appendingPathComponent("work")
+                .appendingPathComponent(workId)
+                .appendingPathComponent("scan")
+                .appendingPathComponent(batchId)
+        )
     }
 }
 

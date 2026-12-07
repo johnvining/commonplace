@@ -124,7 +124,6 @@ struct QuickBarView: View {
     /// the engine's default first-row highlight never does (U10).
     @State private var highlightChosen = false
     @FocusState private var focused: Bool
-    @Environment(\.openURL) private var openURL
 
     private static let keywordModifiers = ["auth", "find", "idea", "list", "note", "pile", "work", "read", "scan"]
     private static let entityModifiers = ["auth", "idea", "work", "read", "pile", "scan"]
@@ -411,24 +410,12 @@ struct QuickBarView: View {
         }
     }
 
-    /// Scan review lives on the web (native capture is still the
-    /// work page's photo flow), so `scan <work>` opens that work's
-    /// web scan flow, which resumes its in-progress review or
-    /// starts a new batch. Without a web base it lands on the
-    /// native work page instead of nowhere.
+    /// `scan <work>` opens the work page with its native page
+    /// capture already up; the review itself still lives on the
+    /// web, which the scan flow hands off to when pages land.
     private func openScan(workId: String) {
         close()
-        if let base = state.webURL,
-           var components = URLComponents(
-             url: base.appendingPathComponent("work").appendingPathComponent(workId),
-             resolvingAgainstBaseURL: false) {
-            components.queryItems = [URLQueryItem(name: "scan", value: "1")]
-            if let url = components.url {
-                openURL(url)
-                return
-            }
-        }
-        router.navigate(to: .work(id: workId))
+        router.navigate(to: .scan(workId: workId))
     }
 
     private func createEntity(name: String) {

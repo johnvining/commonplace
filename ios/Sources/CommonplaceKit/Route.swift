@@ -24,6 +24,8 @@ public enum Route: Hashable, Sendable {
     case noteByNick(String)
     case work(id: String)
     case read(workId: String)
+    /// The work page, opening its page-scan capture at once.
+    case scan(workId: String)
     case author(id: String)
     case authorNotes(id: String)
     case idea(id: String)
@@ -40,7 +42,7 @@ public enum Route: Hashable, Sendable {
     public var section: SectionID {
         switch self {
         case .notes, .note, .noteByNick: return .notes
-        case .work, .read: return .works
+        case .work, .read, .scan: return .works
         case .author, .authorNotes: return .authors
         case .idea: return .ideas
         case .pile, .pileNotes, .piles: return .piles
@@ -73,6 +75,7 @@ public enum Route: Hashable, Sendable {
         case .noteByNick(let nick): return "/nick/\(nick)"
         case .work(let id): return "/work/\(id)"
         case .read(let id): return "/read/\(id)"
+        case .scan(let id): return "/work/\(id)?scan=1"
         case .author(let id): return "/auth/\(id)"
         case .authorNotes(let id): return "/auth/\(id)/notes"
         case .idea(let id): return "/idea/\(id)"
@@ -172,7 +175,8 @@ public enum Route: Hashable, Sendable {
             switch head {
             case "note": self = .note(id: tail, editFirst: queryValue("edit") == "1")
             case "nick": self = .noteByNick(tail)
-            case "work": self = .work(id: tail)
+            case "work":
+                self = queryValue("scan") == "1" ? .scan(workId: tail) : .work(id: tail)
             case "read": self = .read(workId: tail)
             case "auth", "author": self = .author(id: tail)
             case "idea": self = .idea(id: tail)

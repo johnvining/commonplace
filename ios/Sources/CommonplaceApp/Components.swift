@@ -3,6 +3,7 @@ import CommonplaceKit
 import ImageIO
 #if os(iOS)
 import UIKit
+import VisionKit
 #elseif os(macOS)
 import AppKit
 #endif
@@ -162,6 +163,58 @@ struct CameraPicker: UIViewControllerRepresentable {
         }
 
         func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+            parent.isPresented = false
+        }
+    }
+}
+
+/// Multi-page document capture for scan batches: VisionKit finds
+/// page edges, deskews, and evens the lighting before a photo
+/// ever reaches extraction. This is capture only — no on-device
+/// OCR; the server reads the page.
+struct DocumentScanner: UIViewControllerRepresentable {
+    @Binding var isPresented: Bool
+    var onPages: ([Data]) -> Void
+    var onError: (String) -> Void = { _ in }
+
+    static var isSupported: Bool { VNDocumentCameraViewController.isSupported }
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    func makeUIViewController(context: Context) -> VNDocumentCameraViewController {
+        let controller = VNDocumentCameraViewController()
+        controller.delegate = context.coordinator
+        return controller
+    }
+
+    func updateUIViewController(_ controller: VNDocumentCameraViewController, context: Context) {
+        context.coordinator.parent = self
+    }
+
+    final class Coordinator: NSObject, VNDocumentCameraViewControllerDelegate {
+        var parent: DocumentScanner
+        init(parent: DocumentScanner) { self.parent = parent }
+
+        func documentCameraViewController(
+            _ controller: VNDocumentCameraViewController,
+            didFinishWith scan: VNDocumentCameraScan
+        ) {
+            let pages = (0..<scan.pageCount).compactMap {
+                scan.imageOfPage(at: $0).jpegData(compressionQuality: 0.92)
+            }
+            if !pages.isEmpty { parent.onPages(pages) }
+            parent.isPresented = false
+        }
+
+        func documentCameraViewControllerDidCancel(_ controller: VNDocumentCameraViewController) {
+            parent.isPresented = false
+        }
+
+        func documentCameraViewController(
+            _ controller: VNDocumentCameraViewController,
+            didFailWithError error: Error
+        ) {
+            parent.onError("Document scan failed: \(error.localizedDescription)")
             parent.isPresented = false
         }
     }

@@ -533,6 +533,7 @@ final class RouteTests: XCTestCase {
         XCTAssertEqual(Route(path: "/pile/p1/notes"), .pileNotes(id: "p1"))
         XCTAssertEqual(Route(path: "/piles"), .piles)
         XCTAssertEqual(Route(path: "/work/w1"), .work(id: "w1"))
+        XCTAssertEqual(Route(path: "/work/w1?scan=1"), .scan(workId: "w1"))
         XCTAssertEqual(Route(path: "/read/w1"), .read(workId: "w1"))
         XCTAssertEqual(Route(path: "/recent/works"), .recent(type: "works"))
         XCTAssertEqual(Route(path: "/time"), .time(subject: nil))
@@ -548,7 +549,7 @@ final class RouteTests: XCTestCase {
     func testPathRoundTrips() {
         let routes: [Route] = [
             .notes, .note(id: "n1", editFirst: false), .note(id: "n1", editFirst: true),
-            .noteByNick("a123456"), .work(id: "w"), .read(workId: "w"), .author(id: "a"),
+            .noteByNick("a123456"), .work(id: "w"), .read(workId: "w"), .scan(workId: "w"), .author(id: "a"),
             .authorNotes(id: "a"), .idea(id: "i"), .pile(id: "p"), .pileNotes(id: "p"), .piles,
             .find(query: "a b", category: nil), .find(query: "q", category: "idea"),
             .filter(pileIds: ["p1"], ideaIds: ["i1", "i2"]), .recent(type: "notes"),

@@ -223,6 +223,69 @@ public struct ReviewResult: Codable, Sendable {
     public var reviewState: String?
 }
 
+// MARK: - Page scans
+
+public struct ScanBatch: Codable, Sendable {
+    public var _id: String?
+    public var work: String?
+    public var status: String?
+    public var pageCount: Int?
+    public var pendingDrafts: Int?
+    public var createdAt: Date?
+    public var updatedAt: Date?
+}
+
+public struct ScanBBox: Codable, Sendable, Hashable {
+    public var x: Double
+    public var y: Double
+    public var width: Double
+    public var height: Double
+}
+
+public struct ScanPage: Codable, Sendable {
+    public var _id: String?
+    public var batch: String?
+    public var work: String?
+    public var order: Int?
+    public var image: String?
+    public var width: Int?
+    public var height: Int?
+    public var pageLabel: String?
+    public var pageGuessed: Bool?
+    public var duplicateSuspected: Bool?
+    public var extractionStatus: String?
+    public var extractionError: String?
+    public var createdAt: Date?
+    public var updatedAt: Date?
+}
+
+public struct ScanDraftPageRef: Codable, Sendable, Hashable {
+    public var page: String?
+    public var bbox: ScanBBox?
+}
+
+public struct ScanDraft: Codable, Sendable {
+    public var _id: String?
+    public var batch: String?
+    public var order: Int?
+    public var kind: String?
+    public var text: String?
+    public var take: String?
+    public var pageLabel: String?
+    public var pageGuessed: Bool?
+    public var pages: [ScanDraftPageRef]?
+    public var status: String?
+    public var note: String?
+    public var createdAt: Date?
+    public var updatedAt: Date?
+}
+
+public struct ScanData: Codable, Sendable {
+    public var batch: ScanBatch
+    public var pages: [ScanPage]
+    public var drafts: [ScanDraft]
+}
+
 // MARK: - Author / Work / Idea / Pile
 
 public struct Author: Codable, Sendable {

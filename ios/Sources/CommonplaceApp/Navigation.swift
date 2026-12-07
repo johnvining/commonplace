@@ -202,6 +202,8 @@ struct RouteDestination: View {
             WorkDetailView(workId: id)
         case .read(let id):
             ReadView(workId: id, title: "Read")
+        case .scan(let id):
+            WorkDetailView(workId: id, startScanOnAppear: true)
         case .author(let id):
             AuthorDetailView(authorId: id)
         case .authorNotes(let id):
