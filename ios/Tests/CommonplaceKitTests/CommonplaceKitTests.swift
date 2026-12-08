@@ -170,6 +170,16 @@ final class TimeSubjectServiceTests: XCTestCase {
                        base.timeIntervalSince1970, accuracy: 0.001)
     }
 
+    /// A locally started timer and the same timer after the
+    /// server's millisecond round-trip must identify as the same
+    /// Live Activity; a later timer must not.
+    func testTimerActivityStartMatchesAcrossServerRounding() {
+        let base = Date(timeIntervalSince1970: 1_764_588_000.123456)
+        let rounded = parseServerISO8601(formatServerISO8601(base))!
+        XCTAssertTrue(timerActivityStartMatches(base, rounded))
+        XCTAssertFalse(timerActivityStartMatches(base, base.addingTimeInterval(1)))
+    }
+
     func testReadingPercent() {
         XCTAssertEqual(timeReadingPercent(total: 0, reading: 0), 0)
         XCTAssertEqual(timeReadingPercent(total: 3, reading: 1), 33)

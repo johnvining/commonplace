@@ -454,47 +454,86 @@ final class TimerStore: ObservableObject {
 
     #if os(iOS)
     private var liveActivityId: String?
+    private var liveActivitySyncTask: Task<Void, Never>?
 
     /// Keep the Live Activity in step with the local timer state.
-    /// A restart with a new start time ends the old activity and
-    /// recreates it (its `startedAt` is immutable attributes, so an
-    /// update would keep counting from the old start).
+    /// Reconciliation is serialized: a newer sync cancels the one
+    /// in flight, and a cancelled sync re-checks the timer after
+    /// every ActivityKit await. Without that, overlapping
+    /// foreground/poll syncs could end each other's activities or
+    /// resurrect one for a timer that had already stopped. A
+    /// restart with a new start time still ends the old activity
+    /// and recreates it (its `startedAt` is immutable attributes).
     func syncLiveActivity() {
         guard #available(iOS 16.2, *) else { return }
-        Task {
-            if timerStartedAt != nil && !ActivityAuthorizationInfo().areActivitiesEnabled {
-                Log.widgets.notice("Live Activities are disabled for Commonplace in Settings")
+        let startedAt = timerStartedAt
+        let kind = timerKind
+        var label = ""
+        if startedAt != nil {
+            label = timerSubjectLabel
+                ?? timeSubjectLabel(key: timerSubjectKey ?? "",
+                                    pinLabel: timerSubjectLabel)
+        }
+        liveActivitySyncTask?.cancel()
+        liveActivitySyncTask = Task {
+            await reconcileLiveActivity(startedAt: startedAt, kind: kind, label: label)
+            if !Task.isCancelled { liveActivitySyncTask = nil }
+        }
+    }
+
+    private func liveActivityStillWants(_ startedAt: Date?) -> Bool {
+        guard !Task.isCancelled else { return false }
+        switch (startedAt, timerStartedAt) {
+        case (nil, nil):
+            return true
+        case let (wanted?, current?):
+            return timerActivityStartMatches(wanted, current)
+        default:
+            return false
+        }
+    }
+
+    private func reconcileLiveActivity(startedAt: Date?, kind: String, label: String) async {
+        guard #available(iOS 16.2, *) else { return }
+        guard liveActivityStillWants(startedAt) else { return }
+        if startedAt != nil && !ActivityAuthorizationInfo().areActivitiesEnabled {
+            Log.widgets.notice("Live Activities are disabled for Commonplace in Settings")
+            return
+        }
+        let activities = Activity<TimerActivityAttributes>.activities
+        if let startedAt {
+            let state = TimerActivityAttributes.ContentState(kind: kind, label: label)
+            if let existing = activities.first(where: {
+                timerActivityStartMatches($0.attributes.startedAt, startedAt)
+            }) {
+                liveActivityId = existing.id
+                for activity in activities where activity.id != existing.id {
+                    await activity.end(nil, dismissalPolicy: .immediate)
+                    guard liveActivityStillWants(startedAt) else { return }
+                }
+                await existing.update(ActivityContent(state: state, staleDate: nil))
                 return
             }
-            let activities = Activity<TimerActivityAttributes>.activities
-            if let at = timerStartedAt {
-                let label = timerSubjectLabel
-                    ?? timeSubjectLabel(key: timerSubjectKey ?? "",
-                                        pinLabel: timerSubjectLabel)
-                let state = TimerActivityAttributes.ContentState(kind: timerKind, label: label)
-                if let existing = activities.first, existing.attributes.startedAt == at {
-                    liveActivityId = existing.id
-                    await existing.update(ActivityContent(state: state, staleDate: nil))
-                } else {
-                    for activity in activities {
-                        await activity.end(nil, dismissalPolicy: .immediate)
-                    }
-                    do {
-                        let activity = try Activity.request(
-                            attributes: TimerActivityAttributes(startedAt: at),
-                            content: ActivityContent(state: state, staleDate: nil))
-                        liveActivityId = activity.id
-                    } catch {
-                        Log.widgets.error("Live Activity could not start: \(error.localizedDescription, privacy: .public)")
-                        liveActivityId = nil
-                    }
-                }
-            } else {
-                for activity in activities {
-                    await activity.end(nil, dismissalPolicy: .immediate)
-                }
+            for activity in activities {
+                await activity.end(nil, dismissalPolicy: .immediate)
+                guard liveActivityStillWants(startedAt) else { return }
+            }
+            guard liveActivityStillWants(startedAt) else { return }
+            do {
+                let activity = try Activity.request(
+                    attributes: TimerActivityAttributes(startedAt: startedAt),
+                    content: ActivityContent(state: state, staleDate: nil))
+                liveActivityId = activity.id
+            } catch {
+                Log.widgets.error("Live Activity could not start: \(error.localizedDescription, privacy: .public)")
                 liveActivityId = nil
             }
+        } else {
+            for activity in activities {
+                await activity.end(nil, dismissalPolicy: .immediate)
+                guard liveActivityStillWants(nil) else { return }
+            }
+            liveActivityId = nil
         }
     }
     #else

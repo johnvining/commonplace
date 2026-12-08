@@ -209,6 +209,17 @@ public func featuredReviewNote(
     return notes[((hour % notes.count) + notes.count) % notes.count]
 }
 
+/// Whether a Live Activity's immutable start and the app's
+/// current timer start identify the same timer. Local starts
+/// carry sub-millisecond precision while the server round-trips
+/// milliseconds, so exact `Date` equality can make recovery end
+/// and recreate the activity for the timer already on screen.
+/// Starts under a second apart are that round-trip, not a new
+/// timer (a real restart has a stop in between).
+public func timerActivityStartMatches(_ lhs: Date, _ rhs: Date) -> Bool {
+    abs(lhs.timeIntervalSince(rhs)) < 1
+}
+
 #if os(iOS)
 /// Live Activity for the running timer: started by the app when a
 /// timer starts, ended when it stops. Elapsed time is computed from
