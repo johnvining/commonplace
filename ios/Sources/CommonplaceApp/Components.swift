@@ -1045,22 +1045,31 @@ struct EntityBrowseRow: View {
         state.pins.contains { $0.type == pinType && $0.id == pinId }
     }
 
+    /// Prefix and name as one text value, not sibling views in
+    /// an HStack. That gives the row a single line-limit and
+    /// truncation decision, so long pile names tail-truncate
+    /// instead of wrapping (#442).
+    private var browseName: Text {
+        if splitPilePrefix, let parts = EntityTitleBlock.pileParts(name) {
+            return Text(parts.0.uppercased())
+                .font(DS.ui(DS.FontSize.micro, weight: .semibold))
+                .tracking(DS.FontSize.micro * 0.06)
+                .foregroundColor(DS.faint)
+                + Text(" ").font(DS.ui(DS.FontSize.lg))
+                + Text(parts.1).font(DS.ui(DS.FontSize.lg))
+        }
+        return Text(name).font(DS.ui(DS.FontSize.lg))
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: DS.Space.md) {
                 Image(systemName: icon).font(DS.ui(DS.FontSize.sm)).foregroundStyle(DS.faint)
-                if splitPilePrefix, let parts = EntityTitleBlock.pileParts(name) {
-                    HStack(alignment: .firstTextBaseline, spacing: DS.Space.sm) {
-                        Text(parts.0.uppercased())
-                            .font(DS.ui(DS.FontSize.micro, weight: .semibold))
-                            .tracking(DS.FontSize.micro * 0.06)
-                            .foregroundStyle(DS.faint)
-                        Text(parts.1).font(DS.ui(DS.FontSize.lg)).foregroundStyle(DS.ink).lineLimit(1)
-                    }
-                } else {
-                    Text(name).font(DS.ui(DS.FontSize.lg)).foregroundStyle(DS.ink).lineLimit(1)
-                }
-                Spacer()
+                browseName
+                    .foregroundStyle(DS.ink)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 StarButton(starred: starred, variant: .compact, showLabel: false) {
                     if starred { state.queueUnpin(type: pinType, id: pinId) }
                     else { state.queuePin(type: pinType, id: pinId, label: name, href: pinHref) }
