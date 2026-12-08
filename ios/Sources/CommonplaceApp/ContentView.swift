@@ -106,19 +106,9 @@ struct ContentView: View {
         // retires whenever any section has a page pushed.
         .overlay(alignment: .bottomTrailing) {
             if state.isSignedIn && router.stacks.values.allSatisfy(\.isEmpty) {
-                Button { router.requestNewNote() } label: {
-                    Image(systemName: "square.and.pencil")
-                        .font(.system(size: 20, weight: .semibold))
-                        .frame(width: 30, height: 30)
-                }
-                .buttonStyle(.borderedProminent)
-                .buttonBorderShape(.circle)
-                .controlSize(.large)
-                .tint(DS.accent)
-                .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
-                .padding(.trailing, DS.Space.lg)
-                .padding(.bottom, 64)
-                .accessibilityLabel("New Note")
+                newNoteButton
+                    .padding(.trailing, DS.Space.lg)
+                    .padding(.bottom, 64)
             }
         }
         // Ctrl+O / ⌘K / view modes / theme live in the App-level
@@ -128,6 +118,36 @@ struct ContentView: View {
             ShortcutID.globalHome: { router.navigate(to: .notes) },
             ShortcutID.globalCreateNote: { router.requestNewNote() },
         ])
+    }
+
+    /// The compose button is glass, not a solid disc: the
+    /// system glass style on OS 26, and a thin-material circle
+    /// with a hairline edge before it.
+    @ViewBuilder private var newNoteButton: some View {
+        if #available(iOS 26.0, macOS 26.0, *) {
+            Button { router.requestNewNote() } label: {
+                Image(systemName: "square.and.pencil")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(DS.accent)
+                    .frame(width: 34, height: 34)
+            }
+            .buttonStyle(.glass)
+            .buttonBorderShape(.circle)
+            .controlSize(.large)
+            .accessibilityLabel("New Note")
+        } else {
+            Button { router.requestNewNote() } label: {
+                Image(systemName: "square.and.pencil")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(DS.accent)
+                    .frame(width: 52, height: 52)
+                    .background(.ultraThinMaterial, in: Circle())
+                    .overlay { Circle().strokeBorder(DS.hairline, lineWidth: 1) }
+                    .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("New Note")
+        }
     }
 
     private func tabStack<Root: View>(_ section: SectionID, @ViewBuilder root: () -> Root) -> some View {
