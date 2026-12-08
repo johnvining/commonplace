@@ -13,6 +13,14 @@ cd "$(dirname "$0")/.."
 
 step() { printf '\n=== %s ===\n' "$1"; }
 
+step "iOS privacy declarations"
+# Camera capture (document scanner + photo notes) terminates at
+# runtime without this key, and no build or unit test catches it.
+if ! /usr/libexec/PlistBuddy -c 'Print :NSCameraUsageDescription' ios/Commonplace-Info.plist >/dev/null 2>&1; then
+  echo "FAIL: NSCameraUsageDescription missing from ios/Commonplace-Info.plist"
+  exit 1
+fi
+
 step "server tests (server/ npm test)"
 (cd server && npm test)
 

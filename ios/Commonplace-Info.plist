@@ -5,6 +5,8 @@
 	<!-- Allow the app to reach the Commonplace server on this Mac / LAN
 	     over plain HTTP. Scoped to local networking only, so ATS still
 	     applies everywhere else and this is safe in distribution builds. -->
+	<key>NSCameraUsageDescription</key>
+	<string>Commonplace uses the camera to photograph and scan annotated book pages for your notes.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>

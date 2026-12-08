@@ -550,7 +550,7 @@ struct WorkDetailView: View {
         }
         #endif
         #if os(iOS)
-        .sheet(isPresented: $showDocumentScanner) {
+        .fullScreenCover(isPresented: $showDocumentScanner) {
             DocumentScanner(isPresented: $showDocumentScanner) { pages in
                 Task {
                     await createScanFromPages(pages.enumerated().map {
@@ -1041,7 +1041,7 @@ struct WorkDetailView: View {
 
     private func startScanCapture() {
         #if os(iOS)
-        if DocumentScanner.isSupported {
+        if DocumentScanner.canPresent {
             showDocumentScanner = true
         } else {
             showScanPhotoPicker = true

@@ -2,6 +2,7 @@ import SwiftUI
 import CommonplaceKit
 import ImageIO
 #if os(iOS)
+import AVFoundation
 import UIKit
 import VisionKit
 #elseif os(macOS)
@@ -178,6 +179,23 @@ struct DocumentScanner: UIViewControllerRepresentable {
     var onError: (String) -> Void = { _ in }
 
     static var isSupported: Bool { VNDocumentCameraViewController.isSupported }
+
+    /// Supported hardware is not enough: a previously denied (or
+    /// restricted) camera cannot present the document camera, so
+    /// callers fall back to picking existing page photos instead.
+    /// `.notDetermined` still presents — the system prompt is the
+    /// document camera's own first-run flow.
+    static var canPresent: Bool {
+        guard isSupported else { return false }
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .denied, .restricted:
+            return false
+        case .authorized, .notDetermined:
+            return true
+        @unknown default:
+            return false
+        }
+    }
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
 
