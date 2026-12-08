@@ -1473,7 +1473,8 @@ final class NotesWidgetSnapshotTests: XCTestCase {
                 WidgetPile(id: "plain", name: " status"),
             ]
         )
-        XCTAssertEqual(snapshot.statusPiles.map(\.id), ["reading", "toread", "plain"])
+        XCTAssertEqual(snapshot.statusPiles.map(\.id), ["reading", "toread", "wordy", "plain"],
+                       "the rule is a literal name prefix, as asked")
         XCTAssertEqual(snapshot.statusPile(id: nil)?.id, "reading")
         XCTAssertEqual(snapshot.statusPile(id: "toread")?.id, "toread")
         XCTAssertEqual(snapshot.statusPile(id: "topic")?.id, "reading",

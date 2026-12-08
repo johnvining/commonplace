@@ -4,13 +4,13 @@ import CommonplaceKit
 import WidgetKit
 
 /// Keeps the Show Pile widget's configuration list current:
-/// every pile's name, sorted, with each pile's previously fetched
-/// works carried over (the widget refreshes a chosen pile's works
-/// itself when its timeline reloads).
+/// status piles only, fetched by prefix rather than through the
+/// first-100 `/pile/all` list (which can end before "s"), with
+/// each pile's previously fetched works carried over.
 @MainActor
 enum PilesWidgetRefresher {
     static func refresh(client: APIClient) async -> Bool {
-        guard let piles = try? await client.allPiles() else { return false }
+        guard let piles = try? await client.autocompletePiles("status") else { return false }
         let cachedWorks = Dictionary(
             uniqueKeysWithValues: (PilesWidgetSnapshot.load()?.piles ?? [])
                 .map { ($0.id, $0.works) }
@@ -20,7 +20,8 @@ enum PilesWidgetRefresher {
             piles: piles
                 .compactMap { pile -> WidgetPile? in
                     guard let id = pile._id, let name = pile.name else { return nil }
-                    return WidgetPile(id: id, name: name, works: cachedWorks[id] ?? [])
+                    let widgetPile = WidgetPile(id: id, name: name, works: cachedWorks[id] ?? [])
+                    return widgetPile.isStatusPile ? widgetPile : nil
                 }
                 .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         )

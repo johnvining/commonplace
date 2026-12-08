@@ -140,15 +140,11 @@ public struct WidgetPile: Codable, Sendable, Hashable {
         self.works = works
     }
 
-    /// A status pile by the reader's naming convention: the name
-    /// starts with the word "status" (`status: reading`,
-    /// `Status - To read`), not merely letters that begin it.
+    /// A status pile by the reader's naming convention: the raw
+    /// pile name literally starts with "status" (case-insensitive,
+    /// ignoring leading whitespace), as in `status: reading`.
     public var isStatusPile: Bool {
-        let lowered = name.trimmingCharacters(in: .whitespaces).lowercased()
-        guard lowered.hasPrefix("status") else { return false }
-        guard lowered.count > "status".count else { return true }
-        let next = lowered[lowered.index(lowered.startIndex, offsetBy: "status".count)]
-        return next == ":" || next == " " || next == "-" || next == "–" || next == "—"
+        name.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("status")
     }
 }
 

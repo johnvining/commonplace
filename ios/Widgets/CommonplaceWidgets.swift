@@ -507,22 +507,68 @@ struct PileWidgetEntity: AppEntity {
 
 struct PileWidgetEntityQuery: EntityQuery {
     func entities(for identifiers: [String]) async throws -> [PileWidgetEntity] {
-        all().filter { identifiers.contains($0.id) }
+        await load().filter { identifiers.contains($0.id) }
     }
 
     func suggestedEntities() async throws -> [PileWidgetEntity] {
-        all()
+        await load()
     }
 
     func defaultResult() async -> PileWidgetEntity? {
-        all().first
+        await load().first
     }
 
-    private func all() -> [PileWidgetEntity] {
-        // Selection is status piles only (the reader's shelves);
-        // an older non-status choice no longer resolves and the
-        // widget falls back to the first status pile.
-        (PilesWidgetSnapshot.load()?.statusPiles ?? []).map { PileWidgetEntity(id: $0.id, name: $0.name) }
+    /// Selection is status piles only (the reader's shelves), by
+    /// raw pile name. The app keeps the snapshot fresh, but if it
+    /// has no status piles yet (fresh install, or a build that
+    /// predates the snapshot), fetch them by prefix directly so
+    /// the picker is not stranded empty.
+    private func load() async -> [PileWidgetEntity] {
+        let cached = PilesWidgetSnapshot.load()?.statusPiles ?? []
+        if !cached.isEmpty {
+            return cached.map { PileWidgetEntity(id: $0.id, name: $0.name) }
+        }
+        guard let fetched = await fetchStatusPiles() else { return [] }
+        return fetched.map { PileWidgetEntity(id: $0.id, name: $0.name) }
+    }
+
+    private func fetchStatusPiles() async -> [WidgetPile]? {
+        guard let snap = TimerWidgetSnapshot.load(),
+              let jwt = snap.jwt,
+              let base = URL(string: snap.serverURL) else { return nil }
+        var req = URLRequest(url: base.appendingPathComponent("pile/autocomplete"))
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
+        req.setValue("jwt=\(jwt)", forHTTPHeaderField: "Cookie")
+        req.httpBody = try? JSONEncoder().encode(["string": "status"])
+        guard let (data, response) = try? await URLSession.shared.data(for: req),
+              let http = response as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode),
+              let decoded = try? JSONDecoder().decode(PileNamesEnvelope.self, from: data)
+        else { return nil }
+
+        let cachedWorks = Dictionary(
+            uniqueKeysWithValues: (PilesWidgetSnapshot.load()?.piles ?? [])
+                .map { ($0.id, $0.works) }
+        )
+        let piles = decoded.data.compactMap { pile -> WidgetPile? in
+            guard let id = pile._id, let name = pile.name else { return nil }
+            let widgetPile = WidgetPile(id: id, name: name, works: cachedWorks[id] ?? [])
+            return widgetPile.isStatusPile ? widgetPile : nil
+        }
+        if !piles.isEmpty {
+            PilesWidgetSnapshot(updatedAt: Date(), piles: piles).save()
+        }
+        return piles
+    }
+
+    private struct PileNamesEnvelope: Decodable {
+        struct PileDTO: Decodable {
+            var _id: String?
+            var name: String?
+        }
+        var data: [PileDTO]
     }
 }
 
