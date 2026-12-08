@@ -1,4 +1,4 @@
-import { useParams } from 'react-router-dom'
+import { useParams } from 'react-router'
 import * as db from './Database'
 import NoteList from './NoteList'
 import AuthorList from './AuthorList'

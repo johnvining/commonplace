@@ -1,4 +1,4 @@
-import { useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams } from 'react-router'
 import * as db from './Database'
 import * as constants from './constants'
 import NoteList from './NoteList'

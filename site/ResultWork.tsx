@@ -1,5 +1,5 @@
 import React from 'react'
-import { Link } from 'react-router-dom'
+import { Link } from 'react-router'
 import work_img from 'url:./icons/work.svg'
 import PileListForItem from './PileListForItem'
 import PinButton from './PinButton'

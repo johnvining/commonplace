@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate } from 'react-router'
 import Autocomplete from './Autocomplete'
 import * as db from './Database'
 import * as constants from './constants'

@@ -1,4 +1,4 @@
-import { useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams } from 'react-router'
 import * as db from './Database'
 import Missing, { isNotFound, whatBecameOf } from './Missing'
 import { titleWithNick } from './utils'

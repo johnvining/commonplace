@@ -1,5 +1,5 @@
 import React from 'react'
-import { Link } from 'react-router-dom'
+import { Link } from 'react-router'
 import WorkCitationSpan from './WorkCitationSpan'
 import { authorsWithWorkFallback } from './authorsDisplay'
 import { CompactNoteProps, NoteTags, SelectToggle } from './NoteCompactParts'

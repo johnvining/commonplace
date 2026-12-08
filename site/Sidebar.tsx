@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import PileName from './PileName'
-import { Link } from 'react-router-dom'
+import { Link } from 'react-router'
 import * as db from './Database'
 import { getPinnedItems, syncPinned, unpinItem } from './pinned'
 import starSmall from 'url:./icons/star-small.svg'

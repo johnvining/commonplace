@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router'
 import * as db from './Database'
 import { getPinnedItems } from './pinned'
 import PinButton from './PinButton'

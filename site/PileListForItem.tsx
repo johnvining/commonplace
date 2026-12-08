@@ -1,4 +1,4 @@
-import { useNavigate } from 'react-router-dom'
+import { useNavigate } from 'react-router'
 import PileName, { splitPileName } from './PileName'
 
 // A record's piles as tags that link to each pile. "Prefix: Name" piles

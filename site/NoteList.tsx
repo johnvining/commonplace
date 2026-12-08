@@ -16,7 +16,7 @@ import {
   TopLevelStandardButton,
 } from './TopLevelStandardButton'
 import { useKeyboardShortcuts, shortcuts } from './KeyboardContext'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate } from 'react-router'
 
 // The views that select notes with circles and share one set of props
 // (see NoteCompactParts; constants.compact_view_modes lists the same

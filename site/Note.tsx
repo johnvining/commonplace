@@ -1,6 +1,6 @@
 import React from 'react'
 import { showToast } from './Toast'
-import { Link } from 'react-router-dom'
+import { Link } from 'react-router'
 import { guessYearFromURL, NO_AUTOFILL, wornClass } from './utils'
 import * as db from './Database'
 import Autocomplete from './Autocomplete'

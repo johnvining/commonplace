@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router'
 import autosize from 'autosize'
 import * as db from './Database'
 import type { ScanBBox, ScanData, ScanDraft, ScanPage } from '../types/api'

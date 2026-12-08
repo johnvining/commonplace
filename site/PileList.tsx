@@ -1,6 +1,6 @@
 import React from 'react'
 import PileName from './PileName'
-import { Link } from 'react-router-dom'
+import { Link } from 'react-router'
 import pile_img from 'url:./icons/stack.svg'
 import work_img from 'url:./icons/work.svg'
 import note_img from 'url:./icons/write.svg'

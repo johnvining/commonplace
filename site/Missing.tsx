@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom'
+import { Link } from 'react-router'
 import * as db from './Database'
 
 // What a page shows for a record that doesn't exist (#384-#388): deleted,

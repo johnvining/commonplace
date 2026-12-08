@@ -5,7 +5,7 @@ import NoteList from './NoteList'
 import Missing, { whatBecameOf } from './Missing'
 import { noteStatus } from './noteStatus'
 import React from 'react'
-import { useParams } from 'react-router-dom'
+import { useParams } from 'react-router'
 
 function NoteView(props: any) {
   const { id = '', nick } = useParams()

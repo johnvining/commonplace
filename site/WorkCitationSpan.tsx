@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom'
+import { Link } from 'react-router'
 import { joinAuthorNames, AuthorLike } from './authorsDisplay'
 
 // Renders one or more authors followed by a work title.
