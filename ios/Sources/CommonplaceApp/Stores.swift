@@ -462,6 +462,10 @@ final class TimerStore: ObservableObject {
     func syncLiveActivity() {
         guard #available(iOS 16.2, *) else { return }
         Task {
+            if timerStartedAt != nil && !ActivityAuthorizationInfo().areActivitiesEnabled {
+                Log.widgets.notice("Live Activities are disabled for Commonplace in Settings")
+                return
+            }
             let activities = Activity<TimerActivityAttributes>.activities
             if let at = timerStartedAt {
                 let label = timerSubjectLabel
@@ -475,10 +479,15 @@ final class TimerStore: ObservableObject {
                     for activity in activities {
                         await activity.end(nil, dismissalPolicy: .immediate)
                     }
-                    let activity = try? Activity.request(
-                        attributes: TimerActivityAttributes(startedAt: at),
-                        content: ActivityContent(state: state, staleDate: nil))
-                    liveActivityId = activity?.id
+                    do {
+                        let activity = try Activity.request(
+                            attributes: TimerActivityAttributes(startedAt: at),
+                            content: ActivityContent(state: state, staleDate: nil))
+                        liveActivityId = activity.id
+                    } catch {
+                        Log.widgets.error("Live Activity could not start: \(error.localizedDescription, privacy: .public)")
+                        liveActivityId = nil
+                    }
                 }
             } else {
                 for activity in activities {

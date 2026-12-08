@@ -424,6 +424,11 @@ final class AppState: ObservableObject {
     func resyncOnForeground() {
         guard isSignedIn else { return }
         consumePendingShortcutAction()
+        // Reconcile even when the server timer and local mirror
+        // already agree: an app update, relaunch, or a timer
+        // started from the widget can leave no Live Activity
+        // behind for an otherwise unchanged running timer.
+        syncLiveActivity()
         Task { await refreshPins() }
         Task { await refreshNotesWidgetSnapshot() }
         refreshSpotlightIndexIfStale()
@@ -537,6 +542,7 @@ final class AppState: ObservableObject {
         await refreshRecents()
         await refreshMaintenancePending()
         await syncRunningTimer()
+        syncLiveActivity()
         await refreshTodayTotal()
         await refreshNotesWidgetSnapshot()
         refreshSpotlightIndexIfStale()
