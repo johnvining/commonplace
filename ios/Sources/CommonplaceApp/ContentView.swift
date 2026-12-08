@@ -128,7 +128,7 @@ struct ContentView: View {
             Button { router.requestNewNote() } label: {
                 Image(systemName: "square.and.pencil")
                     .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(DS.accent)
+                    .foregroundStyle(DS.ink)
                     .frame(width: 34, height: 34)
             }
             .buttonStyle(.glass)
@@ -139,7 +139,7 @@ struct ContentView: View {
             Button { router.requestNewNote() } label: {
                 Image(systemName: "square.and.pencil")
                     .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(DS.accent)
+                    .foregroundStyle(DS.ink)
                     .frame(width: 52, height: 52)
                     .background(.ultraThinMaterial, in: Circle())
                     .overlay { Circle().strokeBorder(DS.hairline, lineWidth: 1) }
