@@ -43,8 +43,9 @@ enum BackgroundRefresh {
             // or unreachable refresh simply reports failure and the
             // system tries again on a later wake.
             let session = SessionStore()
-            let ok = await NotesWidgetRefresher.refresh(client: session.client)
-            task.setTaskCompleted(success: ok)
+            let notesOK = await NotesWidgetRefresher.refresh(client: session.client)
+            let pilesOK = await PilesWidgetRefresher.refresh(client: session.client)
+            task.setTaskCompleted(success: notesOK || pilesOK)
         }
         task.expirationHandler = { work.cancel() }
     }

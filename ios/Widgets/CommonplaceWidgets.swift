@@ -7,7 +7,10 @@ import CommonplaceKit
 struct CommonplaceWidgets: WidgetBundle {
     var body: some Widget {
         TimerHomeWidget()
+        RecentTimersWidget()
         NotesHomeWidget()
+        RecentNotesWidget()
+        ShowPileWidget()
         TimerLiveActivityWidget()
     }
 }
@@ -145,6 +148,80 @@ struct TimerHomeWidget: Widget {
         .configurationDisplayName("Timer")
         .description("See the running timer, or start a recent one.")
         .supportedFamilies([.systemSmall, .systemMedium])
+    }
+}
+
+// MARK: - Recent timers widget
+
+struct RecentTimersWidgetView: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: TimerEntry
+
+    private var rowLimit: Int {
+        switch family {
+        case .systemLarge: return 7
+        case .systemMedium: return 4
+        default: return 3
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 5) {
+                Text("C").font(.custom("Georgia", size: 14).weight(.bold))
+                Text("Recent timers")
+                    .font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                Spacer()
+            }
+            if let snap = entry.snapshot, !snap.recents.isEmpty {
+                ForEach(snap.recents.prefix(rowLimit), id: \.key) { recent in
+                    if recent.key == snap.runningKey, let iso = snap.runningStartedAt,
+                       let started = ISO8601DateFormatter().date(from: iso) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "timer").foregroundStyle(.tint)
+                            Text(recent.label)
+                                .font(.system(.footnote, design: .serif).weight(.semibold))
+                                .lineLimit(1)
+                            Spacer()
+                            Text(started, style: .timer)
+                                .font(.caption.weight(.semibold)).monospacedDigit()
+                        }
+                    } else {
+                        Button(intent: StartTimerIntent(key: recent.key, label: recent.label, kind: recent.kind)) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "play.circle.fill").foregroundStyle(.tint)
+                                Text(recent.label)
+                                    .font(.system(.footnote, design: .serif))
+                                    .lineLimit(1)
+                                Spacer()
+                                Text(recent.kind == "reading" ? "Reading" : "Writing")
+                                    .font(.caption2).foregroundStyle(.secondary)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            } else {
+                Text("Open Commonplace to load your recent timers.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(4)
+        .containerBackground(for: .widget) { Color(.systemBackground) }
+        .widgetURL(URL(string: "commonplace://time"))
+    }
+}
+
+struct RecentTimersWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "RecentTimersWidget", provider: TimerProvider()) { entry in
+            RecentTimersWidgetView(entry: entry)
+        }
+        .configurationDisplayName("Recent Timers")
+        .description("Restart a recent timer in one tap.")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
 }
 
@@ -347,6 +424,232 @@ struct NotesHomeWidget: Widget {
         .configurationDisplayName("Notes & Review")
         .description("A note to revisit, plus your latest notes.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular])
+    }
+}
+
+// MARK: - Recent notes widget
+
+struct RecentNotesWidgetView: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: NotesEntry
+
+    private var rowLimit: Int {
+        switch family {
+        case .systemLarge: return 6
+        case .systemMedium: return 4
+        default: return 2
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 5) {
+                Text("C").font(.custom("Georgia", size: 14).weight(.bold))
+                Text("Recent notes")
+                    .font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                Spacer()
+            }
+            if let notes = entry.snapshot?.recentNotes, !notes.isEmpty {
+                ForEach(notes.prefix(rowLimit), id: \.id) { note in
+                    Link(destination: noteURL(note)) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(note.title)
+                                .font(.system(.footnote, design: .serif).weight(.semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            if family != .systemSmall, !note.excerpt.isEmpty {
+                                Text(note.excerpt)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            } else {
+                Text("Open Commonplace to load your recent notes.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(4)
+        .containerBackground(for: .widget) { Color(.systemBackground) }
+        .widgetURL(URL(string: "commonplace://notes"))
+    }
+}
+
+struct RecentNotesWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "RecentNotesWidget", provider: NotesProvider()) { entry in
+            RecentNotesWidgetView(entry: entry)
+        }
+        .configurationDisplayName("Recent Notes")
+        .description("Your latest notes, one tap away.")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+    }
+}
+
+// MARK: - Show Pile widget
+
+struct PileWidgetEntity: AppEntity {
+    static var typeDisplayRepresentation: TypeDisplayRepresentation = "Pile"
+    static var defaultQuery = PileWidgetEntityQuery()
+
+    var id: String
+    var name: String
+
+    var displayRepresentation: DisplayRepresentation {
+        DisplayRepresentation(title: "\(name)")
+    }
+}
+
+struct PileWidgetEntityQuery: EntityQuery {
+    func entities(for identifiers: [String]) async throws -> [PileWidgetEntity] {
+        all().filter { identifiers.contains($0.id) }
+    }
+
+    func suggestedEntities() async throws -> [PileWidgetEntity] {
+        all()
+    }
+
+    func defaultResult() async -> PileWidgetEntity? {
+        all().first
+    }
+
+    private func all() -> [PileWidgetEntity] {
+        (PilesWidgetSnapshot.load()?.piles ?? []).map { PileWidgetEntity(id: $0.id, name: $0.name) }
+    }
+}
+
+struct ShowPileConfigurationIntent: WidgetConfigurationIntent {
+    static var title: LocalizedStringResource = "Choose Pile"
+    static var description = IntentDescription("Show the works in one pile.")
+
+    @Parameter(title: "Pile") var pile: PileWidgetEntity?
+}
+
+struct PileEntry: TimelineEntry {
+    let date: Date
+    let pile: WidgetPile?
+}
+
+struct PileProvider: AppIntentTimelineProvider {
+    func placeholder(in context: Context) -> PileEntry {
+        PileEntry(date: Date(), pile: nil)
+    }
+
+    func snapshot(for configuration: ShowPileConfigurationIntent, in context: Context) async -> PileEntry {
+        await entry(for: configuration, allowFetch: false)
+    }
+
+    func timeline(for configuration: ShowPileConfigurationIntent, in context: Context) async -> Timeline<PileEntry> {
+        let current = await entry(for: configuration, allowFetch: true)
+        return Timeline(entries: [current], policy: .after(Date().addingTimeInterval(3600)))
+    }
+
+    private func entry(for configuration: ShowPileConfigurationIntent, allowFetch: Bool) async -> PileEntry {
+        var snapshot = PilesWidgetSnapshot.load()
+        var pile = snapshot?.pile(id: configuration.pile?.id)
+        if allowFetch, let selected = pile,
+           let works = await fetchWorks(pileId: selected.id) {
+            snapshot?.setWorks(works, forPile: selected.id)
+            if let snapshot { snapshot.save() }
+            pile = snapshot?.pile(id: selected.id)
+        }
+        return PileEntry(date: Date(), pile: pile)
+    }
+
+    private func fetchWorks(pileId: String) async -> [WidgetPileWork]? {
+        guard let snap = TimerWidgetSnapshot.load(),
+              let jwt = snap.jwt,
+              let base = URL(string: snap.serverURL) else { return nil }
+        var req = URLRequest(url: base.appendingPathComponent("pile/\(pileId)/works"))
+        req.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
+        req.setValue("jwt=\(jwt)", forHTTPHeaderField: "Cookie")
+        guard let (data, response) = try? await URLSession.shared.data(for: req),
+              let http = response as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode),
+              let decoded = try? JSONDecoder().decode(PileWorksEnvelope.self, from: data)
+        else { return nil }
+        return decoded.data.compactMap { work in
+            guard let id = work._id, let name = work.name else { return nil }
+            return WidgetPileWork(id: id, name: name)
+        }
+    }
+
+    private struct PileWorksEnvelope: Decodable {
+        struct WorkDTO: Decodable {
+            var _id: String?
+            var name: String?
+        }
+        var data: [WorkDTO]
+    }
+}
+
+struct ShowPileWidgetView: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: PileEntry
+
+    private var rowLimit: Int {
+        switch family {
+        case .systemLarge: return 9
+        case .systemMedium: return 5
+        default: return 3
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 5) {
+                Text("C").font(.custom("Georgia", size: 14).weight(.bold))
+                Text(entry.pile?.name ?? "Pile")
+                    .font(.system(size: 11, weight: .semibold))
+                    .lineLimit(1)
+                Spacer()
+                if let pile = entry.pile {
+                    Text("\(pile.works.count)")
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+            if let pile = entry.pile {
+                if pile.works.isEmpty {
+                    Text("No works in this pile yet.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                } else {
+                    ForEach(pile.works.prefix(rowLimit), id: \.id) { work in
+                        Link(destination: URL(string: "commonplace://work/\(work.id)")!) {
+                            Text(work.name)
+                                .font(.system(.footnote, design: .serif))
+                                .italic()
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                }
+            } else {
+                Text("Open Commonplace to load your piles, then edit this widget to choose one.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(4)
+        .containerBackground(for: .widget) { Color(.systemBackground) }
+        .widgetURL(URL(string: entry.pile.map { "commonplace://pile/\($0.id)" } ?? "commonplace://piles"))
+    }
+}
+
+struct ShowPileWidget: Widget {
+    var body: some WidgetConfiguration {
+        AppIntentConfiguration(kind: "ShowPileWidget", intent: ShowPileConfigurationIntent.self, provider: PileProvider()) { entry in
+            ShowPileWidgetView(entry: entry)
+        }
+        .configurationDisplayName("Show Pile")
+        .description("The works in a pile you choose.")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
 }
 

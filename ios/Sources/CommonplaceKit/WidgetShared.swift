@@ -11,6 +11,7 @@ public enum WidgetSharing {
     public static let appGroup = "group.com.commonplacejv.app"
     public static let snapshotKey = "timer_widget_snapshot_v1"
     public static let notesSnapshotKey = "notes_widget_snapshot_v1"
+    public static let pilesSnapshotKey = "piles_widget_snapshot_v1"
 
     public static var defaults: UserDefaults? {
         UserDefaults(suiteName: appGroup)
@@ -112,6 +113,66 @@ public struct NotesWidgetSnapshot: Codable, Sendable {
 
     public mutating func removeReviewNote(id: String) {
         reviewNotes.removeAll { $0.id == id }
+    }
+}
+
+/// One work as the Show Pile widget lists it.
+public struct WidgetPileWork: Codable, Sendable, Hashable {
+    public var id: String
+    public var name: String
+
+    public init(id: String, name: String) {
+        self.id = id
+        self.name = name
+    }
+}
+
+/// A pile the user can choose in the Show Pile widget's
+/// configuration, with its works cached from the last fetch.
+public struct WidgetPile: Codable, Sendable, Hashable {
+    public var id: String
+    public var name: String
+    public var works: [WidgetPileWork]
+
+    public init(id: String, name: String, works: [WidgetPileWork] = []) {
+        self.id = id
+        self.name = name
+        self.works = works
+    }
+}
+
+/// Snapshot for the configurable Show Pile widget. The app keeps
+/// pile names fresh (the configuration picker reads them); works
+/// are cached per pile after the widget first fetches them.
+public struct PilesWidgetSnapshot: Codable, Sendable {
+    public var updatedAt: Date
+    public var piles: [WidgetPile]
+
+    public init(updatedAt: Date, piles: [WidgetPile]) {
+        self.updatedAt = updatedAt
+        self.piles = piles
+    }
+
+    public static func load() -> PilesWidgetSnapshot? {
+        guard let data = WidgetSharing.defaults?.data(forKey: WidgetSharing.pilesSnapshotKey)
+        else { return nil }
+        return try? JSONDecoder().decode(PilesWidgetSnapshot.self, from: data)
+    }
+
+    public func save() {
+        guard let data = try? JSONEncoder().encode(self) else { return }
+        WidgetSharing.defaults?.set(data, forKey: WidgetSharing.pilesSnapshotKey)
+    }
+
+    public func pile(id: String?) -> WidgetPile? {
+        guard let id else { return piles.first }
+        return piles.first { $0.id == id } ?? piles.first
+    }
+
+    public mutating func setWorks(_ works: [WidgetPileWork], forPile id: String) {
+        guard let index = piles.firstIndex(where: { $0.id == id }) else { return }
+        piles[index].works = works
+        updatedAt = Date()
     }
 }
 

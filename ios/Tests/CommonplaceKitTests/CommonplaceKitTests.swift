@@ -1462,6 +1462,21 @@ final class NotesWidgetSnapshotTests: XCTestCase {
         XCTAssertNil(featuredReviewNote(in: nil, at: base))
     }
 
+    func testPileWidgetSnapshotSelectionAndWorksCache() {
+        var snapshot = PilesWidgetSnapshot(
+            updatedAt: Date(timeIntervalSince1970: 0),
+            piles: [
+                WidgetPile(id: "p1", name: "Reading"),
+                WidgetPile(id: "p2", name: "Archive"),
+            ]
+        )
+        XCTAssertEqual(snapshot.pile(id: nil)?.id, "p1")
+        XCTAssertEqual(snapshot.pile(id: "p2")?.name, "Archive")
+        XCTAssertEqual(snapshot.pile(id: "gone")?.id, "p1", "a deleted choice falls back, never blanks")
+        snapshot.setWorks([WidgetPileWork(id: "w1", name: "Work One")], forPile: "p2")
+        XCTAssertEqual(snapshot.pile(id: "p2")?.works.map(\.name), ["Work One"])
+    }
+
     func testRemoveReviewNote() {
         var snapshot = NotesWidgetSnapshot(
             updatedAt: Date(),

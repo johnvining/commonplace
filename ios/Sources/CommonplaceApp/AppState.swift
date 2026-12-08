@@ -490,6 +490,7 @@ final class AppState: ObservableObject {
         #if os(iOS)
         guard isSignedIn else { return }
         _ = await NotesWidgetRefresher.refresh(client: client)
+        _ = await PilesWidgetRefresher.refresh(client: client)
         #endif
     }
 
