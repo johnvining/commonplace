@@ -627,6 +627,7 @@ struct EntityPageHeader<Title: View, Actions: View>: View {
     var nick: String? = nil
     @ViewBuilder var title: Title
     @ViewBuilder var actions: Actions
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     private var titleColumn: some View {
         VStack(alignment: .leading, spacing: 3) {
@@ -636,18 +637,36 @@ struct EntityPageHeader<Title: View, Actions: View>: View {
                     .padding(.top, DS.Space.sm)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var stacked: some View {
+        VStack(alignment: .leading, spacing: DS.Space.md) {
+            titleColumn
+            actions
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .top, spacing: DS.Space.lg) {
-                titleColumn
-                Spacer(minLength: DS.Space.lg)
-                actions
-            }
-            VStack(alignment: .leading, spacing: DS.Space.md) {
-                titleColumn
-                actions
+        Group {
+            // The web switches below 600px. Map that to compact
+            // width explicitly: ViewThatFits alone can select the
+            // side-by-side layout because flexible title text and
+            // wrapping actions both claim to fit by compressing,
+            // which then clips the title/actions on phones (#441).
+            if horizontalSizeClass == .compact {
+                stacked
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: DS.Space.lg) {
+                        titleColumn
+                        Spacer(minLength: DS.Space.lg)
+                        actions
+                    }
+                    stacked
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

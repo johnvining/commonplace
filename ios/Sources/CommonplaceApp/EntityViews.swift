@@ -1266,7 +1266,7 @@ struct AuthorDetailView: View {
                                 ? usernamesDisplay(a.usernames ?? []) : nil,
                             nick: nick
                         ) {
-                            HStack(spacing: DS.Space.sm) {
+                            FlowLayout(spacing: DS.Space.sm) {
                                 StarButton(starred: starred, shortcut: "Ctrl+S") { toggleStar() }
                                 DSButton(title: "Edit", shortcut: "Ctrl+E") { beginEditing() }
                                 DSButton(title: "Show Notes", shortcut: "v") {
@@ -1541,7 +1541,7 @@ struct IdeaDetailView: View {
                                 .compactMap { $0 }.joined(separator: " • "),
                             nick: nick
                         ) {
-                            HStack(spacing: DS.Space.sm) {
+                            FlowLayout(spacing: DS.Space.sm) {
                                 StarButton(starred: starred, shortcut: "Ctrl+S") { toggleStar() }
                                 DSButton(title: "Edit", shortcut: "Ctrl+E") { beginEditing() }
                                 DSButton(title: "Add Note", shortcut: "Ctrl+N") { addNoteForIdea() }

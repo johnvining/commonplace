@@ -71,7 +71,7 @@ struct PileDetailView: View {
                         nick: nick,
                         splitPilePrefix: true
                     ) {
-                        HStack(spacing: DS.Space.sm) {
+                        FlowLayout(spacing: DS.Space.sm) {
                             StarButton(starred: starred, shortcut: "Ctrl+S") { toggleStar() }
                             DSButton(title: "Edit", shortcut: "Ctrl+E") { editor.begin() }
                             DSButton(title: notesOnly ? "View all" : "View notes", shortcut: "v") {
