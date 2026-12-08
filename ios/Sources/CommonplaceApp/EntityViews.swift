@@ -645,6 +645,58 @@ struct WorkDetailView: View {
 
     private var starred: Bool { state.pins.contains { $0.type == "work" && $0.id == workId } }
 
+    // Header text actions as data, so the wide two-row layout
+    // and the narrow flow fallback render exactly the same
+    // buttons from one definition (#434).
+    private struct WorkAction: Identifiable {
+        let id: String
+        let title: String
+        var shortcut: String?
+        var help: String?
+        var disabled = false
+        let run: () -> Void
+    }
+
+    private var primaryWorkActions: [WorkAction] {
+        [
+            WorkAction(id: "edit", title: "Edit", shortcut: "Ctrl+E") { enterMode(.editing) },
+            WorkAction(id: "piles", title: "Piles", shortcut: "Ctrl+P") { enterMode(.editPiles) },
+            WorkAction(id: "ideas", title: "Ideas", shortcut: "Ctrl+T") { enterMode(.editIdeas) },
+            WorkAction(id: "delete", title: "Delete", shortcut: "#") { confirmingDelete = true },
+        ]
+    }
+
+    private var secondaryWorkActions: [WorkAction] {
+        var actions = [
+            WorkAction(id: "read", title: "Read", shortcut: "r") { router.push(.read(workId: workId)) },
+            WorkAction(id: "add-note", title: "Add Note", shortcut: "Ctrl+N") { addNoteForWork() },
+        ]
+        #if os(iOS)
+        actions.append(WorkAction(
+            id: "photo", title: "+ Photo",
+            help: "Take a photo note for this work") { showCamera = true })
+        #endif
+        actions.append(contentsOf: [
+            WorkAction(
+                id: "upload",
+                title: uploading ? uploadingLabel(done: uploadDone, total: uploadTotal) : "Upload Images",
+                shortcut: "Ctrl+U", disabled: uploading) { showUploader = true },
+            WorkAction(
+                id: "scan", title: "Scan Pages",
+                help: "Scan annotated pages into review drafts",
+                disabled: uploading) { startScanCapture() },
+            WorkAction(id: "import", title: "Import", shortcut: "i") {
+                enterMode(mode == .importing ? .viewing : .importing)
+            },
+        ])
+        return actions
+    }
+
+    private func workActionButton(_ action: WorkAction) -> some View {
+        DSButton(title: action.title, shortcut: action.shortcut, help: action.help, action: action.run)
+            .disabled(action.disabled)
+    }
+
     /// One edited-fields-only PUT (plan §2.6); on failure the
     /// page stays in edit mode with the draft intact. The
     /// server's stale echo is ignored — the draft becomes the
@@ -757,30 +809,24 @@ struct WorkDetailView: View {
                 }
             }
         } actions: {
-            VStack(alignment: .trailing, spacing: DS.Space.xs) {
-                HStack(spacing: DS.Space.sm) {
-                    StarButton(starred: starred, shortcut: "Ctrl+S") { toggleStar() }
-                    DSButton(title: "Edit", shortcut: "Ctrl+E") { enterMode(.editing) }
-                    DSButton(title: "Piles", shortcut: "Ctrl+P") { enterMode(.editPiles) }
-                    DSButton(title: "Ideas", shortcut: "Ctrl+T") { enterMode(.editIdeas) }
-                    DSButton(title: "Delete", shortcut: "#") { confirmingDelete = true }
-                }
-                HStack(spacing: DS.Space.sm) {
-                    DSButton(title: "Read", shortcut: "r") { router.push(.read(workId: workId)) }
-                    DSButton(title: "Add Note", shortcut: "Ctrl+N") { addNoteForWork() }
-                    #if os(iOS)
-                    DSButton(title: "+ Photo") { showCamera = true }
-                        .help("Take a photo note for this work")
-                    #endif
-                    DSButton(title: uploading ? uploadingLabel(done: uploadDone, total: uploadTotal) : "Upload Images",
-                             shortcut: "Ctrl+U") { showUploader = true }
-                        .disabled(uploading)
-                    DSButton(title: "Scan Pages") { startScanCapture() }
-                        .disabled(uploading)
-                        .help("Scan annotated pages into review drafts")
-                    DSButton(title: "Import", shortcut: "i") {
-                        enterMode(mode == .importing ? .viewing : .importing)
+            // Wide keeps the established two right-aligned rows;
+            // narrow falls back to one flow of whole buttons.
+            // Labels are fixed-size (DSButton), so ViewThatFits
+            // picks the flow before anything can squeeze (#434).
+            ViewThatFits(in: .horizontal) {
+                VStack(alignment: .trailing, spacing: DS.Space.xs) {
+                    HStack(spacing: DS.Space.sm) {
+                        StarButton(starred: starred, shortcut: "Ctrl+S") { toggleStar() }
+                        ForEach(primaryWorkActions) { workActionButton($0) }
                     }
+                    HStack(spacing: DS.Space.sm) {
+                        ForEach(secondaryWorkActions) { workActionButton($0) }
+                        EntityWebButton(url: state.webURL(path: "work/\(workId)"))
+                    }
+                }
+                FlowLayout(spacing: DS.Space.sm) {
+                    StarButton(starred: starred, shortcut: "Ctrl+S") { toggleStar() }
+                    ForEach(primaryWorkActions + secondaryWorkActions) { workActionButton($0) }
                     EntityWebButton(url: state.webURL(path: "work/\(workId)"))
                 }
             }

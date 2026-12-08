@@ -643,7 +643,12 @@ struct DSButton: View {
         Button(action: action) {
             HStack(spacing: DS.Space.xs) {
                 if let systemImage { Image(systemName: systemImage) }
+                // Buttons never break their labels mid-word: a row
+                // that cannot fit must choose a wrapped layout of
+                // whole buttons, not squeeze text (#434).
                 Text(title)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
         }
         .buttonStyle(DSButtonStyle(
