@@ -1516,6 +1516,21 @@ final class NotesWidgetSnapshotTests: XCTestCase {
                        "a saved non-status choice falls back to the first status pile")
     }
 
+    func testPileWidgetWorkCarriesAuthorLineAndOldSnapshotsStillDecode() throws {
+        let work = WidgetPileWork(id: "w1", name: "Demons", authorLine: "Fyodor Dostoevsky")
+        XCTAssertEqual(work.authorLine, "Fyodor Dostoevsky")
+
+        let legacy = Data(#"{"id":"w0","name":"Legacy Work"}"#.utf8)
+        let decoded = try JSONDecoder().decode(WidgetPileWork.self, from: legacy)
+        XCTAssertNil(decoded.authorLine)
+
+        XCTAssertNil(widgetAuthorLine([nil, "  "]))
+        XCTAssertEqual(widgetAuthorLine(["Ada Lovelace"]), "Ada Lovelace")
+        XCTAssertEqual(widgetAuthorLine(["Ada Lovelace", "Charles Babbage"]),
+                       "Ada Lovelace & Charles Babbage")
+        XCTAssertEqual(widgetAuthorLine(["A", "B", "C"]), "A, B & C")
+    }
+
     func testPileWidgetSnapshotSelectionAndWorksCache() {
         var snapshot = PilesWidgetSnapshot(
             updatedAt: Date(timeIntervalSince1970: 0),

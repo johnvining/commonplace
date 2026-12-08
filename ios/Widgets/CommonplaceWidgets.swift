@@ -94,27 +94,67 @@ struct TimerProvider: TimelineProvider {
     }
 }
 
+/// One header rhythm for every home-screen widget: wordmark,
+/// context title, optional count/status at the trailing edge.
+private struct WidgetHeader: View {
+    let title: String
+    var trailing: String? = nil
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text("C").font(.custom("Georgia", size: 15).weight(.bold))
+            Text(title)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            if let trailing {
+                Text(trailing)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+        }
+    }
+}
+
 struct TimerWidgetView: View {
     let entry: TimerEntry
 
     // iOS replaces widget content with a system "Please adopt
     // containerBackground API" placeholder unless every
     // home-screen widget declares its background (#436).
+    @Environment(\.widgetFamily) private var family
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 5) {
-                Text("C").font(.custom("Georgia", size: 14).weight(.bold))
-                Text("Commonplace").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-            }
+        VStack(alignment: .leading, spacing: 8) {
+            WidgetHeader(title: "Timer")
             if let snap = entry.snapshot, let startedISO = snap.runningStartedAt,
                let started = ISO8601DateFormatter().date(from: startedISO) {
-                Text(snap.runningKind == "reading" ? "READING" : "WRITING")
-                    .font(.system(size: 9, weight: .semibold)).tracking(0.7).foregroundStyle(.secondary)
-                Text(snap.runningLabel ?? snap.runningKey ?? "")
-                    .font(.system(.body, design: .serif).weight(.semibold))
-                    .lineLimit(1)
-                Text(started, style: .timer)
-                    .font(.system(size: 20, weight: .semibold)).monospacedDigit()
+                Spacer(minLength: 0)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(snap.runningKind == "reading" ? "READING" : "WRITING")
+                        .font(.system(size: 9, weight: .semibold)).tracking(0.7).foregroundStyle(.secondary)
+                    Text(snap.runningLabel ?? snap.runningKey ?? "")
+                        .font(.system(.title3, design: .serif).weight(.semibold))
+                        .lineLimit(2)
+                    Text(started, style: .timer)
+                        .font(.system(size: family == .systemSmall ? 24 : 30, weight: .semibold))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
+                Spacer(minLength: 0)
+                if family != .systemSmall {
+                    HStack {
+                        Text("Started")
+                            .font(.caption2).foregroundStyle(.secondary)
+                        Spacer()
+                        Text(started.formatted(date: .omitted, time: .shortened))
+                            .font(.caption2.weight(.medium)).foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                }
             } else if let snap = entry.snapshot, !snap.recents.isEmpty {
                 ForEach(snap.recents.prefix(4), id: \.key) { recent in
                     Button(intent: StartTimerIntent(key: recent.key, label: recent.label, kind: recent.kind)) {
@@ -624,14 +664,22 @@ struct PileProvider: AppIntentTimelineProvider {
         else { return nil }
         return decoded.data.compactMap { work in
             guard let id = work._id, let name = work.name else { return nil }
-            return WidgetPileWork(id: id, name: name)
+            return WidgetPileWork(
+                id: id,
+                name: name,
+                authorLine: widgetAuthorLine((work.authors ?? []).map(\.name))
+            )
         }
     }
 
     private struct PileWorksEnvelope: Decodable {
+        struct AuthorDTO: Decodable {
+            var name: String?
+        }
         struct WorkDTO: Decodable {
             var _id: String?
             var name: String?
+            var authors: [AuthorDTO]?
         }
         var data: [WorkDTO]
     }
@@ -643,39 +691,48 @@ struct ShowPileWidgetView: View {
 
     private var rowLimit: Int {
         switch family {
-        case .systemLarge: return 9
-        case .systemMedium: return 5
+        case .systemLarge: return 7
+        case .systemMedium: return 3
         default: return 3
         }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 5) {
-                Text("C").font(.custom("Georgia", size: 14).weight(.bold))
-                Text(entry.pile?.name ?? "Pile")
-                    .font(.system(size: 11, weight: .semibold))
-                    .lineLimit(1)
-                Spacer()
-                if let pile = entry.pile {
-                    Text("\(pile.works.count)")
-                        .font(.caption2).foregroundStyle(.secondary)
-                }
-            }
+        VStack(alignment: .leading, spacing: 8) {
+            WidgetHeader(
+                title: entry.pile?.name ?? "Pile",
+                trailing: entry.pile.map { "\($0.works.count)" }
+            )
             if let pile = entry.pile {
                 if pile.works.isEmpty {
                     Text("No works in this pile yet.")
                         .font(.footnote).foregroundStyle(.secondary)
                 } else {
-                    ForEach(pile.works.prefix(rowLimit), id: \.id) { work in
-                        Link(destination: URL(string: "commonplace://work/\(work.id)")!) {
-                            Text(work.name)
-                                .font(.system(.footnote, design: .serif))
-                                .italic()
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
+                    VStack(alignment: .leading, spacing: 7) {
+                        ForEach(pile.works.prefix(rowLimit), id: \.id) { work in
+                            Link(destination: URL(string: "commonplace://work/\(work.id)")!) {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(work.name)
+                                        .font(.system(family == .systemLarge ? .callout : .footnote, design: .serif))
+                                        .italic()
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                    if let author = work.authorLine, !author.isEmpty {
+                                        Text(author)
+                                            .font(.caption2.weight(.medium))
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                }
                                 .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                            }
                         }
+                    }
+                    if pile.works.count > rowLimit {
+                        Text("+ \(pile.works.count - rowLimit) more")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary)
                     }
                 }
             } else {

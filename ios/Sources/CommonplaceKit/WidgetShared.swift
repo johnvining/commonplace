@@ -120,11 +120,28 @@ public struct NotesWidgetSnapshot: Codable, Sendable {
 public struct WidgetPileWork: Codable, Sendable, Hashable {
     public var id: String
     public var name: String
+    /// Pre-joined author byline (`A & B`), computed where the work
+    /// is fetched so the extension only renders. Optional so
+    /// snapshots written before this field still decode.
+    public var authorLine: String?
 
-    public init(id: String, name: String) {
+    public init(id: String, name: String, authorLine: String? = nil) {
         self.id = id
         self.name = name
+        self.authorLine = authorLine
     }
+}
+
+/// "A & B" / "A, B & C" from raw author names, or nil when there
+/// are none worth showing. One joining rule for the app refresh,
+/// the pile page cache, and the widget's own fetch.
+public func widgetAuthorLine(_ names: [String?]) -> String? {
+    let clean = names.compactMap { $0?.trimmingCharacters(in: .whitespaces) }
+        .filter { !$0.isEmpty }
+    if clean.isEmpty { return nil }
+    if clean.count == 1 { return clean[0] }
+    if clean.count == 2 { return clean[0] + " & " + clean[1] }
+    return clean.dropLast().joined(separator: ", ") + " & " + clean[clean.count - 1]
 }
 
 /// A pile the user can choose in the Show Pile widget's

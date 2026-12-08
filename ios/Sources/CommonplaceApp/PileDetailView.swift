@@ -228,7 +228,13 @@ struct PileDetailView: View {
             let fetched = await state.nick(type: "pile", id: pileId)
             await MainActor.run { nick = fetched }
             if let w = try? await state.client.pileWorks(id: pileId) {
-                await MainActor.run { works = w; worksLoaded = true }
+                await MainActor.run {
+                    works = w
+                    worksLoaded = true
+                    #if os(iOS)
+                    PilesWidgetRefresher.cacheWorks(w, forPile: pileId)
+                    #endif
+                }
             }
             // Notes fetch themselves in the shared list below.
             let tt = (try? await state.client.listTimeEntries(pile: pileId, limit: 1000)) ?? []
