@@ -304,7 +304,9 @@ struct QuickBarView: View {
             rowIdentifier: A11yID.quickBarSuggestion,
             onPick: { pick($0) },
             onCreate: { createEntity(name: trimmedText) },
-            onHover: { engine.highlighted = $0 }
+            // Hover is selection, not decoration: if the row under
+            // the pointer is highlighted, Enter must open that row.
+            onHover: { engine.highlighted = $0; highlightChosen = true }
         )
         .padding(.top, DS.Space.md)
     }
@@ -335,8 +337,15 @@ struct QuickBarView: View {
     }
 
     private func move(_ delta: Int) {
-        if suggestionRowCount > 0 { highlightChosen = true }
-        engine.move(delta, count: suggestionRowCount)
+        let next = quickBarArrowHighlight(
+            current: engine.highlighted,
+            delta: delta,
+            count: suggestionRowCount,
+            chosen: highlightChosen
+        )
+        highlightChosen = next.chosen
+        engine.highlighted = next.highlighted
+        if suggestionRowCount > 0 { engine.isOpen = true }
     }
 
     /// Web Tab focus semantics (Autocomplete.tsx): Tab enters the

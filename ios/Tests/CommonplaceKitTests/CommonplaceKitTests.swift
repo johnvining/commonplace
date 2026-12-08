@@ -1234,6 +1234,31 @@ final class QuickBarCoreTests: XCTestCase {
         XCTAssertNil(quickBarExactMatchId([], text: "Meditations"))
     }
 
+    func testExactMatchAcceptsUniqueSubtitle() {
+        let options = [
+            (id: "w1", name: "Israel: What Went Wrong?"),
+            (id: "w2", name: "What Went Wrong with Economics"),
+        ]
+        XCTAssertEqual(quickBarExactMatchId(options, text: "what went wrong"), "w1")
+        XCTAssertNil(quickBarExactMatchId([
+            (id: "a", name: "One: Same Subtitle"),
+            (id: "b", name: "Two: Same Subtitle"),
+        ], text: "same subtitle"))
+    }
+
+    func testFirstArrowChoosesVisibleRowInsteadOfAdvancingPastIt() {
+        var state = quickBarArrowHighlight(current: 0, delta: 1, count: 2, chosen: false)
+        XCTAssertEqual(state.highlighted, 0)
+        XCTAssertTrue(state.chosen)
+        state = quickBarArrowHighlight(
+            current: state.highlighted, delta: 1, count: 2, chosen: state.chosen)
+        XCTAssertEqual(state.highlighted, 1)
+
+        let up = quickBarArrowHighlight(current: 0, delta: -1, count: 3, chosen: false)
+        XCTAssertEqual(up.highlighted, 2)
+        XCTAssertTrue(up.chosen)
+    }
+
     /// The enriched unified-search note payload (server
     /// `hybridSearch` populated notes) decodes into the shared
     /// `Note` projection Find renders.

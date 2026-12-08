@@ -144,6 +144,29 @@ final class KeyboardProbeTests: ParityTestCase {
                "Enter on a pile nick opens the pile")
     }
 
+    /// Hover is selection: the row under the pointer is the row
+    /// Enter opens, same as an arrow-chosen row. Before this,
+    /// hover only repainted the highlight and Enter fell through
+    /// to exact-match/find instead of the hovered work.
+    func testQuickBarHoverEnterOpensSuggestion() throws {
+        #if os(iOS)
+        throw XCTSkip("hover QuickBar walk — Mac only")
+        #endif
+        launchSignedIn(theme: "light")
+        app.typeKey("k", modifierFlags: .command)
+        let field = app.descendants(matching: .any)["quickbar.field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        app.typeText("auth")
+        app.typeText("Aris")
+        let suggestion = app.descendants(matching: .any)["quickbar.suggestion"].firstMatch
+        XCTAssertTrue(suggestion.waitForExistence(timeout: 10))
+        suggestion.hover()
+        app.typeKey(XCUIKeyboardKey.return, modifierFlags: [])
+        record("quickbar-hover-enter-opens-author",
+               app.staticTexts["Aristotle"].waitForExistence(timeout: 10),
+               "Enter opens the hovered author, not a category find")
+    }
+
     /// Global single-letter shortcuts must survive a mouse click in
     /// the sidebar: that click puts AppKit's table in the responder
     /// chain, which is exactly where keyboard delivery used to be

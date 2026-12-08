@@ -32,13 +32,46 @@ public func quickBarViewMode(rawText: String) -> String? {
     }
 }
 
-/// Web `openOrSearchEntity` exact test: an option whose trimmed
-/// name equals the trimmed text, case-insensitively. Returns the
-/// match's id, or nil (→ category find).
+private func quickBarNormalizedTitlePart(_ value: String) -> String {
+    value
+        .trimmingCharacters(in: .whitespaces)
+        .lowercased()
+        .trimmingCharacters(in: CharacterSet(charactersIn: "?.!\"'"))
+}
+
+/// Web `openOrSearchEntity` exact test, plus one deliberate
+/// extension: a unique exact subtitle after a title's colon is
+/// also exact ("what went wrong" → "Israel: What Went Wrong?").
+/// This is how people actually name a work whose main title is a
+/// place or person. An ambiguous subtitle never guesses.
 public func quickBarExactMatchId(_ options: [(id: String, name: String)], text: String) -> String? {
-    let wanted = text.trimmingCharacters(in: .whitespaces).lowercased()
+    let wanted = quickBarNormalizedTitlePart(text)
     guard !wanted.isEmpty else { return nil }
-    return options.first {
-        $0.name.trimmingCharacters(in: .whitespaces).lowercased() == wanted
-    }?.id
+    if let full = options.first(where: {
+        quickBarNormalizedTitlePart($0.name) == wanted
+    }) {
+        return full.id
+    }
+    let subtitleMatches = options.filter { option in
+        guard let colon = option.name.firstIndex(of: ":") else { return false }
+        return quickBarNormalizedTitlePart(String(option.name[option.name.index(after: colon)...])) == wanted
+    }
+    return subtitleMatches.count == 1 ? subtitleMatches[0].id : nil
+}
+
+/// One arrow press in the QuickBar. The first press chooses the
+/// row already shown highlighted (Down keeps the first row; Up
+/// goes to the last); only later presses move. Advancing on the
+/// first Down skipped straight past the visible top result.
+public func quickBarArrowHighlight(
+    current: Int,
+    delta: Int,
+    count: Int,
+    chosen: Bool
+) -> (highlighted: Int, chosen: Bool) {
+    guard count > 0 else { return (current, false) }
+    if !chosen {
+        return (delta < 0 ? count - 1 : min(max(current, 0), count - 1), true)
+    }
+    return (min(max(0, current + delta), count - 1), true)
 }

@@ -16,6 +16,30 @@ export function entityDestinationForModifier(modifier: string, id: string): stri
   return modifier === constants.modifiers.scan ? `/work/${id}?scan=1` : `/${modifier}/${id}`
 }
 
+const normalizedTitlePart = (value: string) =>
+  value.trim().toLowerCase().replace(/[?.!"']+$/, '')
+
+// Full-title exact match first; then a unique exact subtitle
+// after a colon ("what went wrong" → "Israel: What Went
+// Wrong?"), which is how the work is naturally named. An
+// ambiguous subtitle never guesses.
+export function quickBarExactMatch(options: any[], text: string) {
+  const wanted = normalizedTitlePart(text || '')
+  if (!wanted) return undefined
+  const fullMatch = options.find(
+    (item: any) => normalizedTitlePart(item?.name ?? '') === wanted
+  )
+  if (fullMatch) return fullMatch._id || fullMatch.id
+
+  const subtitleMatches = options.filter((item: any) => {
+    const name = item?.name ?? ''
+    const colon = name.indexOf(':')
+    return colon >= 0 && normalizedTitlePart(name.slice(colon + 1)) === wanted
+  })
+  if (subtitleMatches.length !== 1) return undefined
+  return subtitleMatches[0]._id || subtitleMatches[0].id
+}
+
 function SearchBar(props: any) {
   const [modifier, setModifier] = useState('')
   const [typedText, setTypedText] = useState('')
@@ -32,10 +56,7 @@ function SearchBar(props: any) {
     try {
       const response = await db.getSuggestions(dbType, text)
       const options = response?.data?.data || []
-      const exactMatch = options.find(
-        (item: any) => item?.name?.trim().toLowerCase() === text.toLowerCase()
-      )
-      const id = exactMatch?._id || exactMatch?.id
+      const id = quickBarExactMatch(options, text)
       props.beforeNavigate()
       if (id) {
         navigate(entityDestinationForModifier(currentModifier, id))
