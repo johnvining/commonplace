@@ -94,6 +94,9 @@ struct TimerProvider: TimelineProvider {
 struct TimerWidgetView: View {
     let entry: TimerEntry
 
+    // iOS replaces widget content with a system "Please adopt
+    // containerBackground API" placeholder unless every
+    // home-screen widget declares its background (#436).
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 5) {
@@ -129,6 +132,7 @@ struct TimerWidgetView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(4)
+        .containerBackground(for: .widget) { Color(.systemBackground) }
         .widgetURL(URL(string: "commonplace://time"))
     }
 }
