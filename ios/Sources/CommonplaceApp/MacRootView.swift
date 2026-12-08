@@ -205,6 +205,25 @@ struct MacRootView: View {
             .navigationSplitViewColumnWidth(min: 180, ideal: DS.Space.sidebarWidth, max: 240)
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 0) {
+                    Button {
+                        router.requestNewNote()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "square.and.pencil")
+                                .font(DS.ui(11)).foregroundStyle(DS.muted)
+                                .frame(width: 16, height: 16)
+                            Text("New Note").font(DS.ui(12)).foregroundStyle(DS.ink)
+                            Spacer()
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .dsHandCursor()
+                    .help("Create a new note (Cmd+N)")
+                    .accessibilityLabel("New Note")
+                    .accessibilityIdentifier("sidebar.newNote")
+                    .padding(.horizontal, DS.Space.lg)
+                    .padding(.vertical, DS.Space.sm)
                     // Visible refresh (#431): pull-to-refresh has
                     // no Mac affordance, and the web's button lives
                     // in its top bar. Rebuilding the detail stack

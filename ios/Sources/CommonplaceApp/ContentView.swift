@@ -101,6 +101,26 @@ struct ContentView: View {
                 .tabItem { Label("More", systemImage: "ellipsis.circle") }
                 .tag(SectionID.more)
         }
+        // One thumb-reachable compose action over every tab root
+        // (#435). Pushed pages keep their own toolbars, so it
+        // retires whenever any section has a page pushed.
+        .overlay(alignment: .bottomTrailing) {
+            if state.isSignedIn && router.stacks.values.allSatisfy(\.isEmpty) {
+                Button { router.requestNewNote() } label: {
+                    Image(systemName: "square.and.pencil")
+                        .font(.system(size: 20, weight: .semibold))
+                        .frame(width: 30, height: 30)
+                }
+                .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.circle)
+                .controlSize(.large)
+                .tint(DS.accent)
+                .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
+                .padding(.trailing, DS.Space.lg)
+                .padding(.bottom, 64)
+                .accessibilityLabel("New Note")
+            }
+        }
         // Ctrl+O / ⌘K / view modes / theme live in the App-level
         // global scope (U4 router); the compact shell owns only
         // Home/Create, which move its tab state via the router.

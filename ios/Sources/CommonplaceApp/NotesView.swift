@@ -103,6 +103,15 @@ struct NotesView: View {
         .keyboardTextInput(searchFocused)
         .toolbar {
             if isActiveSection {
+                if sizeClass == .regular {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button { createNote() } label: {
+                            Label("New Note", systemImage: "square.and.pencil")
+                        }
+                        .accessibilityIdentifier(A11yID.notesNew)
+                        .help("Create a new note (Cmd+N)")
+                    }
+                }
                 ToolbarItem(placement: .primaryAction) {
                     UnifiedViewSelector(mode: $viewMode)
                 }
