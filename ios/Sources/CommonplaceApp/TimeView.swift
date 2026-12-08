@@ -110,7 +110,8 @@ struct TimeView: View {
                 scrollTarget = nil
             }
         }
-        .navigationTitle("Time")
+        .navigationTitle("Timer")
+        .inlineNavigationTitleOnIOS()
         .task { syncControlsFromRunningTimer(); initialLoad() }
         // A timer started on web/phone must show ITS subject/kind
         // here, not whatever the picker last held.
@@ -1147,5 +1148,19 @@ private struct TimeEntryRowView: View {
                 .font(DS.reading(DS.FontSize.md)).foregroundStyle(DS.ink).lineLimit(1)
         }
         .buttonStyle(DSButtonStyle(size: .labelOnly))
+    }
+}
+
+private extension View {
+    /// A large iOS title re-measures as the elapsed timer ticks
+    /// and can visibly flash between presentations. Pinning the
+    /// Timer title inline keeps one stable bar. macOS has no such
+    /// display mode, so this is a no-op there.
+    @ViewBuilder func inlineNavigationTitleOnIOS() -> some View {
+        #if os(iOS)
+        navigationBarTitleDisplayMode(.inline)
+        #else
+        self
+        #endif
     }
 }
