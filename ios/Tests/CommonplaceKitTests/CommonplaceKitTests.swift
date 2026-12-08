@@ -1462,6 +1462,24 @@ final class NotesWidgetSnapshotTests: XCTestCase {
         XCTAssertNil(featuredReviewNote(in: nil, at: base))
     }
 
+    func testStatusPilesScopeShowPileSelection() {
+        let snapshot = PilesWidgetSnapshot(
+            updatedAt: Date(timeIntervalSince1970: 0),
+            piles: [
+                WidgetPile(id: "topic", name: "Economics"),
+                WidgetPile(id: "reading", name: "status: reading"),
+                WidgetPile(id: "toread", name: "Status - To read"),
+                WidgetPile(id: "wordy", name: "Statuses"),
+                WidgetPile(id: "plain", name: " status"),
+            ]
+        )
+        XCTAssertEqual(snapshot.statusPiles.map(\.id), ["reading", "toread", "plain"])
+        XCTAssertEqual(snapshot.statusPile(id: nil)?.id, "reading")
+        XCTAssertEqual(snapshot.statusPile(id: "toread")?.id, "toread")
+        XCTAssertEqual(snapshot.statusPile(id: "topic")?.id, "reading",
+                       "a saved non-status choice falls back to the first status pile")
+    }
+
     func testPileWidgetSnapshotSelectionAndWorksCache() {
         var snapshot = PilesWidgetSnapshot(
             updatedAt: Date(timeIntervalSince1970: 0),

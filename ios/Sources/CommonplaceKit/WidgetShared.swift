@@ -139,6 +139,17 @@ public struct WidgetPile: Codable, Sendable, Hashable {
         self.name = name
         self.works = works
     }
+
+    /// A status pile by the reader's naming convention: the name
+    /// starts with the word "status" (`status: reading`,
+    /// `Status - To read`), not merely letters that begin it.
+    public var isStatusPile: Bool {
+        let lowered = name.trimmingCharacters(in: .whitespaces).lowercased()
+        guard lowered.hasPrefix("status") else { return false }
+        guard lowered.count > "status".count else { return true }
+        let next = lowered[lowered.index(lowered.startIndex, offsetBy: "status".count)]
+        return next == ":" || next == " " || next == "-" || next == "–" || next == "—"
+    }
 }
 
 /// Snapshot for the configurable Show Pile widget. The app keeps
@@ -167,6 +178,21 @@ public struct PilesWidgetSnapshot: Codable, Sendable {
     public func pile(id: String?) -> WidgetPile? {
         guard let id else { return piles.first }
         return piles.first { $0.id == id } ?? piles.first
+    }
+
+    /// Piles offered in the Show Pile widget's picker: the
+    /// reader's status piles (`status: …`) only, so configuration
+    /// is a short list of shelves rather than every pile.
+    public var statusPiles: [WidgetPile] {
+        piles.filter(\.isStatusPile)
+    }
+
+    /// Resolve a configured pile within the status piles, falling
+    /// back to the first of them when the saved choice is missing
+    /// or no longer a status pile.
+    public func statusPile(id: String?) -> WidgetPile? {
+        guard let id else { return statusPiles.first }
+        return statusPiles.first { $0.id == id } ?? statusPiles.first
     }
 
     public mutating func setWorks(_ works: [WidgetPileWork], forPile id: String) {

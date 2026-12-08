@@ -519,7 +519,10 @@ struct PileWidgetEntityQuery: EntityQuery {
     }
 
     private func all() -> [PileWidgetEntity] {
-        (PilesWidgetSnapshot.load()?.piles ?? []).map { PileWidgetEntity(id: $0.id, name: $0.name) }
+        // Selection is status piles only (the reader's shelves);
+        // an older non-status choice no longer resolves and the
+        // widget falls back to the first status pile.
+        (PilesWidgetSnapshot.load()?.statusPiles ?? []).map { PileWidgetEntity(id: $0.id, name: $0.name) }
     }
 }
 
@@ -551,12 +554,12 @@ struct PileProvider: AppIntentTimelineProvider {
 
     private func entry(for configuration: ShowPileConfigurationIntent, allowFetch: Bool) async -> PileEntry {
         var snapshot = PilesWidgetSnapshot.load()
-        var pile = snapshot?.pile(id: configuration.pile?.id)
+        var pile = snapshot?.statusPile(id: configuration.pile?.id)
         if allowFetch, let selected = pile,
            let works = await fetchWorks(pileId: selected.id) {
             snapshot?.setWorks(works, forPile: selected.id)
             if let snapshot { snapshot.save() }
-            pile = snapshot?.pile(id: selected.id)
+            pile = snapshot?.statusPile(id: selected.id)
         }
         return PileEntry(date: Date(), pile: pile)
     }
@@ -630,7 +633,7 @@ struct ShowPileWidgetView: View {
                     }
                 }
             } else {
-                Text("Open Commonplace to load your piles, then edit this widget to choose one.")
+                Text("No status pile found. Name one “status: …”, open Commonplace to refresh, then edit this widget to choose it.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
