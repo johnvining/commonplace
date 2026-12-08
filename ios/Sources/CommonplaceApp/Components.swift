@@ -800,42 +800,64 @@ struct WorkListRow: View {
             .sorted { ($0.name ?? "") < ($1.name ?? "") }
     }
 
+    /// Author, title, original title, and year as one text run,
+    /// matching the web's single inline citation div. Separate
+    /// `Text` views in an HStack each wrap inside their own
+    /// slice, which makes the row ragged (#439).
+    private var citation: Text {
+        var text = Text("")
+        let names = joinAuthorNames(work.authors)
+        if !names.isEmpty {
+            text = text + Text(names + ", ").font(DS.reading(DS.FontSize.lg))
+        }
+        text = text + Text(work.name ?? "(unnamed)")
+            .font(DS.reading(DS.FontSize.lg))
+            .italic()
+        if let original = work.original_name, !original.isEmpty {
+            text = text + Text(" (\(original))")
+                .font(DS.reading(DS.FontSize.lg))
+                .foregroundColor(DS.muted)
+        }
+        if let year = work.year {
+            text = text + Text(" \(formatYear(year))")
+                .font(DS.reading(DS.FontSize.lg))
+                .foregroundColor(DS.muted)
+        }
+        return text
+    }
+
     var body: some View {
         let isStarred = state.pins.contains { $0.type == "work" && $0.id == (work._id ?? "") }
         VStack(alignment: .leading, spacing: 3) {
         HStack(spacing: 8) {
             Image(systemName: "book").font(DS.ui(12)).foregroundStyle(DS.faint)
-            HStack(spacing: 0) {
-                let names = joinAuthorNames(work.authors)
-                if !names.isEmpty { Text(names + ", ").font(DS.reading(DS.FontSize.lg)) }
-                Text(work.name ?? "(unnamed)").italic().font(DS.reading(DS.FontSize.lg))
-                if let orig = work.original_name, !orig.isEmpty {
-                    Text(" (\(orig))").font(DS.reading(DS.FontSize.lg)).foregroundStyle(DS.muted)
-                }
-                if let year = work.year {
-                    Text(" \(formatYear(year))").font(DS.reading(DS.FontSize.lg)).foregroundStyle(DS.muted)
-                }
-            }
-            .foregroundStyle(DS.ink).lineLimit(2)
-            Spacer()
+            citation
+                .foregroundStyle(DS.ink)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
             StarButton(starred: isStarred, variant: .compact, showLabel: false) {
                 if isStarred { state.queueUnpin(type: "work", id: work._id ?? "") }
                 else { state.queuePin(type: "work", id: work._id ?? "", label: work.name, href: "/work/\(work._id ?? "")") }
             }
         }
-        // Web ResultWork meta line: note count, filtered piles, ideas.
+        // Web ResultWork meta line: note count, filtered piles,
+        // and ideas in one full-width wrapping flow. Nesting the
+        // flow beside the count starved it of row width and
+        // stacked tags one per line (#440).
         if work.note_count != nil || !metaPiles.isEmpty || !(work.ideas ?? []).isEmpty {
-            HStack(spacing: 6) {
+            FlowLayout(spacing: 4) {
                 if let n = work.note_count {
-                    Text("\(n) \(n == 1 ? "note" : "notes")").font(DS.ui(12)).foregroundStyle(DS.muted)
+                    Text("\(n) \(n == 1 ? "note" : "notes")")
+                        .font(DS.ui(12))
+                        .foregroundStyle(DS.muted)
+                        .padding(.trailing, 2)
                 }
-                FlowLayout(spacing: 4) {
-                    ForEach(metaPiles, id: \.id) { p in Tag(kind: .pile, name: p.name ?? "") }
-                    ForEach(work.ideas ?? [], id: \.id) { i in
-                        Tag(kind: .idea, name: i.name ?? "")
-                    }
+                ForEach(metaPiles, id: \.id) { p in Tag(kind: .pile, name: p.name ?? "") }
+                ForEach(work.ideas ?? [], id: \.id) { i in
+                    Tag(kind: .idea, name: i.name ?? "")
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.leading, 20)
         }
         }
