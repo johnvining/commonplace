@@ -1170,6 +1170,51 @@ describe('scan batch API', () => {
     expect(drafts[2]).toMatchObject({ text: 'Another passage entirely.', pageLabel: '113' })
   })
 
+  it('extracts pages with bounded parallelism while keeping draft order', async () => {
+    const agent = await authedAgent()
+    const work = await createWork(agent, { name: 'Parallel Pages' })
+    const created = await agent.post('/api/scan/').send({ work: work._id }).expect(201)
+    const batchId = created.body.data._id
+    const names = [1, 2, 3, 4, 5].map((n) => `parallel-${n}.jpg`)
+    for (const name of names) {
+      await agent.put(`/api/scan/${batchId}/pages`).attach('image', Buffer.from('x'), name).expect(201)
+    }
+
+    const { runScanExtraction } = await import('../src/resources/scan/scan.controllers.js')
+    const delays = { 1: 80, 2: 50, 3: 25, 4: 10, 5: 5 }
+    const events = []
+    let active = 0
+    let maxActive = 0
+    const extractor = async (location) => {
+      const pageNumber = Number(fileOf(location).match(/parallel-(\d)\.jpg/)?.[1])
+      events.push(`start:${pageNumber}`)
+      active += 1
+      maxActive = Math.max(maxActive, active)
+      try {
+        await sleep(delays[pageNumber])
+        if (pageNumber === 5) throw new Error('page five failed')
+        return {
+          pageLabel: String(pageNumber),
+          segments: [passage(`Passage ${pageNumber}.`)],
+        }
+      } finally {
+        active -= 1
+        events.push(`end:${pageNumber}`)
+      }
+    }
+
+    const data = await runScanExtraction(batchId, extractor)
+    expect(maxActive).toBe(3)
+    expect(events.indexOf('start:4')).toBeLessThan(events.indexOf('end:1'))
+    expect(data.pages.map((p) => p.extractionStatus)).toEqual([
+      'extracted', 'extracted', 'extracted', 'extracted', 'failed',
+    ])
+    expect(data.drafts.map((d) => d.text)).toEqual([
+      'Passage 1.', 'Passage 2.', 'Passage 3.', 'Passage 4.',
+    ])
+    expect(data.drafts.map((d) => d.pageLabel)).toEqual(['1', '2', '3', '4'])
+  })
+
   it('rebuilds drafts from stored raw extraction without another vision call', async () => {
     const agent = await authedAgent()
     const work = await createWork(agent, { name: 'Raw Rebuild' })

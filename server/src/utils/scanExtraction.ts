@@ -1534,16 +1534,21 @@ export const extractPageWithVision: PageExtractor = async (imagePath) => {
   // Sniffed: non-image bytes fail the page locally (#405) instead of
   // surfacing as a provider 400.
   const imageDataUri = await imageFileAsDataUri(imagePath)
-  // Annotation first, as whole objects; OCR second, with no
-  // selection decisions. The merged raw object is what stored
+  // Annotation detection (whole pencil objects) and printed-text
+  // OCR look at the same photograph but do not depend on each
+  // other, so they run side by side. Verification still waits:
+  // it is grounded in the OCR text and the geometry candidates
+  // built from both. The merged raw object is what stored
   // batches re-normalize from.
-  const annotationRaw = await visionResponsesJson(
-    SCAN_ANNOTATION_PROMPT,
-    imageDataUri,
-    'annotation detection',
-    4000
-  )
-  const ocrRaw = await visionResponsesJson(SCAN_OCR_PROMPT, imageDataUri, 'OCR')
+  const [annotationRaw, ocrRaw] = await Promise.all([
+    visionResponsesJson(
+      SCAN_ANNOTATION_PROMPT,
+      imageDataUri,
+      'annotation detection',
+      4000
+    ),
+    visionResponsesJson(SCAN_OCR_PROMPT, imageDataUri, 'OCR'),
+  ])
   if (!Array.isArray(annotationRaw.annotations)) {
     throw new Error('Scan annotation detection did not return an annotations array')
   }

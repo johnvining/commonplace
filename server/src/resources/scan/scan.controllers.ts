@@ -30,6 +30,12 @@ const httpError = (status: number, message: string) =>
 
 const scansRoot = () => path.join(config.imageStorePath, 'scans')
 
+// Pages in one batch are independent until stitching, so three
+// are extracted at once. Each page's annotation and OCR calls
+// already overlap, so this caps the burst at about six vision
+// calls instead of firing a whole sitting at the provider.
+export const SCAN_PAGE_CONCURRENCY = 3
+
 export const reqCreateScanBatch = async (req: Request) => {
   const body = pickAllowed<{ work: string }>(req.body, ['work'])
   if (!body.work || !mongoose.isValidObjectId(body.work)) {
@@ -181,7 +187,7 @@ export async function runScanExtraction(
   await batch.save()
 
   const pages = await ScanPage.find({ batch: batch._id }).sort({ order: 1 })
-  for (const page of pages) {
+  const extractOnePage = async (page: (typeof pages)[number]) => {
     if (!rerun && page.extractionStatus === 'extracted') {
       // A stored true-raw extraction (paragraphs and lines, not
       // the old normalized stand-in) is re-normalized on rebuild,
@@ -192,7 +198,7 @@ export async function runScanExtraction(
         page.segments = normalizeExtraction(raw).segments
         await page.save()
       }
-      continue
+      return
     }
     page.extractionStatus = 'extracting'
     page.extractionError = undefined
@@ -210,6 +216,21 @@ export async function runScanExtraction(
     }
     await page.save()
   }
+
+  let nextPageIndex = 0
+  const worker = async () => {
+    while (nextPageIndex < pages.length) {
+      const page = pages[nextPageIndex]
+      nextPageIndex += 1
+      await extractOnePage(page)
+    }
+  }
+  await Promise.all(
+    Array.from(
+      { length: Math.min(SCAN_PAGE_CONCURRENCY, pages.length) },
+      () => worker()
+    )
+  )
 
   // Page numbers the camera missed are inferred from their
   // neighbours (flagged as guesses), and a page repeating the
