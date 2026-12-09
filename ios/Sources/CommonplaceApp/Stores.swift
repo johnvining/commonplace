@@ -2,6 +2,9 @@ import Combine
 import Foundation
 import SwiftUI
 import CommonplaceKit
+#if os(macOS)
+import AppKit
+#endif
 #if canImport(ActivityKit)
 import ActivityKit
 #endif
@@ -235,6 +238,12 @@ final class TimerStore: ObservableObject {
     @Published var timerStartedAt: Date?
     /// Minutes logged today (all kinds), shown next to the timer.
     @Published var todayTotalMinutes: Int = 0
+    /// The local day (`yyyy-MM-dd`) `todayTotalMinutes` belongs to
+    /// (#443): the total is zeroed the moment the day rolls over,
+    /// rather than yesterday's number lingering in the menu bar
+    /// until a new timer happens to run.
+    private var todayTotalDay: String?
+    private var dayObservers: [NSObjectProtocol] = []
 
     var clientProvider: (() -> APIClient)?
     var isSignedInProvider: (() -> Bool)?
@@ -261,6 +270,19 @@ final class TimerStore: ObservableObject {
             timerKind = kind
             timerStartedAt = date
         }
+        // #443: midnight (and waking up the next day, which can
+        // carry a machine past it) refreshes the today's total
+        // even while no polling task is running. The store lives
+        // for the app's lifetime, so the tokens are never removed.
+        let refresh: @Sendable (Notification) -> Void = { [weak self] _ in
+            Task { @MainActor in await self?.refreshTodayTotal() }
+        }
+        dayObservers.append(NotificationCenter.default.addObserver(
+            forName: .NSCalendarDayChanged, object: nil, queue: .main, using: refresh))
+        #if os(macOS)
+        dayObservers.append(NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main, using: refresh))
+        #endif
     }
 
     /// Server switch: the persisted timer belongs to the old server.
@@ -268,6 +290,8 @@ final class TimerStore: ObservableObject {
         timerSubjectKey = nil
         timerSubjectLabel = nil
         timerStartedAt = nil
+        todayTotalMinutes = 0
+        todayTotalDay = nil
         UserDefaults.standard.removeObject(forKey: "time_timer_v1")
     }
 
@@ -397,7 +421,13 @@ final class TimerStore: ObservableObject {
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
                 if Task.isCancelled { break }
-                if await syncRunningTimer() { await refreshTodayTotal() }
+                let synced = await syncRunningTimer()
+                // A day rollover also refreshes (#443): the poll
+                // keeps running across sleep, so within seconds of
+                // waking on a new day the menu bar drops yesterday.
+                if synced || todayTotalDay != localDayString() {
+                    await refreshTodayTotal()
+                }
             }
             timerPollTask = nil
         }
@@ -440,12 +470,19 @@ final class TimerStore: ObservableObject {
 
     /// Today's logged total for the menu bar / timer displays.
     func refreshTodayTotal() async {
+        // Zero a stale day's total first (#443), signed in or not
+        // and whether the fetch below succeeds: yesterday's number
+        // is never the right thing to show today.
+        let today = localDayString()
+        if todayTotalDay != today {
+            todayTotalDay = today
+            todayTotalMinutes = 0
+        }
         guard isSignedIn else { return }
-        let f = DateFormatter()
-        f.calendar = Calendar(identifier: .gregorian)
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "yyyy-MM-dd"
-        if let summary = try? await client.timeSummary(date: f.string(from: Date())) {
+        if let summary = try? await client.timeSummary(date: today) {
+            // A fetch straddling midnight reports on the day it
+            // asked about; drop it if that day is already over.
+            guard localDayString() == today else { return }
             todayTotalMinutes = summary.daily?.totalMinutes ?? 0
         }
     }
