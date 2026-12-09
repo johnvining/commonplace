@@ -215,7 +215,7 @@ function Author(props: any) {
             <div className="entity-page-header-left">
               <div className="entity-page-title">{pending.name}</div>
               {(pending.birth_year || pending.death_year) && (
-                <div className="entity-page-byline">
+                <div className="entity-page-byline author-years">
                   {pending.birth_year ? (
                     <>b. <YearSpan year={pending.birth_year} /></>
                   ) : null}
@@ -266,7 +266,7 @@ function Author(props: any) {
       {/* Work List */}
       {works?.map((work: any, workindex: any) => (
         <div key={'work-listing-' + workindex}>
-          <ResultWork work={work} key={'work-' + work._id} />
+          <ResultWork work={work} authorBirthYear={pending.birth_year} authorDeathYear={pending.death_year} key={'work-' + work._id} />
         </div>
       ))}
 
@@ -274,7 +274,7 @@ function Author(props: any) {
         <>
           <div className="entity-page-section-heading">Edited</div>
           {credits.edited.map((work: any) => (
-            <ResultWork work={work} key={'edited-' + work._id} />
+            <ResultWork work={work} authorBirthYear={pending.birth_year} authorDeathYear={pending.death_year} key={'edited-' + work._id} />
           ))}
         </>
       ) : null}
@@ -282,7 +282,7 @@ function Author(props: any) {
         <>
           <div className="entity-page-section-heading">Translated</div>
           {credits.translated.map((work: any) => (
-            <ResultWork work={work} key={'translated-' + work._id} />
+            <ResultWork work={work} authorBirthYear={pending.birth_year} authorDeathYear={pending.death_year} key={'translated-' + work._id} />
           ))}
         </>
       ) : null}

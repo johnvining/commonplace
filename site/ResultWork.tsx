@@ -4,13 +4,14 @@ import work_img from 'url:./icons/work.svg'
 import PileListForItem from './PileListForItem'
 import PinButton from './PinButton'
 import { joinAuthorNames } from './authorsDisplay'
-import { formatYear, wornClass, wornTitle } from './utils'
+import { ageAtYear, formatYear, wornClass, wornTitle } from './utils'
 
 class ResultWork extends React.Component<any, any> {
   state: any = {}
 
   render() {
     var work = this.props.work
+    const authorAge = ageAtYear(this.props.authorBirthYear, work.year, this.props.authorDeathYear)
     var pilesToShow = this.props.work.piles
       ?.filter(
         (pile: any) =>
@@ -33,6 +34,9 @@ class ResultWork extends React.Component<any, any> {
               <em>{work.name}</em>
               {work.original_name ? <span className="work-original-name"> ({work.original_name})</span> : null}
               {work.year ? <span className="result-year">{formatYear(work.year)}</span> : null}
+              {work.year && authorAge !== null ? (
+                <span className="result-author-age">· age {authorAge}</span>
+              ) : null}
             </div>
               <PinButton
                 type="work"

@@ -1270,6 +1270,13 @@ mark.search-highlight {
   font-variant-numeric: tabular-nums;
 }
 
+.result-box .result-author-age {
+  color: var(--faint);
+  margin-left: 6px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 // ---- Image reader ---------------------------------------------------------------------
 
 // A note's image beside its text (Note: overlayMode). Images are usually

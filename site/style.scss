@@ -2119,6 +2119,14 @@ mark.search-highlight {
   line-height: 1.25;
 }
 
+// Birth and death years are metadata beneath an author's name, not
+// a second title at the shared citation-byline size.
+.entity-page-byline.author-years {
+  font-size: var(--font-size-lg);
+  margin-top: 4px;
+  opacity: 0.7;
+}
+
 // Secondary byline row — used on Author for usernames beneath b./d. years.
 .entity-page-byline-secondary {
   font-size: 16px;

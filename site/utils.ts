@@ -42,6 +42,24 @@ const asYear = (v: unknown): number | null => {
   return Number.isFinite(n) ? n : null
 }
 
+// Age in a given calendar year, for an author's age at a work's
+// publication (#444). Negative stored years are BC labels, so a
+// span crossing into AD does not count an invented year zero.
+// A work dated after a known death year gets no age.
+export function ageAtYear(
+  birthYear: number | string | null | undefined,
+  year: number | string | null | undefined,
+  deathYear?: number | string | null | undefined,
+): number | null {
+  const birth = asYear(birthYear)
+  const at = asYear(year)
+  const death = asYear(deathYear)
+  if (birth === null || at === null) return null
+  if (death !== null && at > death) return null
+  const age = at - birth - (birth < 0 && at > 0 ? 1 : 0)
+  return age >= 0 ? age : null
+}
+
 // Short years label for picker rows, to tell same-named records apart
 // (#315). Authors: "1924–2020", "b. 1962", "d. 1980". Ideas and piles:
 // "1947–1991", "1947–", "–1991", or "1783" when both are the same year.

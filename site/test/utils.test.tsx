@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { formatYear, yearsLabel, retiredNickMessage } from '../utils'
+import { ageAtYear, formatYear, yearsLabel, retiredNickMessage } from '../utils'
 
 describe('formatYear', () => {
   it('shows years before 1 as BC (#361)', () => {
@@ -14,6 +14,32 @@ describe('formatYear', () => {
 
   it('applies to year ranges', () => {
     expect(yearsLabel({ birth_year: -384, death_year: -322 })).toBe('384 BC–322 BC')
+  })
+})
+
+describe('ageAtYear (#444)', () => {
+  it('calculates an author age from birth and work years', () => {
+    expect(ageAtYear(1842, 1890)).toBe(48)
+    expect(ageAtYear('1842', '1890')).toBe(48)
+    expect(ageAtYear(1842, 1842)).toBe(0)
+  })
+
+  it('returns no age when either year is missing or the work predates birth', () => {
+    expect(ageAtYear(undefined, 1890)).toBeNull()
+    expect(ageAtYear(1842, '')).toBeNull()
+    expect(ageAtYear('unknown', 1890)).toBeNull()
+    expect(ageAtYear(1842, 1800)).toBeNull()
+  })
+
+  it('handles BC years without inventing a year zero', () => {
+    expect(ageAtYear(-384, -350)).toBe(34)
+    expect(ageAtYear(-4, 65)).toBe(68)
+  })
+
+  it('shows no age for a work dated after a known death year', () => {
+    expect(ageAtYear(-384, -322, -322)).toBe(62)
+    expect(ageAtYear(-384, 2001, -322)).toBeNull()
+    expect(ageAtYear(1842, 2020, 1924)).toBeNull()
   })
 })
 
