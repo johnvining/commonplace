@@ -24,16 +24,31 @@ export interface PageSegment {
   bbox: BBox | null
   markBbox?: BBox | null
   markType?: string
+  markSide?: string
+  markIndex?: number
   wholeParagraph?: boolean
   paragraphIndexes?: number[]
+  // First/last printed words of the lines a margin stroke flanks:
+  // the anchors normalization snaps to sentence boundaries.
+  firstFlankedText?: string
+  lastFlankedText?: string
   continuesToNext?: boolean
   continuesFromPrev?: boolean
+}
+
+export interface ExtractedLine {
+  text: string
+  bbox: BBox | null
 }
 
 export interface ExtractedParagraph {
   index: number
   text: string
   bbox: BBox | null
+  // The paragraph transcription split at its physical line
+  // breaks. Line boxes anchor a partial selection to the lines it
+  // covers instead of leaving its box as one free-form guess.
+  lines?: ExtractedLine[]
   startsMidParagraph?: boolean
   endsMidParagraph?: boolean
 }
@@ -209,7 +224,11 @@ interface WorkingDraft extends StitchedDraft {
   continues: boolean
   firstLabel: string | null
   lastLabel: string | null
-  paragraphIndexes: number[]
+  // Paragraph indexes are only meaningful within their own
+  // photograph, so a stitched draft keeps them per page: index 0
+  // on one photo must never claim a marginalium tied to
+  // paragraph 0 on the next.
+  paragraphIndexesByPage: Record<string, number[]>
   sortKey: number
 }
 
@@ -233,11 +252,43 @@ function marginaliaTarget(
   pageId: string
 ): WorkingDraft | null {
   if (!onPage.length) return null
-  if (seg.paragraphIndexes?.length) {
-    const tied = onPage.find((d) =>
-      d.paragraphIndexes.some((i) => seg.paragraphIndexes!.includes(i))
-    )
-    if (tied) return tied
+  const tiedIndexes = seg.paragraphIndexes?.length
+    ? onPage
+        .map((draft, i) => ({ draft, i }))
+        .filter(({ draft }) =>
+          (draft.paragraphIndexesByPage[pageId] ?? []).some((idx) =>
+            seg.paragraphIndexes!.includes(idx)
+          )
+        )
+        .map(({ i }) => i)
+    : []
+  if (tiedIndexes.length === 1) return onPage[tiedIndexes[0]]
+  if (tiedIndexes.length > 1) {
+    // Several selections can come from one long paragraph. The
+    // paragraph tie no longer chooses among them, so the ink's
+    // height does, with reading order as its fallback.
+    if (seg.bbox) {
+      let best: WorkingDraft | null = null
+      let bestGap = Infinity
+      for (const i of tiedIndexes) {
+        const draft = onPage[i]
+        const box = draft.pages.find((r) => r.page === pageId)?.bbox
+        if (!box) continue
+        const gap = verticalGap(box, seg.bbox)
+        if (gap < bestGap) { bestGap = gap; best = draft }
+      }
+      if (best) return best
+    }
+    let best: WorkingDraft | null = null
+    let bestDist = Infinity
+    for (const i of tiedIndexes) {
+      const d = Math.abs(passageIndexes[i] - segIndex)
+      if (d < bestDist || (d === bestDist && passageIndexes[i] < segIndex)) {
+        bestDist = d
+        best = onPage[i]
+      }
+    }
+    if (best) return best
   }
   if (seg.bbox) {
     let best: WorkingDraft | null = null
@@ -306,9 +357,15 @@ export function stitchPages(pages: readonly StitchPageInput[]): StitchedDraft[] 
         open.lastLabel = page.pageLabel
         open.pageGuessed = open.pageGuessed || Boolean(page.pageGuessed)
         open.continues = Boolean(seg.continuesToNext)
-        open.paragraphIndexes = [
-          ...new Set([...open.paragraphIndexes, ...(seg.paragraphIndexes ?? [])]),
-        ]
+        open.paragraphIndexesByPage = {
+          ...open.paragraphIndexesByPage,
+          [page.pageId]: [
+            ...new Set([
+              ...(open.paragraphIndexesByPage[page.pageId] ?? []),
+              ...(seg.paragraphIndexes ?? []),
+            ]),
+          ],
+        }
         onPage.push(open)
         passageIndexes.push(segIndex)
         return
@@ -324,7 +381,7 @@ export function stitchPages(pages: readonly StitchPageInput[]): StitchedDraft[] 
         continues: Boolean(seg.continuesToNext),
         firstLabel: page.pageLabel,
         lastLabel: page.pageLabel,
-        paragraphIndexes: [...(seg.paragraphIndexes ?? [])],
+        paragraphIndexesByPage: { [page.pageId]: [...(seg.paragraphIndexes ?? [])] },
         sortKey: key(segIndex),
       }
       drafts.push(draft)
@@ -349,7 +406,7 @@ export function stitchPages(pages: readonly StitchPageInput[]): StitchedDraft[] 
           continues: false,
           firstLabel: page.pageLabel,
           lastLabel: page.pageLabel,
-          paragraphIndexes: [...(seg.paragraphIndexes ?? [])],
+          paragraphIndexesByPage: { [page.pageId]: [...(seg.paragraphIndexes ?? [])] },
           sortKey: key(segIndex),
         })
       }
@@ -364,7 +421,7 @@ export function stitchPages(pages: readonly StitchPageInput[]): StitchedDraft[] 
 
   return drafts
     .sort((a, b) => a.sortKey - b.sortKey)
-    .map(({ continues: _c, firstLabel: _f, lastLabel: _l, paragraphIndexes: _p, sortKey: _s, ...draft }) => draft)
+    .map(({ continues: _c, firstLabel: _f, lastLabel: _l, paragraphIndexesByPage: _p, sortKey: _s, ...draft }) => draft)
 }
 
 // Pixel rect for a passage crop, with a little air around the model's

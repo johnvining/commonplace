@@ -59,6 +59,19 @@ describe('overlaysForPage', () => {
     expect(onP2[0].draft._id).toBe('s')
     expect(onP2[0].bbox.height).toBe(0.3)
   })
+
+  it('draws every region a draft has on the shown page', () => {
+    const merged = draft({
+      _id: 'm',
+      pages: [
+        { page: 'p1', bbox: { x: 0.1, y: 0.1, width: 0.8, height: 0.1 } },
+        { page: 'p1', bbox: { x: 0.1, y: 0.6, width: 0.8, height: 0.1 } },
+      ],
+    })
+    const overlays = overlaysForPage([merged] as any, 'p1')
+    expect(overlays.map((o) => o.bbox.y)).toEqual([0.1, 0.6])
+    expect(overlays.map((o) => o.refIndex)).toEqual([0, 1])
+  })
 })
 
 describe('draftPhotoRefs', () => {

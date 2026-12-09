@@ -11,6 +11,7 @@ import { pickAllowed } from '../../utils/pickAllowed.js'
 import { isOcrConfigured } from '../../utils/autoOcr.js'
 import {
   extractPageWithVision,
+  normalizeExtraction,
   type PageExtractor,
 } from '../../utils/scanExtraction.js'
 import {
@@ -169,13 +170,24 @@ export async function runScanExtraction(
 
   const pages = await ScanPage.find({ batch: batch._id }).sort({ order: 1 })
   for (const page of pages) {
-    if (!rerun && page.extractionStatus === 'extracted') continue
+    if (!rerun && page.extractionStatus === 'extracted') {
+      // A stored true-raw extraction (paragraphs and lines, not
+      // the old normalized stand-in) is re-normalized on rebuild,
+      // so normalization fixes reach existing batches without
+      // another vision call.
+      const raw = page.rawExtraction as { paragraphs?: unknown } | null
+      if (raw && typeof raw === 'object' && Array.isArray(raw.paragraphs)) {
+        page.segments = normalizeExtraction(raw).segments
+        await page.save()
+      }
+      continue
+    }
     page.extractionStatus = 'extracting'
     page.extractionError = undefined
     await page.save()
     try {
       const result = await extractor(path.join(config.imageStorePath, page.image))
-      page.rawExtraction = result
+      page.rawExtraction = result.raw ?? result
       page.segments = result.segments
       page.pageLabel = result.pageLabel ?? undefined
       page.pageGuessed = false

@@ -28,15 +28,18 @@ export function draftsMissingPage(drafts: ScanDraft[]): ScanDraft[] {
   return drafts.filter((d) => d.status === 'pending' && !d.pageLabel?.trim())
 }
 
-// Draft regions drawn on one page photo.
+// Draft regions drawn on one page photo. A draft can hold
+// several regions of the same photo (two selections merged in
+// review), and every one of them is drawn.
 export function overlaysForPage(
   drafts: ScanDraft[],
   pageId: string
-): Array<{ draft: ScanDraft; bbox: ScanBBox }> {
-  const out: Array<{ draft: ScanDraft; bbox: ScanBBox }> = []
+): Array<{ draft: ScanDraft; bbox: ScanBBox; refIndex: number }> {
+  const out: Array<{ draft: ScanDraft; bbox: ScanBBox; refIndex: number }> = []
   for (const draft of drafts) {
-    const ref = draft.pages?.find((r) => r.page === pageId)
-    if (ref?.bbox) out.push({ draft, bbox: ref.bbox })
+    draft.pages?.forEach((ref, refIndex) => {
+      if (ref.page === pageId && ref.bbox) out.push({ draft, bbox: ref.bbox, refIndex })
+    })
   }
   return out
 }
@@ -348,9 +351,9 @@ export default function ScanReview() {
                 ) : (
                   <div>Loading photo…</div>
                 )}
-                {overlaysForPage(drafts, selectedPage._id).map(({ draft, bbox }) => (
+                {overlaysForPage(drafts, selectedPage._id).map(({ draft, bbox, refIndex }) => (
                   <div
-                    key={draft._id}
+                    key={`${draft._id}-${refIndex}`}
                     className={
                       'scan-overlay' +
                       (draft._id === focusedDraftId ? ' highlighted' : '') +

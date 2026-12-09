@@ -9,7 +9,13 @@ import {
   joinContinuation,
   stitchPages,
 } from '../src/utils/scanStitch.js'
-import { normalizeBBox, normalizeExtraction } from '../src/utils/scanExtraction.js'
+import {
+  normalizeBBox,
+  normalizeExtraction,
+  selectionFromFlankedAnchors,
+  SCAN_EXTRACTION_PROMPT,
+  SCAN_MODEL,
+} from '../src/utils/scanExtraction.js'
 
 // The vision model is faked per uploaded filename, like autoOcr's OCR.
 const fileOf = (location) => path.basename(location).replace(/^[0-9a-f]{24}-/, '')
@@ -157,6 +163,324 @@ describe('normalizeExtraction / normalizeBBox', () => {
       paragraphIndexes: [0],
       bbox: { x: 0.18, y: 0.1, width: 0.65, height: 0.12 },
       markBbox: { x: 0.85, y: 0.11, width: 0.012, height: 0.1 },
+    })
+  })
+
+  it('cuts a margin line back to the sentences it flanks, not the whole paragraph', () => {
+    const paragraph =
+      'First sentence stays out. The marked sentence begins here and runs over several printed lines until it ends. A later sentence also stays out.'
+    const out = normalizeExtraction({
+      paragraphs: [
+        {
+          index: 0,
+          text: paragraph,
+          textBbox: { x: 180, y: 100, width: 650, height: 300 },
+        },
+      ],
+      segments: [
+        {
+          kind: 'passage',
+          // The model over-reached, as on p. xvi: its text (and a
+          // stray wholeParagraph claim) run past the pencil.
+          text: paragraph,
+          markType: 'margin-line',
+          markSide: 'left',
+          wholeParagraph: true,
+          paragraphIndexes: [0],
+          firstFlankedText: 'marked sentence begins here',
+          lastFlankedText: 'lines until it ends',
+          markBbox: { x: 150, y: 160, width: 10, height: 140 },
+        },
+      ],
+    })
+
+    expect(out.segments).toHaveLength(1)
+    expect(out.segments[0].text).toBe(
+      'The marked sentence begins here and runs over several printed lines until it ends.'
+    )
+    expect(out.segments[0].wholeParagraph).toBe(false)
+    // No textBbox of its own, so the box is the matching slice of
+    // the paragraph box rather than the whole paragraph (p. xvi).
+    expect(out.segments[0].bbox.x).toBe(0.18)
+    expect(out.segments[0].bbox.y).toBeGreaterThan(0.1)
+    expect(out.segments[0].bbox.y + out.segments[0].bbox.height).toBeLessThan(0.4)
+  })
+
+  it('no longer expands a partial margin-bracket text to its paragraph by default', () => {
+    const out = normalizeExtraction({
+      paragraphs: [
+        {
+          index: 0,
+          text: 'A long paragraph of which only this much was bracketed, and then much more followed after the pencil stopped for good.',
+          textBbox: { x: 180, y: 100, width: 650, height: 120 },
+        },
+      ],
+      segments: [
+        {
+          kind: 'passage',
+          text: 'only this much was bracketed',
+          markType: 'margin-bracket',
+          paragraphIndexes: [0],
+          textBbox: { x: 400, y: 120, width: 300, height: 40 },
+        },
+      ],
+    })
+
+    expect(out.segments[0]).toMatchObject({
+      text: 'only this much was bracketed',
+      wholeParagraph: false,
+      bbox: { x: 0.4, y: 0.12, width: 0.3, height: 0.04 },
+    })
+  })
+
+  it('never lets a skinny named textBbox stand for a long passage', () => {
+    const out = normalizeExtraction({
+      segments: [
+        {
+          kind: 'passage',
+          text: 'A passage long enough that twelve thousandths of the photo width cannot contain its words.',
+          markType: 'margin-line',
+          textBbox: { x: 850, y: 550, width: 12, height: 90 },
+        },
+      ],
+    })
+    expect(out.segments[0].bbox).toBeNull()
+    expect(out.segments[0].markBbox).toEqual({ x: 0.85, y: 0.55, width: 0.012, height: 0.09 })
+  })
+
+  it('gives a lone marginalium the paragraph it comments on as its passage', () => {
+    // P. xv: "Facts first" in pencil, no bracket — the draft must
+    // carry the printed text, not "(no passage text)".
+    const out = normalizeExtraction({
+      pageLabel: 'xv',
+      paragraphs: [
+        {
+          index: 0,
+          text: 'The present treatise is an attempt to present a modern version of old doctrines.',
+          textBbox: { x: 180, y: 400, width: 600, height: 200 },
+        },
+      ],
+      segments: [
+        {
+          kind: 'marginalia',
+          text: 'Facts first',
+          paragraphIndexes: [0],
+          textBbox: { x: 800, y: 520, width: 90, height: 60 },
+        },
+      ],
+    })
+    expect(out.segments.map((s) => s.kind)).toEqual(['passage', 'marginalia'])
+    expect(out.segments[0]).toMatchObject({
+      text: 'The present treatise is an attempt to present a modern version of old doctrines.',
+      bbox: { x: 0.18, y: 0.4, width: 0.6, height: 0.2 },
+    })
+
+    const drafts = stitchPages([
+      { pageId: 'p1', pageLabel: 'xv', segments: out.segments },
+    ])
+    expect(drafts).toHaveLength(1)
+    expect(drafts[0]).toMatchObject({
+      kind: 'passage',
+      text: 'The present treatise is an attempt to present a modern version of old doctrines.',
+      take: 'Facts first',
+    })
+  })
+
+  it('snaps flanked anchors over abbreviations and to a whole flanked paragraph', () => {
+    const paragraph =
+      'Values are current, i.e. of the moment, or normal. The marked claim follows at once.'
+    const middle = selectionFromFlankedAnchors(
+      paragraph,
+      'current, i.e. of the moment',
+      'of the moment, or normal'
+    )
+    expect(middle.text).toBe('Values are current, i.e. of the moment, or normal.')
+    expect(
+      selectionFromFlankedAnchors(
+        'Dr. Marshall wrote clearly. The next sentence follows.',
+        'Marshall wrote clearly',
+        'wrote clearly'
+      ).text
+    ).toBe('Dr. Marshall wrote clearly.')
+    const whole = selectionFromFlankedAnchors(paragraph, 'Values are current', 'follows at once')
+    expect(whole.text).toBe(paragraph)
+    expect(selectionFromFlankedAnchors(paragraph, 'not on the page', 'at all')).toBeNull()
+  })
+
+  it('asks the model for both margins and sentence-bounded margin selections', () => {
+    expect(SCAN_MODEL).toBe('gpt-4o')
+    expect(SCAN_EXTRACTION_PROMPT).toMatch(/inventory every non-word pencil selection stroke/)
+    expect(SCAN_EXTRACTION_PROMPT).toMatch(/inner gutter beside the spine may be on either side/)
+    expect(SCAN_EXTRACTION_PROMPT).toMatch(/portion printed on each physical line/)
+    expect(SCAN_EXTRACTION_PROMPT).toMatch(/end of the sentence containing that last flanked line/)
+    expect(SCAN_EXTRACTION_PROMPT).toMatch(/firstFlankedText/)
+    expect(SCAN_EXTRACTION_PROMPT).toMatch(/Continuation is about the reader's selection/)
+    expect(SCAN_EXTRACTION_PROMPT).not.toMatch(/WHOLE PARAGRAPH PLEASE/)
+  })
+
+  it('boxes a partial selection from the physical lines it touches', () => {
+    const lines = [
+      { text: 'First sentence stays out.', textBbox: { x: 180, y: 100, width: 500, height: 40 } },
+      { text: 'The marked sentence begins here and', textBbox: { x: 180, y: 150, width: 520, height: 40 } },
+      { text: 'runs until it ends.', textBbox: { x: 180, y: 200, width: 320, height: 40 } },
+      { text: 'A later sentence also stays out.', textBbox: { x: 180, y: 250, width: 500, height: 40 } },
+    ]
+    const out = normalizeExtraction({
+      paragraphs: [
+        {
+          index: 0,
+          text: lines.map((line) => line.text).join(' '),
+          textBbox: { x: 180, y: 100, width: 520, height: 190 },
+          lines,
+        },
+      ],
+      segments: [
+        {
+          kind: 'passage',
+          text: 'The marked sentence begins here and runs until it ends.',
+          markType: 'margin-line',
+          paragraphIndexes: [0],
+          firstFlankedText: 'marked sentence begins here',
+          lastFlankedText: 'runs until it ends',
+          // The whole-paragraph mistake in box form; the line
+          // boxes for the selected sentences outrank it.
+          textBbox: { x: 180, y: 100, width: 520, height: 190 },
+        },
+      ],
+    })
+
+    expect(out.segments[0].bbox).toEqual({ x: 0.18, y: 0.15, width: 0.52, height: 0.09 })
+  })
+
+  it('derives page-turn flags from the selection, not merely its paragraph', () => {
+    const paragraph = 'Opening sentence. The marked sentence stands alone. Closing sentence.'
+    const segment = (text, firstFlankedText, lastFlankedText) => ({
+      kind: 'passage',
+      text,
+      markType: 'margin-line',
+      paragraphIndexes: [0],
+      firstFlankedText,
+      lastFlankedText,
+      continuesFromPrev: true,
+      continuesToNext: true,
+    })
+    const out = normalizeExtraction({
+      paragraphs: [
+        {
+          index: 0,
+          text: paragraph,
+          textBbox: { x: 180, y: 100, width: 650, height: 300 },
+          startsMidParagraph: true,
+          endsMidParagraph: true,
+        },
+      ],
+      segments: [
+        segment('The marked sentence stands alone.', 'marked sentence stands', 'stands alone'),
+        segment(paragraph, 'Opening sentence', 'Closing sentence'),
+      ],
+    })
+
+    expect(out.segments[0]).toMatchObject({
+      continuesFromPrev: false,
+      continuesToNext: false,
+    })
+    expect(out.segments[1]).toMatchObject({
+      continuesFromPrev: true,
+      continuesToNext: true,
+    })
+  })
+
+  it('recovers an inventoried gutter mark that has no segment', () => {
+    const lines = [
+      { text: 'An opening sentence stays out.', textBbox: { x: 180, y: 400, width: 500, height: 40 } },
+      { text: 'The gutter sentence begins here and', textBbox: { x: 180, y: 450, width: 520, height: 40 } },
+      { text: 'continues to its end.', textBbox: { x: 180, y: 500, width: 340, height: 40 } },
+      { text: 'A closing sentence stays out.', textBbox: { x: 180, y: 550, width: 500, height: 40 } },
+    ]
+    const out = normalizeExtraction({
+      marks: [
+        {
+          markType: 'margin-line',
+          markSide: 'left',
+          markBbox: { x: 40, y: 450, width: 10, height: 90 },
+        },
+      ],
+      paragraphs: [
+        {
+          index: 0,
+          text: lines.map((line) => line.text).join(' '),
+          textBbox: { x: 180, y: 400, width: 520, height: 190 },
+          lines,
+        },
+      ],
+      segments: [],
+    })
+
+    expect(out.segments).toHaveLength(1)
+    expect(out.segments[0]).toMatchObject({
+      kind: 'passage',
+      text: 'The gutter sentence begins here and continues to its end.',
+      markType: 'margin-line',
+      markSide: 'left',
+      markIndex: 0,
+      bbox: { x: 0.18, y: 0.45, width: 0.52, height: 0.09 },
+      markBbox: { x: 0.04, y: 0.45, width: 0.01, height: 0.09 },
+    })
+  })
+
+  it('does not duplicate the same selection reported from both gutters', () => {
+    const segment = (markSide) => ({
+      kind: 'passage',
+      text: 'The same sentence was flanked from both sides.',
+      markType: 'margin-line',
+      markSide,
+      paragraphIndexes: [0],
+      textBbox: { x: 180, y: 200, width: 500, height: 60 },
+    })
+    const out = normalizeExtraction({
+      paragraphs: [
+        {
+          index: 0,
+          text: 'The same sentence was flanked from both sides.',
+          textBbox: { x: 180, y: 200, width: 500, height: 60 },
+        },
+      ],
+      segments: [segment('left'), segment('right')],
+    })
+
+    expect(out.segments).toHaveLength(1)
+  })
+
+  it('uses a lone marginalium height to quote only its neighbouring sentence', () => {
+    const lines = [
+      { text: 'First sentence stays out.', textBbox: { x: 180, y: 100, width: 500, height: 40 } },
+      { text: 'Facts come before theory here.', textBbox: { x: 180, y: 150, width: 500, height: 40 } },
+      { text: 'Last sentence stays out.', textBbox: { x: 180, y: 200, width: 500, height: 40 } },
+    ]
+    const out = normalizeExtraction({
+      paragraphs: [
+        {
+          index: 0,
+          text: lines.map((line) => line.text).join(' '),
+          textBbox: { x: 180, y: 100, width: 500, height: 140 },
+          lines,
+        },
+      ],
+      segments: [
+        {
+          kind: 'marginalia',
+          text: 'Facts first',
+          paragraphIndexes: [0],
+          textBbox: { x: 760, y: 150, width: 110, height: 40 },
+        },
+      ],
+    })
+
+    expect(out.segments.map((s) => s.kind)).toEqual(['passage', 'marginalia'])
+    expect(out.segments[0]).toMatchObject({
+      text: 'Facts come before theory here.',
+      wholeParagraph: false,
+      bbox: { x: 0.18, y: 0.15, width: 0.5, height: 0.04 },
     })
   })
 
@@ -309,6 +633,47 @@ describe('stitchPages', () => {
     expect(drafts[0].pageLabel).toBe('xi–xii')
   })
 
+  it('does not let a paragraph index from one photo claim marginalia on the next', () => {
+    const drafts = stitchPages([
+      {
+        pageId: 'p1',
+        pageLabel: '1',
+        segments: [
+          passage('It starts here and-', {
+            continuesToNext: true,
+            paragraphIndexes: [0],
+          }),
+        ],
+      },
+      {
+        pageId: 'p2',
+        pageLabel: '2',
+        segments: [
+          passage('finishes here.', {
+            continuesFromPrev: true,
+            paragraphIndexes: [1],
+            bbox: { x: 0.1, y: 0.1, width: 0.8, height: 0.1 },
+          }),
+          passage('A separate paragraph.', {
+            paragraphIndexes: [0],
+            bbox: { x: 0.1, y: 0.5, width: 0.8, height: 0.1 },
+          }),
+          marginalia('about the separate one', {
+            paragraphIndexes: [0],
+            bbox: { x: 0.02, y: 0.5, width: 0.06, height: 0.05 },
+          }),
+        ],
+      },
+    ])
+
+    expect(drafts).toHaveLength(2)
+    expect(drafts[0]).toMatchObject({ text: 'It starts here andfinishes here.', take: '' })
+    expect(drafts[1]).toMatchObject({
+      text: 'A separate paragraph.',
+      take: 'about the separate one',
+    })
+  })
+
   it('stands marginalia alone when the page has no marked passage', () => {
     const drafts = stitchPages([
       { pageId: 'p1', pageLabel: '9', segments: [marginalia('whole page is wrong')] },
@@ -385,6 +750,53 @@ describe('scan batch API', () => {
     })
     expect(drafts[1].pages).toHaveLength(2)
     expect(drafts[2]).toMatchObject({ text: 'Another passage entirely.', pageLabel: '113' })
+  })
+
+  it('rebuilds drafts from stored raw extraction without another vision call', async () => {
+    const agent = await authedAgent()
+    const work = await createWork(agent, { name: 'Raw Rebuild' })
+    const created = await agent.post('/api/scan/').send({ work: work._id }).expect(201)
+    const batchId = created.body.data._id
+    const paragraph = 'First sentence. The marked sentence is here. Last sentence.'
+    extractionsByFile = {
+      'raw.jpg': {
+        pageLabel: '5',
+        segments: [passage('Old normalized text.')],
+        raw: {
+          pageLabel: '5',
+          paragraphs: [
+            {
+              index: 0,
+              text: paragraph,
+              textBbox: { x: 100, y: 100, width: 700, height: 200 },
+              lines: [],
+            },
+          ],
+          segments: [
+            {
+              kind: 'passage',
+              text: paragraph,
+              markType: 'margin-line',
+              paragraphIndexes: [0],
+              firstFlankedText: 'marked sentence is here',
+              lastFlankedText: 'sentence is here',
+            },
+          ],
+        },
+      },
+    }
+    await agent
+      .put(`/api/scan/${batchId}/pages`)
+      .attach('image', Buffer.from('not a real jpeg'), 'raw.jpg')
+      .expect(201)
+    await agent.post(`/api/scan/${batchId}/extract`).send({}).expect(200)
+    const first = await untilReview(agent, batchId)
+    expect(first.drafts[0].text).toBe('Old normalized text.')
+
+    extractionsByFile = {}
+    await agent.post(`/api/scan/${batchId}/extract`).send({}).expect(200)
+    const rebuilt = await untilReview(agent, batchId)
+    expect(rebuilt.drafts[0].text).toBe('The marked sentence is here.')
   })
 
   it('serves the page photo for review', async () => {
