@@ -258,6 +258,12 @@ final class AppState: ObservableObject {
     @Published var quickBarOpen = false
     /// Keyboard-shortcuts help overlay (? / Ctrl+/).
     @Published var helpOpen = false
+    /// Settings sheet for the pre-auth gates (login + unreachable):
+    /// the in-app Settings section is unreachable until signed in,
+    /// so a fresh install pointing at localhost could never fix
+    /// its Server URL. The sheet hosts the same SettingsView;
+    /// once signed in, the section/route remains the one host.
+    @Published var settingsPresented = false
 
     /// Cmd+. / Ctrl+[ — the web's Escape substitutes.
     func escapeShortcut() {
@@ -332,6 +338,12 @@ final class AppState: ObservableObject {
         recentNotesCache = []
         pinStore.resetForServerSwitch()
         isSignedIn = false
+        // The verdicts below belong to the OLD server: clearing
+        // them drops the unreachable gate so the login form (with
+        // its Server URL field) shows for the new server instead
+        // of trapping a fresh install behind Retry-forever.
+        unreachable = false
+        authError = nil
         publishWidgetSnapshot()
     }
 
@@ -518,6 +530,9 @@ final class AppState: ObservableObject {
             case .unreachable:
                 unreachable = true
             case .signedOut:
+                // The server answered (401), so it IS reachable:
+                // drop the unreachable gate and show the login form.
+                unreachable = false
                 // Save the exact location (route top of stack), not
                 // just "notes" — sign-in restores it verbatim.
                 if isSignedIn { router.saveCurrentAsPending() }

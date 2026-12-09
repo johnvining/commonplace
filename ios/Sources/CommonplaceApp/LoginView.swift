@@ -71,6 +71,17 @@ struct LoginView: View {
             }
             .listStyle(.plain)
             .navigationTitle("Commonplace")
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        state.settingsPresented = true
+                    } label: {
+                        Label("Settings", systemImage: "gearshape")
+                    }
+                    .help("Settings — server URL, reading size")
+                    .accessibilityLabel("Settings")
+                }
+            }
             // Autofocus the password (web focuses its only field).
             .onAppear { focusedInput = "password" }
         }

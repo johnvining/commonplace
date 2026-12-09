@@ -3,8 +3,10 @@ import CommonplaceKit
 
 /// Settings — a documented **native-only** surface (no web page):
 /// server URL, username, appearance/reading size, change password,
-/// log out / log out everywhere. Single host (U11): this in-app
-/// section/route only; the duplicate macOS Settings scene is gone.
+/// log out / log out everywhere. One view (U11): the in-app
+/// section/route once signed in, and a sheet over the pre-auth
+/// gates (login/unreachable, Mac Cmd+,) so first-run server
+/// setup is reachable; there is still no separate Settings scene.
 struct SettingsView: View {
     @EnvironmentObject var state: AppState
     @State private var message: String?
@@ -70,6 +72,9 @@ struct SettingsView: View {
                 .labelsHidden()
             } header: { DSLabel(text: "Reading size") }
 
+            // Password/account actions need a session; signed out
+            // (pre-auth sheet) only Server + Reading size apply.
+            if state.isSignedIn {
             Section {
                 field("Current password") {
                     SecureField("Current password", text: $oldPassword)
@@ -133,6 +138,7 @@ struct SettingsView: View {
                     Spacer()
                 }
             } header: { DSLabel(text: "Account") }
+            }
 
             if let message {
                 Text(message).font(DS.ui(12)).foregroundStyle(DS.muted)

@@ -47,19 +47,12 @@ struct CommonplaceApp: App {
                             .environmentObject(state)
                     } else if state.unreachable && !state.isSignedIn {
                         // Cold launch offline (or a cold 5xx): the web
-                        // shows Retry, not a login form.
-                        VStack(spacing: 12) {
-                            Text("Can't reach the Commonplace server.")
-                                .font(DS.ui(13)).foregroundStyle(DS.muted)
-                            DSButton(title: "Retry") {
-                                Task {
-                                    await state.validateSession()
-                                    if state.isSignedIn { await state.warmupAfterLogin() }
-                                }
-                            }
-                        }
-                        .padding(24)
-                        .environmentObject(state)
+                        // shows Retry, not a login form. Native must
+                        // ALSO let the user fix the Server URL here —
+                        // a fresh install defaults to localhost and
+                        // Settings/Login sit behind this very gate.
+                        UnreachableView()
+                            .environmentObject(state)
                     } else if state.isSignedIn {
                         ContentView()
                             .environmentObject(state)
@@ -78,6 +71,31 @@ struct CommonplaceApp: App {
                 }
                 OfflineBannerView().environmentObject(state)
                 ToastHostView().environmentObject(state)
+            }
+            // Pre-auth Settings access (login gear, unreachable
+            // screen, Mac Settings… command): one sheet over the
+            // gate so Server URL is always editable. Dismissing
+            // after a URL edit reconnects immediately.
+            .sheet(isPresented: $state.settingsPresented, onDismiss: {
+                state.applyServerSwitch()
+                Task {
+                    await state.validateSession()
+                    if state.isSignedIn { await state.warmupAfterLogin() }
+                }
+            }) {
+                NavigationStack {
+                    SettingsView()
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("Done") { state.settingsPresented = false }
+                            }
+                        }
+                }
+                .environmentObject(state)
+                .environmentObject(state.router)
+                #if os(macOS)
+                .frame(minWidth: 440, minHeight: 420)
+                #endif
             }
             // Appearance follows the OS (user, 2026-12-03): no
             // manual day/night selector anywhere. DS tokens keep
@@ -141,6 +159,20 @@ struct CommonplaceApp: App {
         .defaultSize(width: DS.maxContentWidth, height: 760)
         .commands {
             #if os(macOS)
+            // Standard Mac Settings… (Cmd+,) without a second
+            // Settings host: signed in it opens the in-app section,
+            // signed out it presents the same view as a sheet so
+            // first-run server setup is always reachable.
+            CommandGroup(after: .appInfo) {
+                Button("Settings\u{2026}") {
+                    if state.isSignedIn {
+                        state.router.section = .settings
+                    } else {
+                        state.settingsPresented = true
+                    }
+                }
+                .keyboardShortcut(",", modifiers: .command)
+            }
             CommandGroup(replacing: .newItem) {
                 Button("New Note") {
                     state.router.requestNewNote()
@@ -289,6 +321,63 @@ struct ToastHostView: View {
         .padding(DS.Space.contentMargin)
         .allowsHitTesting(!state.toasts.isEmpty)
         .accessibilityElement(children: .contain)
+    }
+}
+
+/// Cold-launch unreachable gate. Unlike the web's bare Retry, this
+/// is also the first-run setup screen: a fresh install defaults to
+/// localhost, so the Server URL must be editable right here (and
+/// via Settings) or the app can never be configured at all.
+/// Editing the URL debounces into a server switch, which clears
+/// `unreachable` and reveals the login form; Retry/Enter applies
+/// the switch at once and re-checks the session.
+struct UnreachableView: View {
+    @EnvironmentObject var state: AppState
+    @FocusState private var serverFocused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Can't reach the Commonplace server.")
+                .font(DS.ui(13)).foregroundStyle(DS.muted)
+            VStack(alignment: .leading, spacing: 4) {
+                DSLabel(text: "Server URL", variant: .topLevel)
+                TextField("Server URL", text: Binding(get: { state.serverURLString }, set: { state.serverURLString = $0 }))
+                    .dsInput(.topLevel, focused: $serverFocused).font(DS.mono(13))
+                    .autocorrectionDisabled()
+                    .onSubmit { retry() }
+                #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                #endif
+            }
+            Text("First time here? Set your server above (include /api), then Retry.")
+                .font(DS.ui(12)).foregroundStyle(DS.muted)
+            HStack(spacing: 6) {
+                DSButton(title: "Retry") { retry() }
+                DSButton(title: "Settings\u{2026}") { state.settingsPresented = true }
+                DSButton(title: "Go to sign-in") {
+                    state.applyServerSwitch()
+                    state.unreachable = false
+                }
+                Spacer()
+            }
+        }
+        .padding(24)
+        .frame(maxWidth: 460, alignment: .leading)
+        .background(DS.surface)
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.overlay).stroke(DS.hairline, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.overlay))
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(DS.background)
+        .onAppear { serverFocused = true }
+    }
+
+    private func retry() {
+        state.applyServerSwitch()
+        Task {
+            await state.validateSession()
+            if state.isSignedIn { await state.warmupAfterLogin() }
+        }
     }
 }
 
