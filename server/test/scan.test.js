@@ -314,6 +314,8 @@ describe('normalizeExtraction / normalizeBBox', () => {
     expect(SCAN_EXTRACTION_PROMPT).toMatch(/portion printed on each physical line/)
     expect(SCAN_EXTRACTION_PROMPT).toMatch(/end of the sentence containing that last flanked line/)
     expect(SCAN_EXTRACTION_PROMPT).toMatch(/firstFlankedText/)
+    expect(SCAN_EXTRACTION_PROMPT).toMatch(/vertically overlap the top end of that mark's markBbox/)
+    expect(SCAN_EXTRACTION_PROMPT).toMatch(/note beside a later sentence does not select the paragraph's opening sentences/)
     expect(SCAN_EXTRACTION_PROMPT).toMatch(/Continuation is about the reader's selection/)
     expect(SCAN_EXTRACTION_PROMPT).not.toMatch(/WHOLE PARAGRAPH PLEASE/)
   })
@@ -482,6 +484,120 @@ describe('normalizeExtraction / normalizeBBox', () => {
       wholeParagraph: false,
       bbox: { x: 0.18, y: 0.15, width: 0.5, height: 0.04 },
     })
+  })
+
+  it('lets a margin stroke height override anchors that quote the wrong sentences', () => {
+    const lines = [
+      { text: 'The present treatise is an attempt to present a modern version of old doctrines.', textBbox: { x: 180, y: 600, width: 600, height: 40 } },
+      { text: 'Its general scope and purpose are issues are given a bearing, at the end of which the chief practical issues are given a bearing.', textBbox: { x: 180, y: 650, width: 600, height: 40 } },
+      { text: 'In accordance with English traditions, it is held that the function of the science is to collect facts.', textBbox: { x: 180, y: 700, width: 600, height: 40 } },
+    ]
+    const out = normalizeExtraction({
+      marks: [
+        {
+          markType: 'margin-line',
+          markSide: 'right',
+          markBbox: { x: 800, y: 700, width: 10, height: 40 },
+        },
+      ],
+      paragraphs: [
+        {
+          index: 0,
+          text: lines.map((line) => line.text).join(' '),
+          textBbox: { x: 180, y: 600, width: 600, height: 140 },
+          lines,
+        },
+      ],
+      segments: [
+        {
+          kind: 'passage',
+          // The live p. xv failure: the model quoted the two
+          // sentences above the stroke and boxed the blank bottom
+          // margin, while its own mark sat beside the third.
+          text: `${lines[0].text} ${lines[1].text}`,
+          markIndex: 0,
+          markType: 'margin-line',
+          paragraphIndexes: [0],
+          firstFlankedText: 'The present treatise is an attempt',
+          lastFlankedText: 'issues are given a bearing',
+          textBbox: { x: 180, y: 860, width: 600, height: 120 },
+        },
+      ],
+    })
+
+    expect(out.segments).toHaveLength(1)
+    expect(out.segments[0]).toMatchObject({
+      text: lines[2].text,
+      bbox: { x: 0.18, y: 0.7, width: 0.6, height: 0.04 },
+    })
+  })
+
+  it('replaces a wrong companion passage with the sentence beside the handwriting', () => {
+    const lines = [
+      { text: 'The present treatise is an attempt to present a modern version of old doctrines.', textBbox: { x: 180, y: 600, width: 600, height: 40 } },
+      { text: 'Its general scope and purpose are issues are given a bearing, at the end of which the chief practical issues are given a bearing.', textBbox: { x: 180, y: 650, width: 600, height: 40 } },
+      { text: 'In accordance with English traditions, it is held that the function of the science is to collect facts.', textBbox: { x: 180, y: 700, width: 600, height: 40 } },
+    ]
+    const out = normalizeExtraction({
+      paragraphs: [
+        {
+          index: 0,
+          text: lines.map((line) => line.text).join(' '),
+          textBbox: { x: 180, y: 600, width: 600, height: 140 },
+          lines,
+        },
+      ],
+      segments: [
+        {
+          kind: 'passage',
+          text: `${lines[0].text} ${lines[1].text}`,
+          markType: 'none',
+          paragraphIndexes: [0],
+          textBbox: { x: 180, y: 860, width: 600, height: 120 },
+        },
+        {
+          kind: 'marginalia',
+          text: 'Facts first',
+          paragraphIndexes: [0],
+          textBbox: { x: 800, y: 700, width: 100, height: 40 },
+        },
+      ],
+    })
+
+    expect(out.segments.map((s) => s.kind)).toEqual(['passage', 'marginalia'])
+    expect(out.segments[0]).toMatchObject({
+      text: lines[2].text,
+      bbox: { x: 0.18, y: 0.7, width: 0.6, height: 0.04 },
+    })
+  })
+
+  it('boxes anchorless text where it occurs instead of trusting a displaced rectangle', () => {
+    const lines = [
+      { text: 'The present treatise is an attempt to present a modern version of old doctrines.', textBbox: { x: 180, y: 600, width: 600, height: 40 } },
+      { text: 'Its general scope and purpose are indicated in Book I, at the end of which the chief practical issues are given a bearing.', textBbox: { x: 180, y: 650, width: 600, height: 40 } },
+      { text: 'In accordance with English traditions, it is held that the function of the science is to collect facts.', textBbox: { x: 180, y: 700, width: 600, height: 40 } },
+    ]
+    const out = normalizeExtraction({
+      paragraphs: [
+        {
+          index: 0,
+          text: lines.map((line) => line.text).join(' '),
+          textBbox: { x: 180, y: 600, width: 600, height: 140 },
+          lines,
+        },
+      ],
+      segments: [
+        {
+          kind: 'passage',
+          text: `${lines[0].text} ${lines[1].text}`,
+          markType: 'margin-line',
+          paragraphIndexes: [0],
+          textBbox: { x: 180, y: 860, width: 600, height: 120 },
+        },
+      ],
+    })
+
+    expect(out.segments[0].bbox).toEqual({ x: 0.18, y: 0.6, width: 0.6, height: 0.09 })
   })
 
   it('keeps exact underline and marginalia boxes when they only reference a paragraph', () => {

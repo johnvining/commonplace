@@ -40,9 +40,9 @@ export const SCAN_EXTRACTION_PROMPT = [
   'All coordinates are on a 0-1000 grid over the WHOLE uncropped photograph, including anything visible around the page (x,y = top-left). First locate the page corners and the printed text block inside that photograph; coordinates are never relative to the page crop. A textBbox must tightly enclose the printed words selected for that segment and no others, from the leftmost word of its first line to the rightmost word of its last line; when a selection is only part of a paragraph, the box covers only that part, never the whole paragraph. A markBbox must enclose ONLY the pencil strokes. Never swap them: a skinny box around a margin line is a markBbox, not a textBbox.',
   'Before transcribing, inventory every non-word pencil selection stroke in "marks", in reading order. Sweep down the left edge of the text block, then down the right edge, then inside the text for underlines. Both edges matter on every page: the outer margin and the inner gutter beside the spine may be on either side depending on whether the page is left- or right-hand, and a stroke just inside the text block or in a column gutter counts too. The gutter may be narrow, curved, shadowed, partly out of the photo, or partly under a thumb — a faint vertical stroke there is still a mark. Look for vertical lines, square or L-shaped brackets, their short horizontal end ticks, underlines, and highlighting. A pencil stroke broken by less than one printed line is one mark; a clear blank line separates two marks. A page often carries marks on BOTH sides beside different passages, so never stop after the first one. Set markSide by the stroke\'s side of the text block in the photograph.',
   'Then divide the page into its printed paragraphs, in reading order, excluding running heads and the page number. Transcribe each paragraph exactly once in "paragraphs", joining lines broken by the page width and rejoining hyphenated words; startsMidParagraph / endsMidParagraph say whether that paragraph began before this page or finishes after it. Each paragraph\'s "lines" split that same transcription into the portion printed on each physical line, in order, each with a tight box around that line\'s words. Concatenating the line texts with spaces must reproduce "text" exactly: assign a word hyphenated over a line break wholly to the portion for the line where it starts, and do not repeat its tail in the next line\'s portion.',
-  'READER CONVENTION — a pencil bracket or vertical line flanking text selects the printed lines it actually runs beside, and only those lines, even when that is just part of a paragraph. One continuous stroke crossing a paragraph break is ONE segment listing every paragraph index it runs beside; strokes on both sides flanking exactly the same lines are also one segment, not duplicates. Set markIndex to the mark in your inventory, markType to "margin-bracket" (or "margin-line"), and wholeParagraph to true ONLY when the stroke really does flank a whole paragraph on this page. Judge the top and bottom ends of the stroke against individual line heights, using horizontal bracket ticks as exact endpoints when present. If an endpoint falls between two lines, include a line only when the stroke reaches at least its mid-height. Set firstFlankedText to the first few printed words of the topmost flanked line and lastFlankedText to the last few printed words of the bottommost flanked line, copying them exactly from your paragraph transcription. The segment "text" then runs from the start of the sentence containing that first flanked line to the end of the sentence containing that last flanked line — it may complete those sentences, but it never goes beyond them and never runs to the end of a paragraph just because the paragraph continues.',
+  'READER CONVENTION — a pencil bracket or vertical line flanking text selects the printed lines it actually runs beside, and only those lines, even when that is just part of a paragraph. One continuous stroke crossing a paragraph break is ONE segment listing every paragraph index it runs beside; strokes on both sides flanking exactly the same lines are also one segment, not duplicates. Set markIndex to the mark in your inventory, markType to "margin-bracket" (or "margin-line"), and wholeParagraph to true ONLY when the stroke really does flank a whole paragraph on this page. Judge the top and bottom ends of the stroke against individual line heights, using horizontal bracket ticks as exact endpoints when present. If an endpoint falls between two lines, include a line only when the stroke reaches at least its mid-height. Set firstFlankedText to the first few printed words of the topmost flanked line and lastFlankedText to the last few printed words of the bottommost flanked line, copying them exactly from your paragraph transcription. The line containing firstFlankedText must vertically overlap the top end of that mark\'s markBbox, and the line containing lastFlankedText must vertically overlap its bottom end; if they do not, correct the anchors or the markBbox before answering. The segment "text" then runs from the start of the sentence containing that first flanked line to the end of the sentence containing that last flanked line — it may complete those sentences, but it never goes beyond them and never runs to the end of a paragraph just because the paragraph continues.',
   'Underlining or highlighting instead selects exactly the marked words (wholeParagraph false, flanked texts null). One segment per separately marked passage, in reading order. Only for a wholeParagraph segment may "text" be left empty, in which case the paragraph text is used.',
-  'Marginalia: each handwritten note (often faint pencil in margins or between lines) is its own segment with kind "marginalia", its textBbox around the handwriting, markIndex null, and paragraphIndexes naming the printed paragraph it comments on. A marginalium with no bracket or underline of its own still marks the printed sentences at its own height: also emit a passage segment for the sentence or sentences on the lines beside the handwriting, with firstFlankedText / lastFlankedText taken from those lines, unless another passage segment already covers them. A handwritten note must never leave the text it clearly comments on without a passage segment. Skip marks that are not words (lines, ticks, stars) as marginalia. Write [illegible] for a handwritten word you cannot read.',
+  'Marginalia: each handwritten note (often faint pencil in margins or between lines) is its own segment with kind "marginalia", its textBbox around the handwriting, markIndex null, and paragraphIndexes naming the printed paragraph it comments on. A marginalium with no bracket or underline of its own still marks the printed sentences at its own height: also emit a passage segment for the sentence or sentences on the lines beside the handwriting, with firstFlankedText / lastFlankedText taken from those lines, unless another passage segment already covers them. Judge its height by overlap between the handwriting textBbox and printed line boxes, not by which sentences introduce the paragraph\'s topic; a note beside a later sentence does not select the paragraph\'s opening sentences. A handwritten note must never leave the text it clearly comments on without a passage segment. Skip marks that are not words (lines, ticks, stars) as marginalia. Write [illegible] for a handwritten word you cannot read.',
   'Only when the page carries no marks and no marginalia at all, produce one wholeParagraph segment per paragraph, each with its paragraphIndexes set. On a marked page, never add segments for unmarked paragraphs.',
   'Continuation is about the reader\'s selection, not merely its paragraph: set continuesFromPrev only when the stroke or selected sentence reaches the first visible line and that sentence or paragraph began before this page, and continuesToNext only when the stroke or selected sentence reaches the last visible line and runs off the bottom. A stroke that starts or stops in the middle of the page does not continue just because its paragraph crosses a page turn somewhere else.',
   'Before answering, check the mark inventory against both sides of the text block once more, check that every inventoried mark has a segment, that each margin segment stops at the sentence where its stroke stops, and that every textBbox is the union of the selected printed lines and actually contains their first and last words. If you cannot locate the words on the page, set that box to null rather than guessing.',
@@ -253,6 +253,26 @@ function snapRangeToSentences(
   return text ? { text, start, end, source: flat } : null
 }
 
+// Locate a segment's own text inside its referenced paragraphs.
+// This gives even an anchorless segment a character range, so its
+// box can be derived or checked instead of trusting a rectangle
+// that may sit in the blank margin below the text.
+function locatedTextSelection(paragraphText: string, text: string): FlankedSelection | null {
+  const flat = squash(paragraphText)
+  const needle = squash(text)
+  if (!flat || !needle) return null
+  const start = flat.toLowerCase().indexOf(needle.toLowerCase())
+  if (start < 0) return null
+  const end = start + needle.length
+  return { text: flat.slice(start, end), start, end, source: flat }
+}
+
+const rangeOverlapRatio = (a: FlankedSelection, b: FlankedSelection): number => {
+  const overlap = Math.min(a.end, b.end) - Math.max(a.start, b.start)
+  if (overlap <= 0) return 0
+  return overlap / Math.max(1, Math.min(a.end - a.start, b.end - b.start))
+}
+
 // The text between the two flanked lines, snapped outward to
 // sentence boundaries as above.
 export function selectionFromFlankedAnchors(
@@ -404,8 +424,10 @@ function selectionForVerticalSpan(
   const flat = squash(paragraphs.map((p) => p.text).join('\n\n'))
   if (!flat) return null
   const lines = mappedLines(paragraphs)
+  // The reader's endpoint rule: a stroke counts a line only
+  // when it reaches at least that line's mid-height.
   const flankedLines = lines.filter(
-    (line) => verticalOverlap(line.bbox, span) >= line.bbox.height * 0.35
+    (line) => verticalOverlap(line.bbox, span) >= line.bbox.height * 0.5
   )
 
   let rangeStart: number | null = null
@@ -649,18 +671,61 @@ export function normalizeExtraction(raw: unknown): NormalizedExtraction {
       .map((i) => paragraphByIndex.get(i))
       .filter((p): p is ExtractedParagraph => p !== undefined)
     const paragraphText = referenced.map((p) => p.text).join('\n\n')
-    const firstFlankedText = asText(s.firstFlankedText ?? s.first_flanked_text) || undefined
-    const lastFlankedText = asText(s.lastFlankedText ?? s.last_flanked_text) || undefined
+    let firstFlankedText = asText(s.firstFlankedText ?? s.first_flanked_text) || undefined
+    let lastFlankedText = asText(s.lastFlankedText ?? s.last_flanked_text) || undefined
 
     const modelText = asText(s.text)
     let text = modelText
+    let namedTextBox = normalizeBBox(s.textBbox ?? s.textBox ?? s.printedTextBbox)
+    let markBbox =
+      normalizeBBox(s.markBbox ?? s.markBox) ?? inventoriedMark?.markBbox ?? null
+    // A sliver of a box for a long passage is a pencil mark, not
+    // the words — whichever field the model put it in, never let
+    // it become the crop/overlay box.
+    let legacyBox = normalizeBBox(s.bbox ?? s.box)
+    if (namedTextBox && namedTextBox.width <= 0.04 && (modelText || paragraphText).length > 40) {
+      markBbox = markBbox ?? namedTextBox
+      namedTextBox = null
+    }
+    if (!markBbox && !namedTextBox && legacyBox && legacyBox.width <= 0.04 && (modelText || paragraphText).length > 40) {
+      markBbox = legacyBox
+      legacyBox = null
+    }
+
     // Anchors outrank both the model's segment text and a stray
     // wholeParagraph claim: the selection is the sentences the
     // stroke flanks, so an over-long quote is cut back to them.
-    const flanked =
+    // The stroke's own height outranks the anchors when they name
+    // different lines — the p. xv failure was a quote from the
+    // sentences above the stroke the model itself had inventoried
+    // beside a later sentence.
+    const anchorFlanked =
       kind === 'passage' && referenced.length && firstFlankedText && lastFlankedText
         ? selectionFromFlankedAnchors(paragraphText, firstFlankedText, lastFlankedText)
         : null
+    let flanked = anchorFlanked
+    if (
+      kind === 'passage' &&
+      referenced.length &&
+      markBbox &&
+      (markType === 'margin-bracket' || markType === 'margin-line')
+    ) {
+      const vertical = selectionForVerticalSpan(referenced, markBbox)
+      if (vertical) {
+        const lineBased = Boolean(vertical.firstFlankedText && vertical.lastFlankedText)
+        const located = anchorFlanked ?? locatedTextSelection(paragraphText, modelText)
+        const overlap = located ? rangeOverlapRatio(located, vertical.selection) : 0
+        if (
+          !anchorFlanked ||
+          (lineBased && squash(vertical.selection.text) !== squash(anchorFlanked.text)) ||
+          overlap < 0.5
+        ) {
+          flanked = vertical.selection
+          firstFlankedText = vertical.firstFlankedText ?? firstFlankedText
+          lastFlankedText = vertical.lastFlankedText ?? lastFlankedText
+        }
+      }
+    }
     if (flanked) {
       text = flanked.text
       wholeParagraph = squash(text) === squash(paragraphText)
@@ -679,21 +744,6 @@ export function normalizeExtraction(raw: unknown): NormalizedExtraction {
       kind === 'passage' && referenced.length && squash(text) === squash(paragraphText)
         ? referencedBox
         : null
-    let namedTextBox = normalizeBBox(s.textBbox ?? s.textBox ?? s.printedTextBbox)
-    let markBbox =
-      normalizeBBox(s.markBbox ?? s.markBox) ?? inventoriedMark?.markBbox ?? null
-    // A sliver of a box for a long passage is a pencil mark, not
-    // the words — whichever field the model put it in, never let
-    // it become the crop/overlay box.
-    let legacyBox = normalizeBBox(s.bbox ?? s.box)
-    if (namedTextBox && namedTextBox.width <= 0.04 && text.length > 40) {
-      markBbox = markBbox ?? namedTextBox
-      namedTextBox = null
-    }
-    if (!markBbox && !namedTextBox && legacyBox && legacyBox.width <= 0.04 && text.length > 40) {
-      markBbox = legacyBox
-      legacyBox = null
-    }
     // A passage box that barely touches the paragraphs it claims
     // to quote is not a quote box at all (it is usually a margin
     // or the table beside the page); a derived box beats it.
@@ -706,9 +756,21 @@ export function normalizeExtraction(raw: unknown): NormalizedExtraction {
     ) {
       namedTextBox = null
     }
-    const lineBox = flanked && !paragraphBox ? selectionLineBBox(referenced, flanked) : null
+    const locatedSelection =
+      flanked ??
+      (kind === 'passage' && referenced.length
+        ? locatedTextSelection(paragraphText, text)
+        : null)
+    const lineBox =
+      locatedSelection &&
+      !paragraphBox &&
+      (flanked || markType === 'margin-bracket' || markType === 'margin-line')
+        ? selectionLineBBox(referenced, locatedSelection)
+        : null
     const estimatedBox =
-      flanked && !paragraphBox ? estimatedSelectionBBox(referenced, flanked) : null
+      locatedSelection && !paragraphBox
+        ? estimatedSelectionBBox(referenced, locatedSelection)
+        : null
     // A named box far taller than the anchor-bounded selection
     // is the whole-paragraph mistake in box form; keep its
     // horizontal placement but take the selection's height.
@@ -719,7 +781,13 @@ export function normalizeExtraction(raw: unknown): NormalizedExtraction {
           ? { ...estimatedBox, x: namedTextBox.x, width: namedTextBox.width }
           : namedTextBox
         : namedTextBox
-    const bbox = paragraphBox ?? lineBox ?? refinedNamedBox ?? estimatedBox ?? legacyBox
+    const bbox =
+      paragraphBox ??
+      lineBox ??
+      refinedNamedBox ??
+      (markType === 'underline' || markType === 'highlight'
+        ? legacyBox
+        : estimatedBox ?? legacyBox)
 
     // Continuation follows the selection's own position: a
     // selection located inside its paragraphs neither arrives
@@ -728,10 +796,10 @@ export function normalizeExtraction(raw: unknown): NormalizedExtraction {
     const sourceFlat = squash(paragraphText)
     const textFlat = squash(text)
     const locatedStart =
-      flanked?.start ??
+      locatedSelection?.start ??
       (sourceFlat && textFlat ? sourceFlat.toLowerCase().indexOf(textFlat.toLowerCase()) : -1)
     const locatedEnd =
-      flanked?.end ?? (locatedStart >= 0 ? locatedStart + textFlat.length : -1)
+      locatedSelection?.end ?? (locatedStart >= 0 ? locatedStart + textFlat.length : -1)
     const locationKnown = kind === 'passage' && referenced.length > 0 && locatedStart >= 0
     const continuesFromPrev = locationKnown
       ? locatedStart === 0 && Boolean(referenced[0]?.startsMidParagraph)
@@ -823,29 +891,48 @@ export function normalizeExtraction(raw: unknown): NormalizedExtraction {
       .filter((p): p is ExtractedParagraph => p !== undefined)
     if (!tiedParagraphs.length) continue
     const tiedIndexes = new Set(tiedParagraphs.map((p) => p.index))
-    const coveredAtHeight = segments.some(
+    const sameParagraphPassages = segments.filter(
       (other) =>
         other.kind === 'passage' &&
-        (other.paragraphIndexes ?? []).some((idx) => tiedIndexes.has(idx)) &&
-        (!seg.bbox || !other.bbox || verticalGap(other.bbox, seg.bbox) <= 0.04)
+        (other.paragraphIndexes ?? []).some((idx) => tiedIndexes.has(idx))
     )
-    if (coveredAtHeight) continue
-
     const found = seg.bbox ? selectionForVerticalSpan(tiedParagraphs, seg.bbox) : null
     if (found && found.referenced.length) {
+      // Coverage is textual, not just a nearby rectangle: the
+      // wrong passage on p. xv had its box in the blank margin
+      // below the handwriting while quoting the sentences above
+      // it, and the box alone must not claim the note.
+      const overlapWithFound = (other: PageSegment): number => {
+        const located = locatedTextSelection(found.selection.source, other.text)
+        if (located) return rangeOverlapRatio(located, found.selection)
+        return squash(other.text).includes(squash(found.selection.text)) ? 1 : 0
+      }
       const synthesized = segmentFromVerticalSelection(tiedParagraphs, found, {
         markBbox: null,
         markType: 'none',
       })
-      const alreadyQuoted = segments.some(
-        (other) =>
-          other.kind === 'passage' && squash(other.text) === squash(synthesized.text)
-      )
-      if (alreadyQuoted) continue
+      const replaceable =
+        sameParagraphPassages.length === 1 &&
+        sameParagraphPassages[0].markIndex == null &&
+        !sameParagraphPassages[0].markBbox &&
+        (sameParagraphPassages[0].markType === 'none' ||
+          sameParagraphPassages[0].markType === undefined)
+          ? sameParagraphPassages[0]
+          : null
+      if (replaceable && squash(replaceable.text) !== squash(synthesized.text)) {
+        segments[segments.indexOf(replaceable)] = synthesized
+        continue
+      }
+      if (sameParagraphPassages.some((other) => overlapWithFound(other) >= 0.5)) continue
       segments.splice(i, 0, synthesized)
       i++
       continue
     }
+
+    const coveredAtHeight = sameParagraphPassages.some(
+      (other) => !seg.bbox || !other.bbox || verticalGap(other.bbox, seg.bbox) <= 0.04
+    )
+    if (coveredAtHeight) continue
 
     const covered = new Set(
       segments
