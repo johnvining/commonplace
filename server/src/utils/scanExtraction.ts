@@ -26,13 +26,42 @@ import type {
 
 const openai = new OpenAI({
   apiKey: config.secrets.openaikey,
-  timeout: 120_000,
+  timeout: 240_000,
   maxRetries: 3,
 })
 
-// Segmentation and faint pencil are where mini models fail; plain
-// OCR elsewhere stays on gpt-4o-mini.
-export const SCAN_MODEL = 'gpt-4o'
+// Faint pencil, curved pages, and one-line endpoints are where
+// older and mini vision models fail, so every scan pass uses the
+// frontier model. SCAN_FRONTIER_MODEL is kept as an alias for
+// callers that distinguished the verification pass.
+export const SCAN_MODEL = 'gpt-6.2-astra'
+export const SCAN_FRONTIER_MODEL = SCAN_MODEL
+
+export function scanVerificationPrompt(
+  paragraphs: readonly ExtractedParagraph[],
+  candidates: readonly PageSegment[]
+): string {
+  const ocr = paragraphs
+    .map((p) => `[Paragraph ${p.index}] ${p.text}`)
+    .join('\n\n')
+  const candidateList = candidates
+    .map((s, i) => `[Candidate ${i}] ${s.kind}: ${s.text.slice(0, 200)}`)
+    .join('\n')
+  return [
+    'You are verifying notes from a photograph of one printed book page annotated in pencil. Correct text and marginalia pairing matter more than boxes.',
+    'Inspect the image itself. Find each passage the reader actually marked with a bracket, vertical line, underline, or highlight in either margin. A line or bracket selects the printed lines it runs beside, widened only to the sentences touched by its first and last lines. A sentence may begin halfway through a printed line: choose the sentence the stroke and any handwriting actually point to. Handwritten marginalia are the take for the marked passage at the same height; handwriting with no separate stroke selects the sentence or sentences at its own height.',
+    'Ignore dog-ears, folded corners, page edges, spine shadows, fingers, and text from the facing page. Do not create notes for unmarked paragraphs. Do not merge separate marks or separate marginal notes.',
+    'Every quote must be copied exactly from the OCR TEXT below, character for character apart from whitespace. Never complete a sentence from memory, another edition, or general knowledge. If a marked sentence runs off this page, end the quote at the last word present in the OCR TEXT.',
+    'The CANDIDATES below came from a geometry pipeline and may be wrong, missing, or spurious. Use them only as hints; the photograph and OCR TEXT decide.',
+    'Reply with one JSON object only: {"notes":[{"quote":string,"take":string,"firstWords":string,"lastWords":string,"bbox":{"x":int,"y":int,"width":int,"height":int},"confidence":"high"|"medium"|"low"}]}. Coordinates use a 0-1000 grid over the whole photograph and are approximate.',
+    '',
+    'OCR TEXT:',
+    ocr,
+    '',
+    'CANDIDATES:',
+    candidateList || '(none)',
+  ].join('\n')
+}
 
 export const SCAN_ANNOTATION_PROMPT = [
   'You are inspecting a photograph of one printed book page only for pencil annotation. Do not transcribe the printed book text and do not decide passages or notes.',
@@ -979,6 +1008,127 @@ export function buildSegmentsFromAnnotations(
   return sortSegmentsByPosition(dedupePassageSegments(segments))
 }
 
+// Turn frontier verification notes into segments. A note counts
+// only when its quote is actually present in the OCR text (exact,
+// or recoverable from its first/last anchor words), so a model
+// completing a famous sentence from memory cannot enter a quote.
+// Returns null when no note can be grounded, leaving the
+// geometry-built segments in place.
+export function normalizeVerifiedNotes(
+  raw: unknown,
+  paragraphsIn: readonly ExtractedParagraph[],
+  fallbackSegments: readonly PageSegment[]
+): PageSegment[] | null {
+  if (!raw || typeof raw !== 'object') return null
+  const notesRaw = (raw as Record<string, unknown>).notes
+  if (!Array.isArray(notesRaw)) return null
+  const paragraphs = [...paragraphsIn].sort((a, b) => a.index - b.index)
+  if (!paragraphs.length) return null
+  const allText = paragraphs.map((p) => p.text).join('\n\n')
+
+  const segments: PageSegment[] = []
+  const unlocatedTakes: string[] = []
+  for (const item of notesRaw) {
+    if (!item || typeof item !== 'object') continue
+    const note = item as Record<string, unknown>
+    const quote = asText(note.quote ?? note.text)
+    const noteTake = asText(note.take ?? note.marginalia)
+    if (!quote) {
+      if (noteTake) unlocatedTakes.push(noteTake)
+      continue
+    }
+    let located = locatedTextSelection(allText, quote)
+    if (!located) {
+      const words = squash(quote).split(' ').filter(Boolean)
+      const firstWords =
+        asText(note.firstWords ?? note.first_words) || words.slice(0, 6).join(' ')
+      const lastWords =
+        asText(note.lastWords ?? note.last_words) || words.slice(-6).join(' ')
+      if (firstWords && lastWords) {
+        located = selectionFromFlankedAnchors(allText, firstWords, lastWords)
+      }
+    }
+    if (!located) {
+      if (noteTake) unlocatedTakes.push(noteTake)
+      continue
+    }
+    const found: VerticalSelection = {
+      selection: located,
+      referenced: referencedParagraphs(paragraphs, located),
+      bbox:
+        normalizeBBox(note.bbox ?? note.box) ??
+        selectionLineBBox(paragraphs, located) ??
+        estimatedSelectionBBox(paragraphs, located),
+    }
+    if (!found.referenced.length) continue
+    const passage = segmentFromVerticalSelection(
+      paragraphs,
+      found,
+      { markBbox: null, markType: 'none' },
+      { pageSource: true }
+    )
+    segments.push(passage)
+    const take = noteTake
+    if (take) {
+      segments.push({
+        kind: 'marginalia',
+        text: take,
+        bbox: passage.bbox,
+        markBbox: null,
+        markType: 'none',
+        paragraphIndexes: passage.paragraphIndexes,
+        continuesFromPrev: false,
+        continuesToNext: false,
+      })
+    }
+  }
+  if (!segments.some((s) => s.kind === 'passage')) return null
+
+  // Verification is the authority where it grounds a quote, but
+  // it can miss a passage entirely. Keep geometry passages it
+  // does not overlap, and let an ungrounded verified take repair
+  // handwriting the earlier pass could only mark [illegible].
+  const verifiedRanges = segments
+    .filter((s) => s.kind === 'passage')
+    .map((s) => locatedTextSelection(allText, s.text))
+    .filter((r): r is FlankedSelection => r !== null)
+  const verifiedTakes = new Set(
+    segments
+      .filter((s) => s.kind === 'marginalia')
+      .map((s) => squash(s.text).toLowerCase())
+  )
+  const keptFallback: PageSegment[] = []
+  for (const seg of fallbackSegments) {
+    if (seg.continuationOnly) continue
+    if (seg.kind === 'passage') {
+      const located = locatedTextSelection(allText, seg.text)
+      const overlaps =
+        located != null &&
+        verifiedRanges.some((r) => rangeOverlapRatio(located, r) >= 0.3)
+      if (!overlaps) keptFallback.push(seg)
+      continue
+    }
+    if (verifiedTakes.has(squash(seg.text).toLowerCase())) continue
+    if (/\[illegible\]/i.test(seg.text) && unlocatedTakes.length) {
+      keptFallback.push({ ...seg, text: unlocatedTakes.shift()! })
+    } else {
+      keptFallback.push(seg)
+    }
+  }
+  segments.push(...keptFallback)
+
+  // Keep the geometry builder's page-top sentence tail: a
+  // verification note on this page does not replace the evidence
+  // stitching needs to finish a selection from the previous page.
+  const topCandidate = fallbackSegments.find((s) => s.continuationOnly)
+  const hasTopSelection = segments.some(
+    (s) => s.kind === 'passage' && s.startsAtFirstLine
+  )
+  const combined =
+    topCandidate && !hasTopSelection ? [topCandidate, ...segments] : segments
+  return sortSegmentsByPosition(dedupePassageSegments(combined))
+}
+
 export function normalizeExtraction(raw: unknown): NormalizedExtraction {
   const empty: NormalizedExtraction = { pageLabel: null, segments: [] }
   if (!raw || typeof raw !== 'object') return empty
@@ -989,11 +1139,16 @@ export function normalizeExtraction(raw: unknown): NormalizedExtraction {
   // pre-redesign raw has segments and takes the legacy path below.
   if (Array.isArray(r.annotations) && !Array.isArray(r.segments)) {
     const annotations = asAnnotations(r.annotations)
+    const built = buildSegmentsFromAnnotations(annotations, paragraphs)
+    const verified =
+      r.verification != null
+        ? normalizeVerifiedNotes(r.verification, paragraphs, built)
+        : null
     return {
       pageLabel: asLabel(r.pageLabel ?? r.pageNumber ?? r.page),
       paragraphs,
       annotations,
-      segments: buildSegmentsFromAnnotations(annotations, paragraphs),
+      segments: verified ?? built,
     }
   }
   const marks = asMarks(r.marks)
@@ -1327,38 +1482,47 @@ export function normalizeExtraction(raw: unknown): NormalizedExtraction {
 
 export type PageExtractor = (imagePath: string) => Promise<NormalizedExtraction>
 
-async function visionJson(
+// Every scan pass uses the frontier model at original detail.
+// Faint gutter pencil and one-line endpoint judgment are exactly
+// what downscaled detail discards, and the verification pass can
+// only ground quotes against OCR text if that OCR is faithful.
+async function visionResponsesJson(
   prompt: string,
   imageDataUri: string,
-  maxTokens: number,
-  label: string
+  label: string,
+  maxOutputTokens = 16000
 ): Promise<Record<string, unknown>> {
-  const completion = await openai.chat.completions.create({
-    messages: [
+  const response = await openai.responses.create({
+    model: SCAN_MODEL,
+    reasoning: { effort: 'high' },
+    max_output_tokens: maxOutputTokens,
+    input: [
       {
         role: 'user',
         content: [
-          { type: 'text', text: prompt },
+          { type: 'input_text', text: prompt },
           {
-            type: 'image_url',
-            // Faint gutter pencil and one-line endpoint judgment
-            // are exactly what low/auto detail discards.
-            image_url: { url: imageDataUri, detail: 'high' },
+            type: 'input_image',
+            image_url: imageDataUri,
+            // The installed SDK types predate original detail;
+            // the API accepts it for this model.
+            detail: 'original' as unknown as 'high',
           },
         ],
       },
     ],
-    model: SCAN_MODEL,
-    response_format: { type: 'json_object' },
-    temperature: 0,
-    max_tokens: maxTokens,
   })
-  const content = completion.choices[0]?.message.content ?? ''
+  const content = response.output_text ?? ''
   let parsed: unknown
   try {
     parsed = JSON.parse(content)
   } catch {
-    throw new Error(`Scan ${label} did not return valid JSON`)
+    const start = content.indexOf('{')
+    const end = content.lastIndexOf('}')
+    if (start < 0 || end <= start) {
+      throw new Error(`Scan ${label} did not return valid JSON`)
+    }
+    parsed = JSON.parse(content.slice(start, end + 1))
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Error(`Scan ${label} did not return a JSON object`)
@@ -1373,13 +1537,13 @@ export const extractPageWithVision: PageExtractor = async (imagePath) => {
   // Annotation first, as whole objects; OCR second, with no
   // selection decisions. The merged raw object is what stored
   // batches re-normalize from.
-  const annotationRaw = await visionJson(
+  const annotationRaw = await visionResponsesJson(
     SCAN_ANNOTATION_PROMPT,
     imageDataUri,
-    4000,
-    'annotation detection'
+    'annotation detection',
+    4000
   )
-  const ocrRaw = await visionJson(SCAN_OCR_PROMPT, imageDataUri, 16000, 'OCR')
+  const ocrRaw = await visionResponsesJson(SCAN_OCR_PROMPT, imageDataUri, 'OCR')
   if (!Array.isArray(annotationRaw.annotations)) {
     throw new Error('Scan annotation detection did not return an annotations array')
   }
@@ -1391,5 +1555,25 @@ export const extractPageWithVision: PageExtractor = async (imagePath) => {
     annotations: annotationRaw.annotations,
     paragraphs: ocrRaw.paragraphs,
   }
-  return { ...normalizeExtraction(raw), raw }
+  const normalized = normalizeExtraction(raw)
+  // Text-first verification over the geometry candidates. A
+  // failure here (model unavailable, bad JSON) keeps the
+  // geometry result rather than failing the page.
+  if (normalized.paragraphs?.length && annotationRaw.annotations.length) {
+    try {
+      const verification = await visionResponsesJson(
+        scanVerificationPrompt(normalized.paragraphs, normalized.segments),
+        imageDataUri,
+        'verification'
+      )
+      const rawWithVerification = { ...raw, verification }
+      return { ...normalizeExtraction(rawWithVerification), raw: rawWithVerification }
+    } catch (err) {
+      console.error(
+        'scan verification failed',
+        err instanceof Error ? err.message : err
+      )
+    }
+  }
+  return { ...normalized, raw }
 }

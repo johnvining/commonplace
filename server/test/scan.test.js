@@ -12,6 +12,7 @@ import {
 import {
   normalizeBBox,
   normalizeExtraction,
+  normalizeVerifiedNotes,
   selectionFromFlankedAnchors,
   SCAN_ANNOTATION_PROMPT,
   SCAN_OCR_PROMPT,
@@ -308,8 +309,130 @@ describe('normalizeExtraction / normalizeBBox', () => {
     expect(selectionFromFlankedAnchors(paragraph, 'not on the page', 'at all')).toBeNull()
   })
 
+  it('lets verified frontier notes replace a wrong geometry quote and pair the take', () => {
+    const lines = [
+      { text: 'Some of the best work of the present generation has indeed appeared at first sight to be antagonistic.', textBbox: { x: 180, y: 300, width: 600, height: 40 } },
+      { text: 'The present treatise is an attempt to present a modern version of old doctrines.', textBbox: { x: 180, y: 600, width: 600, height: 40 } },
+      { text: 'Its general scope and purpose are indicated in Book I, at the end of which the chief practical issues are given a bearing.', textBbox: { x: 180, y: 650, width: 600, height: 40 } },
+      { text: 'In accordance with English traditions, it is held that the function of the science is to collect facts.', textBbox: { x: 180, y: 700, width: 600, height: 40 } },
+    ]
+    const out = normalizeExtraction({
+      pageLabel: 'xv',
+      annotations: [],
+      paragraphs: [
+        {
+          index: 0,
+          text: lines.map((line) => line.text).join(' '),
+          textBbox: { x: 180, y: 300, width: 600, height: 440 },
+          lines,
+        },
+      ],
+      verification: {
+        notes: [
+          {
+            quote: lines[3].text,
+            take: 'Facts first',
+            bbox: { x: 180, y: 700, width: 600, height: 40 },
+          },
+        ],
+      },
+    })
+
+    expect(out.segments.map((s) => s.kind)).toEqual(['passage', 'marginalia'])
+    expect(out.segments[0].text).toBe(lines[3].text)
+    const drafts = stitchPages([
+      { pageId: 'pxv', pageLabel: 'xv', segments: out.segments },
+    ])
+    expect(drafts).toHaveLength(1)
+    expect(drafts[0]).toMatchObject({ text: lines[3].text, take: 'Facts first' })
+  })
+
+  it('keeps non-overlapping geometry passages and repairs an illegible take from verification', () => {
+    const sentences = [
+      'Some of the best work of the present generation has indeed appeared.',
+      'In accordance with English traditions, it is held that the function of the science is to collect facts.',
+      'Under the guidance of Cournot, I was led to attach great importance to increments.',
+    ]
+    const paragraphs = [
+      {
+        index: 0,
+        text: sentences.join(' '),
+        bbox: { x: 0.18, y: 0.1, width: 0.6, height: 0.6 },
+        lines: sentences.map((text, i) => ({
+          text,
+          bbox: { x: 0.18, y: 0.1 + i * 0.2, width: 0.6, height: 0.04 },
+        })),
+      },
+    ]
+    const fallback = [
+      passage(sentences[0], {
+        paragraphIndexes: [0],
+        bbox: { x: 0.18, y: 0.1, width: 0.6, height: 0.04 },
+      }),
+      passage(sentences[2], {
+        paragraphIndexes: [0],
+        bbox: { x: 0.18, y: 0.5, width: 0.6, height: 0.04 },
+      }),
+      marginalia('[illegible]', { paragraphIndexes: [0] }),
+    ]
+    const out = normalizeVerifiedNotes(
+      {
+        notes: [
+          { quote: sentences[1], take: 'Facts first' },
+          { quote: '', take: 'Marginal' },
+        ],
+      },
+      paragraphs,
+      fallback
+    )
+
+    expect(out.filter((s) => s.kind === 'passage').map((s) => s.text)).toEqual(sentences)
+    expect(out.filter((s) => s.kind === 'marginalia').map((s) => s.text).sort()).toEqual([
+      'Facts first',
+      'Marginal',
+    ])
+  })
+
+  it('ignores a verified quote that is not in the OCR text', () => {
+    const out = normalizeExtraction({
+      pageLabel: 'xv',
+      annotations: [],
+      paragraphs: [
+        {
+          index: 0,
+          text: 'In accordance with English traditions, it is held that the Laws of',
+          textBbox: { x: 180, y: 700, width: 600, height: 40 },
+          lines: [
+            {
+              text: 'In accordance with English traditions, it is held that the Laws of',
+              textBbox: { x: 180, y: 700, width: 600, height: 40 },
+            },
+          ],
+          endsMidParagraph: true,
+        },
+      ],
+      verification: {
+        notes: [
+          {
+            quote:
+              'In accordance with English traditions, it is held that the Laws of Economics are statements of tendencies.',
+            take: 'Facts first',
+          },
+        ],
+      },
+    })
+
+    // The completion came from outside the photograph, so the
+    // geometry fallback (here: the unmarked-page paragraph) wins.
+    expect(out.segments).toHaveLength(1)
+    expect(out.segments[0].text).toBe(
+      'In accordance with English traditions, it is held that the Laws of'
+    )
+    expect(out.segments[0].text).not.toMatch(/statements of tendencies/)
+  })
+
   it('separates whole-object annotation detection from printed-text OCR', () => {
-    expect(SCAN_MODEL).toBe('gpt-4o')
+    expect(SCAN_MODEL).toBe('gpt-6.2-astra')
     expect(SCAN_ANNOTATION_PROMPT).toMatch(/every pencil annotation as one whole object/)
     expect(SCAN_ANNOTATION_PROMPT).toMatch(/inner gutter beside the spine may be on either side/)
     expect(SCAN_ANNOTATION_PROMPT).toMatch(/endpointTop/)
