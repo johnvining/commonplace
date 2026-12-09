@@ -30,12 +30,12 @@ const openai = new OpenAI({
   maxRetries: 3,
 })
 
-// Faint pencil, curved pages, and one-line endpoints are where
-// older and mini vision models fail, so every scan pass uses the
-// frontier model. SCAN_FRONTIER_MODEL is kept as an alias for
-// callers that distinguished the verification pass.
-export const SCAN_MODEL = 'gpt-6.2-astra'
-export const SCAN_FRONTIER_MODEL = SCAN_MODEL
+// Sol matched Astra's final passages on the Marshall benchmark
+// at much lower cost, so it runs every scan pass. Keep the
+// frontier model named for callers that distinguished it.
+export const SCAN_MODEL = 'gpt-6.2-sol'
+export const SCAN_FRONTIER_MODEL = 'gpt-6.2-astra'
+export const SCAN_REASONING_EFFORT = 'medium' as const
 
 export function scanVerificationPrompt(
   paragraphs: readonly ExtractedParagraph[],
@@ -1482,10 +1482,10 @@ export function normalizeExtraction(raw: unknown): NormalizedExtraction {
 
 export type PageExtractor = (imagePath: string) => Promise<NormalizedExtraction>
 
-// Every scan pass uses the frontier model at original detail.
-// Faint gutter pencil and one-line endpoint judgment are exactly
-// what downscaled detail discards, and the verification pass can
-// only ground quotes against OCR text if that OCR is faithful.
+// Every scan pass uses SCAN_MODEL at original detail. Faint
+// gutter pencil and one-line endpoint judgment are exactly what
+// downscaled detail discards, and the verification pass can only
+// ground quotes against OCR text if that OCR is faithful.
 async function visionResponsesJson(
   prompt: string,
   imageDataUri: string,
@@ -1494,7 +1494,7 @@ async function visionResponsesJson(
 ): Promise<Record<string, unknown>> {
   const response = await openai.responses.create({
     model: SCAN_MODEL,
-    reasoning: { effort: 'high' },
+    reasoning: { effort: SCAN_REASONING_EFFORT },
     max_output_tokens: maxOutputTokens,
     input: [
       {

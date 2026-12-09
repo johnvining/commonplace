@@ -16,7 +16,9 @@ import {
   selectionFromFlankedAnchors,
   SCAN_ANNOTATION_PROMPT,
   SCAN_OCR_PROMPT,
+  SCAN_FRONTIER_MODEL,
   SCAN_MODEL,
+  SCAN_REASONING_EFFORT,
 } from '../src/utils/scanExtraction.js'
 
 // The vision model is faked per uploaded filename, like autoOcr's OCR.
@@ -432,7 +434,9 @@ describe('normalizeExtraction / normalizeBBox', () => {
   })
 
   it('separates whole-object annotation detection from printed-text OCR', () => {
-    expect(SCAN_MODEL).toBe('gpt-6.2-astra')
+    expect(SCAN_MODEL).toBe('gpt-6.2-sol')
+    expect(SCAN_REASONING_EFFORT).toBe('medium')
+    expect(SCAN_FRONTIER_MODEL).toBe('gpt-6.2-astra')
     expect(SCAN_ANNOTATION_PROMPT).toMatch(/every pencil annotation as one whole object/)
     expect(SCAN_ANNOTATION_PROMPT).toMatch(/inner gutter beside the spine may be on either side/)
     expect(SCAN_ANNOTATION_PROMPT).toMatch(/endpointTop/)
