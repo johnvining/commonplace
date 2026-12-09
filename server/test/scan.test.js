@@ -1226,6 +1226,40 @@ describe('scan batch API', () => {
     expect(res.body.toString()).toBe('not a real jpeg')
   })
 
+  it('serves an SDR display copy without an HDR gain map', async () => {
+    const agent = await authedAgent()
+    const work = await createWork(agent, { name: 'HDR Page' })
+    const created = await agent.post('/api/scan/').send({ work: work._id }).expect(201)
+    const batchId = created.body.data._id
+    const sharp = (await import('sharp')).default
+    const width = 64
+    const height = 32
+    const raw = Buffer.alloc(width * height * 3 * 2)
+    for (let i = 0; i < width * height; i++) {
+      const value = Math.round(((i % width) / (width - 1)) * 65535)
+      raw.writeUInt16LE(value, i * 6)
+      raw.writeUInt16LE(Math.round(value / 2), i * 6 + 2)
+      raw.writeUInt16LE(65535 - value, i * 6 + 4)
+    }
+    const hdr = await sharp(raw, { raw: { width, height, channels: 3, depth: 'ushort' } })
+      .withGainMap()
+      .jpeg({ quality: 95 })
+      .toBuffer()
+    expect((await sharp(hdr).metadata()).gainMap).toBeDefined()
+
+    const uploaded = await agent
+      .put(`/api/scan/${batchId}/pages`)
+      .attach('image', hdr, 'hdr.jpg')
+      .expect(201)
+    const res = await agent
+      .get(`/api/scan/${batchId}/pages/${uploaded.body.data._id}/image`)
+      .expect(200)
+    expect(res.headers['content-type']).toMatch(/^image\/jpeg/)
+    const meta = await sharp(res.body).metadata()
+    expect(meta).toMatchObject({ format: 'jpeg', width, height, space: 'srgb', depth: 'uchar' })
+    expect(meta.gainMap).toBeUndefined()
+  })
+
   it('guesses a missed page number from its neighbours, flagged', async () => {
     const agent = await authedAgent()
     const work = await createWork(agent, { name: 'Survey' })

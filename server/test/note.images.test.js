@@ -101,6 +101,36 @@ describe('note images', () => {
       const res = await agent.get(`/api/note/${note._id}/images/1`).expect(200)
       expect(res.body.toString()).toBe('hello-world-bytes')
     })
+
+    it('returns an SDR copy without an HDR gain map', async () => {
+      const agent = await authedAgent()
+      const note = await createNote(agent, { title: 'HDR' })
+      const sharp = (await import('sharp')).default
+      const width = 64
+      const height = 32
+      const raw = Buffer.alloc(width * height * 3 * 2)
+      for (let i = 0; i < width * height; i++) {
+        const value = Math.round(((i % width) / (width - 1)) * 65535)
+        raw.writeUInt16LE(value, i * 6)
+        raw.writeUInt16LE(Math.round(value / 2), i * 6 + 2)
+        raw.writeUInt16LE(65535 - value, i * 6 + 4)
+      }
+      const hdr = await sharp(raw, { raw: { width, height, channels: 3, depth: 'ushort' } })
+        .withGainMap()
+        .jpeg({ quality: 95 })
+        .toBuffer()
+      expect((await sharp(hdr).metadata()).gainMap).toBeDefined()
+      await agent
+        .put(`/api/note/${note._id}/image`)
+        .attach('image', hdr, 'hdr.jpg')
+        .expect(200)
+
+      const res = await agent.get(`/api/note/${note._id}/images/1`).expect(200)
+      expect(res.headers['content-type']).toMatch(/^image\/jpeg/)
+      const meta = await sharp(res.body).metadata()
+      expect(meta).toMatchObject({ format: 'jpeg', width, height, space: 'srgb', depth: 'uchar' })
+      expect(meta.gainMap).toBeUndefined()
+    })
   })
 
   describe('DELETE /api/note/:id/image/', () => {

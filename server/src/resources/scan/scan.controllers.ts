@@ -9,6 +9,7 @@ import Note from '../note/note.model.js'
 import { ScanBatch, ScanPage, ScanDraft } from './scan.model.js'
 import { pickAllowed } from '../../utils/pickAllowed.js'
 import { isOcrConfigured } from '../../utils/autoOcr.js'
+import { sdrDisplayJpeg } from '../../utils/imageDisplay.js'
 import {
   extractPageWithVision,
   normalizeExtraction,
@@ -146,18 +147,29 @@ export const reqGetScanPageImage = async (req: Request, res: Response) => {
       return
     }
     res.set('Cache-Control', 'private, max-age=3600')
-    res.sendFile(path.join(config.imageStorePath, page.image))
+    const imagePath = path.join(config.imageStorePath, page.image)
+    // The stored photo stays untouched for extraction, but the
+    // review screen gets its SDR base rendition: an HDR gain
+    // map renders far brighter than the page around it.
+    const displayJpeg = await sdrDisplayJpeg(imagePath)
+    if (displayJpeg) {
+      res.type('jpg').send(displayJpeg)
+      return
+    }
+    res.sendFile(imagePath)
   } catch (e) {
     console.error(e)
     res.status(400).json({ message: 'Could not read the image' })
   }
 }
 
-// Run extraction over a batch's un-extracted pages, then rebuild the
-// pending drafts from the stitched result. Sequential per page: a
-// batch is one reader's sitting, and serial calls keep us well under
-// vision rate limits. Exported with the extractor injectable so
-// tests never touch the real API.
+// Run extraction over a batch's un-extracted pages, then rebuild
+// the pending drafts from the stitched result. Pages are
+// independent until they are re-read in reading order for
+// stitching, so a bounded worker pool can extract them in
+// parallel without later pages waiting behind one slow photo.
+// Exported with the extractor injectable so tests never touch
+// the real API.
 export async function runScanExtraction(
   batchId: string,
   extractor: PageExtractor = extractPageWithVision,

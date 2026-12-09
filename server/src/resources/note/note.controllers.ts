@@ -24,6 +24,7 @@ import { deleteEntity } from '../../utils/deleteEntity.js'
 import { sanitizeSearchInput, escapeRegexInput, wordPrefixFilter } from '../../utils/searchInput.js'
 import { pickAllowed } from '../../utils/pickAllowed.js'
 import { autoOcrNote, isOcrConfigured } from '../../utils/autoOcr.js'
+import { sdrDisplayJpeg } from '../../utils/imageDisplay.js'
 import type { Request, Response } from 'express'
 import { findEntityNotesPage } from '../../utils/pagination.js'
 import mongoose, { isValidObjectId } from 'mongoose'
@@ -412,9 +413,17 @@ export const reqGetImageForNote = async function (req: Request, res: Response) {
     }
     // Browser-side cache for blob URL fetches — images are immutable per path.
     res.set('Cache-Control', 'private, max-age=3600')
-    res.sendFile(
+    const imagePath =
       config.imageStorePath + '/' + note.images[Number(req.params.image) - 1]
-    )
+    // Only HDR originals are re-encoded. Their SDR base rendition
+    // sits at the same brightness as the rest of the app, while
+    // screenshots and other SDR images keep their exact bytes.
+    const displayJpeg = await sdrDisplayJpeg(imagePath, { onlyIfHdr: true })
+    if (displayJpeg) {
+      res.type('jpg').send(displayJpeg)
+      return
+    }
+    res.sendFile(imagePath)
   } catch (e) {
     console.error(e)
     res.status(400).json({ message: 'Could not read the image: ' + (e instanceof Error ? e.message : String(e)) })
