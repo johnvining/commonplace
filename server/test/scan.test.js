@@ -13,7 +13,8 @@ import {
   normalizeBBox,
   normalizeExtraction,
   selectionFromFlankedAnchors,
-  SCAN_EXTRACTION_PROMPT,
+  SCAN_ANNOTATION_PROMPT,
+  SCAN_OCR_PROMPT,
   SCAN_MODEL,
 } from '../src/utils/scanExtraction.js'
 
@@ -307,17 +308,127 @@ describe('normalizeExtraction / normalizeBBox', () => {
     expect(selectionFromFlankedAnchors(paragraph, 'not on the page', 'at all')).toBeNull()
   })
 
-  it('asks the model for both margins and sentence-bounded margin selections', () => {
+  it('separates whole-object annotation detection from printed-text OCR', () => {
     expect(SCAN_MODEL).toBe('gpt-4o')
-    expect(SCAN_EXTRACTION_PROMPT).toMatch(/inventory every non-word pencil selection stroke/)
-    expect(SCAN_EXTRACTION_PROMPT).toMatch(/inner gutter beside the spine may be on either side/)
-    expect(SCAN_EXTRACTION_PROMPT).toMatch(/portion printed on each physical line/)
-    expect(SCAN_EXTRACTION_PROMPT).toMatch(/end of the sentence containing that last flanked line/)
-    expect(SCAN_EXTRACTION_PROMPT).toMatch(/firstFlankedText/)
-    expect(SCAN_EXTRACTION_PROMPT).toMatch(/vertically overlap the top end of that mark's markBbox/)
-    expect(SCAN_EXTRACTION_PROMPT).toMatch(/note beside a later sentence does not select the paragraph's opening sentences/)
-    expect(SCAN_EXTRACTION_PROMPT).toMatch(/Continuation is about the reader's selection/)
-    expect(SCAN_EXTRACTION_PROMPT).not.toMatch(/WHOLE PARAGRAPH PLEASE/)
+    expect(SCAN_ANNOTATION_PROMPT).toMatch(/every pencil annotation as one whole object/)
+    expect(SCAN_ANNOTATION_PROMPT).toMatch(/inner gutter beside the spine may be on either side/)
+    expect(SCAN_ANNOTATION_PROMPT).toMatch(/endpointTop/)
+    expect(SCAN_ANNOTATION_PROMPT).toMatch(/Do not inventory dog-ears/)
+    expect(SCAN_ANNOTATION_PROMPT).not.toMatch(/firstFlankedText/)
+    expect(SCAN_OCR_PROMPT).toMatch(/portion printed on each physical line/)
+    expect(SCAN_OCR_PROMPT).toMatch(/Do not decide what the reader selected/)
+    expect(SCAN_OCR_PROMPT).not.toMatch(/"segments"/)
+  })
+
+  it('builds a selection from one whole bracket object before mapping it to lines', () => {
+    const firstLines = [
+      { text: 'An unmarked opening sentence stays out.', textBbox: { x: 180, y: 100, width: 600, height: 40 } },
+      { text: 'A closing sentence also stays out.', textBbox: { x: 180, y: 150, width: 600, height: 40 } },
+    ]
+    const secondLines = [
+      { text: 'The present treatise is an attempt to present a modern version of old doctrines.', textBbox: { x: 180, y: 600, width: 600, height: 40 } },
+      { text: 'Its general scope and purpose are indicated in Book I, at the end of which the chief practical issues are given a bearing.', textBbox: { x: 180, y: 650, width: 600, height: 40 } },
+      { text: 'In accordance with English traditions, it is held that the function of the science is to collect facts.', textBbox: { x: 180, y: 700, width: 600, height: 40 } },
+    ]
+    const out = normalizeExtraction({
+      pageLabel: 'xv',
+      annotations: [
+        {
+          kind: 'margin-bracket',
+          side: 'right',
+          bbox: { x: 795, y: 695, width: 25, height: 50 },
+          endpointTop: 700,
+          endpointBottom: 740,
+        },
+        {
+          kind: 'handwriting',
+          side: 'right',
+          bbox: { x: 825, y: 700, width: 100, height: 40 },
+          text: 'Facts first',
+        },
+      ],
+      paragraphs: [
+        {
+          index: 0,
+          text: firstLines.map((line) => line.text).join(' '),
+          textBbox: { x: 180, y: 100, width: 600, height: 90 },
+          lines: firstLines,
+        },
+        {
+          index: 1,
+          text: secondLines.map((line) => line.text).join(' '),
+          textBbox: { x: 180, y: 600, width: 600, height: 140 },
+          lines: secondLines,
+        },
+      ],
+    })
+
+    expect(out.annotations).toHaveLength(2)
+    expect(out.paragraphs).toHaveLength(2)
+    expect(out.segments.map((s) => s.kind)).toEqual(['passage', 'marginalia'])
+    expect(out.segments[0]).toMatchObject({
+      text: secondLines[2].text,
+      markType: 'margin-bracket',
+      markIndex: 0,
+      paragraphIndexes: [1],
+      bbox: { x: 0.18, y: 0.7, width: 0.6, height: 0.04 },
+      startsAtFirstLine: false,
+      endsAtLastLine: true,
+      endsMidSentence: false,
+    })
+    expect(out.segments[1]).toMatchObject({
+      text: 'Facts first',
+      paragraphIndexes: [1],
+    })
+  })
+
+  it('emits only a sentence-completion candidate from an unmarked page top', () => {
+    const topLines = [
+      { text: 'determining one another.', textBbox: { x: 180, y: 80, width: 600, height: 40 } },
+      { text: "Nature's action is complex.", textBbox: { x: 180, y: 130, width: 600, height: 40 } },
+    ]
+    const cournotLines = [
+      { text: 'Under the guidance of Cournot, I was led to attach great importance to increments.', textBbox: { x: 180, y: 300, width: 600, height: 40 } },
+    ]
+    const out = normalizeExtraction({
+      pageLabel: 'xvi',
+      annotations: [
+        {
+          kind: 'margin-line',
+          side: 'left',
+          bbox: { x: 120, y: 300, width: 10, height: 40 },
+          endpointTop: 300,
+          endpointBottom: 340,
+        },
+      ],
+      paragraphs: [
+        {
+          index: 0,
+          text: topLines.map((line) => line.text).join(' '),
+          textBbox: { x: 180, y: 80, width: 600, height: 90 },
+          lines: topLines,
+          startsMidParagraph: true,
+        },
+        {
+          index: 1,
+          text: cournotLines[0].text,
+          textBbox: cournotLines[0].textBbox,
+          lines: cournotLines,
+        },
+      ],
+    })
+
+    expect(out.segments).toHaveLength(2)
+    expect(out.segments[0]).toMatchObject({
+      text: 'determining one another.',
+      continuationOnly: true,
+      startsAtFirstLine: true,
+      startsMidSentence: true,
+    })
+    expect(out.segments[1]).toMatchObject({
+      text: cournotLines[0].text,
+      startsMidSentence: false,
+    })
   })
 
   it('boxes a partial selection from the physical lines it touches', () => {
@@ -698,6 +809,74 @@ describe('stitchPages', () => {
       pageGuessed: true,
     })
     expect(drafts[0].pages.map((r) => r.page)).toEqual(['p1', 'p2'])
+  })
+
+  it('uses a page-top completion candidate without swallowing the next paragraph', () => {
+    const drafts = stitchPages([
+      {
+        pageId: 'pxv',
+        pageLabel: 'xv',
+        segments: [
+          passage('In accordance with English traditions, it is held that the Laws of', {
+            continuesToNext: true,
+            endsAtLastLine: true,
+            endsMidSentence: true,
+          }),
+        ],
+      },
+      {
+        pageId: 'pxvi',
+        pageLabel: 'xvi',
+        segments: [
+          passage('determining one another.', {
+            continuationOnly: true,
+            startsAtFirstLine: true,
+            startsMidSentence: true,
+          }),
+          passage('Under the guidance of Cournot, I was led to attach great importance to increments.', {
+            continuesFromPrev: true,
+            startsAtFirstLine: false,
+            startsMidSentence: false,
+          }),
+        ],
+      },
+    ])
+
+    expect(drafts).toHaveLength(2)
+    expect(drafts[0]).toMatchObject({
+      text: 'In accordance with English traditions, it is held that the Laws of determining one another.',
+      pageLabel: 'xv–xvi',
+    })
+    expect(drafts[1].text).toMatch(/^Under the guidance/)
+  })
+
+  it('never joins a rich open selection to a new paragraph flagged as a continuation', () => {
+    const drafts = stitchPages([
+      {
+        pageId: 'pxv',
+        pageLabel: 'xv',
+        segments: [
+          passage('A selection that runs out of page mid-sentence', {
+            continuesToNext: true,
+            endsAtLastLine: true,
+            endsMidSentence: true,
+          }),
+        ],
+      },
+      {
+        pageId: 'pxvi',
+        pageLabel: 'xvi',
+        segments: [
+          passage('A new paragraph begins here.', {
+            continuesFromPrev: true,
+            startsAtFirstLine: false,
+            startsMidSentence: false,
+          }),
+        ],
+      },
+    ])
+
+    expect(drafts).toHaveLength(2)
   })
 
   it('does not stitch across a known page gap on one continuation flag alone', () => {

@@ -34,6 +34,38 @@ export interface PageSegment {
   lastFlankedText?: string
   continuesToNext?: boolean
   continuesFromPrev?: boolean
+  // Richer page-edge evidence from the annotation-first builder.
+  // Legacy segments omit these and keep the old flag rule.
+  startsAtFirstLine?: boolean
+  endsAtLastLine?: boolean
+  startsMidSentence?: boolean
+  endsMidSentence?: boolean
+  // The unmarked remainder of a sentence at a page top. It exists
+  // only to complete a selection that runs off the previous page;
+  // stitching drops it when no such selection is open.
+  continuationOnly?: boolean
+}
+
+export type AnnotationKind =
+  | 'margin-bracket'
+  | 'margin-line'
+  | 'underline'
+  | 'highlight'
+  | 'handwriting'
+  | 'other'
+
+// One complete pencil object from the annotation pass. The
+// endpoints are the reader's actual top/bottom stroke limits,
+// normalized to the same 0-1 photo grid as the bbox.
+export interface ExtractedAnnotation {
+  index: number
+  kind: AnnotationKind | string
+  bbox: BBox | null
+  side?: string
+  endpointTop?: number
+  endpointBottom?: number
+  text?: string
+  selectedText?: string
 }
 
 export interface ExtractedLine {
@@ -222,6 +254,8 @@ export function inferPageLabels(
 
 interface WorkingDraft extends StitchedDraft {
   continues: boolean
+  endsAtLastLine?: boolean
+  endsMidSentence?: boolean
   firstLabel: string | null
   lastLabel: string | null
   // Paragraph indexes are only meaningful within their own
@@ -347,9 +381,29 @@ export function stitchPages(pages: readonly StitchPageInput[]): StitchedDraft[] 
       const distance = open ? folioDistance(open.lastLabel, page.pageLabel) : null
       const knownGap = distance !== null && distance !== 1
       const bothFlagged = Boolean(open?.continues && seg.continuesFromPrev)
-      const canJoin = Boolean(
-        open && (bothFlagged || (!knownGap && (open.continues || seg.continuesFromPrev)))
+      // Annotation-first segments carry actual page-edge and
+      // sentence evidence. When the open draft has it, that
+      // evidence is the whole rule: the previous selection must
+      // end at the last line mid-sentence, and this segment must
+      // begin at the first line mid-sentence. A new paragraph
+      // flagged as a continuation can never satisfy it. Legacy
+      // segments without the evidence keep the flag rule below.
+      const openRich =
+        open?.endsAtLastLine !== undefined || open?.endsMidSentence !== undefined
+      const richJoin = Boolean(
+        open?.endsAtLastLine &&
+          open.endsMidSentence &&
+          seg.startsAtFirstLine &&
+          seg.startsMidSentence
       )
+      const canJoin = openRich
+        ? richJoin
+        : Boolean(
+            open && (bothFlagged || (!knownGap && (open.continues || seg.continuesFromPrev)))
+          )
+      // A page-top completion candidate is not a note in its own
+      // right. If it cannot finish the open selection, drop it.
+      if (seg.continuationOnly && !(open && canJoin)) return
       if (open && canJoin) {
         open.text = joinContinuation(open.text, text)
         open.pages.push({ page: page.pageId, bbox: seg.bbox })
@@ -357,6 +411,8 @@ export function stitchPages(pages: readonly StitchPageInput[]): StitchedDraft[] 
         open.lastLabel = page.pageLabel
         open.pageGuessed = open.pageGuessed || Boolean(page.pageGuessed)
         open.continues = Boolean(seg.continuesToNext)
+        open.endsAtLastLine = seg.endsAtLastLine
+        open.endsMidSentence = seg.endsMidSentence
         open.paragraphIndexesByPage = {
           ...open.paragraphIndexesByPage,
           [page.pageId]: [
@@ -379,6 +435,8 @@ export function stitchPages(pages: readonly StitchPageInput[]): StitchedDraft[] 
         pageGuessed: Boolean(page.pageGuessed),
         pages: [{ page: page.pageId, bbox: seg.bbox }],
         continues: Boolean(seg.continuesToNext),
+        endsAtLastLine: seg.endsAtLastLine,
+        endsMidSentence: seg.endsMidSentence,
         firstLabel: page.pageLabel,
         lastLabel: page.pageLabel,
         paragraphIndexesByPage: { [page.pageId]: [...(seg.paragraphIndexes ?? [])] },
@@ -421,7 +479,7 @@ export function stitchPages(pages: readonly StitchPageInput[]): StitchedDraft[] 
 
   return drafts
     .sort((a, b) => a.sortKey - b.sortKey)
-    .map(({ continues: _c, firstLabel: _f, lastLabel: _l, paragraphIndexesByPage: _p, sortKey: _s, ...draft }) => draft)
+    .map(({ continues: _c, endsAtLastLine: _e, endsMidSentence: _m, firstLabel: _f, lastLabel: _l, paragraphIndexesByPage: _p, sortKey: _s, ...draft }) => draft)
 }
 
 // Pixel rect for a passage crop, with a little air around the model's

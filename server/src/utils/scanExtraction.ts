@@ -1,19 +1,24 @@
-// One vision call per photographed page, returning structure instead
-// of plain OCR text: the printed page number, each marked passage,
-// each handwritten marginalium, boxes, and flags for a bracket that
-// runs off the top or bottom of the page. Stitching (scanStitch.ts)
-// turns a batch of these into draft notes.
+// Two vision calls per photographed page, with separate jobs.
+// The annotation pass inventories each complete pencil object —
+// a bracket as one object, not as line-sized fragments — and the
+// OCR pass transcribes printed paragraphs and physical lines.
+// Deterministic code maps each annotation to those lines, snaps
+// only to sentence boundaries, and produces PageSegments for
+// stitching. Neither model call decides the final quote.
 //
 // The model is asked for boxes on a 0–1000 grid, the convention
-// vision models follow most reliably; normalizeExtraction converts
-// to 0–1 and tolerates either scale, missing boxes, and loose field
+// vision models follow most reliably; normalization converts to
+// 0–1 and tolerates either scale, missing boxes, and loose field
 // names, because the raw JSON is kept for re-runs but only the
-// normalized form is ever trusted.
+// normalized form is ever trusted. The pre-redesign one-call raw
+// shape remains readable below for stored batches.
 import OpenAI from 'openai'
 import config from '../config'
 import { imageFileAsDataUri } from './imageSniff.js'
 import type {
+  AnnotationKind,
   BBox,
+  ExtractedAnnotation,
   ExtractedLine,
   ExtractedParagraph,
   PageSegment,
@@ -29,28 +34,30 @@ const openai = new OpenAI({
 // OCR elsewhere stays on gpt-4o-mini.
 export const SCAN_MODEL = 'gpt-4o'
 
-export const SCAN_EXTRACTION_PROMPT = [
-  'You are reading a photograph of one page from a printed book that a reader has annotated in pencil.',
+export const SCAN_ANNOTATION_PROMPT = [
+  'You are inspecting a photograph of one printed book page only for pencil annotation. Do not transcribe the printed book text and do not decide passages or notes.',
   'Reply with a single JSON object, no markdown, of this shape:',
-  '{"pageLabel": string|null,',
-  '"marks": [{"markType": "margin-bracket"|"margin-line"|"underline"|"highlight"|"other", "markSide": "left"|"right"|null, "markBbox": {"x": int, "y": int, "width": int, "height": int}|null}],',
-  '"paragraphs": [{"index": int, "text": string, "textBbox": {"x": int, "y": int, "width": int, "height": int}, "lines": [{"text": string, "textBbox": {"x": int, "y": int, "width": int, "height": int}}], "startsMidParagraph": bool, "endsMidParagraph": bool}],',
-  '"segments": [{"kind": "passage"|"marginalia", "text": string, "markIndex": int|null, "markType": "margin-bracket"|"margin-line"|"underline"|"highlight"|"other"|"none", "markSide": "left"|"right"|null, "wholeParagraph": bool, "paragraphIndexes": [int], "firstFlankedText": string|null, "lastFlankedText": string|null, "textBbox": {"x": int, "y": int, "width": int, "height": int}, "markBbox": {"x": int, "y": int, "width": int, "height": int}|null, "continuesFromPrev": bool, "continuesToNext": bool}]}',
-  'pageLabel is the printed page number visible on the page (usually a corner), exactly as printed, or null if none is visible.',
-  'All coordinates are on a 0-1000 grid over the WHOLE uncropped photograph, including anything visible around the page (x,y = top-left). First locate the page corners and the printed text block inside that photograph; coordinates are never relative to the page crop. A textBbox must tightly enclose the printed words selected for that segment and no others, from the leftmost word of its first line to the rightmost word of its last line; when a selection is only part of a paragraph, the box covers only that part, never the whole paragraph. A markBbox must enclose ONLY the pencil strokes. Never swap them: a skinny box around a margin line is a markBbox, not a textBbox.',
-  'Before transcribing, inventory every non-word pencil selection stroke in "marks", in reading order. Sweep down the left edge of the text block, then down the right edge, then inside the text for underlines. Both edges matter on every page: the outer margin and the inner gutter beside the spine may be on either side depending on whether the page is left- or right-hand, and a stroke just inside the text block or in a column gutter counts too. The gutter may be narrow, curved, shadowed, partly out of the photo, or partly under a thumb — a faint vertical stroke there is still a mark. Look for vertical lines, square or L-shaped brackets, their short horizontal end ticks, underlines, and highlighting. A pencil stroke broken by less than one printed line is one mark; a clear blank line separates two marks. A page often carries marks on BOTH sides beside different passages, so never stop after the first one. Set markSide by the stroke\'s side of the text block in the photograph.',
-  'Then divide the page into its printed paragraphs, in reading order, excluding running heads and the page number. Transcribe each paragraph exactly once in "paragraphs", joining lines broken by the page width and rejoining hyphenated words; startsMidParagraph / endsMidParagraph say whether that paragraph began before this page or finishes after it. Each paragraph\'s "lines" split that same transcription into the portion printed on each physical line, in order, each with a tight box around that line\'s words. Concatenating the line texts with spaces must reproduce "text" exactly: assign a word hyphenated over a line break wholly to the portion for the line where it starts, and do not repeat its tail in the next line\'s portion.',
-  'READER CONVENTION — a pencil bracket or vertical line flanking text selects the printed lines it actually runs beside, and only those lines, even when that is just part of a paragraph. One continuous stroke crossing a paragraph break is ONE segment listing every paragraph index it runs beside; strokes on both sides flanking exactly the same lines are also one segment, not duplicates. Set markIndex to the mark in your inventory, markType to "margin-bracket" (or "margin-line"), and wholeParagraph to true ONLY when the stroke really does flank a whole paragraph on this page. Judge the top and bottom ends of the stroke against individual line heights, using horizontal bracket ticks as exact endpoints when present. If an endpoint falls between two lines, include a line only when the stroke reaches at least its mid-height. Set firstFlankedText to the first few printed words of the topmost flanked line and lastFlankedText to the last few printed words of the bottommost flanked line, copying them exactly from your paragraph transcription. The line containing firstFlankedText must vertically overlap the top end of that mark\'s markBbox, and the line containing lastFlankedText must vertically overlap its bottom end; if they do not, correct the anchors or the markBbox before answering. The segment "text" then runs from the start of the sentence containing that first flanked line to the end of the sentence containing that last flanked line — it may complete those sentences, but it never goes beyond them and never runs to the end of a paragraph just because the paragraph continues.',
-  'Underlining or highlighting instead selects exactly the marked words (wholeParagraph false, flanked texts null). One segment per separately marked passage, in reading order. Only for a wholeParagraph segment may "text" be left empty, in which case the paragraph text is used.',
-  'Marginalia: each handwritten note (often faint pencil in margins or between lines) is its own segment with kind "marginalia", its textBbox around the handwriting, markIndex null, and paragraphIndexes naming the printed paragraph it comments on. A marginalium with no bracket or underline of its own still marks the printed sentences at its own height: also emit a passage segment for the sentence or sentences on the lines beside the handwriting, with firstFlankedText / lastFlankedText taken from those lines, unless another passage segment already covers them. Judge its height by overlap between the handwriting textBbox and printed line boxes, not by which sentences introduce the paragraph\'s topic; a note beside a later sentence does not select the paragraph\'s opening sentences. A handwritten note must never leave the text it clearly comments on without a passage segment. Skip marks that are not words (lines, ticks, stars) as marginalia. Write [illegible] for a handwritten word you cannot read.',
-  'Only when the page carries no marks and no marginalia at all, produce one wholeParagraph segment per paragraph, each with its paragraphIndexes set. On a marked page, never add segments for unmarked paragraphs.',
-  'Continuation is about the reader\'s selection, not merely its paragraph: set continuesFromPrev only when the stroke or selected sentence reaches the first visible line and that sentence or paragraph began before this page, and continuesToNext only when the stroke or selected sentence reaches the last visible line and runs off the bottom. A stroke that starts or stops in the middle of the page does not continue just because its paragraph crosses a page turn somewhere else.',
-  'Before answering, check the mark inventory against both sides of the text block once more, check that every inventoried mark has a segment, that each margin segment stops at the sentence where its stroke stops, and that every textBbox is the union of the selected printed lines and actually contains their first and last words. If you cannot locate the words on the page, set that box to null rather than guessing.',
+  '{"annotations": [{"kind": "margin-bracket"|"margin-line"|"underline"|"highlight"|"handwriting"|"other", "side": "left"|"right"|"inside"|null, "bbox": {"x": int, "y": int, "width": int, "height": int}, "endpointTop": int, "endpointBottom": int, "text": string|null, "selectedText": string|null}]}',
+  'Coordinates are on a 0-1000 grid over the WHOLE uncropped photograph (x,y = top-left). First locate the page and its printed text block, then sweep the whole left edge, the whole right edge, and the text interior. Both edges matter: the outer margin and the inner gutter beside the spine may be on either side depending on whether the page is left- or right-hand, and a stroke just inside the text block or in a column gutter counts too.',
+  'Inventory every pencil annotation as one whole object. A bracket is one object from its top tick to its bottom tick; a vertical line is one object from its first visible stroke to its last; a handwritten note is one object even when its words are stacked or written at an angle. Do not split a bracket or line into per-line fragments. A pencil stroke broken by less than one printed line is still one object; a clear blank line separates two objects. Report strokes on both sides even if they appear to flank the same text.',
+  'For a margin-bracket or margin-line, bbox encloses only the complete pencil object, side says which side of the text block it is on, endpointTop is the y of its actual top end or top tick, and endpointBottom is the y of its actual bottom end or bottom tick. Judge endpoints against printed line heights, not paragraph boundaries. For underline or highlight, bbox encloses the marked printed words and the pencil, and selectedText is exactly those marked words. For handwriting, bbox encloses all its words and text is your transcription, with [illegible] for a word you cannot read.',
+  'Do not inventory dog-ears, folded corners, page edges, the spine, shadows, fingers, printed rules, printed marginal numbers, or text from the facing page. A fold line is not a pencil bracket. If part of a pencil object is hidden by curvature or a thumb, report the visible whole object and endpoints you can actually see rather than inventing hidden parts. Before answering, sweep both margins again from top to bottom so a faint object in either gutter is not missed.',
+].join(' ')
+
+export const SCAN_OCR_PROMPT = [
+  'You are transcribing one photographed printed book page. Ignore all pencil annotation and handwriting. Do not decide what the reader selected and do not report passages.',
+  'Reply with a single JSON object, no markdown, of this shape:',
+  '{"pageLabel": string|null, "paragraphs": [{"index": int, "text": string, "textBbox": {"x": int, "y": int, "width": int, "height": int}, "lines": [{"text": string, "textBbox": {"x": int, "y": int, "width": int, "height": int}}], "startsMidParagraph": bool, "endsMidParagraph": bool}]}',
+  'pageLabel is the printed page number visible on the page, exactly as printed, or null if none is visible. Coordinates are on a 0-1000 grid over the WHOLE uncropped photograph (x,y = top-left), never relative to a page crop.',
+  'Divide the page into printed paragraphs in reading order, excluding running heads and the page number. Transcribe each paragraph exactly once, joining lines broken by page width and rejoining hyphenated words. startsMidParagraph and endsMidParagraph say only whether that paragraph began before this page or finishes after it.',
+  'Each paragraph\'s "lines" split that same transcription into the portion printed on each physical line, in order, each with a tight box around that line\'s printed words. Concatenating the line texts with spaces must reproduce "text" exactly: assign a word hyphenated over a line break wholly to the portion for the line where it starts, and do not repeat its tail in the next line\'s portion. Before answering, check that line boxes are in top-to-bottom reading order and that no handwritten words have entered the transcription.',
 ].join(' ')
 
 export interface NormalizedExtraction {
   pageLabel: string | null
   segments: PageSegment[]
+  paragraphs?: ExtractedParagraph[]
+  annotations?: ExtractedAnnotation[]
   // The model's parsed JSON before normalization, when the live
   // extractor produced it. Persisting this (not the normalized
   // result) lets later normalization fixes rebuild drafts from a
@@ -538,6 +545,58 @@ function asMarks(raw: unknown): ExtractedMark[] {
   return marks
 }
 
+const asGridCoordinate = (v: unknown): number | undefined => {
+  const n = num(v)
+  if (n == null) return undefined
+  return clamp01(n > 1.5 ? n / 1000 : n)
+}
+
+const ANNOTATION_KINDS = new Set([
+  'margin-bracket', 'margin-line', 'underline', 'highlight', 'handwriting', 'other',
+])
+
+function asAnnotationKind(v: unknown): AnnotationKind | undefined {
+  if (typeof v !== 'string') return undefined
+  const normalized = v.trim().toLowerCase().replace(/[\s_]+/g, '-')
+  if (normalized === 'bracket' || normalized === 'vertical-line') return 'margin-bracket'
+  if (normalized === 'marginalia' || normalized === 'handwritten' || normalized === 'note') {
+    return 'handwriting'
+  }
+  return ANNOTATION_KINDS.has(normalized) ? (normalized as AnnotationKind) : undefined
+}
+
+// Whole pencil objects from the annotation pass. Unlike the old
+// mark inventory, handwriting is an annotation here too, and a
+// bracket carries the endpoints of the complete object.
+function asAnnotations(raw: unknown): ExtractedAnnotation[] {
+  if (!Array.isArray(raw)) return []
+  const annotations: ExtractedAnnotation[] = []
+  raw.forEach((item, index) => {
+    if (!item || typeof item !== 'object') return
+    const a = item as Record<string, unknown>
+    const kind = asAnnotationKind(a.kind ?? a.type ?? a.markType ?? a.mark_type)
+    if (!kind) return
+    annotations.push({
+      index,
+      kind,
+      bbox: normalizeBBox(a.bbox ?? a.box ?? a.markBbox ?? a.textBbox),
+      side:
+        a.side === 'left' || a.side === 'right' || a.side === 'inside'
+          ? a.side
+          : a.markSide === 'left' || a.markSide === 'right'
+            ? a.markSide
+            : undefined,
+      endpointTop: asGridCoordinate(a.endpointTop ?? a.endpoint_top ?? a.topY ?? a.top),
+      endpointBottom: asGridCoordinate(
+        a.endpointBottom ?? a.endpoint_bottom ?? a.bottomY ?? a.bottom
+      ),
+      text: asText(a.text) || undefined,
+      selectedText: asText(a.selectedText ?? a.selected_text) || undefined,
+    })
+  })
+  return annotations
+}
+
 const asMarkIndex = (v: unknown): number | undefined => {
   const n = num(v)
   return n != null && Number.isInteger(n) && n >= 0 ? n : undefined
@@ -594,7 +653,8 @@ function dedupePassageSegments(segments: PageSegment[]): PageSegment[] {
 function segmentFromVerticalSelection(
   candidateParagraphs: readonly ExtractedParagraph[],
   found: VerticalSelection,
-  mark: Partial<PageSegment>
+  mark: Partial<PageSegment>,
+  { pageSource = false }: { pageSource?: boolean } = {}
 ): PageSegment {
   const referenced = found.referenced
   const offsets = new Map<ExtractedParagraph, number>()
@@ -611,11 +671,27 @@ function segmentFromVerticalSelection(
     referenced.length > 0 &&
     found.selection.start === firstStart &&
     found.selection.end === lastEnd
+  const text = wholeParagraph
+    ? referenced.map((p) => p.text).join('\n\n')
+    : found.selection.text
+  // First/last line are page facts, so they are only claimed
+  // when the candidate source really is the whole page.
+  const startsAtFirstLine = pageSource && found.selection.start === 0
+  const endsAtLastLine =
+    pageSource && found.selection.end === found.selection.source.length
+  const firstLetter = text.match(/[A-Za-z]/)?.[0] ?? ''
+  const startsMidSentence =
+    found.selection.start === firstStart &&
+    Boolean(first?.startsMidParagraph) &&
+    firstLetter !== '' &&
+    firstLetter.toLowerCase() === firstLetter
+  const endsMidSentence =
+    found.selection.end === lastEnd &&
+    Boolean(last?.endsMidParagraph) &&
+    !/[.!?]["')\]]*$/.test(text.trim())
   return {
     kind: 'passage',
-    text: wholeParagraph
-      ? referenced.map((p) => p.text).join('\n\n')
-      : found.selection.text,
+    text,
     bbox: wholeParagraph
       ? unionBBoxes(referenced.map((p) => p.bbox)) ?? found.bbox
       : found.bbox,
@@ -627,11 +703,280 @@ function segmentFromVerticalSelection(
     paragraphIndexes: referenced.map((p) => p.index),
     firstFlankedText: found.firstFlankedText,
     lastFlankedText: found.lastFlankedText,
-    continuesFromPrev:
-      found.selection.start === firstStart && Boolean(first?.startsMidParagraph),
-    continuesToNext:
-      found.selection.end === lastEnd && Boolean(last?.endsMidParagraph),
+    continuesFromPrev: startsAtFirstLine && startsMidSentence,
+    continuesToNext: endsAtLastLine && endsMidSentence,
+    startsAtFirstLine,
+    endsAtLastLine,
+    startsMidSentence,
+    endsMidSentence,
   }
+}
+
+function referencedParagraphs(
+  paragraphs: readonly ExtractedParagraph[],
+  selection: FlankedSelection
+): ExtractedParagraph[] {
+  const referenced: ExtractedParagraph[] = []
+  let offset = 0
+  paragraphs.forEach((paragraph, position) => {
+    const length = squash(paragraph.text).length
+    if (offset + length > selection.start && offset < selection.end) {
+      referenced.push(paragraph)
+    }
+    offset += length + (position < paragraphs.length - 1 ? 1 : 0)
+  })
+  return referenced
+}
+
+// The vertical interval a whole bracket or line actually spans.
+// Detector endpoints win over the full object bbox, whose corners
+// can include a tick's horizontal stroke or a little air.
+function annotationSpan(annotation: ExtractedAnnotation): BBox | null {
+  if (!annotation.bbox) return null
+  const { endpointTop, endpointBottom } = annotation
+  if (
+    endpointTop != null &&
+    endpointBottom != null &&
+    endpointBottom > endpointTop
+  ) {
+    return { ...annotation.bbox, y: endpointTop, height: endpointBottom - endpointTop }
+  }
+  return annotation.bbox
+}
+
+const sortSegmentsByPosition = (segments: PageSegment[]): PageSegment[] =>
+  [...segments].sort((a, b) => {
+    const ay = a.bbox?.y ?? a.markBbox?.y ?? Number.POSITIVE_INFINITY
+    const by = b.bbox?.y ?? b.markBbox?.y ?? Number.POSITIVE_INFINITY
+    if (ay !== by) return ay - by
+    const ax = a.bbox?.x ?? a.markBbox?.x ?? Number.POSITIVE_INFINITY
+    const bx = b.bbox?.x ?? b.markBbox?.x ?? Number.POSITIVE_INFINITY
+    if (ax !== bx) return ax - bx
+    if (a.kind === b.kind) return 0
+    return a.kind === 'passage' ? -1 : 1
+  })
+
+// Annotation-first segment construction. Whole pencil objects are
+// the only selectors; printed lines supply the words and boxes.
+// No model-supplied passage text enters here except an underline's
+// exact marked words, and even those must be located in the OCR.
+export function buildSegmentsFromAnnotations(
+  annotations: readonly ExtractedAnnotation[],
+  paragraphsIn: readonly ExtractedParagraph[]
+): PageSegment[] {
+  const paragraphs = [...paragraphsIn].sort((a, b) => a.index - b.index)
+  const handwriting = annotations.filter((a) => a.kind === 'handwriting')
+  if (!paragraphs.length) {
+    return handwriting
+      .filter((a) => a.text)
+      .map((a) => ({
+        kind: 'marginalia' as const,
+        text: a.text!,
+        bbox: a.bbox,
+        markBbox: null,
+        markType: 'none',
+        markSide: a.side,
+        markIndex: a.index,
+        paragraphIndexes: [],
+        continuesFromPrev: false,
+        continuesToNext: false,
+      }))
+  }
+
+  if (!annotations.length) {
+    // A page with no detected annotation keeps the settled
+    // fallback: one draft per printed paragraph for review.
+    return paragraphs.map((paragraph, position) => {
+      const startsAtFirstLine = position === 0
+      const endsAtLastLine = position === paragraphs.length - 1
+      const firstLetter = paragraph.text.match(/[A-Za-z]/)?.[0] ?? ''
+      const startsMidSentence =
+        startsAtFirstLine &&
+        Boolean(paragraph.startsMidParagraph) &&
+        firstLetter !== '' &&
+        firstLetter.toLowerCase() === firstLetter
+      const endsMidSentence =
+        endsAtLastLine &&
+        Boolean(paragraph.endsMidParagraph) &&
+        !/[.!?]["')\]]*$/.test(paragraph.text.trim())
+      return {
+        kind: 'passage' as const,
+        text: paragraph.text,
+        bbox: paragraph.bbox,
+        markBbox: null,
+        markType: 'none',
+        wholeParagraph: true,
+        paragraphIndexes: [paragraph.index],
+        continuesFromPrev: startsAtFirstLine && startsMidSentence,
+        continuesToNext: endsAtLastLine && endsMidSentence,
+        startsAtFirstLine,
+        endsAtLastLine,
+        startsMidSentence,
+        endsMidSentence,
+      }
+    })
+  }
+
+  const allText = paragraphs.map((p) => p.text).join('\n\n')
+  const ordered = [...annotations].sort((a, b) => {
+    const ay = a.bbox?.y ?? Number.POSITIVE_INFINITY
+    const by = b.bbox?.y ?? Number.POSITIVE_INFINITY
+    if (ay !== by) return ay - by
+    return (a.bbox?.x ?? 0) - (b.bbox?.x ?? 0)
+  })
+  let segments: PageSegment[] = []
+
+  for (const annotation of ordered) {
+    const span = annotationSpan(annotation)
+    if (annotation.kind === 'margin-bracket' || annotation.kind === 'margin-line') {
+      if (!span) continue
+      const found = selectionForVerticalSpan(paragraphs, span)
+      if (!found || !found.referenced.length) continue
+      segments.push(
+        segmentFromVerticalSelection(
+          paragraphs,
+          found,
+          {
+            markBbox: annotation.bbox,
+            markType: annotation.kind,
+            markSide: annotation.side,
+            markIndex: annotation.index,
+          },
+          { pageSource: true }
+        )
+      )
+      continue
+    }
+
+    if (
+      annotation.kind === 'underline' ||
+      annotation.kind === 'highlight' ||
+      annotation.kind === 'other'
+    ) {
+      const located = annotation.selectedText
+        ? locatedTextSelection(allText, annotation.selectedText)
+        : null
+      if (located) {
+        const found: VerticalSelection = {
+          selection: located,
+          referenced: referencedParagraphs(paragraphs, located),
+          bbox: annotation.bbox ?? selectionLineBBox(paragraphs, located),
+        }
+        segments.push(
+          segmentFromVerticalSelection(
+            paragraphs,
+            found,
+            {
+              markBbox: annotation.bbox,
+              markType: annotation.kind === 'other' ? 'underline' : annotation.kind,
+              markSide: annotation.side,
+              markIndex: annotation.index,
+            },
+            { pageSource: true }
+          )
+        )
+        continue
+      }
+      // A vertical "other" object in a margin is a selector even
+      // when the detector could not tell a line from a bracket.
+      const marginLike =
+        annotation.kind === 'other' &&
+        span &&
+        (annotation.side === 'left' || annotation.side === 'right') &&
+        span.height > span.width * 1.5
+      if (!span || (!marginLike && annotation.kind === 'other')) continue
+      const found = selectionForVerticalSpan(paragraphs, span)
+      if (!found || !found.referenced.length) continue
+      segments.push(
+        segmentFromVerticalSelection(
+          paragraphs,
+          found,
+          {
+            markBbox: annotation.bbox,
+            markType: annotation.kind === 'other' ? 'margin-line' : annotation.kind,
+            markSide: annotation.side,
+            markIndex: annotation.index,
+          },
+          { pageSource: true }
+        )
+      )
+    }
+  }
+  segments = dedupePassageSegments(segments)
+
+  // The top of a page may carry the tail of a sentence marked on
+  // the previous page. Keep only that tail, marked
+  // continuationOnly: stitching uses it to finish an open
+  // selection and drops it otherwise, so it can never pull the
+  // next new paragraph into the previous draft.
+  const firstParagraph = paragraphs[0]
+  if (firstParagraph?.startsMidParagraph) {
+    const flat = squash(allText)
+    const firstSentence = snapRangeToSentences(flat, 0, 1)
+    if (firstSentence && /^[^A-Za-z]*[a-z]/.test(firstSentence.text)) {
+      const alreadySelected = segments.some((seg) => {
+        if (seg.kind !== 'passage') return false
+        const located = locatedTextSelection(allText, seg.text)
+        return located ? rangeOverlapRatio(located, firstSentence) >= 0.5 : false
+      })
+      if (!alreadySelected) {
+        const found: VerticalSelection = {
+          selection: firstSentence,
+          referenced: [firstParagraph],
+          bbox:
+            selectionLineBBox(paragraphs, firstSentence) ??
+            estimatedSelectionBBox(paragraphs, firstSentence),
+        }
+        const candidate = segmentFromVerticalSelection(
+          paragraphs,
+          found,
+          { markBbox: null, markType: 'none' },
+          { pageSource: true }
+        )
+        candidate.continuationOnly = true
+        segments.unshift(candidate)
+      }
+    }
+  }
+
+  for (const annotation of ordered) {
+    if (annotation.kind !== 'handwriting' || !annotation.text) continue
+    const found = annotation.bbox
+      ? selectionForVerticalSpan(paragraphs, annotation.bbox)
+      : null
+    const covered =
+      found != null &&
+      segments.some((seg) => {
+        if (seg.kind !== 'passage' || seg.continuationOnly) return false
+        const located = locatedTextSelection(allText, seg.text)
+        return located ? rangeOverlapRatio(located, found.selection) >= 0.5 : false
+      })
+    if (found && found.referenced.length && !covered) {
+      segments.push(
+        segmentFromVerticalSelection(
+          paragraphs,
+          found,
+          { markBbox: null, markType: 'none' },
+          { pageSource: true }
+        )
+      )
+      segments = dedupePassageSegments(segments)
+    }
+    segments.push({
+      kind: 'marginalia',
+      text: annotation.text,
+      bbox: annotation.bbox,
+      markBbox: null,
+      markType: 'none',
+      markSide: annotation.side,
+      markIndex: annotation.index,
+      paragraphIndexes: found?.referenced.map((p) => p.index) ?? [],
+      continuesFromPrev: false,
+      continuesToNext: false,
+    })
+  }
+
+  return sortSegmentsByPosition(dedupePassageSegments(segments))
 }
 
 export function normalizeExtraction(raw: unknown): NormalizedExtraction {
@@ -640,6 +985,17 @@ export function normalizeExtraction(raw: unknown): NormalizedExtraction {
   const r = raw as Record<string, unknown>
   const paragraphs = asParagraphs(r.paragraphs)
   const paragraphByIndex = new Map(paragraphs.map((p) => [p.index, p]))
+  // Annotation-first raw has no model-chosen segments. Stored
+  // pre-redesign raw has segments and takes the legacy path below.
+  if (Array.isArray(r.annotations) && !Array.isArray(r.segments)) {
+    const annotations = asAnnotations(r.annotations)
+    return {
+      pageLabel: asLabel(r.pageLabel ?? r.pageNumber ?? r.page),
+      paragraphs,
+      annotations,
+      segments: buildSegmentsFromAnnotations(annotations, paragraphs),
+    }
+  }
   const marks = asMarks(r.marks)
   const list = Array.isArray(r.segments) ? r.segments : []
   let segments: PageSegment[] = []
@@ -850,12 +1206,17 @@ export function normalizeExtraction(raw: unknown): NormalizedExtraction {
     if (represented) return
     const found = selectionForVerticalSpan(paragraphsInOrder, mark.markBbox)
     if (!found || !found.referenced.length) return
-    const synthesized = segmentFromVerticalSelection(paragraphsInOrder, found, {
-      markBbox: mark.markBbox,
-      markType: mark.markType,
-      markSide: mark.markSide,
-      markIndex,
-    })
+    const synthesized = segmentFromVerticalSelection(
+      paragraphsInOrder,
+      found,
+      {
+        markBbox: mark.markBbox,
+        markType: mark.markType,
+        markSide: mark.markSide,
+        markIndex,
+      },
+      { pageSource: true }
+    )
     const firstIndex = synthesized.paragraphIndexes?.[0] ?? Number.POSITIVE_INFINITY
     let insertAt = segments.length
     for (let i = 0; i < segments.length; i++) {
@@ -959,22 +1320,25 @@ export function normalizeExtraction(raw: unknown): NormalizedExtraction {
 
   return {
     pageLabel: asLabel(r.pageLabel ?? r.pageNumber ?? r.page),
+    paragraphs: paragraphs.length ? paragraphs : undefined,
     segments,
   }
 }
 
 export type PageExtractor = (imagePath: string) => Promise<NormalizedExtraction>
 
-export const extractPageWithVision: PageExtractor = async (imagePath) => {
-  // Sniffed: non-image bytes fail the page locally (#405) instead of
-  // surfacing as a provider 400.
-  const imageDataUri = await imageFileAsDataUri(imagePath)
+async function visionJson(
+  prompt: string,
+  imageDataUri: string,
+  maxTokens: number,
+  label: string
+): Promise<Record<string, unknown>> {
   const completion = await openai.chat.completions.create({
     messages: [
       {
         role: 'user',
         content: [
-          { type: 'text', text: SCAN_EXTRACTION_PROMPT },
+          { type: 'text', text: prompt },
           {
             type: 'image_url',
             // Faint gutter pencil and one-line endpoint judgment
@@ -987,14 +1351,45 @@ export const extractPageWithVision: PageExtractor = async (imagePath) => {
     model: SCAN_MODEL,
     response_format: { type: 'json_object' },
     temperature: 0,
-    max_tokens: 16000,
+    max_tokens: maxTokens,
   })
   const content = completion.choices[0]?.message.content ?? ''
   let parsed: unknown
   try {
     parsed = JSON.parse(content)
   } catch {
-    throw new Error('Scan extraction did not return valid JSON')
+    throw new Error(`Scan ${label} did not return valid JSON`)
   }
-  return { ...normalizeExtraction(parsed), raw: parsed }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(`Scan ${label} did not return a JSON object`)
+  }
+  return parsed as Record<string, unknown>
+}
+
+export const extractPageWithVision: PageExtractor = async (imagePath) => {
+  // Sniffed: non-image bytes fail the page locally (#405) instead of
+  // surfacing as a provider 400.
+  const imageDataUri = await imageFileAsDataUri(imagePath)
+  // Annotation first, as whole objects; OCR second, with no
+  // selection decisions. The merged raw object is what stored
+  // batches re-normalize from.
+  const annotationRaw = await visionJson(
+    SCAN_ANNOTATION_PROMPT,
+    imageDataUri,
+    4000,
+    'annotation detection'
+  )
+  const ocrRaw = await visionJson(SCAN_OCR_PROMPT, imageDataUri, 16000, 'OCR')
+  if (!Array.isArray(annotationRaw.annotations)) {
+    throw new Error('Scan annotation detection did not return an annotations array')
+  }
+  if (!Array.isArray(ocrRaw.paragraphs)) {
+    throw new Error('Scan OCR did not return a paragraphs array')
+  }
+  const raw = {
+    pageLabel: ocrRaw.pageLabel ?? ocrRaw.pageNumber ?? ocrRaw.page ?? null,
+    annotations: annotationRaw.annotations,
+    paragraphs: ocrRaw.paragraphs,
+  }
+  return { ...normalizeExtraction(raw), raw }
 }
