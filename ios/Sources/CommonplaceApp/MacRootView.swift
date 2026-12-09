@@ -63,40 +63,52 @@ struct MacRootView: View {
     }
 
     private func sidebarRow(_ s: (id: SectionID, label: String, icon: String)) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: s.icon).frame(width: 16)
-            Text(s.label).lineLimit(1).truncationMode(.tail)
-            Spacer(minLength: 4)
-            // Grey total beside countable sections, grouped.
-            if let count = sectionCount(s.id) {
-                Text(groupedCount(count))
-                    .font(DS.ui(11))
-                    .tabularDigits()
-                    .foregroundStyle(DS.faint)
+        // A real Button, NOT a List(selection:) row: on iPadOS a
+        // plain tagged row in a selection List never updates the
+        // selection outside edit mode (macOS does), so every
+        // sidebar tap was dead on iPad while working on Mac.
+        // The button drives the router directly on both platforms;
+        // selection chrome is painted from router.section.
+        Button {
+            router.section = s.id
+            keyboardRouter?.requestRootFocus()
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: s.icon).frame(width: 16)
+                Text(s.label).lineLimit(1).truncationMode(.tail)
+                Spacer(minLength: 4)
+                // Grey total beside countable sections, grouped.
+                if let count = sectionCount(s.id) {
+                    Text(groupedCount(count))
+                        .font(DS.ui(11))
+                        .tabularDigits()
+                        .foregroundStyle(DS.faint)
+                }
+                // Dot when maintenance has open tasks.
+                if s.id == .maintenance, state.maintenancePending > 0 {
+                    Circle()
+                        .fill(DS.accent)
+                        .frame(width: 7, height: 7)
+                        .help("\(state.maintenancePending) open maintenance tasks")
+                }
             }
-            // Dot when maintenance has open tasks.
-            if s.id == .maintenance, state.maintenancePending > 0 {
-                Circle()
-                    .fill(DS.accent)
-                    .frame(width: 7, height: 7)
-                    .help("\(state.maintenancePending) open maintenance tasks")
-            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
+        .buttonStyle(.plain)
         .dsHandCursor()
-        .simultaneousGesture(TapGesture().onEnded { keyboardRouter?.requestRootFocus() })
-        .tag(s.id)
+        .foregroundStyle(router.section == s.id ? DS.accent : DS.ink)
+        .listRowBackground(router.section == s.id ? DS.accentSoft : Color.clear)
+        .accessibilityIdentifier("sidebar.\(s.id.rawValue)")
+        .accessibilityAddTraits(router.section == s.id ? [.isSelected] : [])
     }
 
     var body: some View {
         NavigationSplitView {
-            // The sidebar keeps List(selection:) — the one place
-            // List survives (U5). Selection is the router's section.
-            List(selection: Binding<SectionID?>(
-                get: { router.section },
-                set: { if let next = $0 { router.section = next } }
-            )) {
+            // Plain List (no selection binding): rows are Buttons
+            // (sidebarRow) because iPadOS List selection ignores
+            // taps on plain tagged rows outside edit mode.
+            List {
                 // Time sits alone at the top, like the website. The
                 // app still opens on Notes below the break.
                 Section {
@@ -202,7 +214,11 @@ struct MacRootView: View {
                     }
                 }
             }
-            .navigationSplitViewColumnWidth(min: 180, ideal: DS.Space.sidebarWidth, max: 240)
+            // A little wider than the web-parity token (190):
+            // counts + long labels ("Notes to file") need the room,
+            // and finger targets on iPad read better. The token
+            // still anchors detailContentMaxWidth's web math.
+            .navigationSplitViewColumnWidth(min: 215, ideal: 240, max: 300)
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 0) {
                     Button {
@@ -267,8 +283,15 @@ struct MacRootView: View {
                 }
             }
         } detail: {
+            #if os(macOS)
             detail
                 .frame(minWidth: 560, minHeight: 480)
+            #else
+            // No Mac window minimum on iPad: forcing 560pt in a
+            // narrow split (portrait / Slide Over) squeezes the
+            // sidebar column the user is trying to tap.
+            detail
+            #endif
         }
         .onChange(of: router.section) { _, _ in
             keyboardRouter?.requestRootFocus()

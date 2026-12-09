@@ -245,7 +245,8 @@ struct DSLabel: View {
 /// state is the hover background plus a 2pt inset accent bar at
 /// the leading edge — checked rows tint accent-soft instead.
 /// Content lists are `ScrollView` + `LazyVStack` of these;
-/// `List(selection:)` survives only in the Mac sidebar.
+/// the split-view sidebar is a plain `List` of Button rows
+/// (iPadOS `List(selection:)` ignores plain-row taps).
 struct HairlineRow<Content: View>: View {
     enum SelectionStyle { case standard, slim }
 
