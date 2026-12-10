@@ -241,6 +241,31 @@ export default function ScanReview() {
     })
   }
 
+  const mergeWithNext = (draft: ScanDraft) => {
+    const next = pending
+      .filter((d) => d.order > draft.order)
+      .sort((a, b) => a.order - b.order)[0]
+    run(async () => {
+      await saveDraft(draft)
+      if (next) await saveDraft(next)
+      await db.mergeScanDraftWithNext(draft._id)
+      // The merged draft keeps this draft's ID, so drop its local edit
+      // state; the reload below then seeds the combined server text
+      // instead of redisplaying the first draft's old words.
+      const mergedIds = next ? [draft._id, next._id] : [draft._id]
+      setEdits((prev) => {
+        const remaining = { ...prev }
+        mergedIds.forEach((id) => delete remaining[id])
+        return remaining
+      })
+      setDirty((prev) => {
+        const remaining = { ...prev }
+        mergedIds.forEach((id) => delete remaining[id])
+        return remaining
+      })
+    })
+  }
+
   return (
     <div className="scan-review">
       <TopLevelTitleContainer>
@@ -480,7 +505,7 @@ export default function ScanReview() {
                     type="button"
                     className="button"
                     disabled={busy}
-                    onClick={() => run(() => db.mergeScanDraftWithNext(draft._id))}
+                    onClick={() => mergeWithNext(draft)}
                   >
                     Merge with next
                   </button>

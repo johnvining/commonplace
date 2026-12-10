@@ -1,11 +1,41 @@
-import { describe, it, expect } from 'vitest'
-import {
+import React from 'react'
+import { afterEach, describe, it, expect, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter, Route, Routes } from 'react-router'
+import ScanReview, {
   bboxStyle,
   draftPhotoRefs,
   draftsMissingPage,
   overlaysForPage,
   pageButtonLabel,
 } from '../ScanReview'
+
+const getScan = vi.fn()
+const getScanPageImage = vi.fn((..._args: any[]) => new Promise(() => {}))
+const updateScanDraft = vi.fn().mockResolvedValue({})
+const mergeScanDraftWithNext = vi.fn().mockResolvedValue({})
+
+vi.mock('../Database', () => ({
+  getScan: (...args: any[]) => getScan(...args),
+  getScanPageImage: (...args: any[]) => getScanPageImage(...args),
+  updateScanDraft: (...args: any[]) => updateScanDraft(...args),
+  mergeScanDraftWithNext: (...args: any[]) => mergeScanDraftWithNext(...args),
+  approveScanDraft: vi.fn().mockResolvedValue({}),
+  approveAllScanDrafts: vi.fn().mockResolvedValue({}),
+  splitScanDraft: vi.fn().mockResolvedValue({}),
+  discardScanDraft: vi.fn().mockResolvedValue({}),
+  extractScan: vi.fn().mockResolvedValue({}),
+  deleteScan: vi.fn().mockResolvedValue({}),
+}))
+
+vi.mock('autosize', () => ({
+  default: Object.assign(vi.fn(), { update: vi.fn() }),
+}))
+
+afterEach(() => {
+  cleanup()
+  vi.clearAllMocks()
+})
 
 const draft = (over: any = {}) => ({
   _id: 'd1',
@@ -102,5 +132,100 @@ describe('pageButtonLabel', () => {
   it('prefers the printed folio, falls back to photo order', () => {
     expect(pageButtonLabel({ pageLabel: '112' } as any, 0)).toBe('p. 112')
     expect(pageButtonLabel({} as any, 2)).toBe('Photo 3')
+  })
+})
+
+describe('ScanReview merge with next', () => {
+  it('saves both drafts and shows the merged text and takes returned by the server', async () => {
+    const page = {
+      _id: 'p1',
+      batch: 'b1',
+      work: 'w1',
+      order: 0,
+      image: 'page.jpg',
+      pageLabel: '1',
+      extractionStatus: 'extracted',
+    }
+    const first = draft({
+      _id: 'd1',
+      order: 0,
+      kind: 'marginalia',
+      text: 'Annotation words',
+      take: 'First pencil take',
+      pageLabel: '1',
+    })
+    const second = draft({
+      _id: 'd2',
+      order: 1,
+      kind: 'passage',
+      text: 'Next printed text',
+      take: 'Next pencil take',
+      pageLabel: '2',
+    })
+    const merged = draft({
+      _id: 'd1',
+      order: 0,
+      kind: 'passage',
+      text: 'Edited annotation words Edited next printed text',
+      take: 'Edited first take\n\nEdited next take',
+      pageLabel: '1–2',
+      pages: [...first.pages, ...second.pages],
+    })
+    const scan = (drafts: any[]) => ({
+      data: {
+        data: {
+          batch: { _id: 'b1', work: 'w1', status: 'review' },
+          pages: [page],
+          drafts,
+        },
+      },
+    })
+    getScan
+      .mockResolvedValueOnce(scan([first, second]))
+      .mockResolvedValueOnce(scan([merged]))
+
+    const { container } = render(
+      <MemoryRouter initialEntries={['/work/w1/scan/b1']}>
+        <Routes>
+          <Route path="/work/:id/scan/:batchId" element={<ScanReview />} />
+        </Routes>
+      </MemoryRouter>
+    )
+
+    const firstText = await waitFor(() => {
+      const el = container.querySelector<HTMLTextAreaElement>('#scan-text-d1')
+      expect(el?.value).toBe('Annotation words')
+      return el!
+    })
+    const secondText = container.querySelector<HTMLTextAreaElement>('#scan-text-d2')!
+    const takes = container.querySelectorAll<HTMLTextAreaElement>('.scan-draft-take')
+
+    fireEvent.change(firstText, { target: { value: 'Edited annotation words' } })
+    fireEvent.change(secondText, { target: { value: 'Edited next printed text' } })
+    fireEvent.change(takes[0], { target: { value: 'Edited first take' } })
+    fireEvent.change(takes[1], { target: { value: 'Edited next take' } })
+
+    fireEvent.click(screen.getAllByText('Merge with next')[0])
+
+    await waitFor(() => {
+      expect(container.querySelector<HTMLTextAreaElement>('#scan-text-d1')?.value).toBe(
+        'Edited annotation words Edited next printed text'
+      )
+    })
+    expect(container.querySelector<HTMLTextAreaElement>('.scan-draft-take')?.value).toBe(
+      'Edited first take\n\nEdited next take'
+    )
+    expect(updateScanDraft).toHaveBeenCalledWith('d1', {
+      text: 'Edited annotation words',
+      take: 'Edited first take',
+      pageLabel: '1',
+    })
+    expect(updateScanDraft).toHaveBeenCalledWith('d2', {
+      text: 'Edited next printed text',
+      take: 'Edited next take',
+      pageLabel: '2',
+    })
+    expect(mergeScanDraftWithNext).toHaveBeenCalledWith('d1')
+    expect(container.querySelector('#scan-text-d2')).toBeNull()
   })
 })
