@@ -1,6 +1,7 @@
 import { createNewNoteFromTitle, getAuthStatus, logout } from './Database'
 import { createRoot } from 'react-dom/client'
 import { applyTheme, getTheme } from './theme'
+import { setPageTitle as setBasePageTitle } from './pageTitle'
 import ThemeToggle from './ThemeToggle'
 import RefreshButton from './RefreshButton'
 import PullToRefresh from './PullToRefresh'
@@ -107,7 +108,7 @@ class App extends React.Component<any, any> {
   }
 
   setPageTitle(title: any) {
-    document.title = title
+    setBasePageTitle(title)
   }
 
   setNewToken() {

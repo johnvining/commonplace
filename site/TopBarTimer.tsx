@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import * as db from './Database'
+import { setTimerTitle } from './pageTitle'
 
 // The shared running timer, centered in the top bar: serif C, subject,
 // and ticking elapsed. Polls the server timer (shared with iOS/Mac)
@@ -63,10 +64,10 @@ export default function TopBarTimer() {
 
   // Elapsed in the tab title while running (#415), so the timer is
   // visible with the tab in the background: "12:34 · Commonplace".
-  // Restores whatever title was there when the timer clears.
+  // The page-title owner keeps page writes underneath this override
+  // and restores the latest one when the timer clears.
   useEffect(() => {
     if (!timer) return
-    const restore = document.title
     const sec = Math.max(0, Math.floor((now - timer.startedAt) / 1000))
     const h = Math.floor(sec / 3600)
     const m = Math.floor((sec % 3600) / 60)
@@ -74,9 +75,13 @@ export default function TopBarTimer() {
     const elapsed = h > 0
       ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
       : `${m}:${String(s).padStart(2, '0')}`
-    document.title = `${elapsed} · Commonplace`
-    return () => { document.title = restore }
+    setTimerTitle(`${elapsed} · Commonplace`)
   }, [timer, now])
+
+  useEffect(() => {
+    if (!timer) return
+    return () => setTimerTitle(null)
+  }, [timer])
 
   if (!timer) return null
 
