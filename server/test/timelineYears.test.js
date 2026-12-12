@@ -163,3 +163,48 @@ describe('timeline endpoint', () => {
     expect(data.range.min).toBeLessThanOrEqual(-384)
   })
 })
+
+describe('timeline pile subset', () => {
+  it('scopes to the pile works, their authors, and its notes', async () => {
+    const agent = await authedAgent()
+    const Pile = (await import('../src/resources/pile/pile.model.js')).default
+    const Work = (await import('../src/resources/work/work.model.js')).default
+    const Auth = (await import('../src/resources/auth/auth.model.js')).Auth
+
+    const pile = await createPile(agent, 'Subset Pile')
+    const otherPile = await createPile(agent, 'Other Pile')
+    const author = await createAuthor(agent, 'Subset Author')
+    await Auth.updateOne({ _id: author._id }, { birth_year: 1800, death_year: 1880 })
+    const outsider = await createAuthor(agent, 'Outsider Author')
+    await Auth.updateOne({ _id: outsider._id }, { birth_year: 1700, death_year: 1780 })
+
+    const inWork = await createWork(agent, { name: 'In Work', authors: [author._id] })
+    await Work.updateOne({ _id: inWork._id }, { year: 1850, piles: [pile._id] })
+    const undatedWork = await createWork(agent, { name: 'Undated In Work' })
+    await Work.updateOne({ _id: undatedWork._id }, { piles: [pile._id] })
+    const outWork = await createWork(agent, { name: 'Out Work', authors: [outsider._id] })
+    await Work.updateOne({ _id: outWork._id }, { year: 1750, piles: [otherPile._id] })
+
+    await createNote(agent, { title: 'Note on in work', work: inWork._id })
+    await createNote(agent, { title: 'Note in pile', year: 1860, piles: [pile._id] })
+    await createNote(agent, { title: 'Outside note', year: 1701 })
+
+    const res = await agent.get(`/api/stats/timeline?pile=${pile._id}`).expect(200)
+    const data = res.body.data
+    expect(data.subset).toMatchObject({ type: 'pile', name: 'Subset Pile' })
+    expect(data.undatedWorks).toBe(1)
+    expect(data.works.map((w) => w.name)).toEqual(['In Work'])
+    expect(data.authors.map((a) => a.name)).toEqual(['Subset Author'])
+    expect(data.ideas).toEqual([])
+    expect(data.noteYears).toContainEqual({ year: 1850, count: 1 })
+    expect(data.noteYears).toContainEqual({ year: 1860, count: 1 })
+    expect(data.noteYears).not.toContainEqual({ year: 1701, count: 1 })
+    expect(data.range.min).toBeGreaterThan(1700)
+  })
+
+  it('404s for an unknown pile', async () => {
+    const agent = await authedAgent()
+    await agent.get('/api/stats/timeline?pile=507f1f77bcf86cd799439011').expect(404)
+    await agent.get('/api/stats/timeline?pile=not-an-id').expect(404)
+  })
+})

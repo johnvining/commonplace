@@ -393,8 +393,10 @@ export async function getStats() {
   return axios.get(url_api + 'stats')
 }
 
-export async function getTimeline() {
-  return axios.get(url_api + 'stats/timeline')
+export async function getTimeline(pileId?: string) {
+  return axios.get(url_api + 'stats/timeline', {
+    params: pileId ? { pile: pileId } : undefined,
+  })
 }
 
 export async function getRecentItems(type: string) {

@@ -282,6 +282,10 @@ function Pile(props: any) {
                   onClick={() => navigate('/filter?piles=' + id)}
                 />
                 <TopLevelStandardButton
+                  name="Timeline"
+                  onClick={() => navigate('/timeline?pile=' + id)}
+                />
+                <TopLevelStandardButton
                   name="Delete"
                   shortcut="#"
                   onClick={handleDeletePile}

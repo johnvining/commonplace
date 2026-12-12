@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { CSSProperties } from 'react'
-import { Link } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import * as db from './Database'
 import { formatYear } from './utils'
 import {
@@ -119,12 +119,16 @@ function Timeline(props: any) {
   const [data, setData] = useState<any>(null)
   const [error, setError] = useState('')
   const [showFullRange, setShowFullRange] = useState(false)
+  const [searchParams] = useSearchParams()
+  const pileId = searchParams.get('pile') ?? undefined
 
   useEffect(() => {
-    db.getTimeline()
+    setData(null)
+    setError('')
+    db.getTimeline(pileId)
       .then((res: any) => setData(res.data.data))
       .catch(() => setError('Could not load the timeline.'))
-  }, [])
+  }, [pileId])
 
   props.setPageTitle('Timeline')
 
@@ -142,18 +146,27 @@ function Timeline(props: any) {
           <TopLevelTitle>Timeline</TopLevelTitle>
         </TopLevelTitleContainer>
         <p className="timeline-empty">
-          Nothing is dated yet. Add birth/death years to authors, start/end years to
-          ideas and piles, or years to works and notes — or run “Fill in missing
-          author and idea years (AI)” from Maintenance — and they will appear here.
+          {data.subset
+            ? `Nothing dated in the pile “${data.subset.name}” yet.`
+            : 'Nothing is dated yet. Add birth/death years to authors, start/end years to ideas and piles, or years to works and notes — or run “Fill in missing author and idea years (AI)” from Maintenance — and they will appear here.'}
+          {data.subset && (
+            <>
+              {' '}
+              <Link to="/timeline">Show everything</Link>
+            </>
+          )}
         </p>
       </div>
     )
   }
 
   const currentYear = new Date().getFullYear()
-  const range = visibleRange(fullRange, showFullRange, currentYear)
+  const subset = data.subset as { type: 'pile'; id: string; name: string } | undefined
+  // A subset's axis fits the subset; the 1000 BC default is only
+  // for the whole library, where idea origins stretch it out.
+  const range = visibleRange(fullRange, showFullRange || Boolean(subset), currentYear)
   const canToggleRange =
-    fullRange.min < DEFAULT_RANGE_MIN || fullRange.max > currentYear
+    !subset && (fullRange.min < DEFAULT_RANGE_MIN || fullRange.max > currentYear)
   const hiddenCount = showFullRange
     ? 0
     : [...data.authors, ...data.ideas, ...data.piles].filter(
@@ -173,6 +186,16 @@ function Timeline(props: any) {
           {formatYear(range.min)} – {formatYear(range.max)}
         </TopLevelSubTitle>
       </TopLevelTitleContainer>
+
+      {subset && (
+        <p className="timeline-note">
+          Pile: <Link to={`/pile/${subset.id}`}>{subset.name}</Link>
+          {' · '}
+          <Link to="/timeline">Show everything</Link>
+          {data.undatedWorks > 0 &&
+            ` · ${data.undatedWorks} work${data.undatedWorks === 1 ? '' : 's'} in this pile ${data.undatedWorks === 1 ? 'has' : 'have'} no year.`}
+        </p>
+      )}
 
       {canToggleRange && (
         <p className="timeline-note">

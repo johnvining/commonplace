@@ -35,6 +35,13 @@ export interface TimelineData {
   // Notes counted above only because their work has a year.
   derivedNoteCount: number
   range: { min: number; max: number } | null
+  // Set when the timeline is scoped to one pile: the works in it,
+  // their authors, and the notes in it or on those works. Ideas
+  // stay out — one broad idea would drag the axis back out.
+  subset?: { type: 'pile'; id: string; name: string }
+  // Works in the subset with no year, so they are counted, not
+  // silently missing from the plot.
+  undatedWorks?: number
 }
 
 interface SpanInput {
@@ -105,20 +112,65 @@ export function buildTimeline(input: {
   return { authors, ideas, piles, works, noteYears, derivedNoteCount: input.derivedNoteCount ?? 0, range }
 }
 
-export async function getTimelineData(): Promise<TimelineData> {
+export async function getTimelineData(pileId?: string): Promise<TimelineData | null> {
   const dated = (a: string, b: string) => ({
     $or: [{ [a]: { $type: 'number' } }, { [b]: { $type: 'number' } }],
   })
+
+  // A pile subset: its works, those works' authors, and the notes
+  // in the pile or on those works. Null means no such pile.
+  let subset: TimelineData['subset']
+  let undatedWorks: number | undefined
+  let authorFilter: Record<string, unknown> = dated('birth_year', 'death_year')
+  let ideaFilter: Record<string, unknown> | null = dated('start_year', 'end_year')
+  let pileFilter: Record<string, unknown> = dated('start_year', 'end_year')
+  let workFilter: Record<string, unknown> = { year: { $type: 'number' } }
+  let noteMatch: Record<string, unknown> = {
+    $or: [{ year: { $type: 'number' } }, { work: { $ne: null } }],
+  }
+  if (pileId) {
+    const pile = await Pile.findById(pileId, { name: 1 }).lean().catch(() => null)
+    if (!pile) return null
+    subset = { type: 'pile', id: String(pile._id), name: pile.name ?? '' }
+    const pileWorks = await Work.find(
+      { piles: pile._id },
+      { authors: 1, editors: 1, translators: 1, year: 1 }
+    ).lean()
+    undatedWorks = pileWorks.filter((w: any) => typeof w.year !== 'number').length
+    const workIds = pileWorks.map((w: any) => w._id)
+    const authorIds = [
+      ...new Set(
+        pileWorks.flatMap((w: any) => [
+          ...(w.authors ?? []),
+          ...(w.editors ?? []),
+          ...(w.translators ?? []),
+        ].map(String))
+      ),
+    ]
+    authorFilter = { _id: { $in: authorIds }, ...dated('birth_year', 'death_year') }
+    ideaFilter = null
+    pileFilter = { _id: pile._id, ...dated('start_year', 'end_year') }
+    workFilter = { _id: { $in: workIds }, year: { $type: 'number' } }
+    noteMatch = {
+      $and: [
+        { $or: [{ piles: pile._id }, { work: { $in: workIds } }] },
+        { $or: [{ year: { $type: 'number' } }, { work: { $ne: null } }] },
+      ],
+    }
+  }
+
   const [authors, ideas, piles, works, noteYearRows] = await Promise.all([
-    Auth.find(dated('birth_year', 'death_year'), { name: 1, birth_year: 1, death_year: 1, yearsSource: 1 }).lean(),
-    Idea.find(dated('start_year', 'end_year'), { name: 1, start_year: 1, end_year: 1, yearsSource: 1 }).lean(),
-    Pile.find(dated('start_year', 'end_year'), { name: 1, start_year: 1, end_year: 1 }).lean(),
-    Work.find({ year: { $type: 'number' } }, { name: 1, year: 1, yearsSource: 1 }).lean(),
+    Auth.find(authorFilter, { name: 1, birth_year: 1, death_year: 1, yearsSource: 1 }).lean(),
+    ideaFilter
+      ? Idea.find(ideaFilter, { name: 1, start_year: 1, end_year: 1, yearsSource: 1 }).lean()
+      : Promise.resolve([]),
+    Pile.find(pileFilter, { name: 1, start_year: 1, end_year: 1 }).lean(),
+    Work.find(workFilter, { name: 1, year: 1, yearsSource: 1 }).lean(),
     // A note with no year of its own borrows its work's year for
     // display only — the stored note is never stamped with it.
     Note.aggregate([
       // Only notes that can contribute a year reach the join.
-      { $match: { $or: [{ year: { $type: 'number' } }, { work: { $ne: null } }] } },
+      { $match: noteMatch },
       {
         $lookup: {
           from: 'works',
@@ -156,7 +208,7 @@ export async function getTimelineData(): Promise<TimelineData> {
     byYear.set(year, (byYear.get(year) ?? 0) + row.count)
     if (row._id.derived) derivedNoteCount += row.count
   }
-  return buildTimeline({
+  const data = buildTimeline({
     authors: authors.map((a: any) => ({ _id: a._id, name: a.name, start: a.birth_year, end: a.death_year, estimated: a.yearsSource === 'ai' })),
     ideas: ideas.map((i: any) => ({ _id: i._id, name: i.name, start: i.start_year, end: i.end_year, estimated: i.yearsSource === 'ai' })),
     piles: piles.map((p: any) => ({ _id: p._id, name: p.name, start: p.start_year, end: p.end_year })),
@@ -164,4 +216,9 @@ export async function getTimelineData(): Promise<TimelineData> {
     noteYears: [...byYear.entries()].map(([year, count]) => ({ year, count })),
     derivedNoteCount,
   })
+  if (subset) {
+    data.subset = subset
+    data.undatedWorks = undatedWorks
+  }
+  return data
 }
