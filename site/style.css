@@ -1,59 +1,4 @@
 @charset "UTF-8";
-:root {
-  --background-color: #F7FCF7;
-  --semantic-idea: rgb(72.6666666667%, 87%, 91.6666666667%);
-  --semantic-pile: #f3e8f8;
-  --semantic-selection: lightgoldenrodyellow;
-  --semantic-removal: lightcoral;
-  --button-input-background-selected: rgb(72.6666666667%, 87%, 91.6666666667%);
-  --button-selected: rgb(69.4509803922%, 85.4705882353%, 90.6862745098%);
-  --input-background: #efefef;
-  --note-background-edit: white;
-  --note-background-not-selected: white;
-  --note-background: white;
-  --font-color: black;
-  --link-color: black;
-  --inverse-background-color: rgb(2.6684491979%, 7.1158645276%, 2.6684491979%);
-  --inverse-font-color: white;
-  --low-intensity-border: white;
-  --high-intensity-border: black;
-  --note-border-edit: white;
-  --note-border-focused: darkgray;
-  --note-border-selected: black;
-  --note-border: #efefef;
-  --button-border: white;
-  --button-background: #efefef;
-  --button-shadow-color: darkgray;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background-color: #010d12;
-    --semantic-idea: rgb(5.5387575591%, 15.0654205607%, 18.1671247938%);
-    --semantic-pile: rgb(16.9411764706%, 6.5882352941%, 21.6470588235%);
-    --semantic-selection: rgb(16.2352941176%, 16.2352941176%, 1.8039215686%);
-    --semantic-removal: rgb(19.3603976802%, 2.2866611433%, 2.2866611433%);
-    --button-input-background-selected: rgb(0.8988648091%, 11.6852425181%, 16.1795665635%);
-    --button-selected: rgb(3.4324045408%, 44.6212590299%, 61.7832817337%);
-    --input-background: rgb(0.5948400413%, 7.7329205366%, 10.707120743%);
-    --note-background-edit: rgb(0.0274509804%, 0.3568627451%, 0.4941176471%);
-    --note-background-not-selected: rgb(1.0002063983%, 13.0026831785%, 18.0037151703%);
-    --note-background: rgb(0.0117647059%, 0.1529411765%, 0.2117647059%);
-    --link-color: #cccccc;
-    --font-color: #cccccc;
-    --inverse-background-color: #F7FCF7;
-    --inverse-font-color: black;
-    --low-intensity-border: rgb(1.4055727554%, 18.2724458204%, 25.3003095975%);
-    --high-intensity-border: #cccccc;
-    --note-border-edit: rgb(0.0274509804%, 0.3568627451%, 0.4941176471%);
-    --note-border-focused: darkgray;
-    --note-border-selected: #efefef;
-    --note-border: rgb(1.4055727554%, 18.2724458204%, 25.3003095975%);
-    --button-border: rgb(1.4055727554%, 18.2724458204%, 25.3003095975%);
-    --button-background: black;
-    --button-shadow-color: darkgray;
-  }
-}
-
 .note-full.outer {
   background-color: var(--note-background);
   border-color: var(--note-border);
@@ -705,15 +650,7 @@ input .note-full .edit-work {
  * Tiny (9px sans) for counts/badges where space is very tight.
  * Monospace reserved for URLs and code.
  */
-:root {
-  --font-size-xs: 9px;
-  --font-size-sm: 12px;
-  --font-size-md: 14px;
-  --font-size-lg: 18px;
-  --font-size-xl: 24px;
-  --font-size-xxl: 34px;
-}
-
+/* The type scale and all other design tokens live in tokens.css. */
 html {
   box-sizing: border-box;
 }
@@ -2901,88 +2838,6 @@ mark.search-highlight {
   gap: 8px 12px;
   align-items: center;
   margin-bottom: 12px;
-}
-
-:root {
-  --font-size-xs: 11px;
-  --font-size-sm: 12px;
-  --font-size-md: 13px;
-  --font-size-lg: 14px;
-  --font-size-xl: 16px;
-  --font-size-xxl: 20px;
-  --ink: #1b1b1a;
-  --muted: #6e6e6b;
-  --faint: #a3a39f;
-  --hairline: #e7e7e3;
-  --surface: #ffffff;
-  --hover: #f2f2ef;
-  --accent: #2557c9;
-  --accent-soft: #eef3fd;
-  --idea: #2557c9;
-  --pile: #7b3fa3;
-  --background-color: #fbfbfa;
-  --font-color: var(--ink);
-  --link-color: var(--ink);
-  --note-background: var(--surface);
-  --note-background-not-selected: transparent;
-  --note-background-edit: var(--surface);
-  --note-border: var(--hairline);
-  --note-border-focused: var(--hairline);
-  --note-border-selected: var(--accent);
-  --note-border-edit: var(--hairline);
-  --low-intensity-border: var(--hairline);
-  --high-intensity-border: var(--ink);
-  --button-background: transparent;
-  --button-border: var(--accent);
-  --button-selected: var(--hover);
-  --button-input-background-selected: var(--hover);
-  --button-shadow-color: var(--accent-soft);
-  --input-background: var(--hover);
-  --semantic-idea: var(--accent-soft);
-  --semantic-pile: #f5eef9;
-  --semantic-selection: var(--hover);
-  --semantic-removal: #fbe9e7;
-  --inverse-background-color: var(--ink);
-  --inverse-font-color: var(--background-color);
-  --icon-filter: none;
-  color-scheme: light;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme=light]) {
-    --ink: #e4e4e0;
-    --muted: #9b9b96;
-    --faint: #6b6b67;
-    --hairline: #26272a;
-    --surface: #17181b;
-    --hover: #1d1f23;
-    --accent: #7ea4ff;
-    --accent-soft: #1a2338;
-    --idea: #7ea4ff;
-    --pile: #c69ae6;
-    --background-color: #111214;
-    --semantic-pile: #241a2c;
-    --semantic-removal: #3a1d1b;
-    --icon-filter: invert(1);
-    color-scheme: dark;
-  }
-}
-:root[data-theme=dark] {
-  --ink: #e4e4e0;
-  --muted: #9b9b96;
-  --faint: #6b6b67;
-  --hairline: #26272a;
-  --surface: #17181b;
-  --hover: #1d1f23;
-  --accent: #7ea4ff;
-  --accent-soft: #1a2338;
-  --idea: #7ea4ff;
-  --pile: #c69ae6;
-  --background-color: #111214;
-  --semantic-pile: #241a2c;
-  --semantic-removal: #3a1d1b;
-  --icon-filter: invert(1);
-  color-scheme: dark;
 }
 
 button img,

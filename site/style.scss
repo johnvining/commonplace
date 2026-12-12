@@ -17,14 +17,7 @@
  * Monospace reserved for URLs and code.
  */
 
-:root {
-  --font-size-xs: 9px;
-  --font-size-sm: 12px;
-  --font-size-md: 14px;
-  --font-size-lg: 18px;
-  --font-size-xl: 24px;
-  --font-size-xxl: 34px;
-}
+/* The type scale and all other design tokens live in tokens.css. */
 
 html {
   box-sizing: border-box;

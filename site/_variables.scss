@@ -26,81 +26,10 @@ $grey3: darkgray;
 $black: black;
 $white: white;
 
-// Mapping from component colors to specific colors
-:root {
-  // Background Colors
-  --background-color: #{$theme_mint};
-  --semantic-idea: #{color.scale($theme_blue, $lightness: 15%)};
-  --semantic-pile: #{$theme_purple};
-  --semantic-selection: #{$theme_yellow};
-  --semantic-removal: #{$theme_coral};
-  --button-input-background-selected: #{color.scale($theme_blue, $lightness: 15%)};
-  --button-selected: #{color.scale($theme_blue, $lightness: 5%)};
-  --input-background: #{$grey2};
-
-  --note-background-edit: #{$white};
-  --note-background-not-selected: #{$white};
-  --note-background:  #{$white};
-
-
-  // Font Colors
-  --font-color: #{$black};
-  --link-color: #{$black};
-
-  // Inverted
-  --inverse-background-color: #{color.scale($theme_mint, $lightness: -95%)};
-  --inverse-font-color: #{$white};
-
-  // Borders
-  --low-intensity-border: #{$white};
-  --high-intensity-border: #{$black};
-  --note-border-edit: #{$white};
-  --note-border-focused: #{$grey3};
-  --note-border-selected: #{$black};
-  --note-border: #{$grey2};
-  --button-border: #{$white};
-
-  // Buttons
-  --button-background: #{$grey2};
-  --button-shadow-color: #{$grey3};
-  
-     @media (prefers-color-scheme: dark) {
-      // Background Colors
-      --background-color: #{$dark_theme_blue};
-      --semantic-idea: #{color.scale($theme_blue, $lightness: -85%)};
-      --semantic-pile: #{color.scale($theme_purple, $lightness: -85%)};
-      --semantic-selection: #{color.scale($theme_yellow, $lightness: -90%)};
-      --semantic-removal: #{color.scale($theme_coral, $lightness: -85%)};
-      --button-input-background-selected: #{color.scale($dark_theme_blue, $lightness: 5%)};
-      --button-selected: #{color.scale($dark_theme_blue, $lightness: 30%)};
-      --input-background: #{color.scale($dark_theme_blue, $lightness: 2%)};
-
-      --note-background-edit: #{color.scale($dark_theme_blue, $lightness: -93%)};
-      --note-background-not-selected: #{color.scale($dark_theme_blue, $lightness: 6%)};
-      --note-background: #{color.scale($dark_theme_blue, $lightness: -97%)};
-  
-      // Font Colors
-      --link-color: #{color.scale($white, $lightness: -20%)};
-      --font-color: #{color.scale($white, $lightness: -20%)};
-
-      // Inverted
-      --inverse-background-color: #{$theme_mint};
-      --inverse-font-color: #{$black};
-
-      // Borders
-      --low-intensity-border: #{color.scale($dark_theme_blue, $lightness: 10%)};
-      --high-intensity-border: #{color.scale($white, $lightness: -20%)};
-      --note-border-edit: #{color.scale($dark_theme_blue, $lightness: -93%)};
-      --note-border-focused: #{$grey3};
-      --note-border-selected: #{$grey2};
-      --note-border: #{color.scale($dark_theme_blue, $lightness: 10%)};
-      --button-border: #{color.scale($dark_theme_blue, $lightness: 10%)};
-      
-      // Buttons
-      --button-background: #{$black};
-      --button-shadow-color: #{$grey3};
-    }
-  }
+// The component-color custom properties (--background-color, --font-color,
+// and the rest, in light and dark) are design tokens. They live in
+// tokens.css, the single source of truth synced to todo-v0. The SCSS
+// aliases below still resolve through those custom properties.
 
 // Component colors, which change based on theme
 // Background Colors
