@@ -120,6 +120,24 @@ final class TimeSubjectServiceTests: XCTestCase {
                        "Reading Pile")
     }
 
+    func testMenuBarSubjectLabelDropsPilePrefix() {
+        // The menubar timer has room only for the value: the
+        // "Prefix: Value" pile-name prefix (web splitPileName rules)
+        // is dropped, every other surface keeps the full label.
+        XCTAssertEqual(menuBarSubjectLabel("Piece: You Know they Refused Jesus, Too?"),
+                       "You Know they Refused Jesus, Too?")
+        XCTAssertEqual(menuBarSubjectLabel("Status: To read"), "To read")
+        XCTAssertEqual(menuBarSubjectLabel("Reading Pile"), "Reading Pile")
+        // A multi-word head is a title with a colon, not a prefix.
+        XCTAssertEqual(menuBarSubjectLabel("My Piece: Draft"), "My Piece: Draft")
+        // A head over 20 chars is not a prefix either.
+        XCTAssertEqual(menuBarSubjectLabel("Averylongsinglewordhead: Draft"),
+                       "Averylongsinglewordhead: Draft")
+        // Nothing after the colon: keep the label rather than show "".
+        XCTAssertEqual(menuBarSubjectLabel("Piece:"), "Piece:")
+        XCTAssertEqual(menuBarSubjectLabel(""), "")
+    }
+
     func testEntrySubjectKeyPileWinsAndUntitledFallback() throws {
         let json = #"{"_id":"t1","title":"Draft","pile":"\#(pileHex)"}"#
         let entry = try APIClient.makeDecoder().decode(TimeEntry.self, from: Data(json.utf8))

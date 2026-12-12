@@ -19,36 +19,43 @@ struct MenuTimerLabel: View {
     }
 
     var body: some View {
-        // One text in the bar itself: serif C (the app icon), then
-        // subject + elapsed. A single Text renders reliably as a
-        // MenuBarExtra label; multi-view stacks can collapse.
-        Text(labelText)
-            .task {
-                await state.refreshTodayTotal()
-                // Keep polling alive with the menu bar even when the
-                // main window is closed (its task would cancel).
-                state.startTimerPolling()
+        // The app icon's C as a template image (MenuBarIcon asset),
+        // then subject + elapsed. A Label maps straight onto the
+        // status item's image + title, so the icon tints and
+        // inverts with the bar like a system icon; arbitrary
+        // multi-view stacks can collapse there.
+        Label {
+            if !timerText.isEmpty {
+                Text(timerText).tabularDigits()
             }
-            .onReceive(ticker) { tick in
-                if state.timerStartedAt != nil { now = tick }
-            }
+        } icon: {
+            Image("MenuBarIcon")
+        }
+        .task {
+            await state.refreshTodayTotal()
+            // Keep polling alive with the menu bar even when the
+            // main window is closed (its task would cancel).
+            state.startTimerPolling()
+        }
+        .onReceive(ticker) { tick in
+            if state.timerStartedAt != nil { now = tick }
+        }
     }
 
-    private var labelText: AttributedString {
-        var c = AttributedString("C")
-        c.font = .custom("Georgia", size: 15).weight(.bold)
+    private var timerText: String {
         if let at = state.timerStartedAt {
-            return c + AttributedString("  \(shortSubject) \(formatElapsed(now.timeIntervalSince(at) * 1000))")
+            let elapsed = formatElapsed(now.timeIntervalSince(at) * 1000)
+            return shortSubject.isEmpty ? elapsed : "\(shortSubject) \(elapsed)"
         }
-        if !todayText.isEmpty {
-            return c + AttributedString("  \(todayText)")
-        }
-        return c
+        return todayText
     }
 
     private var shortSubject: String {
+        // No pile-name prefix in the bar ("Piece: X" → "X"): the
+        // prefix costs characters the 18-char cap needs for the
+        // value, and the popover still shows the full label.
         let label = state.timerSubjectKey.map {
-            timeSubjectLabel(key: $0, pinLabel: state.timerSubjectLabel)
+            menuBarSubjectLabel(timeSubjectLabel(key: $0, pinLabel: state.timerSubjectLabel))
         } ?? ""
         return label.count > 18 ? String(label.prefix(17)) + "…" : label
     }

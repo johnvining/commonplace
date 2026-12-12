@@ -243,6 +243,20 @@ public func timeSubjectLabel(
     }
 }
 
+/// Menu-bar form of a subject label: drop the "Prefix: Value"
+/// pile-name prefix (web `splitPileName` rules: one short word
+/// before the colon) because the bar has room only for the value —
+/// "Piece: X" reads as "X". Full labels stay everywhere else, and
+/// a label with nothing after the colon keeps its full form.
+public func menuBarSubjectLabel(_ label: String) -> String {
+    guard let colon = label.firstIndex(of: ":") else { return label }
+    let pre = label[..<colon]
+    guard !pre.isEmpty, pre.count <= 20, !pre.contains(" ") else { return label }
+    let value = label[label.index(after: colon)...]
+        .trimmingCharacters(in: .whitespaces)
+    return value.isEmpty ? label : value
+}
+
 /// Star key + label for an entry (web `subjectKeyFor`): pile wins
 /// over work over title; non-24-hex ids fall through to the title,
 /// whose empty form is "Untitled".
