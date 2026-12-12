@@ -16,6 +16,36 @@ import {
 
 export interface TimelineRange { min: number; max: number }
 
+// The full range can start with AI-filled origin years for ideas
+// (farming, alcohol, … at 10000 BC), which compresses every author
+// and work into the right edge. Default to 1000 BC–present and let
+// the reader opt into the full range.
+export const DEFAULT_RANGE_MIN = -1000
+
+export function visibleRange(
+  full: TimelineRange,
+  showFull: boolean,
+  currentYear: number
+): TimelineRange {
+  if (showFull) return full
+  const range = {
+    min: Math.max(full.min, DEFAULT_RANGE_MIN),
+    max: Math.min(full.max, currentYear),
+  }
+  return range.max > range.min ? range : full
+}
+
+export function spanVisible(
+  span: { start: number; end: number | null },
+  range: TimelineRange
+): boolean {
+  return (span.end ?? Infinity) >= range.min && span.start <= range.max
+}
+
+export function pointVisible(year: number, range: TimelineRange): boolean {
+  return year >= range.min && year <= range.max
+}
+
 export function yearToPercent(year: number, range: TimelineRange): number {
   if (range.max <= range.min) return 0
   const pct = ((year - range.min) / (range.max - range.min)) * 100
@@ -24,10 +54,13 @@ export function yearToPercent(year: number, range: TimelineRange): number {
 
 export function spanStyle(
   span: { start: number; end: number | null },
-  range: TimelineRange
+  range: TimelineRange,
+  currentYear?: number
 ): CSSProperties {
   const left = yearToPercent(span.start, range)
-  const right = yearToPercent(span.end ?? range.max, range)
+  // An open end runs to the present, not to the padded axis end.
+  const openEnd = currentYear == null ? range.max : Math.min(range.max, currentYear)
+  const right = yearToPercent(span.end ?? openEnd, range)
   return { left: `${left}%`, width: `${Math.max(0.6, right - left)}%` }
 }
 
@@ -48,18 +81,20 @@ export function tickYears(range: TimelineRange, count = 8): number[] {
 interface SpanRow { id: string; name: string; start: number; end: number | null }
 
 function SpanSection({
-  title, rows, range, hrefFor,
+  title, rows, range, hrefFor, currentYear,
 }: {
   title: string
   rows: SpanRow[]
   range: TimelineRange
   hrefFor: (id: string) => string
+  currentYear: number
 }) {
-  if (!rows.length) return null
+  const visible = rows.filter((row) => spanVisible(row, range))
+  if (!visible.length) return null
   return (
     <section className="timeline-section">
       <h3>{title}</h3>
-      {rows.map((row) => (
+      {visible.map((row) => (
         <div className="timeline-row" key={row.id}>
           <Link className="timeline-name" to={hrefFor(row.id)}>
             {row.name}
@@ -70,7 +105,7 @@ function SpanSection({
           <div className="timeline-track">
             <div
               className={'timeline-bar' + (row.end == null ? ' open' : '') + ((row as any).estimated ? ' estimated' : '')}
-              style={spanStyle(row, range)}
+              style={spanStyle(row, range, currentYear)}
               title={`${row.name}: ${formatYear(row.start)}${row.end != null ? `–${formatYear(row.end)}` : '–'}${(row as any).estimated ? ' (AI-filled)' : ''}`}
             />
           </div>
@@ -83,6 +118,7 @@ function SpanSection({
 function Timeline(props: any) {
   const [data, setData] = useState<any>(null)
   const [error, setError] = useState('')
+  const [showFullRange, setShowFullRange] = useState(false)
 
   useEffect(() => {
     db.getTimeline()
@@ -95,11 +131,11 @@ function Timeline(props: any) {
   if (error) return <div className="timeline-empty">{error}</div>
   if (!data) return <div className="timeline-empty">Loading…</div>
 
-  const range: TimelineRange | null = data.range
+  const fullRange: TimelineRange | null = data.range
   const total =
     data.authors.length + data.ideas.length + data.piles.length +
     data.works.length + data.noteYears.length
-  if (!range || total === 0) {
+  if (!fullRange || total === 0) {
     return (
       <div>
         <TopLevelTitleContainer>
@@ -114,8 +150,20 @@ function Timeline(props: any) {
     )
   }
 
+  const currentYear = new Date().getFullYear()
+  const range = visibleRange(fullRange, showFullRange, currentYear)
+  const canToggleRange =
+    fullRange.min < DEFAULT_RANGE_MIN || fullRange.max > currentYear
+  const hiddenCount = showFullRange
+    ? 0
+    : [...data.authors, ...data.ideas, ...data.piles].filter(
+        (row: any) => !spanVisible(row, range)
+      ).length +
+      data.works.filter((work: any) => !pointVisible(work.year, range)).length
+  const visibleWorks = data.works.filter((work: any) => pointVisible(work.year, range))
+  const visibleNoteYears = data.noteYears.filter((n: any) => pointVisible(n.year, range))
   const ticks = tickYears(range)
-  const maxNoteCount = Math.max(1, ...data.noteYears.map((n: any) => n.count))
+  const maxNoteCount = Math.max(1, ...visibleNoteYears.map((n: any) => n.count))
 
   return (
     <div className="timeline">
@@ -125,6 +173,23 @@ function Timeline(props: any) {
           {formatYear(range.min)} – {formatYear(range.max)}
         </TopLevelSubTitle>
       </TopLevelTitleContainer>
+
+      {canToggleRange && (
+        <p className="timeline-note">
+          <button
+            type="button"
+            className="button timeline-range-toggle"
+            aria-pressed={showFullRange}
+            onClick={() => setShowFullRange((show) => !show)}
+          >
+            {showFullRange
+              ? `Show ${formatYear(DEFAULT_RANGE_MIN)}–present`
+              : 'Show full range'}
+          </button>
+          {hiddenCount > 0 &&
+            ` ${hiddenCount} row${hiddenCount === 1 ? '' : 's'} outside this range.`}
+        </p>
+      )}
 
       <div className="timeline-axis" aria-hidden="true">
         <div className="timeline-name" />
@@ -141,14 +206,14 @@ function Timeline(props: any) {
         </div>
       </div>
 
-      <SpanSection title="Authors" rows={data.authors} range={range} hrefFor={(id) => `/auth/${id}`} />
-      <SpanSection title="Ideas" rows={data.ideas} range={range} hrefFor={(id) => `/idea/${id}`} />
-      <SpanSection title="Piles" rows={data.piles} range={range} hrefFor={(id) => `/pile/${id}`} />
+      <SpanSection title="Authors" rows={data.authors} range={range} hrefFor={(id) => `/auth/${id}`} currentYear={currentYear} />
+      <SpanSection title="Ideas" rows={data.ideas} range={range} hrefFor={(id) => `/idea/${id}`} currentYear={currentYear} />
+      <SpanSection title="Piles" rows={data.piles} range={range} hrefFor={(id) => `/pile/${id}`} currentYear={currentYear} />
 
-      {data.works.length > 0 && (
+      {visibleWorks.length > 0 && (
         <section className="timeline-section">
           <h3>Works</h3>
-          {data.works.map((work: any) => (
+          {visibleWorks.map((work: any) => (
             <div className="timeline-row" key={work.id}>
               <Link className="timeline-name" to={`/work/${work.id}`}>
                 <em>{work.name}</em>
@@ -166,7 +231,7 @@ function Timeline(props: any) {
         </section>
       )}
 
-      {data.noteYears.length > 0 && (
+      {visibleNoteYears.length > 0 && (
         <section className="timeline-section">
           <h3>Notes by year</h3>
           {(data.derivedNoteCount > 0 || [...data.authors, ...data.ideas, ...data.works].some((r: any) => r.estimated)) && (
@@ -180,7 +245,7 @@ function Timeline(props: any) {
           <div className="timeline-row">
             <div className="timeline-name" />
             <div className="timeline-track density">
-              {data.noteYears.map((n: any) => (
+              {visibleNoteYears.map((n: any) => (
                 <div
                   key={n.year}
                   className="timeline-density-bar"

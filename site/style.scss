@@ -2758,6 +2758,7 @@ mark.search-highlight {
 }
 .timeline-point.estimated { background: var(--surface); border: 1.5px solid var(--accent); box-sizing: border-box; }
 .timeline-note { color: var(--muted); font-size: var(--font-size-sm); margin: 0 0 6px; }
+.button.timeline-range-toggle { height: auto; font-size: var(--font-size-sm); padding: 2px 8px; }
 .timeline-row:hover .timeline-bar { opacity: 1; }
 .timeline-point {
   position: absolute; top: 5px; width: 8px; height: 8px; border-radius: 50%;

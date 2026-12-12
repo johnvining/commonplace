@@ -5389,6 +5389,12 @@ a.grid-link > a {
   margin: 0 0 6px;
 }
 
+.button.timeline-range-toggle {
+  height: auto;
+  font-size: var(--font-size-sm);
+  padding: 2px 8px;
+}
+
 .timeline-row:hover .timeline-bar {
   opacity: 1;
 }
