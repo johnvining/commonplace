@@ -36,6 +36,10 @@ const openai = new OpenAI({
 export const SCAN_MODEL = 'gpt-6.2-sol'
 export const SCAN_FRONTIER_MODEL = 'gpt-6.2-astra'
 export const SCAN_REASONING_EFFORT = 'medium' as const
+// High detail passed the hard-page gate at about a tenth of the
+// original-detail input tokens, so live full-page calls use it.
+// Faint gutter pencil remains the known untested risk.
+export const SCAN_IMAGE_DETAIL = 'high' as const
 
 export function scanVerificationPrompt(
   paragraphs: readonly ExtractedParagraph[],
@@ -1482,10 +1486,11 @@ export function normalizeExtraction(raw: unknown): NormalizedExtraction {
 
 export type PageExtractor = (imagePath: string) => Promise<NormalizedExtraction>
 
-// Every scan pass uses SCAN_MODEL at original detail. Faint
-// gutter pencil and one-line endpoint judgment are exactly what
-// downscaled detail discards, and the verification pass can only
-// ground quotes against OCR text if that OCR is faithful.
+// Every scan pass uses SCAN_MODEL at high detail. On the
+// hard-page gate that matched original detail (24/26 segments,
+// 26/26 covered) at about a tenth of the input tokens. Faint
+// gutter pencil and one-line endpoint judgment remain the risk
+// that downscaling can discard.
 async function visionResponsesJson(
   prompt: string,
   imageDataUri: string,
@@ -1504,9 +1509,7 @@ async function visionResponsesJson(
           {
             type: 'input_image',
             image_url: imageDataUri,
-            // The installed SDK types predate original detail;
-            // the API accepts it for this model.
-            detail: 'original' as unknown as 'high',
+            detail: SCAN_IMAGE_DETAIL,
           },
         ],
       },

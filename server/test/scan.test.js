@@ -17,6 +17,7 @@ import {
   SCAN_ANNOTATION_PROMPT,
   SCAN_OCR_PROMPT,
   SCAN_FRONTIER_MODEL,
+  SCAN_IMAGE_DETAIL,
   SCAN_MODEL,
   SCAN_REASONING_EFFORT,
 } from '../src/utils/scanExtraction.js'
@@ -435,6 +436,7 @@ describe('normalizeExtraction / normalizeBBox', () => {
 
   it('separates whole-object annotation detection from printed-text OCR', () => {
     expect(SCAN_MODEL).toBe('gpt-6.2-sol')
+    expect(SCAN_IMAGE_DETAIL).toBe('high')
     expect(SCAN_REASONING_EFFORT).toBe('medium')
     expect(SCAN_FRONTIER_MODEL).toBe('gpt-6.2-astra')
     expect(SCAN_ANNOTATION_PROMPT).toMatch(/every pencil annotation as one whole object/)
