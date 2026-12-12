@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <style>
+    .bg { fill: #fbf6e8; }
+    .c { fill: #1b1b1a; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #17181b; }
+      .c { fill: #e4e4e0; }
+    }
+  </style>
+  <rect class="bg" width="64" height="64" rx="14" />
+  <text class="c" x="50%" y="50%" dy="0.35em" text-anchor="middle"
+        font-family="Iowan Old Style, Palatino, Charter, Georgia, 'Times New Roman', serif"
+        font-size="54" font-weight="600">C</text>
+</svg>
