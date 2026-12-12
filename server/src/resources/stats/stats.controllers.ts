@@ -171,9 +171,14 @@ export const getRecentItems = async (req: Request, res: Response) => {
   }
 }
 
-export const getTimeline = async (_req: Request, res: Response) => {
+export const getTimeline = async (req: Request, res: Response) => {
   try {
-    res.json({ success: true, data: await getTimelineData() })
+    const pile = typeof req.query.pile === 'string' ? req.query.pile : undefined
+    const data = await getTimelineData(pile)
+    if (!data) {
+      return res.status(404).json({ success: false, message: 'Pile not found' })
+    }
+    res.json({ success: true, data })
   } catch (error) {
     console.error('Error getting timeline:', error)
     res.status(500).json({ success: false, message: 'Error retrieving timeline' })
