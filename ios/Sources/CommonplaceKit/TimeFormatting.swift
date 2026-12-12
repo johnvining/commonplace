@@ -47,7 +47,8 @@ public func dayString(_ date: Date) -> String {
     utcDateFormatter().string(from: date)
 }
 
-/// Local-calendar `YYYY-MM-DD` for today (web uses the local day for new logs).
+/// Local-calendar `YYYY-MM-DD` for a date, today by default (web
+/// uses the local day for new logs; a timer entry takes its start day).
 public func localDayString(_ date: Date = Date()) -> String {
     var cal = Calendar(identifier: .gregorian)
     cal.timeZone = .current
