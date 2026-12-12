@@ -11,6 +11,7 @@ import {
   reqGetScanPageImage,
   reqListScansForWork,
   reqMergeScanDraft,
+  reqRescanScanPage,
   reqSplitScanDraft,
   reqUpdateScanDraft,
 } from './scan.controllers'
@@ -46,6 +47,9 @@ router
 router
   .route('/:id/pages/:pageId/image')
   .get(requireObjectIdParam('id', 'pageId'), reqGetScanPageImage)
+router
+  .route('/:id/pages/:pageId/rescan')
+  .post(requireObjectIdParam('id', 'pageId'), asyncWrapper(reqRescanScanPage, 200))
 
 router
   .route('/:id/extract')

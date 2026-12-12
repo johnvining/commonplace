@@ -274,6 +274,10 @@ export async function extractScan(batchId: string, rerun = false) {
   return axios.post(url_api + 'scan/' + batchId + '/extract', { rerun })
 }
 
+export async function rescanScanPage(batchId: string, pageId: string, feedback: string) {
+  return axios.post(url_api + `scan/${batchId}/pages/${pageId}/rescan`, { feedback })
+}
+
 export async function getScanPageImage(batchId: string, pageId: string) {
   return axios.get(url_api + `scan/${batchId}/pages/${pageId}/image`, {
     responseType: 'blob',

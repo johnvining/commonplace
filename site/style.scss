@@ -2669,6 +2669,24 @@ mark.search-highlight {
   &.selected { border-color: var(--accent); background: var(--accent-soft); }
 }
 .scan-page-note { font-size: var(--font-size-sm); color: #9a5b00; margin: 0 0 6px; }
+.scan-page-meta { font-size: var(--font-size-sm); color: var(--muted); margin: 0 0 6px; }
+.scan-rescan { border-top: 1px solid var(--hairline); margin-top: 10px; padding-top: 8px; }
+.scan-rescan-label {
+  display: block; font-size: var(--font-size-sm); color: var(--muted);
+  font-family: $main_font;
+}
+.scan-rescan-feedback {
+  display: block; width: 100%; box-sizing: border-box; resize: none;
+  overflow: hidden; height: auto; margin-top: 3px;
+  border: 1px solid var(--hairline); border-radius: 3px;
+  background: var(--input-background); color: var(--ink); padding: 6px 8px;
+  font-family: $main_font; font-size: var(--font-size-md); line-height: 1.4;
+}
+.scan-rescan-actions {
+  display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: baseline;
+  margin-top: 6px; font-size: var(--font-size-sm); color: var(--muted);
+}
+.scan-rescan-error { font-size: var(--font-size-sm); color: #9a5b00; margin-top: 6px; }
 .scan-page-image-wrap { position: relative; border: 1px solid var(--hairline); }
 .scan-page-image { display: block; width: 100%; height: auto; }
 .scan-overlay {

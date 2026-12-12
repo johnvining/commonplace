@@ -4,9 +4,14 @@ import os from 'os'
 import path from 'path'
 import { authedAgent, createWork } from './setup.js'
 import {
+  downscaledImageFileAsDataUri,
+  fitWithinMaxDimension,
+} from '../src/utils/imageSniff.js'
+import {
   bboxToPixels,
   inferPageLabels,
   joinContinuation,
+  pageTextSimilarity,
   stitchPages,
 } from '../src/utils/scanStitch.js'
 import {
@@ -17,8 +22,15 @@ import {
   SCAN_ANNOTATION_PROMPT,
   SCAN_OCR_PROMPT,
   SCAN_FRONTIER_MODEL,
+  SCAN_IMAGE_DETAIL,
   SCAN_MODEL,
   SCAN_REASONING_EFFORT,
+  META_SCAN_MODEL,
+  resolveMetaEvalTarget,
+  makeCascadeExtractor,
+  remapStripAnnotations,
+  mergeAnnotationLists,
+  withUserFeedback,
 } from '../src/utils/scanExtraction.js'
 
 // The vision model is faked per uploaded filename, like autoOcr's OCR.
@@ -66,6 +78,48 @@ describe('joinContinuation', () => {
     )
     expect(joinContinuation('starts here ', ' finishes')).toBe('starts here finishes')
     expect(joinContinuation('', 'x')).toBe('x')
+  })
+})
+
+describe('pageTextSimilarity', () => {
+  it('recognizes the same photographed text and rejects short or different pages', () => {
+    const words = Array.from({ length: 60 }, (_, i) => `word${i}`)
+    const first = [passage(words.join(' '))]
+    const nearSame = [passage([...words.slice(0, 58), 'other', 'ending'].join(' '))]
+    const different = [passage(words.map((w) => `x${w}`).join(' '))]
+    expect(pageTextSimilarity(first, nearSame)).toBeGreaterThan(0.9)
+    expect(pageTextSimilarity(first, different)).toBeLessThan(0.1)
+    expect(pageTextSimilarity([passage('too short')], [passage('too short')])).toBe(0)
+  })
+})
+
+describe('downscaledImageFileAsDataUri', () => {
+  it('caps the long edge and never upscales', async () => {
+    expect(fitWithinMaxDimension(4000, 3000, 2048)).toEqual({ width: 2048, height: 1536 })
+    expect(fitWithinMaxDimension(800, 600, 2048)).toEqual({ width: 800, height: 600 })
+    const sharp = (await import('sharp')).default
+    const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'cpdown-'))
+    const file = path.join(dir, 'page.jpg')
+    await sharp({
+      create: { width: 400, height: 200, channels: 3, background: { r: 255, g: 255, b: 255 } },
+    })
+      .jpeg()
+      .toFile(file)
+    const capped = await downscaledImageFileAsDataUri(file, 200)
+    const cappedMeta = await sharp(Buffer.from(capped.split(',')[1], 'base64')).metadata()
+    expect({ width: cappedMeta.width, height: cappedMeta.height }).toEqual({
+      width: 200,
+      height: 100,
+    })
+    const untouched = await downscaledImageFileAsDataUri(file, 800)
+    const untouchedMeta = await sharp(
+      Buffer.from(untouched.split(',')[1], 'base64')
+    ).metadata()
+    expect({ width: untouchedMeta.width, height: untouchedMeta.height }).toEqual({
+      width: 400,
+      height: 200,
+    })
+    await fs.promises.rm(dir, { recursive: true, force: true })
   })
 })
 
@@ -395,6 +449,147 @@ describe('normalizeExtraction / normalizeBBox', () => {
     ])
   })
 
+  it('honors a verification drop verdict instead of recovering that geometry passage', () => {
+    const sentences = [
+      'Some of the best work of the present generation has indeed appeared.',
+      'In accordance with English traditions, it is held that the function of the science is to collect facts.',
+      'Under the guidance of Cournot, I was led to attach great importance to increments.',
+    ]
+    const paragraphs = [
+      {
+        index: 0,
+        text: sentences.join(' '),
+        bbox: { x: 0.18, y: 0.1, width: 0.6, height: 0.6 },
+        lines: sentences.map((text, i) => ({
+          text,
+          bbox: { x: 0.18, y: 0.1 + i * 0.2, width: 0.6, height: 0.04 },
+        })),
+      },
+    ]
+    const fallback = [
+      passage(sentences[0], {
+        paragraphIndexes: [0],
+        bbox: { x: 0.18, y: 0.1, width: 0.6, height: 0.04 },
+      }),
+      passage(sentences[2], {
+        paragraphIndexes: [0],
+        bbox: { x: 0.18, y: 0.5, width: 0.6, height: 0.04 },
+      }),
+    ]
+    const out = normalizeVerifiedNotes(
+      {
+        verdicts: [
+          { candidate: 0, action: 'drop' },
+          { candidate: 1, action: 'keep' },
+        ],
+        notes: [{ quote: sentences[1], take: '' }],
+      },
+      paragraphs,
+      fallback
+    )
+    expect(out.filter((s) => s.kind === 'passage').map((s) => s.text)).toEqual([
+      sentences[1],
+      sentences[2],
+    ])
+  })
+
+  it('flags verification that overrode geometry as a doubt', () => {
+    const first = 'Some of the best work of the present generation has indeed appeared.'
+    const second = 'Under the guidance of Cournot, I was led to attach great importance.'
+    const base = {
+      pageLabel: 'xv',
+      annotations: [
+        {
+          kind: 'margin-bracket',
+          side: 'right',
+          bbox: { x: 800, y: 90, width: 30, height: 60 },
+          endpointTop: 95,
+          endpointBottom: 145,
+        },
+      ],
+      paragraphs: [
+        {
+          index: 0,
+          text: first,
+          textBbox: { x: 180, y: 100, width: 600, height: 40 },
+          lines: [{ text: first, textBbox: { x: 180, y: 100, width: 600, height: 40 } }],
+        },
+        {
+          index: 1,
+          text: second,
+          textBbox: { x: 180, y: 300, width: 600, height: 40 },
+          lines: [{ text: second, textBbox: { x: 180, y: 300, width: 600, height: 40 } }],
+        },
+      ],
+    }
+    // The check pass swaps the bracketed paragraph for its
+    // neighbour: a confident disagreement worth escalating.
+    const swapped = normalizeExtraction({
+      ...base,
+      verification: {
+        verdicts: [{ candidate: 0, action: 'drop' }],
+        notes: [{ quote: second, take: '', candidate: null }],
+      },
+    })
+    expect(swapped.doubts).toContain('verification-overrode-geometry')
+    // Agreeing with geometry, and old-style replies with no
+    // verdicts at all, stay doubt-free.
+    const agreeing = normalizeExtraction({
+      ...base,
+      verification: {
+        verdicts: [{ candidate: 0, action: 'keep' }],
+        notes: [{ quote: first, take: '', candidate: 0 }],
+      },
+    })
+    expect(agreeing.doubts ?? []).not.toContain('verification-overrode-geometry')
+    const oldStyle = normalizeExtraction({
+      ...base,
+      verification: { notes: [{ quote: first, take: '' }] },
+    })
+    expect(oldStyle.doubts ?? []).not.toContain('verification-overrode-geometry')
+  })
+
+  it('flags unsure notes and crowded mark mixes as doubts', () => {
+    const first = 'Some of the best work of the present generation has indeed appeared.'
+    const out = normalizeExtraction({
+      pageLabel: 'xv',
+      annotations: [
+        {
+          kind: 'margin-bracket',
+          side: 'right',
+          bbox: { x: 800, y: 90, width: 30, height: 60 },
+          endpointTop: 95,
+          endpointBottom: 145,
+        },
+        {
+          kind: 'underline',
+          markBbox: { x: 180, y: 130, width: 300, height: 10 },
+          textBbox: { x: 180, y: 100, width: 600, height: 40 },
+          selectedText: 'Some of the best work',
+        },
+        {
+          kind: 'handwriting',
+          side: 'right',
+          bbox: { x: 820, y: 100, width: 120, height: 40 },
+          text: 'note',
+        },
+      ],
+      paragraphs: [
+        {
+          index: 0,
+          text: first,
+          textBbox: { x: 180, y: 100, width: 600, height: 40 },
+          lines: [{ text: first, textBbox: { x: 180, y: 100, width: 600, height: 40 } }],
+        },
+      ],
+      verification: {
+        notes: [{ quote: first, take: 'note', candidate: 0, confidence: 'medium' }],
+      },
+    })
+    expect(out.doubts).toContain('verification-low-confidence')
+    expect(out.doubts).toContain('complex-page')
+  })
+
   it('ignores a verified quote that is not in the OCR text', () => {
     const out = normalizeExtraction({
       pageLabel: 'xv',
@@ -435,9 +630,12 @@ describe('normalizeExtraction / normalizeBBox', () => {
 
   it('separates whole-object annotation detection from printed-text OCR', () => {
     expect(SCAN_MODEL).toBe('gpt-6.2-sol')
+    expect(SCAN_IMAGE_DETAIL).toBe('high')
     expect(SCAN_REASONING_EFFORT).toBe('medium')
     expect(SCAN_FRONTIER_MODEL).toBe('gpt-6.2-astra')
-    expect(SCAN_ANNOTATION_PROMPT).toMatch(/every pencil annotation as one whole object/)
+    expect(SCAN_ANNOTATION_PROMPT).toMatch(/every pen or pencil annotation as one whole object/)
+    expect(SCAN_ANNOTATION_PROMPT).toMatch(/corner ticks alone/)
+    expect(SCAN_ANNOTATION_PROMPT).toMatch(/open and close brackets, or a circle, drawn around words inside the text/)
     expect(SCAN_ANNOTATION_PROMPT).toMatch(/inner gutter beside the spine may be on either side/)
     expect(SCAN_ANNOTATION_PROMPT).toMatch(/endpointTop/)
     expect(SCAN_ANNOTATION_PROMPT).toMatch(/Do not inventory dog-ears/)
@@ -445,6 +643,547 @@ describe('normalizeExtraction / normalizeBBox', () => {
     expect(SCAN_OCR_PROMPT).toMatch(/portion printed on each physical line/)
     expect(SCAN_OCR_PROMPT).toMatch(/Do not decide what the reader selected/)
     expect(SCAN_OCR_PROMPT).not.toMatch(/"segments"/)
+  })
+
+  // Ember is eval-only for now: the live model above stays Sol, and
+  // the Meta target below is reachable only from the eval script.
+  it('resolves the Meta eval target and fails closed without a key', () => {
+    expect(META_SCAN_MODEL).toBe('muse-ember-1.1')
+    expect(resolveMetaEvalTarget(undefined, true)).toEqual({
+      model: 'muse-ember-1.1',
+    })
+    expect(resolveMetaEvalTarget('muse-spark-1.3', true)).toEqual({
+      model: 'muse-spark-1.3',
+    })
+    expect(() => resolveMetaEvalTarget(undefined, false)).toThrow(/MODEL_API_KEY/)
+  })
+
+  it('matches anchors across footnote-digit and ligature styles', () => {
+    const picked = selectionFromFlankedAnchors(
+      'All blacks before 1660 enjoyed most of the same rights.²⁰ But more follows.',
+      'All blacks before 1660',
+      'same rights.20'
+    )
+    expect(picked?.text).toMatch(/same rights/)
+    const ligature = selectionFromFlankedAnchors(
+      'He made a ﬁne point here. Then he stopped.',
+      'He made a fine point',
+      'point here.'
+    )
+    expect(ligature?.text).toMatch(/point here/)
+  })
+
+  const gridLine = (text, y, height = 20, x = 180) => ({
+    text,
+    textBbox: { x, y, width: 600, height },
+  })
+
+  it('splits a merged line back to print-line height and doubts it', () => {
+    const words =
+      'one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty'
+    const out = normalizeExtraction({
+      pageLabel: '9',
+      annotations: [],
+      paragraphs: [
+        {
+          index: 0,
+          text: words,
+          textBbox: { x: 180, y: 100, width: 600, height: 100 },
+          lines: [
+            gridLine('one two three four', 100),
+            gridLine('five six seven eight', 120),
+            gridLine(
+              'nine ten eleven twelve thirteen fourteen fifteen sixteen',
+              140,
+              40
+            ),
+            gridLine('seventeen eighteen nineteen twenty', 180),
+          ],
+        },
+      ],
+    })
+    expect(out.doubts).toContain('merged-lines')
+    expect(out.paragraphs[0].lines).toHaveLength(5)
+    expect(out.paragraphs[0].lines.map((l) => l.text).join(' ')).toBe(words)
+    expect(out.paragraphs[0].lines[2].bbox.height).toBeCloseTo(0.02, 5)
+  })
+
+  it('rebuilds line texts from the paragraph when tails line up', () => {
+    const out = normalizeExtraction({
+      pageLabel: '3',
+      annotations: [],
+      paragraphs: [
+        {
+          index: 0,
+          text: 'alpha beta gamma delta epsilon zeta eta theta iota kappa',
+          textBbox: { x: 180, y: 100, width: 600, height: 60 },
+          lines: [
+            gridLine('alpha beta gamma delta', 100),
+            gridLine('epsilon WRONG eta theta', 120),
+            gridLine('iota kappa', 140),
+          ],
+        },
+      ],
+    })
+    expect(out.doubts).toContain('lines-rebuilt')
+    expect(out.paragraphs[0].lines[1].text).toBe('epsilon zeta eta theta')
+  })
+
+  it('flags an unfixable lines and text mismatch without changing lines', () => {
+    const lines = [gridLine('red orange purple pink', 100), gridLine('gray white black', 120)]
+    const out = normalizeExtraction({
+      pageLabel: '4',
+      annotations: [],
+      paragraphs: [
+        {
+          index: 0,
+          text: 'red orange yellow green blue indigo violet black',
+          textBbox: { x: 180, y: 100, width: 600, height: 40 },
+          lines,
+        },
+      ],
+    })
+    expect(out.doubts).toContain('lines-text-mismatch')
+    expect(out.paragraphs[0].lines.map((l) => l.text)).toEqual([
+      'red orange purple pink',
+      'gray white black',
+    ])
+  })
+
+  it('sorts shuffled lines and flags boxes that touch the photo edge', () => {
+    const out = normalizeExtraction({
+      pageLabel: '5',
+      annotations: [],
+      paragraphs: [
+        {
+          index: 0,
+          text: 'top line words bottom line words',
+          textBbox: { x: 10, y: 100, width: 900, height: 40 },
+          lines: [gridLine('bottom line words', 120, 20, 0), gridLine('top line words', 100, 20, 0)],
+        },
+      ],
+    })
+    expect(out.doubts).toContain('line-order')
+    expect(out.doubts).toContain('edge-clipped')
+    expect(out.paragraphs[0].lines[0].text).toBe('top line words')
+  })
+
+  it('flags paragraph boxes and lines that run backwards down the page', () => {
+    const out = normalizeExtraction({
+      pageLabel: '13',
+      annotations: [],
+      paragraphs: [
+        {
+          index: 0,
+          text: 'first paragraph line',
+          textBbox: { x: 180, y: 500, width: 600, height: 100 },
+          lines: [gridLine('first paragraph line', 500)],
+        },
+        {
+          index: 1,
+          text: 'second paragraph line',
+          textBbox: { x: 180, y: 550, width: 600, height: 100 },
+          lines: [gridLine('second paragraph line', 420)],
+        },
+      ],
+    })
+    expect(out.doubts).toContain('paragraph-overlap')
+  })
+
+  it('leaves well-formed paragraphs doubt-free', () => {
+    const out = normalizeExtraction({
+      pageLabel: '6',
+      annotations: [],
+      paragraphs: [
+        {
+          index: 0,
+          text: 'clean first line clean second line',
+          textBbox: { x: 180, y: 100, width: 600, height: 40 },
+          lines: [gridLine('clean first line', 100), gridLine('clean second line', 120)],
+        },
+      ],
+    })
+    expect(out.doubts).toBeUndefined()
+  })
+
+  it('wraps reader feedback without letting it override the photograph', () => {
+    expect(withUserFeedback('Base prompt.', '   ')).toBe('Base prompt.')
+    const wrapped = withUserFeedback('Base prompt.', ' The bracket starts at Locke. ')
+    expect(wrapped).toContain('Reader feedback for this page')
+    expect(wrapped).toContain('The bracket starts at Locke.')
+    expect(wrapped).toContain('trust the photograph')
+    const capped = withUserFeedback('Base prompt.', 'x'.repeat(3000))
+    expect(capped).toContain('x'.repeat(2000))
+    expect(capped).not.toContain('x'.repeat(2001))
+  })
+
+  it('keeps endpoint evidence and doubts a span that disagrees with it', () => {
+    const sentences = [
+      'Alpha opens the argument here.',
+      'Beta continues the same argument.',
+      'Gamma closes the argument here.',
+    ]
+    const out = normalizeExtraction({
+      pageLabel: '7',
+      annotations: [
+        {
+          kind: 'margin-bracket',
+          side: 'right',
+          bbox: { x: 800, y: 95, width: 30, height: 50 },
+          endpointTop: 100,
+          endpointBottom: 140,
+          endpointTopText: 'Gamma closes',
+          endpointBottomText: 'Gamma closes',
+          evidence: 'dark bracket in the right margin',
+        },
+      ],
+      paragraphs: [
+        {
+          index: 0,
+          text: sentences.join(' '),
+          textBbox: { x: 180, y: 100, width: 600, height: 140 },
+          lines: sentences.map((text, i) => gridLine(text, 100 + i * 50, 40)),
+        },
+      ],
+    })
+    expect(out.annotations[0]).toMatchObject({
+      endpointTopText: 'Gamma closes',
+      endpointBottomText: 'Gamma closes',
+      evidence: 'dark bracket in the right margin',
+    })
+    expect(out.doubts).toContain('endpoint-anchor-conflict')
+  })
+
+  it('uses endpoint line anchors when OCR line boxes drift from the stroke', () => {
+    const sentences = [
+      'Alpha opens the argument here.',
+      'Beta continues the same argument.',
+      'Gamma is the marked sentence.',
+      'Delta closes the argument here.',
+    ]
+    const out = normalizeExtraction({
+      pageLabel: '12',
+      annotations: [
+        {
+          kind: 'margin-bracket',
+          side: 'right',
+          bbox: { x: 800, y: 95, width: 30, height: 50 },
+          endpointTop: 100,
+          endpointBottom: 140,
+          endpointTopText: 'Gamma is the marked',
+          endpointBottomText: 'Gamma is the marked',
+        },
+      ],
+      paragraphs: [
+        {
+          index: 0,
+          text: sentences.join(' '),
+          textBbox: { x: 180, y: 100, width: 600, height: 190 },
+          lines: sentences.map((text, i) => gridLine(text, 100 + i * 50, 40)),
+        },
+      ],
+    })
+    expect(out.segments.filter((s) => s.kind === 'passage').map((s) => s.text)).toEqual([
+      'Gamma is the marked sentence.',
+    ])
+    expect(out.doubts).toContain('endpoint-anchor-conflict')
+  })
+
+  it('keeps handwriting as a take when it overlaps a bracket span', () => {
+    const out = normalizeExtraction({
+      pageLabel: '14',
+      annotations: [
+        {
+          kind: 'margin-bracket',
+          side: 'left',
+          bbox: { x: 80, y: 95, width: 30, height: 50 },
+          endpointTop: 100,
+          endpointBottom: 140,
+          endpointTopText: 'Gamma is the marked',
+          endpointBottomText: 'Gamma is the marked',
+        },
+        {
+          kind: 'handwriting',
+          side: 'left',
+          text: '!!',
+          bbox: { x: 20, y: 100, width: 40, height: 40 },
+        },
+      ],
+      paragraphs: [
+        {
+          index: 0,
+          text: 'Alpha is only at the handwriting height.',
+          textBbox: { x: 180, y: 100, width: 600, height: 40 },
+          lines: [gridLine('Alpha is only at the handwriting height.', 100, 40)],
+        },
+        {
+          index: 1,
+          text: 'Beta sits between the two heights.',
+          textBbox: { x: 180, y: 150, width: 600, height: 40 },
+          lines: [gridLine('Beta sits between the two heights.', 150, 40)],
+        },
+        {
+          index: 2,
+          text: 'Gamma is the marked sentence.',
+          textBbox: { x: 180, y: 200, width: 600, height: 40 },
+          lines: [gridLine('Gamma is the marked sentence.', 200, 40)],
+        },
+      ],
+    })
+    expect(out.segments.filter((s) => s.kind === 'passage').map((s) => s.text)).toEqual([
+      'Gamma is the marked sentence.',
+    ])
+    expect(out.segments.find((s) => s.kind === 'marginalia')).toMatchObject({
+      text: '!!',
+      paragraphIndexes: [2],
+    })
+  })
+
+  it('uses line geometry over a bad verifier box and flags nested passages', () => {
+    const sentences = [
+      'Alpha opens the argument here.',
+      'Beta continues the same argument with more detail.',
+      'Gamma closes the argument here.',
+    ]
+    const text = sentences.join(' ')
+    const out = normalizeExtraction({
+      pageLabel: '8',
+      annotations: [
+        {
+          kind: 'margin-bracket',
+          side: 'right',
+          bbox: { x: 800, y: 95, width: 30, height: 50 },
+          endpointTop: 100,
+          endpointBottom: 140,
+        },
+      ],
+      paragraphs: [
+        {
+          index: 0,
+          text,
+          textBbox: { x: 180, y: 100, width: 600, height: 140 },
+          lines: sentences.map((line, i) => gridLine(line, 100 + i * 50, 40)),
+        },
+      ],
+      verification: {
+        verdicts: [{ candidate: 0, action: 'keep' }],
+        notes: [
+          {
+            quote: text,
+            take: '[illegible]',
+            candidate: 0,
+            bbox: { x: 850, y: 100, width: 100, height: 40 },
+          },
+          { quote: sentences[1], take: '', candidate: null },
+        ],
+      },
+    })
+    const full = out.segments.find((s) => s.kind === 'passage' && s.text === text)
+    expect(full.bbox.x).toBeCloseTo(0.18, 5)
+    expect(full).toMatchObject({ markType: 'margin-bracket', markIndex: 0 })
+    expect(out.doubts).toContain('overlapping-passages')
+    expect(out.doubts).toContain('handwriting-illegible')
+  })
+
+  it('applies stored crop checks to geometry candidates', () => {
+    const sentences = [
+      'Alpha opens the argument here.',
+      'Beta continues the same argument.',
+      'Gamma closes the argument here.',
+    ]
+    const base = {
+      pageLabel: '9',
+      annotations: [
+        {
+          kind: 'margin-bracket',
+          side: 'right',
+          bbox: { x: 800, y: 95, width: 30, height: 100 },
+          endpointTop: 100,
+          endpointBottom: 190,
+        },
+      ],
+      paragraphs: [
+        {
+          index: 0,
+          text: sentences.join(' '),
+          textBbox: { x: 180, y: 100, width: 600, height: 140 },
+          lines: sentences.map((line, i) => gridLine(line, 100 + i * 50, 40)),
+        },
+      ],
+    }
+    const expanded = normalizeExtraction({
+      ...base,
+      cropChecks: [
+        {
+          candidate: 0,
+          strokeVisible: true,
+          startDeltaLines: 0,
+          endDeltaLines: 1,
+          confidence: 'high',
+        },
+      ],
+    })
+    expect(expanded.segments.filter((s) => s.kind === 'passage').map((s) => s.text)).toEqual([
+      sentences.join(' '),
+    ])
+
+    const dropped = normalizeExtraction({
+      ...base,
+      cropChecks: [
+        {
+          candidate: 0,
+          strokeVisible: false,
+          startDeltaLines: 0,
+          endDeltaLines: 0,
+          confidence: 'high',
+        },
+      ],
+    })
+    expect(dropped.segments.filter((s) => s.kind === 'passage')).toHaveLength(0)
+    expect(dropped.doubts).toContain('crop-check-dropped-candidate')
+  })
+
+  it('moves a crop-checked bracket by flanked lines, not sentence-expanded lines', () => {
+    const lines = [
+      'Alpha begins one long',
+      'sentence here. Beta follows next.',
+      'Gamma starts the marked passage.',
+      'Delta closes the marked passage.',
+    ]
+    const out = normalizeExtraction({
+      pageLabel: '11',
+      annotations: [
+        {
+          kind: 'margin-bracket',
+          side: 'right',
+          bbox: { x: 800, y: 145, width: 30, height: 50 },
+          endpointTop: 150,
+          endpointBottom: 190,
+        },
+      ],
+      paragraphs: [
+        {
+          index: 0,
+          text: lines.join(' '),
+          textBbox: { x: 180, y: 100, width: 600, height: 200 },
+          lines: lines.map((text, i) => gridLine(text, 100 + i * 50, 40)),
+        },
+      ],
+      cropChecks: [
+        {
+          candidate: 0,
+          strokeVisible: true,
+          startDeltaLines: 1,
+          endDeltaLines: 2,
+          confidence: 'high',
+        },
+      ],
+    })
+    expect(out.segments.filter((s) => s.kind === 'passage').map((s) => s.text)).toEqual([
+      'Gamma starts the marked passage. Delta closes the marked passage.',
+    ])
+  })
+
+  it('flags a stored verification failure instead of hiding it', () => {
+    const out = normalizeExtraction({
+      pageLabel: '10',
+      annotations: [],
+      paragraphs: [
+        {
+          index: 0,
+          text: 'clean first line clean second line',
+          textBbox: { x: 180, y: 100, width: 600, height: 40 },
+          lines: [gridLine('clean first line', 100), gridLine('clean second line', 120)],
+        },
+      ],
+      verificationError: 'bad JSON',
+    })
+    expect(out.doubts).toContain('verification-failed')
+  })
+
+  it('remaps strip annotation boxes onto the whole photo grid', () => {
+    const remapped = remapStripAnnotations(
+      [
+        {
+          kind: 'margin-line',
+          side: 'left',
+          bbox: { x: 100, y: 200, width: 30, height: 400 },
+          endpointTop: 200,
+          endpointBottom: 600,
+        },
+      ],
+      { x: 0.65, w: 0.35 }
+    )
+    expect(remapped[0].bbox).toMatchObject({ x: 685, y: 200, height: 400 })
+    expect(remapped[0].endpointTop).toBe(200)
+    expect(remapped[0].side).toBeUndefined()
+  })
+
+  it('merges annotation lists without duplicate strokes', () => {
+    const stroke = { kind: 'margin-line', bbox: { x: 800, y: 200, width: 20, height: 300 } }
+    const nearSame = { kind: 'margin-line', bbox: { x: 803, y: 205, width: 20, height: 295 } }
+    const other = { kind: 'margin-line', bbox: { x: 800, y: 700, width: 20, height: 100 } }
+    expect(mergeAnnotationLists([[stroke], [nearSame, other]])).toEqual([stroke, other])
+    // The same stroke named bracket by one pass and line by
+    // another is still one stroke.
+    const renamed = { kind: 'margin-bracket', bbox: { x: 801, y: 202, width: 20, height: 298 } }
+    expect(mergeAnnotationLists([[stroke], [renamed]])).toEqual([stroke])
+    const handwriting = {
+      kind: 'handwriting',
+      text: '!!',
+      bbox: { x: 18, y: 638, width: 44, height: 60 },
+    }
+    const shiftedHandwriting = {
+      kind: 'handwriting',
+      text: '!!',
+      bbox: { x: 31, y: 674, width: 34, height: 54 },
+    }
+    expect(mergeAnnotationLists([[handwriting], [shiftedHandwriting]])).toEqual([
+      handwriting,
+    ])
+    const underline = {
+      kind: 'underline',
+      selectedText: 'Intellectual integrity is a disposition to honesty in inquiry:',
+      bbox: { x: 140, y: 247, width: 710, height: 35 },
+    }
+    const underlineFragment = {
+      kind: 'underline',
+      selectedText: 'tual integrity is a disp',
+      bbox: { x: 138, y: 265, width: 212, height: 35 },
+    }
+    expect(mergeAnnotationLists([[underline], [underlineFragment]])).toEqual([underline])
+  })
+
+  it('cascade keeps a clean first result and falls back on doubt, error, and stall', async () => {
+    const clean = { pageLabel: '1', segments: [] }
+    const fallbackResult = { pageLabel: '2', segments: [] }
+    const fb = vi.fn(async () => fallbackResult)
+    const keep = makeCascadeExtractor(async () => clean, fb, 1000)
+    expect(await keep('x.jpg')).toBe(clean)
+    expect(fb).not.toHaveBeenCalled()
+
+    const doubtful = makeCascadeExtractor(
+      async () => ({ pageLabel: '1', segments: [], doubts: ['merged-lines'] }),
+      fb,
+      1000
+    )
+    expect((await doubtful('x.jpg')).escalated).toBe(true)
+
+    const failing = makeCascadeExtractor(
+      async () => {
+        throw new Error('boom')
+      },
+      fb,
+      1000
+    )
+    expect((await failing('x.jpg')).escalated).toBe(true)
+
+    const stalled = makeCascadeExtractor(() => new Promise(() => {}), fb, 20)
+    expect((await stalled('x.jpg')).escalated).toBe(true)
+
+    const repaired = { pageLabel: '3', segments: [], doubts: ['lines-rebuilt'] }
+    const keepRepaired = makeCascadeExtractor(async () => repaired, fb, 1000)
+    expect(await keepRepaired('x.jpg')).toBe(repaired)
   })
 
   it('builds a selection from one whole bracket object before mapping it to lines', () => {
@@ -1326,6 +2065,55 @@ describe('scan batch API', () => {
     const { pages, drafts } = await untilReview(agent, batchId)
     expect(pages[1]).toMatchObject({ pageLabel: '21', pageGuessed: true })
     expect(drafts[1]).toMatchObject({ pageLabel: '21', pageGuessed: true })
+  })
+
+  it('rescans one page with reader feedback and preserves drafts on failure', async () => {
+    const agent = await authedAgent()
+    const { batchId, pages } = await buildBatch(agent)
+    const { runScanPageRescan } = await import('../src/resources/scan/scan.controllers.js')
+    const seen = []
+    const extractor = vi.fn(async (location, options) => {
+      seen.push({ location, options })
+      return {
+        pageLabel: '112',
+        model: 'test-model',
+        pipeline: 'test-pipeline',
+        doubts: ['crop-check-uncertain'],
+        segments: [passage('Rescanned passage.'), marginalia('reader note')],
+      }
+    })
+
+    const data = await runScanPageRescan(
+      batchId,
+      pages[0]._id,
+      'The first bracket starts one line lower.',
+      extractor
+    )
+    expect(extractor).toHaveBeenCalledTimes(1)
+    expect(seen[0].options).toEqual({
+      feedback: 'The first bracket starts one line lower.',
+    })
+    expect(data.pages[0]).toMatchObject({
+      extractionStatus: 'extracted',
+      extractionFeedback: 'The first bracket starts one line lower.',
+      extractionDoubts: ['crop-check-uncertain'],
+      extractionModel: 'test-model',
+      extractionPipeline: 'test-pipeline',
+    })
+    expect(data.drafts.some((d) => d.text.includes('Rescanned passage.'))).toBe(true)
+    const draftTextsBeforeFailure = data.drafts.map((d) => d.text)
+
+    const failed = await runScanPageRescan(
+      batchId,
+      pages[0]._id,
+      'Try again.',
+      async () => {
+        throw new Error('provider down')
+      }
+    )
+    expect(failed.pages[0].extractionStatus).toBe('extracted')
+    expect(failed.pages[0].extractionError).toContain('provider down')
+    expect(failed.drafts.map((d) => d.text)).toEqual(draftTextsBeforeFailure)
   })
 
   it('approves a draft into a real note with page, take, and an image', async () => {

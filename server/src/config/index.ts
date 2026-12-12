@@ -10,6 +10,7 @@ interface Secrets {
   jwtExp: string
   openaiorg?: string
   openaikey?: string
+  metakey?: string
 }
 
 interface Config {
@@ -35,6 +36,9 @@ const baseConfig = {
     jwtExp: '100d',
     openaiorg: process.env.OPENAI_ORG,
     openaikey: process.env.OPENAI_API_KEY,
+    // Meta Model API key. Eval only for now (scan model test);
+    // no live route reads it.
+    metakey: process.env.MODEL_API_KEY,
   },
 }
 

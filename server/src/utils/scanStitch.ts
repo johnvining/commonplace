@@ -64,6 +64,9 @@ export interface ExtractedAnnotation {
   side?: string
   endpointTop?: number
   endpointBottom?: number
+  endpointTopText?: string
+  endpointBottomText?: string
+  evidence?: string
   text?: string
   selectedText?: string
 }
@@ -106,6 +109,30 @@ export interface StitchedDraft {
   pageLabel: string | null
   pageGuessed: boolean
   pages: DraftPageRef[]
+}
+
+// How much of the shorter page's extracted vocabulary also appears
+// on the other page. Duplicate photographs of one printed page keep
+// almost all of their words even when the folio OCR differs; short
+// pages return 0 because a handful of common words proves nothing.
+export function pageTextSimilarity(
+  a: readonly PageSegment[],
+  b: readonly PageSegment[]
+): number {
+  const wordsOf = (segments: readonly PageSegment[]) =>
+    new Set(
+      segments
+        .map((segment) => segment.text.toLowerCase())
+        .join(' ')
+        .split(/[^a-z0-9]+/)
+        .filter(Boolean)
+    )
+  const left = wordsOf(a)
+  const right = wordsOf(b)
+  if (Math.min(left.size, right.size) < 40) return 0
+  let shared = 0
+  for (const word of left) if (right.has(word)) shared++
+  return shared / Math.min(left.size, right.size)
 }
 
 // Join text split by a page turn. A trailing hyphen is the printer's,

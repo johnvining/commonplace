@@ -117,6 +117,11 @@ export interface ScanPage {
   duplicateSuspected?: boolean
   extractionStatus: 'pending' | 'extracting' | 'extracted' | 'failed'
   extractionError?: string
+  extractionDoubts?: string[]
+  extractionModel?: string
+  extractionPipeline?: string
+  extractionEscalated?: boolean
+  extractionFeedback?: string
 }
 
 export interface ScanDraft {

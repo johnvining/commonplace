@@ -29,6 +29,11 @@ export interface ScanPageDoc {
   duplicateSuspected?: boolean
   extractionStatus: ScanPageStatus
   extractionError?: string
+  extractionDoubts?: string[]
+  extractionModel?: string
+  extractionPipeline?: string
+  extractionEscalated?: boolean
+  extractionFeedback?: string
   rawExtraction?: unknown
   segments?: unknown[]
   createdAt: Date
@@ -91,6 +96,11 @@ const scanPageSchema = new Schema<ScanPageDoc>(
       default: 'pending',
     },
     extractionError: String,
+    extractionDoubts: [String],
+    extractionModel: String,
+    extractionPipeline: String,
+    extractionEscalated: Boolean,
+    extractionFeedback: String,
     rawExtraction: Schema.Types.Mixed,
     segments: [Schema.Types.Mixed],
   },

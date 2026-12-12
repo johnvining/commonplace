@@ -12,7 +12,9 @@ import { isOcrConfigured } from '../../utils/autoOcr.js'
 import { sdrDisplayJpeg } from '../../utils/imageDisplay.js'
 import {
   extractPageWithVision,
+  MAX_SCAN_FEEDBACK_CHARS,
   normalizeExtraction,
+  type NormalizedExtraction,
   type PageExtractor,
 } from '../../utils/scanExtraction.js'
 import {
@@ -20,6 +22,7 @@ import {
   inferPageLabels,
   joinContinuation,
   pageRangeLabel,
+  pageTextSimilarity,
   stitchPages,
   type BBox,
   type PageSegment,
@@ -169,72 +172,28 @@ export const reqGetScanPageImage = async (req: Request, res: Response) => {
   }
 }
 
-// Run extraction over a batch's un-extracted pages, then rebuild
-// the pending drafts from the stitched result. Pages are
-// independent until they are re-read in reading order for
-// stitching, so a bounded worker pool can extract them in
-// parallel without later pages waiting behind one slow photo.
-// Exported with the extractor injectable so tests never touch
-// the real API.
-export async function runScanExtraction(
-  batchId: string,
-  extractor: PageExtractor = extractPageWithVision,
-  { rerun = false }: { rerun?: boolean } = {}
+function applyExtractionResult(
+  page: InstanceType<typeof ScanPage>,
+  result: NormalizedExtraction,
+  { preserveRaw = false }: { preserveRaw?: boolean } = {}
 ) {
+  if (!preserveRaw) page.rawExtraction = result.raw ?? result
+  page.segments = result.segments
+  page.pageLabel = result.pageLabel ?? undefined
+  page.pageGuessed = false
+  page.extractionDoubts = result.doubts ?? []
+  page.extractionModel = result.model ?? undefined
+  page.extractionPipeline = result.pipeline ?? undefined
+  page.extractionEscalated = Boolean(result.escalated)
+}
+
+// Rebuild pending drafts from every extracted page in reading
+// order. Page numbers the camera missed are inferred from their
+// neighbours, and a repeated folio or near-identical page text is
+// flagged as a likely duplicate photograph.
+export async function rebuildScanDrafts(batchId: string) {
   const batch = await ScanBatch.findById(batchId)
   if (!batch) throw httpError(404, 'Scan batch not found')
-  batch.status = 'extracting'
-  await batch.save()
-
-  const pages = await ScanPage.find({ batch: batch._id }).sort({ order: 1 })
-  const extractOnePage = async (page: (typeof pages)[number]) => {
-    if (!rerun && page.extractionStatus === 'extracted') {
-      // A stored true-raw extraction (paragraphs and lines, not
-      // the old normalized stand-in) is re-normalized on rebuild,
-      // so normalization fixes reach existing batches without
-      // another vision call.
-      const raw = page.rawExtraction as { paragraphs?: unknown } | null
-      if (raw && typeof raw === 'object' && Array.isArray(raw.paragraphs)) {
-        page.segments = normalizeExtraction(raw).segments
-        await page.save()
-      }
-      return
-    }
-    page.extractionStatus = 'extracting'
-    page.extractionError = undefined
-    await page.save()
-    try {
-      const result = await extractor(path.join(config.imageStorePath, page.image))
-      page.rawExtraction = result.raw ?? result
-      page.segments = result.segments
-      page.pageLabel = result.pageLabel ?? undefined
-      page.pageGuessed = false
-      page.extractionStatus = 'extracted'
-    } catch (e) {
-      page.extractionStatus = 'failed'
-      page.extractionError = e instanceof Error ? e.message : String(e)
-    }
-    await page.save()
-  }
-
-  let nextPageIndex = 0
-  const worker = async () => {
-    while (nextPageIndex < pages.length) {
-      const page = pages[nextPageIndex]
-      nextPageIndex += 1
-      await extractOnePage(page)
-    }
-  }
-  await Promise.all(
-    Array.from(
-      { length: Math.min(SCAN_PAGE_CONCURRENCY, pages.length) },
-      () => worker()
-    )
-  )
-
-  // Page numbers the camera missed are inferred from their
-  // neighbours (flagged as guesses), and a page repeating the
-  // previous folio is likely the same page shot twice.
   const fresh = await ScanPage.find({ batch: batch._id }).sort({ order: 1 })
   const guesses = inferPageLabels(fresh.map((p) => p.pageLabel ?? null))
   for (let i = 0; i < fresh.length; i++) {
@@ -243,8 +202,15 @@ export async function runScanExtraction(
       fresh[i].pageLabel = guess.label
       fresh[i].pageGuessed = true
     }
-    fresh[i].duplicateSuspected =
+    const sameLabel =
       i > 0 && Boolean(fresh[i].pageLabel) && fresh[i].pageLabel === fresh[i - 1].pageLabel
+    const sameText =
+      i > 0 &&
+      pageTextSimilarity(
+        (fresh[i - 1].segments ?? []) as unknown as PageSegment[],
+        (fresh[i].segments ?? []) as unknown as PageSegment[]
+      ) >= 0.9
+    fresh[i].duplicateSuspected = Boolean(sameLabel || sameText)
     await fresh[i].save()
   }
 
@@ -282,6 +248,156 @@ export async function runScanExtraction(
     : 'uploading'
   await batch.save()
   return loadBatch(batchId)
+}
+
+// Run extraction over a batch's un-extracted pages, then rebuild
+// the pending drafts from the stitched result. Pages are
+// independent until they are re-read in reading order for
+// stitching, so a bounded worker pool can extract them in
+// parallel without later pages waiting behind one slow photo.
+// Exported with the extractor injectable so tests never touch
+// the real API.
+export async function runScanExtraction(
+  batchId: string,
+  extractor: PageExtractor = extractPageWithVision,
+  { rerun = false }: { rerun?: boolean } = {}
+) {
+  const batch = await ScanBatch.findById(batchId)
+  if (!batch) throw httpError(404, 'Scan batch not found')
+  batch.status = 'extracting'
+  await batch.save()
+
+  const pages = await ScanPage.find({ batch: batch._id }).sort({ order: 1 })
+  const extractOnePage = async (page: (typeof pages)[number]) => {
+    if (!rerun && page.extractionStatus === 'extracted') {
+      // A stored true-raw extraction (paragraphs and lines, not
+      // the old normalized stand-in) is re-normalized on rebuild,
+      // so normalization fixes reach existing batches without
+      // another vision call.
+      const raw = page.rawExtraction as { paragraphs?: unknown } | null
+      if (raw && typeof raw === 'object' && Array.isArray(raw.paragraphs)) {
+        applyExtractionResult(page, normalizeExtraction(raw), { preserveRaw: true })
+        await page.save()
+      }
+      return
+    }
+    page.extractionStatus = 'extracting'
+    page.extractionError = undefined
+    await page.save()
+    try {
+      const result = await extractor(path.join(config.imageStorePath, page.image))
+      applyExtractionResult(page, result)
+      page.extractionStatus = 'extracted'
+    } catch (e) {
+      page.extractionStatus = 'failed'
+      page.extractionError = e instanceof Error ? e.message : String(e)
+    }
+    await page.save()
+  }
+
+  let nextPageIndex = 0
+  const worker = async () => {
+    while (nextPageIndex < pages.length) {
+      const page = pages[nextPageIndex]
+      nextPageIndex += 1
+      await extractOnePage(page)
+    }
+  }
+  await Promise.all(
+    Array.from(
+      { length: Math.min(SCAN_PAGE_CONCURRENCY, pages.length) },
+      () => worker()
+    )
+  )
+
+  return rebuildScanDrafts(batchId)
+}
+
+export function normalizeRescanFeedback(value: unknown): string {
+  if (value === undefined || value === null) return ''
+  if (typeof value !== 'string') throw httpError(400, 'Feedback must be text')
+  const clean = value.trim()
+  if (clean.length > MAX_SCAN_FEEDBACK_CHARS) {
+    throw httpError(400, `Feedback is limited to ${MAX_SCAN_FEEDBACK_CHARS} characters`)
+  }
+  return clean
+}
+
+// Re-extract one page with reader feedback. A successful rescan
+// rebuilds pending drafts because stitching can change at either
+// page edge. A failed rescan keeps the prior extraction and drafts,
+// and records the failure on the page for review.
+export async function runScanPageRescan(
+  batchId: string,
+  pageId: string,
+  feedbackInput: unknown = '',
+  extractor: PageExtractor = extractPageWithVision,
+  { started = false }: { started?: boolean } = {}
+) {
+  const feedback = normalizeRescanFeedback(feedbackInput)
+  const batch = await ScanBatch.findById(batchId)
+  if (!batch) throw httpError(404, 'Scan batch not found')
+  const page = await ScanPage.findOne({ _id: pageId, batch: batch._id })
+  if (!page) throw httpError(404, 'Scan page not found')
+  if (!started && (batch.status === 'extracting' || page.extractionStatus === 'extracting')) {
+    throw httpError(409, 'This scan is already extracting')
+  }
+  const hadSegments = Boolean(page.segments?.length)
+  if (!started) {
+    batch.status = 'extracting'
+    page.extractionStatus = 'extracting'
+    page.extractionError = undefined
+    page.extractionFeedback = feedback || undefined
+    await Promise.all([batch.save(), page.save()])
+  }
+  try {
+    const result = await extractor(path.join(config.imageStorePath, page.image), {
+      feedback,
+    })
+    applyExtractionResult(page, result)
+    page.extractionStatus = 'extracted'
+    page.extractionError = undefined
+    page.extractionFeedback = feedback || undefined
+    await page.save()
+    return rebuildScanDrafts(batchId)
+  } catch (e) {
+    page.extractionStatus = hadSegments ? 'extracted' : 'failed'
+    page.extractionError = `Rescan failed: ${e instanceof Error ? e.message : String(e)}`
+    page.extractionFeedback = feedback || undefined
+    await page.save()
+    const anyExtracted = await ScanPage.exists({
+      batch: batch._id,
+      extractionStatus: 'extracted',
+    })
+    batch.status = anyExtracted ? 'review' : 'uploading'
+    await batch.save()
+    return loadBatch(batchId)
+  }
+}
+
+export const reqRescanScanPage = async (req: Request) => {
+  if (!isOcrConfigured()) {
+    throw httpError(400, 'No OpenAI API key configured — extraction unavailable')
+  }
+  const feedback = normalizeRescanFeedback(req.body?.feedback)
+  const batch = await ScanBatch.findById(req.params.id)
+  if (!batch) throw httpError(404, 'Scan batch not found')
+  const page = await ScanPage.findOne({ _id: req.params.pageId, batch: batch._id })
+  if (!page) throw httpError(404, 'Scan page not found')
+  if (batch.status === 'extracting' || page.extractionStatus === 'extracting') {
+    throw httpError(409, 'This scan is already extracting')
+  }
+  batch.status = 'extracting'
+  page.extractionStatus = 'extracting'
+  page.extractionError = undefined
+  page.extractionFeedback = feedback || undefined
+  await Promise.all([batch.save(), page.save()])
+  // Fire and forget after the extracting state is durable: the
+  // client polls GET /scan/:id for the rebuilt drafts.
+  void runScanPageRescan(req.params.id, req.params.pageId, feedback, extractPageWithVision, {
+    started: true,
+  }).catch((e) => console.error('[scan] page rescan failed for batch', req.params.id, e))
+  return loadBatch(req.params.id)
 }
 
 export const reqExtractScan = async (req: Request) => {

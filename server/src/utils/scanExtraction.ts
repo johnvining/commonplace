@@ -13,8 +13,9 @@
 // normalized form is ever trusted. The pre-redesign one-call raw
 // shape remains readable below for stored batches.
 import OpenAI from 'openai'
+import sharp from 'sharp'
 import config from '../config'
-import { imageFileAsDataUri } from './imageSniff.js'
+import { downscaledImageFileAsDataUri, imageFileAsDataUri } from './imageSniff.js'
 import type {
   AnnotationKind,
   BBox,
@@ -24,11 +25,30 @@ import type {
   PageSegment,
 } from './scanStitch.js'
 
-const openai = new OpenAI({
-  apiKey: config.secrets.openaikey,
-  timeout: 240_000,
-  maxRetries: 3,
-})
+let _openai: OpenAI | null = null
+const openaiClient = (): OpenAI => {
+  if (!_openai) {
+    _openai = new OpenAI({
+      apiKey: config.secrets.openaikey,
+      timeout: 240_000,
+      maxRetries: 3,
+    })
+  }
+  return _openai
+}
+
+let _meta: OpenAI | null = null
+const metaClient = (): OpenAI => {
+  if (!_meta) {
+    _meta = new OpenAI({
+      apiKey: config.secrets.metakey,
+      baseURL: 'https://api.meta.ai/v1',
+      timeout: 240_000,
+      maxRetries: 3,
+    })
+  }
+  return _meta
+}
 
 // Sol matched Astra's final passages on the Marshall benchmark
 // at much lower cost, so it runs every scan pass. Keep the
@@ -36,24 +56,108 @@ const openai = new OpenAI({
 export const SCAN_MODEL = 'gpt-6.2-sol'
 export const SCAN_FRONTIER_MODEL = 'gpt-6.2-astra'
 export const SCAN_REASONING_EFFORT = 'medium' as const
+// High detail passed the hard-page gate at about a tenth of the
+// original-detail input tokens, so live full-page calls use it.
+// Faint gutter pencil remains the known untested risk.
+export const SCAN_IMAGE_DETAIL = 'high' as const
+
+// Cheaper Meta model under test for this job. Nothing live calls
+// it: only scripts/scan-model-eval.mjs does, until representative
+// pages show its final passages match Sol.
+export const META_SCAN_MODEL = 'muse-ember-1.1'
+
+export function resolveMetaEvalTarget(
+  modelOverride: string | undefined,
+  hasKey: boolean
+): { model: string } {
+  if (!hasKey) {
+    throw new Error('Set MODEL_API_KEY in server/.env to run the Meta scan eval')
+  }
+  return { model: modelOverride?.trim() || META_SCAN_MODEL }
+}
+
+interface VisionTarget {
+  client: OpenAI
+  model: string
+  // 'original' is an OpenAI image-detail value; the Meta target
+  // sends 'high'. At 'auto' the eval merged printed lines on a
+  // skewed page, which would break bracket-to-line mapping.
+  detail: 'original' | 'high'
+  // Also inventory full-height margin strips and merge. Opt-in
+  // per target because it costs two extra annotation calls.
+  marginCrops?: boolean
+}
+
+const liveTarget = (): VisionTarget => ({
+  client: openaiClient(),
+  model: SCAN_MODEL,
+  detail: SCAN_IMAGE_DETAIL,
+})
+
+const metaEvalTarget = (modelOverride?: string): VisionTarget => {
+  // Resolve first so a missing key fails with the setup message,
+  // not the SDK's missing-credentials error.
+  const { model } = resolveMetaEvalTarget(
+    modelOverride,
+    Boolean(config.secrets.metakey)
+  )
+  return { client: metaClient(), model, detail: 'high', marginCrops: true }
+}
+
+export const MAX_SCAN_FEEDBACK_CHARS = 2000
+
+export interface ScanExtractionOptions {
+  feedback?: string
+  // Eval/downsample tests: override the target's image detail and
+  // optionally send a locally downscaled copy for full-page calls.
+  imageDetail?: 'original' | 'high'
+  downscaleMaxDimension?: number
+}
+
+export function normalizeScanFeedback(feedback?: string | null): string {
+  return typeof feedback === 'string'
+    ? feedback.trim().slice(0, MAX_SCAN_FEEDBACK_CHARS)
+    : ''
+}
+
+// Reader corrections focus a rescan, but they are not evidence of a
+// stroke or of printed words. Every stage gets the same bounded
+// framing so one pass cannot turn feedback into a new source text.
+export function withUserFeedback(prompt: string, feedback?: string | null): string {
+  const clean = normalizeScanFeedback(feedback)
+  if (!clean) return prompt
+  return [
+    prompt,
+    '',
+    'Reader feedback for this page (use it to focus your inspection):',
+    clean,
+    '',
+    'The reader knows this page, but feedback never creates a mark or printed words. If feedback conflicts with visible print or strokes, trust the photograph and the JSON contract above.',
+  ].join('\n')
+}
 
 export function scanVerificationPrompt(
   paragraphs: readonly ExtractedParagraph[],
-  candidates: readonly PageSegment[]
+  candidates: readonly PageSegment[],
+  feedback?: string
 ): string {
   const ocr = paragraphs
     .map((p) => `[Paragraph ${p.index}] ${p.text}`)
     .join('\n\n')
   const candidateList = candidates
-    .map((s, i) => `[Candidate ${i}] ${s.kind}: ${s.text.slice(0, 200)}`)
+    .map(
+      (s, i) =>
+        `[Candidate ${i}] ${s.kind} paragraphs=${(s.paragraphIndexes ?? []).join(',') || '?'}: ${s.text.slice(0, 200)}`
+    )
     .join('\n')
-  return [
-    'You are verifying notes from a photograph of one printed book page annotated in pencil. Correct text and marginalia pairing matter more than boxes.',
-    'Inspect the image itself. Find each passage the reader actually marked with a bracket, vertical line, underline, or highlight in either margin. A line or bracket selects the printed lines it runs beside, widened only to the sentences touched by its first and last lines. A sentence may begin halfway through a printed line: choose the sentence the stroke and any handwriting actually point to. Handwritten marginalia are the take for the marked passage at the same height; handwriting with no separate stroke selects the sentence or sentences at its own height.',
-    'Ignore dog-ears, folded corners, page edges, spine shadows, fingers, and text from the facing page. Do not create notes for unmarked paragraphs. Do not merge separate marks or separate marginal notes.',
+  const basePrompt = [
+    'You are verifying notes from a photograph of one printed book page annotated in pen or pencil. Work through the steps in order. Do not write any note until Step 1 and Step 2 are done.',
+    'STEP 1 — COUNT THE MARKS. Scan the left margin from top to bottom, then the right margin from top to bottom, then the text for underline, highlight, circling, and brackets drawn around words inside the text. List each reader mark as M1, M2, and so on in reading order. A marked section may sit on the left of the text block, on the right, or inside the text, and its mark may be a full margin bracket, a vertical or double line, corner ticks at its top and bottom with little or no stroke between (like a square bracket in the margin), an underline, highlighter, in-text open and close brackets or a circle around words, or handwriting — in dark pen or faint pencil, both count the same. For each mark, fix in mind its kind, the printed line its top sits beside, and the printed line its bottom sits beside. A bracket is one whole stroke from its top tick to its bottom tick, however many lines or paragraphs lie between, and a pair of corner ticks is that same one bracket: a lone tick usually pairs with another tick further down the same margin, so find its pair before counting any tick as a complete mark. Printed speaker labels that stick into the margin, paragraph indents, italics, drop capitals, and printed brackets inside quotations are print, not marks. Dog-ears, folds, fingers, pens lying on the page, page edges, spine shadows, and text from the facing page are not marks. An important-looking paragraph with no visible stroke beside it is NOT marked.',
+    'STEP 2 — MATCH CANDIDATES TO MARKS. The CANDIDATES below were built by measuring marks on this same photograph, so start from them, not from a fresh reading. Match each candidate to the one mark from Step 1 at the same height. A candidate matches a mark only when the stroke itself runs beside the candidate\'s own quoted lines; a candidate from the paragraph just above or below the stroke does NOT match it — that neighbouring paragraph is the most common trap on these pages. Text continuing from the previous page at this page top is a note only when a stroke on THIS page flanks it. Keep a candidate when its mark is real; correct only its first or last sentence when the stroke plainly starts or ends one sentence off. Drop a candidate only when no mark from Step 1 sits beside its lines. Add a note only when a mark from Step 1 has no candidate at its height. When matching is done, notes and marks must be equal in number: one mark with handwriting at its height is one note whose take is that handwriting.',
+    'STEP 3 — SET EACH QUOTE FROM ITS OWN MARK. A bracket or line selects the printed lines it runs beside, widened only to the sentences touched by its first and last lines. The quote runs from the first touched sentence through the last, including every sentence between, even across a paragraph break: never quote only the first or last sentence of a long bracket. Never widen into the paragraph above or below the stroke, even when that paragraph reads like a better note. Never move a note to a neighbouring paragraph. A sentence may begin halfway through a printed line: choose the sentence the stroke actually flanks. When the stroke starts at a paragraph’s first line, the quote starts with that line’s first printed word, including a printed speaker label such as RR: or CSP:. Handwriting with no separate stroke selects the sentence or sentences at its own height. In-text brackets and circles select only the words they enclose, widened to the sentence holding them. Do not merge separate marks, and do not split one mark into several notes.',
     'Every quote must be copied exactly from the OCR TEXT below, character for character apart from whitespace. Never complete a sentence from memory, another edition, or general knowledge. If a marked sentence runs off this page, end the quote at the last word present in the OCR TEXT.',
-    'The CANDIDATES below came from a geometry pipeline and may be wrong, missing, or spurious. Use them only as hints; the photograph and OCR TEXT decide.',
-    'Reply with one JSON object only: {"notes":[{"quote":string,"take":string,"firstWords":string,"lastWords":string,"bbox":{"x":int,"y":int,"width":int,"height":int},"confidence":"high"|"medium"|"low"}]}. Coordinates use a 0-1000 grid over the whole photograph and are approximate.',
+    'STEP 4 — CHECK BEFORE REPLYING. For each note you are about to send, name its mark number from Step 1 and confirm the stroke is visible beside the first quoted line. Delete any note whose mark you cannot point to. Merge any two notes that point to the same mark. Add a note for any mark still without one. If a bracket spans more than three printed lines but its quote holds only one or two sentences, find the bottom tick again and extend the quote to it. The take holds only handwritten words at that height, copied exactly; when there is no handwriting the take is "". Never put a summary, a mark description, or your own comment in take. Only then reply.',
+    'Reply with one JSON object only, marks and verdicts first so the counting and matching come before the notes: {"marks":[{"id":"M1","kind":string,"topLine":string,"bottomLine":string}],"verdicts":[{"candidate":int,"action":"keep"|"drop"}],"notes":[{"quote":string,"take":string,"firstWords":string,"lastWords":string,"mark":"M1","candidate":int|null,"bbox":{"x":int,"y":int,"width":int,"height":int},"confidence":"high"|"medium"|"low"}]}. topLine and bottomLine are the first few words of the printed lines the stroke starts and ends beside. Give one verdict for every candidate, in candidate order: "keep" only when a stroke from Step 1 runs beside that candidate\'s own quoted lines, otherwise "drop" — a dropped candidate will not be recovered later, so drop only when you are sure no stroke flanks its lines. Coordinates use a 0-1000 grid over the whole photograph and are approximate.',
     '',
     'OCR TEXT:',
     ocr,
@@ -61,25 +165,27 @@ export function scanVerificationPrompt(
     'CANDIDATES:',
     candidateList || '(none)',
   ].join('\n')
+  return withUserFeedback(basePrompt, feedback)
 }
 
 export const SCAN_ANNOTATION_PROMPT = [
-  'You are inspecting a photograph of one printed book page only for pencil annotation. Do not transcribe the printed book text and do not decide passages or notes.',
+  'You are inspecting a photograph of one printed book page only for reader annotation in pen or pencil. Do not transcribe the printed book text and do not decide passages or notes.',
+  'A marked section may be shown in any of these forms, on the left of the text block, on the right, or inside the text: (a) a full margin bracket — a vertical stroke with a tick at its top end and a tick at its bottom end; (b) a plain vertical line, or a double line, in either margin; (c) corner ticks alone — a short horizontal tick beside the first marked line and a matching short tick beside the last marked line, with little or no vertical stroke between them, like the top and bottom of a square bracket drawn in the margin; (d) an underline under printed words; (e) highlighter over printed words; (f) open and close brackets, or a circle, drawn around words inside the text itself; (g) handwriting in either margin. Marks may be dark pen or faint pencil; both count the same.',
   'Reply with a single JSON object, no markdown, of this shape:',
-  '{"annotations": [{"kind": "margin-bracket"|"margin-line"|"underline"|"highlight"|"handwriting"|"other", "side": "left"|"right"|"inside"|null, "bbox": {"x": int, "y": int, "width": int, "height": int}, "endpointTop": int, "endpointBottom": int, "text": string|null, "selectedText": string|null}]}',
-  'Coordinates are on a 0-1000 grid over the WHOLE uncropped photograph (x,y = top-left). First locate the page and its printed text block, then sweep the whole left edge, the whole right edge, and the text interior. Both edges matter: the outer margin and the inner gutter beside the spine may be on either side depending on whether the page is left- or right-hand, and a stroke just inside the text block or in a column gutter counts too.',
-  'Inventory every pencil annotation as one whole object. A bracket is one object from its top tick to its bottom tick; a vertical line is one object from its first visible stroke to its last; a handwritten note is one object even when its words are stacked or written at an angle. Do not split a bracket or line into per-line fragments. A pencil stroke broken by less than one printed line is still one object; a clear blank line separates two objects. Report strokes on both sides even if they appear to flank the same text.',
-  'For a margin-bracket or margin-line, bbox encloses only the complete pencil object, side says which side of the text block it is on, endpointTop is the y of its actual top end or top tick, and endpointBottom is the y of its actual bottom end or bottom tick. Judge endpoints against printed line heights, not paragraph boundaries. For underline or highlight, bbox encloses the marked printed words and the pencil, and selectedText is exactly those marked words. For handwriting, bbox encloses all its words and text is your transcription, with [illegible] for a word you cannot read.',
-  'Do not inventory dog-ears, folded corners, page edges, the spine, shadows, fingers, printed rules, printed marginal numbers, or text from the facing page. A fold line is not a pencil bracket. If part of a pencil object is hidden by curvature or a thumb, report the visible whole object and endpoints you can actually see rather than inventing hidden parts. Before answering, sweep both margins again from top to bottom so a faint object in either gutter is not missed.',
+  '{"annotations": [{"kind": "margin-bracket"|"margin-line"|"underline"|"highlight"|"handwriting"|"other", "side": "left"|"right"|"inside"|null, "bbox": {"x": int, "y": int, "width": int, "height": int}, "endpointTop": int, "endpointBottom": int, "endpointTopText": string, "endpointBottomText": string, "evidence": string, "text": string|null, "selectedText": string|null}]}',
+  'Coordinates are on a 0-1000 grid over the WHOLE uncropped photograph (x,y = top-left). First locate the page and its printed text block, then sweep the whole left edge, the whole right edge, and the text interior. Sweep each edge in thirds — top, middle, bottom — and finish one third before moving to the next, so no stretch of margin is skipped. Both edges matter: the outer margin and the inner gutter beside the spine may be on either side depending on whether the page is left- or right-hand, and a stroke just inside the text block or in a column gutter counts too.',
+  'Inventory every pen or pencil annotation as one whole object. A bracket is one object from its top tick to its bottom tick, and so is a pair of corner ticks with no stroke between them: report a matching top and bottom tick on the same side as one margin-bracket whose ends are those ticks, never as two marks. A vertical line is one object from its first visible stroke to its last; a handwritten note is one object even when its words are stacked or written at an angle. Do not split a bracket or line into per-line fragments. A stroke broken by less than one printed line is still one object; a clear blank line separates two objects. Report strokes on both sides even if they appear to flank the same text.',
+  'For a margin-bracket or margin-line, bbox encloses only the complete mark object, side says which side of the text block it is on, endpointTop is the y of its actual top end or top tick, and endpointBottom is the y of its actual bottom end or bottom tick. Judge endpoints against printed line heights, not paragraph boundaries: endpointTopText is the first few printed words of the line the top end sits beside, and endpointBottomText is the first few printed words of the line the bottom end sits beside. A top tick beside a paragraph opening selects from that line, never from the paragraph above it. For underline, highlight, or in-text brackets and circles (kind "other" for circles and in-text brackets), bbox encloses the marked printed words and the stroke around them, and selectedText is exactly the enclosed printed words, no more. For handwriting, bbox encloses all its words and text is your transcription: read it letter by letter, never write the same handwritten note twice under two readings, and use [illegible] only for a word whose letters you truly cannot make out. Two short parallel strokes with dots beneath them are handwritten "!!"; the same strokes without dots at a line end are one margin-line mark, not handwriting. In "evidence", name what the stroke looks like and where it sits in a few words, for example "dark vertical stroke, left margin, six lines tall". If the only evidence is that a paragraph looks important, do not report a mark there. Printed speaker labels that stick into the margin (like "RR:"), paragraph indents, italics, and drop capitals are print, not marks.',
+  'Do not inventory dog-ears, folded corners, page edges, the spine, shadows, fingers, pens lying on the page, printed rules, printed brackets that are part of the printed text (like "[is]" in a quotation), printed marginal numbers, or text from the facing page. A fold line is not a pen or pencil bracket. If part of a mark is hidden by curvature or a thumb, report the visible whole object and endpoints you can actually see rather than inventing hidden parts. Before answering, sweep both margins again from top to bottom so a faint object in either gutter is not missed.',
 ].join(' ')
 
 export const SCAN_OCR_PROMPT = [
-  'You are transcribing one photographed printed book page. Ignore all pencil annotation and handwriting. Do not decide what the reader selected and do not report passages.',
+  'You are transcribing one photographed printed book page. Ignore all pen and pencil annotation and handwriting. Do not decide what the reader selected and do not report passages.',
   'Reply with a single JSON object, no markdown, of this shape:',
   '{"pageLabel": string|null, "paragraphs": [{"index": int, "text": string, "textBbox": {"x": int, "y": int, "width": int, "height": int}, "lines": [{"text": string, "textBbox": {"x": int, "y": int, "width": int, "height": int}}], "startsMidParagraph": bool, "endsMidParagraph": bool}]}',
   'pageLabel is the printed page number visible on the page, exactly as printed, or null if none is visible. Coordinates are on a 0-1000 grid over the WHOLE uncropped photograph (x,y = top-left), never relative to a page crop.',
   'Divide the page into printed paragraphs in reading order, excluding running heads and the page number. Transcribe each paragraph exactly once, joining lines broken by page width and rejoining hyphenated words. startsMidParagraph and endsMidParagraph say only whether that paragraph began before this page or finishes after it.',
-  'Each paragraph\'s "lines" split that same transcription into the portion printed on each physical line, in order, each with a tight box around that line\'s printed words. Concatenating the line texts with spaces must reproduce "text" exactly: assign a word hyphenated over a line break wholly to the portion for the line where it starts, and do not repeat its tail in the next line\'s portion. Before answering, check that line boxes are in top-to-bottom reading order and that no handwritten words have entered the transcription.',
+  'Each paragraph\'s "lines" split that same transcription into the portion printed on each physical line, in order, each with a tight box around that line\'s printed words. Concatenating the line texts with spaces must reproduce "text" exactly: assign a word hyphenated over a line break wholly to the portion for the line where it starts, and do not repeat its tail in the next line\'s portion. Read every line once in order; when one sentence holds two similar phrases in a row, copy both in full instead of merging them into one. Before answering, check that line boxes are in top-to-bottom reading order and that no handwritten words have entered the transcription.',
 ].join(' ')
 
 export interface NormalizedExtraction {
@@ -87,6 +193,14 @@ export interface NormalizedExtraction {
   segments: PageSegment[]
   paragraphs?: ExtractedParagraph[]
   annotations?: ExtractedAnnotation[]
+  // Machine-checkable quality doubts raised in normalization
+  // (merged lines, lines/text mismatch, edge-clipped boxes...).
+  // Present only when a check fired, so stored shapes stay stable.
+  doubts?: string[]
+  // True when the cascade extractor fell back to the second model.
+  escalated?: boolean
+  model?: string
+  pipeline?: string
   // The model's parsed JSON before normalization, when the live
   // extractor produced it. Persisting this (not the normalized
   // result) lets later normalization fixes rebuild drafts from a
@@ -179,8 +293,24 @@ function unionBBoxes(boxes: Array<BBox | null>): BBox | null {
 // in the paragraph transcription here, so a model that lazily
 // returns the whole paragraph as its segment text is still cut
 // back to where the pencil actually stops.
+const SUPERSCRIPT_DIGITS: Record<string, string> = {
+  '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4',
+  '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9',
+  '₀': '0', '₁': '1', '₂': '2', '₃': '3', '₄': '4',
+  '₅': '5', '₆': '6', '₇': '7', '₈': '8', '₉': '9',
+}
+const LIGATURES: Record<string, string> = {
+  'ﬀ': 'ff', 'ﬁ': 'fi', 'ﬂ': 'fl', 'ﬃ': 'ffi', 'ﬄ': 'ffl', 'ﬅ': 'st', 'ﬆ': 'st',
+}
+
+// Matching-only canonical form. Models disagree on surface style —
+// one writes footnote 20, another ²⁰; one keeps the printed ﬁ
+// ligature, another writes fi. Fold those here so anchor lookups
+// find the same words either way; stored text keeps its own style.
 const squash = (s: string) =>
   s
+    .replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹₀₁₂₃₄₅₆₇₈₉]/g, (c) => SUPERSCRIPT_DIGITS[c] ?? c)
+    .replace(/[ﬀﬁﬂﬃﬄﬅﬆ]/g, (c) => LIGATURES[c] ?? c)
     .replace(/[‘’]/g, "'")
     .replace(/[“”]/g, '"')
     .replace(/[‐‑–—]/g, '-')
@@ -301,6 +431,60 @@ function locatedTextSelection(paragraphText: string, text: string): FlankedSelec
   if (start < 0) return null
   const end = start + needle.length
   return { text: flat.slice(start, end), start, end, source: flat }
+}
+
+function allLocatedTextSelections(paragraphText: string, text: string): FlankedSelection[] {
+  const flat = squash(paragraphText)
+  const needle = squash(text)
+  if (!flat || !needle) return []
+  const haystack = flat.toLowerCase()
+  const target = needle.toLowerCase()
+  const found: FlankedSelection[] = []
+  let from = 0
+  while (from < haystack.length) {
+    const start = haystack.indexOf(target, from)
+    if (start < 0) break
+    const end = start + needle.length
+    found.push({ text: flat.slice(start, end), start, end, source: flat })
+    from = start + Math.max(1, needle.length)
+  }
+  return found
+}
+
+// Inline marks often enclose a phrase that occurs more than once.
+// The mark's own box chooses among copies, instead of the first
+// matching words anywhere on the page.
+function locatedTextSelectionNear(
+  paragraphs: readonly ExtractedParagraph[],
+  paragraphText: string,
+  text: string,
+  bbox: BBox | null
+): FlankedSelection | null {
+  const found = allLocatedTextSelections(paragraphText, text)
+  if (!found.length) return null
+  if (found.length === 1 || !bbox) return found[0]
+  let best = found[0]
+  let bestScore = Number.NEGATIVE_INFINITY
+  for (const selection of found) {
+    const box =
+      selectionLineBBox(paragraphs, selection) ??
+      estimatedSelectionBBox(paragraphs, selection)
+    let score = -selection.start / 1_000_000
+    if (box) {
+      const smaller = Math.min(boxArea(box), boxArea(bbox))
+      const overlap = smaller > 0 ? intersectionArea(box, bbox) / smaller : 0
+      const gap = Math.max(
+        0,
+        Math.max(box.y - (bbox.y + bbox.height), bbox.y - (box.y + box.height))
+      )
+      score = overlap * 10 - gap
+    }
+    if (score > bestScore) {
+      bestScore = score
+      best = selection
+    }
+  }
+  return best
 }
 
 const rangeOverlapRatio = (a: FlankedSelection, b: FlankedSelection): number => {
@@ -515,6 +699,61 @@ function selectionForVerticalSpan(
   }
 }
 
+// Endpoint line anchors are a second, semantic reading of where
+// a stroke begins and ends. When OCR line boxes drift far enough
+// that the y-span selects different lines, the anchored lines are
+// the better geometry candidate; normalization still records the
+// conflict as a doubt for routing and review.
+function selectionFromEndpointAnchors(
+  paragraphs: readonly ExtractedParagraph[],
+  annotation: ExtractedAnnotation,
+  span: BBox
+): VerticalSelection | null {
+  if (!annotation.endpointTopText && !annotation.endpointBottomText) return null
+  const lines = mappedLines(paragraphs)
+  if (!lines.length) return null
+  const spanIndexes = lines
+    .map((line, index) => ({ line, index }))
+    .filter(({ line }) => verticalOverlap(line.bbox, span) >= line.bbox.height * 0.5)
+    .map(({ index }) => index)
+  if (!spanIndexes.length) return null
+  const firstSpanLine = spanIndexes[0]
+  const lastSpanLine = spanIndexes[spanIndexes.length - 1]
+  const findAnchorLine = (anchor: string | undefined, near: number): number | null => {
+    const phrase = squash(anchor ?? '').toLowerCase()
+    if (!phrase) return null
+    const candidates: number[] = []
+    lines.forEach((line, index) => {
+      if (line.text.toLowerCase().includes(phrase)) candidates.push(index)
+    })
+    if (!candidates.length) return null
+    return candidates.sort((a, b) => Math.abs(a - near) - Math.abs(b - near))[0]
+  }
+  const anchoredTop = findAnchorLine(annotation.endpointTopText, firstSpanLine)
+  const anchoredBottom = findAnchorLine(annotation.endpointBottomText, lastSpanLine)
+  if (anchoredTop == null && anchoredBottom == null) return null
+  const top = anchoredTop ?? firstSpanLine
+  const bottom = anchoredBottom ?? lastSpanLine
+  if (bottom < top) return null
+  if (Math.abs(top - firstSpanLine) <= 1 && Math.abs(bottom - lastSpanLine) <= 1) {
+    return null
+  }
+  const flat = squash(paragraphs.map((paragraph) => paragraph.text).join('\n\n'))
+  const selection = snapRangeToSentences(flat, lines[top].start, lines[bottom].end)
+  if (!selection) return null
+  const firstWords = lines[top].text.split(' ').filter(Boolean).slice(0, 5).join(' ')
+  const lastWords = lines[bottom].text.split(' ').filter(Boolean).slice(-5).join(' ')
+  return {
+    selection,
+    referenced: referencedParagraphs(paragraphs, selection),
+    bbox:
+      selectionLineBBox(paragraphs, selection) ??
+      estimatedSelectionBBox(paragraphs, selection),
+    firstFlankedText: firstWords || undefined,
+    lastFlankedText: lastWords || undefined,
+  }
+}
+
 function asLines(raw: unknown): ExtractedLine[] {
   if (!Array.isArray(raw)) return []
   const lines: ExtractedLine[] = []
@@ -548,6 +787,188 @@ function asParagraphs(raw: unknown): ExtractedParagraph[] {
     })
   })
   return paragraphs
+}
+
+// --- Model-output guards -------------------------------------------
+// Small models mostly fail in checkable ways: two print lines
+// merged into one record, line texts that no longer rejoin to the
+// paragraph, shuffled order, boxes clipped by the photo edge. The
+// OCR prompt already promises exact line joins and reading order,
+// so normalization can enforce that contract in code: repair what
+// is mechanically repairable and record a doubt for the rest. A
+// doubt changes nothing by itself; the cascade and review decide.
+const canonChars = (s: string) => squash(s).toLowerCase().replace(/[\s-]/g, '')
+
+function medianOf(values: number[]): number | null {
+  if (!values.length) return null
+  const sorted = [...values].sort((a, b) => a - b)
+  const mid = Math.floor(sorted.length / 2)
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
+}
+
+function splitByCharShares(text: string, parts: number): string[] {
+  const words = text.split(' ').filter(Boolean)
+  if (words.length <= parts) return words
+  const target = (text.length + 1) / parts
+  const out: string[] = []
+  let current: string[] = []
+  let length = 0
+  for (const word of words) {
+    current.push(word)
+    length += word.length + 1
+    if (length >= target && out.length < parts - 1) {
+      out.push(current.join(' '))
+      current = []
+      length = 0
+    }
+  }
+  if (current.length) out.push(current.join(' '))
+  return out
+}
+
+const round6 = (n: number) => Math.round(n * 1_000_000) / 1_000_000
+
+function splitMergedLine(line: ExtractedLine, parts: number): ExtractedLine[] {
+  const texts = splitByCharShares(line.text, parts)
+  return texts.map((text, i) => ({
+    text,
+    bbox: line.bbox
+      ? {
+          x: line.bbox.x,
+          y: round6(line.bbox.y + (line.bbox.height * i) / texts.length),
+          width: line.bbox.width,
+          height: round6(line.bbox.height / texts.length),
+        }
+      : null,
+  }))
+}
+
+const matchWord = (w: string) => squash(w).toLowerCase().replace(/-+$/, '')
+
+// Re-cut the paragraph's own words at each line's tail. Returns
+// null unless every tail is found in order, so a failed rebuild
+// never replaces model lines with different guesswork.
+function rebuildLineTexts(paragraph: ExtractedParagraph, lines: ExtractedLine[]): string[] | null {
+  const origWords = paragraph.text.trim().split(/\s+/).filter(Boolean)
+  const paraMatch = origWords.map(matchWord)
+  const cuts: number[] = []
+  let cursor = 0
+  for (let i = 0; i < lines.length - 1; i++) {
+    const lineWords = squash(lines[i].text)
+      .toLowerCase()
+      .split(' ')
+      .filter(Boolean)
+      .map((w) => w.replace(/-+$/, ''))
+    let found = -1
+    // Two words minimum: a one-word tail like "the" matches in
+    // many places, and cutting at the wrong one would silently
+    // move words between lines while claiming a repair.
+    for (const tailLen of [3, 2]) {
+      if (tailLen > lineWords.length) continue
+      const tail = lineWords.slice(-tailLen)
+      for (let j = cursor; j + tailLen <= paraMatch.length; j++) {
+        if (tail.every((w, k) => paraMatch[j + k] === w)) {
+          found = j + tailLen
+          break
+        }
+      }
+      if (found >= 0) break
+    }
+    if (found <= cursor) return null
+    cuts.push(found)
+    cursor = found
+  }
+  if (cursor >= origWords.length) return null
+  const rebuilt: string[] = []
+  let start = 0
+  for (const cut of [...cuts, origWords.length]) {
+    rebuilt.push(origWords.slice(start, cut).join(' '))
+    start = cut
+  }
+  return rebuilt
+}
+
+function validateParagraphLines(paragraphs: ExtractedParagraph[]): {
+  paragraphs: ExtractedParagraph[]
+  doubts: string[]
+} {
+  const doubts = new Set<string>()
+  const medianHeight = medianOf(
+    paragraphs
+      .flatMap((p) => p.lines ?? [])
+      .map((l) => l.bbox?.height ?? 0)
+      .filter((h) => h > 0)
+  )
+  const checked = paragraphs.map((paragraph) => {
+    let lines = paragraph.lines ?? []
+    if (!lines.length) {
+      if (paragraph.text.length > 200) doubts.add('missing-lines')
+      return paragraph
+    }
+    if (lines.filter((l) => !l.bbox).length > lines.length / 2) {
+      doubts.add('missing-line-boxes')
+    }
+    if (
+      lines.every((l) => l.bbox) &&
+      lines.some((l, i) => i > 0 && (l.bbox?.y ?? 0) < (lines[i - 1].bbox?.y ?? 0) - 0.001)
+    ) {
+      lines = [...lines].sort(
+        (a, b) => (a.bbox?.y ?? 0) - (b.bbox?.y ?? 0) || (a.bbox?.x ?? 0) - (b.bbox?.x ?? 0)
+      )
+      doubts.add('line-order')
+    }
+    if (medianHeight) {
+      lines = lines.flatMap((line) => {
+        if (!line.bbox || line.bbox.height < 1.7 * medianHeight) return [line]
+        const parts = Math.min(4, Math.max(2, Math.round(line.bbox.height / medianHeight)))
+        doubts.add('merged-lines')
+        return splitMergedLine(line, parts)
+      })
+    }
+    if (
+      lines.some(
+        (l) => l.bbox && (l.bbox.x <= 0.005 || l.bbox.x + l.bbox.width >= 0.995)
+      )
+    ) {
+      doubts.add('edge-clipped')
+    }
+    const joined = lines.map((l) => l.text).join(' ')
+    if (canonChars(joined) !== canonChars(paragraph.text)) {
+      const rebuilt = rebuildLineTexts(paragraph, lines)
+      if (rebuilt) {
+        lines = lines.map((l, i) => ({ ...l, text: rebuilt[i] }))
+        doubts.add('lines-rebuilt')
+      } else {
+        doubts.add('lines-text-mismatch')
+      }
+    }
+    return lines === paragraph.lines ? paragraph : { ...paragraph, lines }
+  })
+  // Paragraph order is reading order on these one-column pages.
+  // Strong box overlap, or a later paragraph whose lines sit
+  // above an earlier paragraph's lines, means the OCR geometry
+  // has drifted enough that mark heights cannot be trusted.
+  const ordered = [...checked].sort((a, b) => a.index - b.index)
+  for (let i = 1; i < ordered.length; i++) {
+    const prev = ordered[i - 1].bbox
+    const curr = ordered[i].bbox
+    if (!prev || !curr) continue
+    const overlapY =
+      Math.min(prev.y + prev.height, curr.y + curr.height) - Math.max(prev.y, curr.y)
+    if (overlapY > 0.25 * Math.min(prev.height, curr.height)) {
+      doubts.add('paragraph-overlap')
+      break
+    }
+  }
+  let previousLineY = Number.NEGATIVE_INFINITY
+  for (const paragraph of ordered) {
+    for (const line of paragraph.lines ?? []) {
+      if (!line.bbox) continue
+      if (line.bbox.y + 0.001 < previousLineY) doubts.add('paragraph-overlap')
+      previousLineY = Math.max(previousLineY, line.bbox.y)
+    }
+  }
+  return { paragraphs: checked, doubts: [...doubts] }
 }
 
 interface ExtractedMark {
@@ -619,6 +1040,10 @@ function asAnnotations(raw: unknown): ExtractedAnnotation[] {
       endpointBottom: asGridCoordinate(
         a.endpointBottom ?? a.endpoint_bottom ?? a.bottomY ?? a.bottom
       ),
+      endpointTopText: asText(a.endpointTopText ?? a.endpoint_top_text) || undefined,
+      endpointBottomText:
+        asText(a.endpointBottomText ?? a.endpoint_bottom_text) || undefined,
+      evidence: asText(a.evidence) || undefined,
       text: asText(a.text) || undefined,
       selectedText: asText(a.selectedText ?? a.selected_text) || undefined,
     })
@@ -859,7 +1284,9 @@ export function buildSegmentsFromAnnotations(
     const span = annotationSpan(annotation)
     if (annotation.kind === 'margin-bracket' || annotation.kind === 'margin-line') {
       if (!span) continue
-      const found = selectionForVerticalSpan(paragraphs, span)
+      const found =
+        selectionFromEndpointAnchors(paragraphs, annotation, span) ??
+        selectionForVerticalSpan(paragraphs, span)
       if (!found || !found.referenced.length) continue
       segments.push(
         segmentFromVerticalSelection(
@@ -883,7 +1310,12 @@ export function buildSegmentsFromAnnotations(
       annotation.kind === 'other'
     ) {
       const located = annotation.selectedText
-        ? locatedTextSelection(allText, annotation.selectedText)
+        ? locatedTextSelectionNear(
+            paragraphs,
+            allText,
+            annotation.selectedText,
+            annotation.bbox
+          )
         : null
       if (located) {
         const found: VerticalSelection = {
@@ -908,12 +1340,14 @@ export function buildSegmentsFromAnnotations(
       }
       // A vertical "other" object in a margin is a selector even
       // when the detector could not tell a line from a bracket.
+      // Inline "other" objects (circles and in-text brackets) use
+      // their box height when selectedText is missing or unlocated.
       const marginLike =
         annotation.kind === 'other' &&
         span &&
         (annotation.side === 'left' || annotation.side === 'right') &&
         span.height > span.width * 1.5
-      if (!span || (!marginLike && annotation.kind === 'other')) continue
+      if (!span) continue
       const found = selectionForVerticalSpan(paragraphs, span)
       if (!found || !found.referenced.length) continue
       segments.push(
@@ -922,7 +1356,12 @@ export function buildSegmentsFromAnnotations(
           found,
           {
             markBbox: annotation.bbox,
-            markType: annotation.kind === 'other' ? 'margin-line' : annotation.kind,
+            markType:
+              annotation.kind === 'other'
+                ? marginLike
+                  ? 'margin-line'
+                  : 'underline'
+                : annotation.kind,
             markSide: annotation.side,
             markIndex: annotation.index,
           },
@@ -973,13 +1412,24 @@ export function buildSegmentsFromAnnotations(
     const found = annotation.bbox
       ? selectionForVerticalSpan(paragraphs, annotation.bbox)
       : null
+    const overlappingPassage = annotation.bbox
+      ? segments.find(
+          (seg) =>
+            seg.kind === 'passage' &&
+            !seg.continuationOnly &&
+            seg.markBbox &&
+            verticalOverlap(annotation.bbox!, seg.markBbox) >=
+              annotation.bbox!.height * 0.25
+        )
+      : undefined
     const covered =
-      found != null &&
-      segments.some((seg) => {
-        if (seg.kind !== 'passage' || seg.continuationOnly) return false
-        const located = locatedTextSelection(allText, seg.text)
-        return located ? rangeOverlapRatio(located, found.selection) >= 0.5 : false
-      })
+      Boolean(overlappingPassage) ||
+      (found != null &&
+        segments.some((seg) => {
+          if (seg.kind !== 'passage' || seg.continuationOnly) return false
+          const located = locatedTextSelection(allText, seg.text)
+          return located ? rangeOverlapRatio(located, found.selection) >= 0.5 : false
+        }))
     if (found && found.referenced.length && !covered) {
       segments.push(
         segmentFromVerticalSelection(
@@ -999,7 +1449,10 @@ export function buildSegmentsFromAnnotations(
       markType: 'none',
       markSide: annotation.side,
       markIndex: annotation.index,
-      paragraphIndexes: found?.referenced.map((p) => p.index) ?? [],
+      paragraphIndexes:
+        overlappingPassage?.paragraphIndexes ??
+        found?.referenced.map((p) => p.index) ??
+        [],
       continuesFromPrev: false,
       continuesToNext: false,
     })
@@ -1037,7 +1490,20 @@ export function normalizeVerifiedNotes(
       if (noteTake) unlocatedTakes.push(noteTake)
       continue
     }
-    let located = locatedTextSelection(allText, quote)
+    const candidateIndex = num(note.candidate)
+    const candidateSegment =
+      candidateIndex != null &&
+      Number.isInteger(candidateIndex) &&
+      candidateIndex >= 0 &&
+      candidateIndex < fallbackSegments.length
+        ? fallbackSegments[candidateIndex]
+        : undefined
+    let located = locatedTextSelectionNear(
+      paragraphs,
+      allText,
+      quote,
+      candidateSegment?.bbox ?? candidateSegment?.markBbox ?? normalizeBBox(note.bbox ?? note.box)
+    )
     if (!located) {
       const words = squash(quote).split(' ').filter(Boolean)
       const firstWords =
@@ -1052,19 +1518,36 @@ export function normalizeVerifiedNotes(
       if (noteTake) unlocatedTakes.push(noteTake)
       continue
     }
+    const referenced = referencedParagraphs(paragraphs, located)
+    const noteBox = normalizeBBox(note.bbox ?? note.box)
+    const referencedBox = unionBBoxes(referenced.map((p) => p.bbox))
+    const plausibleNoteBox =
+      noteBox &&
+      noteBox.width >= 0.04 &&
+      (!referencedBox ||
+        intersectionArea(noteBox, referencedBox) / Math.max(0.000001, boxArea(noteBox)) >= 0.2)
+        ? noteBox
+        : null
     const found: VerticalSelection = {
       selection: located,
-      referenced: referencedParagraphs(paragraphs, located),
+      referenced,
       bbox:
-        normalizeBBox(note.bbox ?? note.box) ??
         selectionLineBBox(paragraphs, located) ??
-        estimatedSelectionBBox(paragraphs, located),
+        estimatedSelectionBBox(paragraphs, located) ??
+        plausibleNoteBox,
     }
     if (!found.referenced.length) continue
     const passage = segmentFromVerticalSelection(
       paragraphs,
       found,
-      { markBbox: null, markType: 'none' },
+      candidateSegment?.kind === 'passage'
+        ? {
+            markBbox: candidateSegment.markBbox ?? null,
+            markType: candidateSegment.markType,
+            markSide: candidateSegment.markSide,
+            markIndex: candidateSegment.markIndex,
+          }
+        : { markBbox: null, markType: 'none' },
       { pageSource: true }
     )
     segments.push(passage)
@@ -1086,8 +1569,10 @@ export function normalizeVerifiedNotes(
 
   // Verification is the authority where it grounds a quote, but
   // it can miss a passage entirely. Keep geometry passages it
-  // does not overlap, and let an ungrounded verified take repair
-  // handwriting the earlier pass could only mark [illegible].
+  // does not overlap (unless its verdicts dropped them: a mapped
+  // passage can sit in the wrong paragraph, and only the check
+  // pass saw that no stroke flanks it), and let an ungrounded
+  // verified take repair handwriting marked [illegible].
   const verifiedRanges = segments
     .filter((s) => s.kind === 'passage')
     .map((s) => locatedTextSelection(allText, s.text))
@@ -1097,8 +1582,32 @@ export function normalizeVerifiedNotes(
       .filter((s) => s.kind === 'marginalia')
       .map((s) => squash(s.text).toLowerCase())
   )
+  // Per-candidate verdicts from the check pass (newer prompt).
+  // Stored raw recorded before verdicts existed has none, and
+  // then recovery behaves exactly as it did before.
+  const droppedCandidates = new Set<number>()
+  const verdictsRaw = (raw as Record<string, unknown>).verdicts
+  if (Array.isArray(verdictsRaw)) {
+    for (const item of verdictsRaw) {
+      if (!item || typeof item !== 'object') continue
+      const v = item as Record<string, unknown>
+      const candidate = num(v.candidate)
+      if (
+        candidate != null &&
+        Number.isInteger(candidate) &&
+        candidate >= 0 &&
+        candidate < fallbackSegments.length &&
+        typeof v.action === 'string' &&
+        v.action.toLowerCase() === 'drop'
+      ) {
+        droppedCandidates.add(candidate)
+      }
+    }
+  }
   const keptFallback: PageSegment[] = []
-  for (const seg of fallbackSegments) {
+  for (let segIndex = 0; segIndex < fallbackSegments.length; segIndex++) {
+    const seg = fallbackSegments[segIndex]
+    if (droppedCandidates.has(segIndex)) continue
     if (seg.continuationOnly) continue
     if (seg.kind === 'passage') {
       const located = locatedTextSelection(allText, seg.text)
@@ -1120,6 +1629,8 @@ export function normalizeVerifiedNotes(
   // Keep the geometry builder's page-top sentence tail: a
   // verification note on this page does not replace the evidence
   // stitching needs to finish a selection from the previous page.
+  // The page-top tail is stitching evidence, not a note, so a
+  // drop verdict aimed at notes must not remove it.
   const topCandidate = fallbackSegments.find((s) => s.continuationOnly)
   const hasTopSelection = segments.some(
     (s) => s.kind === 'passage' && s.startsAtFirstLine
@@ -1129,26 +1640,455 @@ export function normalizeVerifiedNotes(
   return sortSegmentsByPosition(dedupePassageSegments(combined))
 }
 
+function locateSegmentRange(
+  paragraphs: readonly ExtractedParagraph[],
+  segment: PageSegment
+): FlankedSelection | null {
+  const allText = paragraphs.map((p) => p.text).join('\n\n')
+  const found = allLocatedTextSelections(allText, segment.text)
+  if (!found.length) return locatedTextSelection(allText, segment.text)
+  if (found.length === 1) return found[0]
+  let best = found[0]
+  let bestScore = Number.NEGATIVE_INFINITY
+  for (const selection of found) {
+    const refs = referencedParagraphs(paragraphs, selection).map((p) => p.index)
+    let score = refs.some((index) => (segment.paragraphIndexes ?? []).includes(index))
+      ? 10
+      : 0
+    const box =
+      selectionLineBBox(paragraphs, selection) ??
+      estimatedSelectionBBox(paragraphs, selection)
+    if (box && segment.bbox) {
+      const smaller = Math.min(boxArea(box), boxArea(segment.bbox))
+      if (smaller > 0) score += (intersectionArea(box, segment.bbox) / smaller) * 5
+      score -= Math.max(
+        0,
+        Math.max(
+          box.y - (segment.bbox.y + segment.bbox.height),
+          segment.bbox.y - (box.y + box.height)
+        )
+      )
+    }
+    if (score > bestScore) {
+      bestScore = score
+      best = selection
+    }
+  }
+  return best
+}
+
+function segmentFlankedLineIndexes(
+  paragraphs: readonly ExtractedParagraph[],
+  segment: PageSegment,
+  lines: MappedLine[] = mappedLines(paragraphs)
+): { first: number; last: number } | null {
+  if (!lines.length) return null
+  if (segment.markBbox) {
+    const flanked = lines
+      .map((line, index) => ({ line, index }))
+      .filter(
+        ({ line }) => verticalOverlap(line.bbox, segment.markBbox!) >= line.bbox.height * 0.5
+      )
+      .map(({ index }) => index)
+    if (flanked.length) {
+      return { first: flanked[0], last: flanked[flanked.length - 1] }
+    }
+  }
+  const range = locateSegmentRange(paragraphs, segment)
+  if (!range) return null
+  let first = lines.findIndex((line) => line.end > range.start)
+  let last = -1
+  lines.forEach((line, index) => {
+    if (line.start < range.end) last = index
+  })
+  if (first < 0 || last < first) return null
+  const findAnchor = (anchor: string | undefined, near: number): number | null => {
+    const phrase = squash(anchor ?? '').toLowerCase()
+    if (!phrase) return null
+    const candidates: number[] = []
+    lines.forEach((line, index) => {
+      if (line.text.toLowerCase().includes(phrase)) candidates.push(index)
+    })
+    if (!candidates.length) return null
+    return candidates.sort((a, b) => Math.abs(a - near) - Math.abs(b - near))[0]
+  }
+  first = findAnchor(segment.firstFlankedText, first) ?? first
+  last = findAnchor(segment.lastFlankedText, last) ?? last
+  return last >= first ? { first, last } : null
+}
+
+function segmentQualityDoubts(
+  paragraphs: readonly ExtractedParagraph[],
+  annotations: readonly ExtractedAnnotation[],
+  built: readonly PageSegment[],
+  finalSegments: readonly PageSegment[]
+): string[] {
+  const doubts = new Set<string>()
+  const paragraphByIndex = new Map(paragraphs.map((p) => [p.index, p]))
+  if (
+    finalSegments.some(
+      (segment) => segment.kind === 'marginalia' && /\[illegible\]/i.test(segment.text)
+    )
+  ) {
+    doubts.add('handwriting-illegible')
+  }
+
+  for (const segment of finalSegments) {
+    if (segment.kind !== 'passage' || segment.continuationOnly || !segment.bbox) continue
+    if (segment.text.length > 40 && segment.bbox.width < 0.04) {
+      doubts.add('bad-selection-box')
+      continue
+    }
+    const referencedBox = unionBBoxes(
+      (segment.paragraphIndexes ?? [])
+        .map((index) => paragraphByIndex.get(index)?.bbox ?? null)
+    )
+    if (
+      referencedBox &&
+      boxArea(segment.bbox) > 0 &&
+      intersectionArea(segment.bbox, referencedBox) / boxArea(segment.bbox) < 0.2
+    ) {
+      doubts.add('bad-selection-box')
+    }
+  }
+
+  const ranges = finalSegments
+    .filter((segment) => segment.kind === 'passage' && !segment.continuationOnly)
+    .map((segment) => locateSegmentRange(paragraphs, segment))
+    .filter((range): range is FlankedSelection => range !== null)
+  for (let i = 0; i < ranges.length; i++) {
+    for (let j = i + 1; j < ranges.length; j++) {
+      const shorter = Math.min(
+        ranges[i].end - ranges[i].start,
+        ranges[j].end - ranges[j].start
+      )
+      if (shorter >= 40 && rangeOverlapRatio(ranges[i], ranges[j]) >= 0.8) {
+        doubts.add('overlapping-passages')
+      }
+    }
+  }
+
+  const lines = mappedLines(paragraphs)
+  const findAnchorLine = (anchor: string | undefined, near: number): number | null => {
+    const phrase = squash(anchor ?? '').toLowerCase()
+    if (!phrase) return null
+    const candidates: number[] = []
+    lines.forEach((line, index) => {
+      const text = line.text.toLowerCase()
+      if (text.startsWith(phrase) || text.includes(phrase)) candidates.push(index)
+    })
+    if (!candidates.length) return null
+    return candidates.sort((a, b) => Math.abs(a - near) - Math.abs(b - near))[0]
+  }
+  for (const annotation of annotations) {
+    if (!annotation.bbox && annotation.kind !== 'underline') {
+      doubts.add('missing-annotation-geometry')
+    }
+    if (
+      (annotation.kind === 'margin-bracket' || annotation.kind === 'margin-line') &&
+      lines.length
+    ) {
+      const span = annotationSpan(annotation)
+      if (span) {
+        const spanIndexes = lines
+          .map((line, index) => ({ line, index }))
+          .filter(({ line }) => verticalOverlap(line.bbox, span) >= line.bbox.height * 0.5)
+          .map(({ index }) => index)
+        if (spanIndexes.length) {
+          const first = spanIndexes[0]
+          const last = spanIndexes[spanIndexes.length - 1]
+          const top = findAnchorLine(annotation.endpointTopText, first)
+          const bottom = findAnchorLine(annotation.endpointBottomText, last)
+          if (
+            (top != null && Math.abs(top - first) > 1) ||
+            (bottom != null && Math.abs(bottom - last) > 1)
+          ) {
+            doubts.add('endpoint-anchor-conflict')
+          }
+        }
+      }
+    }
+
+    const represented = [...built, ...finalSegments].some((segment) => {
+      if (segment.markIndex === annotation.index) return true
+      if (
+        annotation.bbox &&
+        segment.markBbox &&
+        overlapOfSmaller(segment.markBbox, annotation.bbox) >= 0.35
+      ) {
+        return true
+      }
+      if (annotation.kind === 'handwriting') {
+        return segment.kind === 'marginalia' && segment.text === annotation.text
+      }
+      const span = annotationSpan(annotation)
+      return Boolean(
+        span &&
+          segment.kind === 'passage' &&
+          segment.bbox &&
+          verticalOverlap(segment.bbox, span) >= span.height * 0.5
+      )
+    })
+    if (!represented) doubts.add('unmapped-annotation')
+  }
+  return [...doubts]
+}
+
+export interface ScanCropCheck {
+  candidate: number
+  strokeVisible: boolean
+  startDeltaLines: number
+  endDeltaLines: number
+  confidence?: string
+}
+
+function asCropChecks(raw: unknown): Map<number, ScanCropCheck> {
+  const checks = new Map<number, ScanCropCheck>()
+  if (!Array.isArray(raw)) return checks
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const check = item as Record<string, unknown>
+    const candidate = num(check.candidate)
+    if (candidate == null || !Number.isInteger(candidate) || candidate < 0) continue
+    const clampDelta = (value: unknown) => {
+      const parsed = num(value)
+      return parsed == null ? 0 : Math.max(-3, Math.min(3, Math.round(parsed)))
+    }
+    checks.set(candidate, {
+      candidate,
+      strokeVisible: check.strokeVisible !== false,
+      startDeltaLines: clampDelta(check.startDeltaLines),
+      endDeltaLines: clampDelta(check.endDeltaLines),
+      confidence: typeof check.confidence === 'string' ? check.confidence : undefined,
+    })
+  }
+  return checks
+}
+
+// Stored per-candidate crop verdicts are applied by line geometry.
+// The model never supplies replacement quote text here: code cuts
+// the OCR range, snaps it to sentences, and derives the crop box.
+export function applyCropChecks(
+  paragraphsIn: readonly ExtractedParagraph[],
+  segments: readonly PageSegment[],
+  rawChecks: unknown
+): { segments: PageSegment[]; doubts: string[] } {
+  const paragraphs = [...paragraphsIn].sort((a, b) => a.index - b.index)
+  const checks = asCropChecks(rawChecks)
+  const doubts = new Set<string>()
+  const lines = mappedLines(paragraphs)
+  const out: PageSegment[] = []
+
+  segments.forEach((segment, candidate) => {
+    if (segment.kind !== 'passage' || segment.continuationOnly) {
+      out.push(segment)
+      return
+    }
+    const check = checks.get(candidate)
+    if (!check) {
+      doubts.add('missing-crop-check')
+      out.push(segment)
+      return
+    }
+    if (check.confidence && check.confidence.toLowerCase() !== 'high') {
+      doubts.add('crop-check-uncertain')
+      out.push(segment)
+      return
+    }
+    if (!check.strokeVisible) {
+      doubts.add('crop-check-dropped-candidate')
+      return
+    }
+    if (check.startDeltaLines === 0 && check.endDeltaLines === 0) {
+      out.push(segment)
+      return
+    }
+    const range = locateSegmentRange(paragraphs, segment)
+    if (!range || !lines.length) {
+      doubts.add('crop-check-unapplied')
+      out.push(segment)
+      return
+    }
+    const flanked = segmentFlankedLineIndexes(paragraphs, segment, lines)
+    const firstLine = flanked?.first ?? -1
+    const lastLine = flanked?.last ?? -1
+    if (firstLine < 0 || lastLine < firstLine) {
+      doubts.add('crop-check-unapplied')
+      out.push(segment)
+      return
+    }
+    const newFirst = Math.max(0, Math.min(lines.length - 1, firstLine + check.startDeltaLines))
+    const newLast = Math.max(
+      newFirst,
+      Math.min(lines.length - 1, lastLine + check.endDeltaLines)
+    )
+    const selection = snapRangeToSentences(
+      range.source,
+      lines[newFirst].start,
+      lines[newLast].end
+    )
+    if (!selection) {
+      doubts.add('crop-check-unapplied')
+      out.push(segment)
+      return
+    }
+    const firstWords = lines[newFirst].text.split(' ').filter(Boolean).slice(0, 5).join(' ')
+    const lastWords = lines[newLast].text.split(' ').filter(Boolean).slice(-5).join(' ')
+    const found: VerticalSelection = {
+      selection,
+      referenced: referencedParagraphs(paragraphs, selection),
+      bbox:
+        selectionLineBBox(paragraphs, selection) ??
+        estimatedSelectionBBox(paragraphs, selection),
+      firstFlankedText: firstWords || undefined,
+      lastFlankedText: lastWords || undefined,
+    }
+    out.push(
+      segmentFromVerticalSelection(
+        paragraphs,
+        found,
+        {
+          markBbox: segment.markBbox ?? null,
+          markType: segment.markType,
+          markSide: segment.markSide,
+          markIndex: segment.markIndex,
+        },
+        { pageSource: true }
+      )
+    )
+  })
+  return {
+    segments: sortSegmentsByPosition(dedupePassageSegments(out)),
+    doubts: [...doubts],
+  }
+}
+
 export function normalizeExtraction(raw: unknown): NormalizedExtraction {
   const empty: NormalizedExtraction = { pageLabel: null, segments: [] }
   if (!raw || typeof raw !== 'object') return empty
   const r = raw as Record<string, unknown>
-  const paragraphs = asParagraphs(r.paragraphs)
+  const checkedParagraphs = validateParagraphLines(asParagraphs(r.paragraphs))
+  const paragraphs = checkedParagraphs.paragraphs
+  const doubts = [...checkedParagraphs.doubts]
+  if (typeof r.verificationError === 'string' && r.verificationError.trim()) {
+    doubts.push('verification-failed')
+  }
+  const model = asText(r.model) || undefined
+  const pipeline = asText(r.pipeline) || undefined
+  const withDoubts = () => (doubts.length ? { doubts: [...new Set(doubts)] } : {})
   const paragraphByIndex = new Map(paragraphs.map((p) => [p.index, p]))
   // Annotation-first raw has no model-chosen segments. Stored
   // pre-redesign raw has segments and takes the legacy path below.
   if (Array.isArray(r.annotations) && !Array.isArray(r.segments)) {
-    const annotations = asAnnotations(r.annotations)
+    const annotations = mergeAnnotationLists([
+      asAnnotations(r.annotations),
+    ]) as ExtractedAnnotation[]
     const built = buildSegmentsFromAnnotations(annotations, paragraphs)
+    const cropChecked = Array.isArray(r.cropChecks)
+      ? applyCropChecks(paragraphs, built, r.cropChecks)
+      : null
+    if (cropChecked) doubts.push(...cropChecked.doubts)
     const verified =
-      r.verification != null
+      !cropChecked && r.verification != null
         ? normalizeVerifiedNotes(r.verification, paragraphs, built)
         : null
+    const finalSegments = cropChecked?.segments ?? verified ?? built
+    // A check pass that dropped a geometry passage no verified
+    // note covers, or added a note no geometry passage covers,
+    // disagreed with the measured marks about what is selected.
+    // Surface that as a doubt so the cascade can escalate the
+    // page: the worst small-model failures are confident swaps.
+    // Routine drops (strip duplicates, page-top tails whose text
+    // a kept note already covers) do not count.
+    if (verified && r.verification && typeof r.verification === 'object') {
+      const v = r.verification as Record<string, unknown>
+      const head = (t: string) => squash(t).slice(0, 60)
+      const builtPassages = built.filter((s) => s.kind === 'passage')
+      const verifiedTexts = verified
+        .filter((s) => s.kind === 'passage')
+        .map((s) => squash(s.text))
+      const builtTexts = builtPassages.map((s) => squash(s.text))
+      const covered = (text: string, pool: string[]) =>
+        pool.some((p) => p.includes(head(text)) || text.length > 0 && squash(text).includes(head(p)))
+      const droppedUncovered =
+        Array.isArray(v.verdicts) &&
+        v.verdicts.some((item) => {
+          if (!item || typeof item !== 'object') return false
+          const rec = item as Record<string, unknown>
+          if (String(rec.action).toLowerCase() !== 'drop') return false
+          const idx = num(rec.candidate)
+          const seg = idx != null ? built[idx] : undefined
+          return (
+            seg?.kind === 'passage' && !covered(seg.text, verifiedTexts)
+          )
+        })
+      const addedUncovered =
+        Array.isArray(v.notes) &&
+        v.notes.some((item) => {
+          if (!item || typeof item !== 'object') return false
+          const rec = item as Record<string, unknown>
+          if (!('candidate' in rec) || rec.candidate != null) return false
+          const quote = typeof rec.quote === 'string' ? rec.quote : ''
+          return quote.length > 0 && !covered(quote, builtTexts)
+        })
+      const noteCandidates = Array.isArray(v.notes)
+        ? v.notes.flatMap((item) => {
+            if (!item || typeof item !== 'object') return []
+            const candidate = num((item as Record<string, unknown>).candidate)
+            return candidate != null && Number.isInteger(candidate) ? [candidate] : []
+          })
+        : []
+      const duplicateCandidate = new Set(noteCandidates).size !== noteCandidates.length
+      const candidateMismatch =
+        Array.isArray(v.notes) &&
+        v.notes.some((item) => {
+          if (!item || typeof item !== 'object') return false
+          const rec = item as Record<string, unknown>
+          const candidate = num(rec.candidate)
+          const seg = candidate != null ? built[candidate] : undefined
+          const quote = typeof rec.quote === 'string' ? rec.quote : ''
+          return seg?.kind === 'passage' && quote.length > 0 && !covered(quote, [seg.text])
+        })
+      const incompleteVerdicts =
+        Array.isArray(v.verdicts) && v.verdicts.length !== built.length
+      if (
+        droppedUncovered ||
+        addedUncovered ||
+        duplicateCandidate ||
+        candidateMismatch ||
+        incompleteVerdicts
+      ) {
+        doubts.push('verification-overrode-geometry')
+      }
+      // The check pass rating its own note below high is the
+      // clearest "unsure" signal available; medium counts, since
+      // models almost never volunteer low.
+      const unsure =
+        Array.isArray(v.notes) &&
+        v.notes.some((item) => {
+          if (!item || typeof item !== 'object') return false
+          const c = (item as Record<string, unknown>).confidence
+          return typeof c === 'string' && c.toLowerCase() !== 'high'
+        })
+      if (unsure) doubts.push('verification-low-confidence')
+    }
+    // Crowded pages (several mark kinds, repeated highlighting)
+    // are where small models mix strokes up, whatever the check
+    // pass decided. Flag them for the stronger model too.
+    {
+      const kinds = new Set(annotations.map((a) => a.kind))
+      const highlights = annotations.filter((a) => a.kind === 'highlight').length
+      if (kinds.size >= 3 || highlights >= 2) doubts.push('complex-page')
+    }
+    doubts.push(...segmentQualityDoubts(paragraphs, annotations, built, finalSegments))
     return {
       pageLabel: asLabel(r.pageLabel ?? r.pageNumber ?? r.page),
       paragraphs,
       annotations,
-      segments: verified ?? built,
+      segments: finalSegments,
+      ...(model ? { model } : {}),
+      ...(pipeline ? { pipeline } : {}),
+      ...withDoubts(),
     }
   }
   const marks = asMarks(r.marks)
@@ -1477,77 +2417,843 @@ export function normalizeExtraction(raw: unknown): NormalizedExtraction {
     pageLabel: asLabel(r.pageLabel ?? r.pageNumber ?? r.page),
     paragraphs: paragraphs.length ? paragraphs : undefined,
     segments,
+    ...(model ? { model } : {}),
+    ...(pipeline ? { pipeline } : {}),
+    ...withDoubts(),
   }
 }
 
-export type PageExtractor = (imagePath: string) => Promise<NormalizedExtraction>
+export type PageExtractor = (
+  imagePath: string,
+  options?: ScanExtractionOptions
+) => Promise<NormalizedExtraction>
 
-// Every scan pass uses SCAN_MODEL at original detail. Faint
-// gutter pencil and one-line endpoint judgment are exactly what
-// downscaled detail discards, and the verification pass can only
-// ground quotes against OCR text if that OCR is faithful.
+// Every live scan pass uses SCAN_MODEL at high detail. On the
+// hard-page gate that matched original detail (24/26 segments,
+// 26/26 covered) at about a tenth of the input tokens. Faint
+// gutter pencil and one-line endpoint judgment remain the risk
+// that downscaling can discard, so eval arms can still request
+// original detail through ScanExtractionOptions.
 async function visionResponsesJson(
   prompt: string,
   imageDataUri: string,
   label: string,
-  maxOutputTokens = 16000
+  maxOutputTokens: number,
+  target: VisionTarget,
+  reasoningEffort: 'low' | 'medium' = SCAN_REASONING_EFFORT
 ): Promise<Record<string, unknown>> {
-  const response = await openai.responses.create({
-    model: SCAN_MODEL,
-    reasoning: { effort: SCAN_REASONING_EFFORT },
-    max_output_tokens: maxOutputTokens,
-    input: [
-      {
-        role: 'user',
-        content: [
-          { type: 'input_text', text: prompt },
-          {
-            type: 'input_image',
-            image_url: imageDataUri,
-            // The installed SDK types predate original detail;
-            // the API accepts it for this model.
-            detail: 'original' as unknown as 'high',
-          },
-        ],
-      },
-    ],
-  })
-  const content = response.output_text ?? ''
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(content)
-  } catch {
-    const start = content.indexOf('{')
-    const end = content.lastIndexOf('}')
-    if (start < 0 || end <= start) {
+  // One retry is for a malformed or truncated JSON reply only.
+  // Provider/network failures already have SDK retries and should
+  // not multiply spend here.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const response = await target.client.responses.create({
+      model: target.model,
+      reasoning: { effort: reasoningEffort },
+      max_output_tokens: maxOutputTokens,
+      input: [
+        {
+          role: 'user',
+          content: [
+            { type: 'input_text', text: prompt },
+            {
+              type: 'input_image',
+              image_url: imageDataUri,
+              // The installed SDK types predate original detail;
+              // the API accepts it for this model when an eval
+              // arm requests it.
+              detail: target.detail as unknown as 'high',
+            },
+          ],
+        },
+      ],
+    })
+    const usage = (
+      response as { usage?: { input_tokens?: number; output_tokens?: number } }
+    ).usage
+    if (usage) {
+      console.log(
+        `scan ${label}: model=${target.model} input=${usage.input_tokens ?? '?'} output=${usage.output_tokens ?? '?'}`
+      )
+    }
+    const content = response.output_text ?? ''
+    let parsed: unknown
+    try {
+      try {
+        parsed = JSON.parse(content)
+      } catch {
+        const start = content.indexOf('{')
+        const end = content.lastIndexOf('}')
+        if (start < 0 || end <= start) throw new SyntaxError('no JSON object')
+        parsed = JSON.parse(content.slice(start, end + 1))
+      }
+    } catch {
+      if (attempt === 0) continue
       throw new Error(`Scan ${label} did not return valid JSON`)
     }
-    parsed = JSON.parse(content.slice(start, end + 1))
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      if (attempt === 0) continue
+      throw new Error(`Scan ${label} did not return a JSON object`)
+    }
+    return parsed as Record<string, unknown>
   }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error(`Scan ${label} did not return a JSON object`)
-  }
-  return parsed as Record<string, unknown>
+  throw new Error(`Scan ${label} did not return valid JSON`)
 }
 
-export const extractPageWithVision: PageExtractor = async (imagePath) => {
+// --- Margin-strip annotation boost (opt-in targets) ----------------
+// A faint stroke in a gutter is a few pixels across in a whole-page
+// view. Targets that opt in also inventory the left and right
+// margin strips at full size, and code remaps those boxes back
+// onto the whole-photo grid and drops duplicate strokes, so the
+// model only has to see marks, not keep global coordinates exact.
+export interface MarginStrip {
+  side: 'left' | 'right'
+  /** Left edge of the strip as a 0–1 fraction of photo width. */
+  x: number
+  /** Strip width as a 0–1 fraction of photo width. */
+  w: number
+}
+
+const STRIP_BOX_KEYS = ['bbox', 'box', 'textBbox', 'markBbox'] as const
+
+function remapStripBox(box: Record<string, unknown>, strip: MarginStrip): Record<string, unknown> {
+  const x = num(box.x)
+  const width = num(box.width)
+  if (x == null || width == null) return box
+  const toFrac = (v: number) => (v > 1.5 ? v / 1000 : v)
+  const fromFrac = (v: number, like: number) => (like > 1.5 ? Math.round(v * 1000) : v)
+  return {
+    ...box,
+    x: fromFrac(strip.x + toFrac(x) * strip.w, x),
+    width: fromFrac(toFrac(width) * strip.w, width),
+  }
+}
+
+export function remapStripAnnotations(
+  rawAnnotations: unknown[],
+  strip: MarginStrip
+): Record<string, unknown>[] {
+  return rawAnnotations.map((item) => {
+    if (!item || typeof item !== 'object') return item as Record<string, unknown>
+    const a = { ...(item as Record<string, unknown>) }
+    for (const key of STRIP_BOX_KEYS) {
+      const box = a[key]
+      if (box && typeof box === 'object' && !Array.isArray(box)) {
+        a[key] = remapStripBox(box as Record<string, unknown>, strip)
+      }
+    }
+    // Left/right inside a strip says nothing about the text block,
+    // so the whole-photo side must come from the whole-page pass.
+    a.side = undefined
+    a.markSide = undefined
+    return a
+  })
+}
+
+function rawAnnotationBox(item: unknown): BBox | null {
+  if (!item || typeof item !== 'object') return null
+  const a = item as Record<string, unknown>
+  return normalizeBBox(a.bbox ?? a.box ?? a.markBbox ?? a.textBbox)
+}
+
+export function mergeAnnotationLists(lists: unknown[][]): unknown[] {
+  const kept: unknown[] = []
+  const keptKeys: Array<{
+    kind: string | undefined
+    box: BBox
+    text?: string
+    selectedText?: string
+    keptIndex: number
+  }> = []
+  for (const item of lists.flat()) {
+    const a =
+      item && typeof item === 'object' ? (item as Record<string, unknown>) : null
+    const rawKind = a ? asAnnotationKind(a.kind ?? a.type ?? a.markType ?? a.mark_type) : undefined
+    // The same stroke is often named bracket by one pass and line
+    // by another; for duplicate detection they are one kind.
+    const kind =
+      rawKind === 'margin-bracket' || rawKind === 'margin-line'
+        ? 'margin-stroke'
+        : rawKind
+    const text = a ? squash(asText(a.text)).toLowerCase() || undefined : undefined
+    const selectedText = a
+      ? squash(asText(a.selectedText ?? a.selected_text)).toLowerCase() || undefined
+      : undefined
+    const box = rawAnnotationBox(item)
+    if (kind && box) {
+      const duplicateKey = keptKeys.find((k) => {
+        if (k.kind !== kind) return false
+        const overlapY =
+          Math.min(k.box.y + k.box.height, box.y + box.height) -
+          Math.max(k.box.y, box.y)
+        const overlapX =
+          Math.min(k.box.x + k.box.width, box.x + box.width) -
+          Math.max(k.box.x, box.x)
+        if (overlapX <= 0 || overlapY <= 0) return false
+        // Strip and whole-page passes can place the same short
+        // handwritten mark a few lines apart. Identical text in
+        // overlapping boxes is the same marginalium, not two takes.
+        if (kind === 'handwriting' && text && k.text === text) return true
+        // A strip can report only a clipped fragment of the same
+        // underline the whole page reported in full.
+        if (
+          (kind === 'underline' || kind === 'highlight' || kind === 'other') &&
+          selectedText &&
+          k.selectedText &&
+          Math.min(selectedText.length, k.selectedText.length) >= 8 &&
+          (selectedText.includes(k.selectedText) || k.selectedText.includes(selectedText))
+        ) {
+          return true
+        }
+        return overlapY >= 0.6 * Math.min(k.box.height, box.height)
+      })
+      if (duplicateKey) {
+        if (
+          selectedText &&
+          duplicateKey.selectedText &&
+          selectedText.length > duplicateKey.selectedText.length
+        ) {
+          kept[duplicateKey.keptIndex] = item
+          duplicateKey.box = box
+          duplicateKey.selectedText = selectedText
+          duplicateKey.text = text
+        }
+        continue
+      }
+      keptKeys.push({ kind, box, text, selectedText, keptIndex: kept.length })
+    }
+    kept.push(item)
+  }
+  return kept
+}
+
+const MARGIN_STRIPS: MarginStrip[] = [
+  { side: 'left', x: 0, w: 0.35 },
+  { side: 'right', x: 0.65, w: 0.35 },
+]
+
+async function marginStripDataUris(
+  imagePath: string
+): Promise<Array<{ strip: MarginStrip; dataUri: string }>> {
+  const oriented = await sharp(imagePath).rotate().toBuffer()
+  const meta = await sharp(oriented).metadata()
+  if (!meta.width || !meta.height) throw new Error('no image dimensions')
+  const out: Array<{ strip: MarginStrip; dataUri: string }> = []
+  for (const strip of MARGIN_STRIPS) {
+    const left = Math.floor(strip.x * meta.width)
+    const width = Math.min(meta.width - left, Math.ceil(strip.w * meta.width))
+    const buffer = await sharp(oriented)
+      .extract({ left, top: 0, width, height: meta.height })
+      .jpeg()
+      .toBuffer()
+    out.push({ strip, dataUri: `data:image/jpeg;base64,${buffer.toString('base64')}` })
+  }
+  return out
+}
+
+// --- Focused crops ---------------------------------------------------
+// Guarded stages re-check one paragraph, mark, handwritten note, or
+// folio at a time. Crops are in displayed coordinates, so EXIF
+// rotation is baked in before any box is measured.
+async function orientedImage(imagePath: string): Promise<{
+  buffer: Buffer
+  width: number
+  height: number
+}> {
+  const buffer = await sharp(imagePath).rotate().toBuffer()
+  const meta = await sharp(buffer).metadata()
+  if (!meta.width || !meta.height) throw new Error('no image dimensions')
+  return { buffer, width: meta.width, height: meta.height }
+}
+
+function clampCropBox(box: BBox, padX = 0.02, padY = 0.02): BBox {
+  const x = clamp01(box.x - padX)
+  const y = clamp01(box.y - padY)
+  const right = clamp01(box.x + box.width + padX)
+  const bottom = clamp01(box.y + box.height + padY)
+  return {
+    x: round6(x),
+    y: round6(y),
+    width: round6(Math.max(0.005, right - x)),
+    height: round6(Math.max(0.005, bottom - y)),
+  }
+}
+
+async function cropBuffer(imagePath: string, box: BBox): Promise<Buffer> {
+  const { buffer, width, height } = await orientedImage(imagePath)
+  const left = Math.max(0, Math.floor(box.x * width))
+  const top = Math.max(0, Math.floor(box.y * height))
+  const cropWidth = Math.min(width - left, Math.max(1, Math.ceil(box.width * width)))
+  const cropHeight = Math.min(height - top, Math.max(1, Math.ceil(box.height * height)))
+  return sharp(buffer)
+    .extract({ left, top, width: cropWidth, height: cropHeight })
+    .jpeg()
+    .toBuffer()
+}
+
+async function cropDataUri(imagePath: string, box: BBox): Promise<string> {
+  const buffer = await cropBuffer(imagePath, box)
+  return `data:image/jpeg;base64,${buffer.toString('base64')}`
+}
+
+async function stackedCropDataUri(imagePath: string, boxes: BBox[]): Promise<string> {
+  const buffers: Buffer[] = []
+  for (const box of boxes) buffers.push(await cropBuffer(imagePath, box))
+  const metas = await Promise.all(buffers.map((buffer) => sharp(buffer).metadata()))
+  const width = Math.max(...metas.map((meta) => meta.width ?? 0))
+  const separator = 12
+  const height =
+    metas.reduce((sum, meta) => sum + (meta.height ?? 0), 0) +
+    separator * Math.max(0, buffers.length - 1)
+  let top = 0
+  const composite = buffers.map((input, index) => {
+    const item = { input, left: 0, top }
+    top += (metas[index].height ?? 0) + separator
+    return item
+  })
+  const buffer = await sharp({
+    create: { width, height, channels: 3, background: { r: 255, g: 255, b: 255 } },
+  })
+    .composite(composite)
+    .jpeg()
+    .toBuffer()
+  return `data:image/jpeg;base64,${buffer.toString('base64')}`
+}
+
+function remapCropBox(rawBox: unknown, crop: BBox): Record<string, number> | undefined {
+  const box = normalizeBBox(rawBox)
+  if (!box) return undefined
+  return {
+    x: Math.round((crop.x + box.x * crop.width) * 1000),
+    y: Math.round((crop.y + box.y * crop.height) * 1000),
+    width: Math.round(box.width * crop.width * 1000),
+    height: Math.round(box.height * crop.height * 1000),
+  }
+}
+
+function remapRawParagraph(raw: unknown, crop: BBox): Record<string, unknown> | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const paragraph = { ...(raw as Record<string, unknown>) }
+  paragraph.textBbox = remapCropBox(
+    paragraph.textBbox ?? paragraph.bbox ?? paragraph.box,
+    crop
+  )
+  if (Array.isArray(paragraph.lines)) {
+    paragraph.lines = paragraph.lines.map((line) => {
+      if (!line || typeof line !== 'object' || Array.isArray(line)) return line
+      const item = { ...(line as Record<string, unknown>) }
+      item.textBbox = remapCropBox(item.textBbox ?? item.bbox ?? item.box, crop)
+      return item
+    })
+  }
+  return paragraph
+}
+
+async function candidateCropDataUri(
+  imagePath: string,
+  segment: PageSegment
+): Promise<string | null> {
+  const union = unionBBoxes([segment.bbox, segment.markBbox ?? null])
+  if (!union) return null
+  const region = clampCropBox({ x: 0, y: union.y, width: 1, height: union.height }, 0, 0.035)
+  if (region.height <= 0.38) return cropDataUri(imagePath, region)
+  const top: BBox = { x: 0, y: region.y, width: 1, height: 0.18 }
+  const bottom: BBox = {
+    x: 0,
+    y: Math.max(region.y, region.y + region.height - 0.18),
+    width: 1,
+    height: 0.18,
+  }
+  return stackedCropDataUri(imagePath, [top, bottom])
+}
+
+const STRIP_PROMPT_PREFIX =
+  'This image is a full-height vertical strip cropped from one side of a page photo. Use the 0-1000 grid over THIS strip image. '
+
+async function annotatePage(
+  imagePath: string,
+  imageDataUri: string,
+  target: VisionTarget,
+  feedback?: string
+): Promise<Record<string, unknown>> {
+  const whole = visionResponsesJson(
+    withUserFeedback(SCAN_ANNOTATION_PROMPT, feedback),
+    imageDataUri,
+    'annotation detection',
+    8000,
+    target
+  )
+  if (!target.marginCrops) return whole
+  let strips: Array<{ strip: MarginStrip; dataUri: string }> = []
+  try {
+    strips = await marginStripDataUris(imagePath)
+  } catch (err) {
+    console.error(
+      'scan margin strips failed',
+      err instanceof Error ? err.message : err
+    )
+  }
+  const [wholeRaw, ...stripLists] = await Promise.all([
+    whole,
+    ...strips.map(({ strip, dataUri }) =>
+      visionResponsesJson(
+        withUserFeedback(STRIP_PROMPT_PREFIX + SCAN_ANNOTATION_PROMPT, feedback),
+        dataUri,
+        `annotation ${strip.side} strip`,
+        8000,
+        target
+      )
+        .then((r) =>
+          Array.isArray(r.annotations) ? remapStripAnnotations(r.annotations, strip) : []
+        )
+        .catch((err) => {
+          console.error(
+            `scan annotation ${strip.side} strip failed`,
+            err instanceof Error ? err.message : err
+          )
+          return [] as Record<string, unknown>[]
+        })
+    ),
+  ])
+  if (!Array.isArray(wholeRaw.annotations) || !stripLists.some((l) => l.length)) {
+    return wholeRaw
+  }
+  return {
+    ...wholeRaw,
+    annotations: mergeAnnotationLists([wholeRaw.annotations, ...stripLists]),
+  }
+}
+
+export function scanCandidateCropPrompt(
+  segment: PageSegment,
+  nearbyLines: readonly string[],
+  feedback?: string
+): string {
+  const prompt = [
+    'You are checking one candidate note in a full-width crop from one annotated book page. The crop may show the whole candidate region, or two stacked endpoint crops where the top part shows the beginning and the bottom part shows the end.',
+    'Find the pen or pencil stroke, underline, highlight, in-text bracket or circle, or handwriting that selects this candidate. It must sit beside or around the candidate\'s own printed lines, not only beside the paragraph above or below.',
+    'Compare the visible mark endpoints with the first and last flanked printed lines named below, before any widening to whole sentences. startDeltaLines is negative when the mark begins above the first flanked line, positive when it begins below that line, and 0 when it begins at that line. endDeltaLines is positive when the mark ends below the last flanked line, negative when it ends above that line, and 0 when it ends at that line. Use only -3 through 3.',
+    'Reply with one JSON object only: {"strokeVisible": bool, "startDeltaLines": int, "endDeltaLines": int, "confidence": "high"|"medium"|"low"}. Use high only when both endpoints are clearly visible. Do not rewrite the quote.',
+    '',
+    `Candidate mark: ${segment.markType ?? 'unknown'} ${segment.markSide ?? ''}`.trim(),
+    `First quoted line anchor: ${segment.firstFlankedText ?? '(none)'}`,
+    `Last quoted line anchor: ${segment.lastFlankedText ?? '(none)'}`,
+    `Candidate quote: ${segment.text.slice(0, 600)}`,
+    '',
+    'Nearby OCR lines:',
+    nearbyLines.length ? nearbyLines.join('\n') : '(none)',
+  ].join('\n')
+  return withUserFeedback(prompt, feedback)
+}
+
+export function scanParagraphCropPrompt(index: number, feedback?: string): string {
+  const prompt = [
+    'You are transcribing one printed paragraph in this crop from a photographed book page. Ignore pen and pencil marks and handwriting. Do not decide what the reader selected.',
+    'Reply with one JSON object only: {"paragraph": {"index": int, "text": string, "textBbox": {"x": int, "y": int, "width": int, "height": int}, "lines": [{"text": string, "textBbox": {"x": int, "y": int, "width": int, "height": int}}], "startsMidParagraph": bool, "endsMidParagraph": bool}}.',
+    `Use index ${index}. Coordinates are on a 0-1000 grid over THIS crop. Split text into its physical printed lines in order. Joining the line texts with spaces must reproduce text exactly. Copy clipped fragments as fragments and never complete missing words from memory.`,
+  ].join('\n')
+  return withUserFeedback(prompt, feedback)
+}
+
+export const SCAN_HANDWRITING_CROP_PROMPT = [
+  'Transcribe only the handwriting in this crop from an annotated book page. Ignore printed text and margin strokes.',
+  'Read letter by letter. Use [illegible] only for a word whose letters truly cannot be made out. Two short parallel strokes with dots beneath them are "!!"; the same strokes without dots are not handwriting.',
+  'Reply with one JSON object only: {"text": string, "confidence": "high"|"medium"|"low"}.',
+].join('\n')
+
+export const SCAN_FOLIO_CROP_PROMPT = [
+  'This image stacks the top and bottom strips of one photographed book page. Find the printed page number or folio on the page itself. Ignore running heads, chapter numbers in the text, and numbers inside quotations.',
+  'Reply with one JSON object only: {"pageLabel": string|null}. Copy the folio exactly as printed, or use null when no folio is visible.',
+].join('\n')
+
+const sameVisionTarget = (a: VisionTarget, b: VisionTarget): boolean =>
+  a.model === b.model && a.client === b.client
+
+function paragraphRereadScore(raw: unknown): number {
+  const paragraphs = asParagraphs([raw])
+  if (!paragraphs.length) return 99
+  const checked = validateParagraphLines(paragraphs)
+  const standing = checked.doubts.filter(
+    (doubt) => doubt !== 'lines-rebuilt' && doubt !== 'line-order'
+  )
+  return standing.length + (paragraphs[0].bbox ? 0 : 2)
+}
+
+function doubtedRawParagraphPositions(rawParagraphs: unknown[]): number[] {
+  const parsedAll = asParagraphs(rawParagraphs)
+  const medianHeight = medianOf(
+    parsedAll
+      .flatMap((paragraph) => paragraph.lines ?? [])
+      .map((line) => line.bbox?.height ?? 0)
+      .filter((height) => height > 0)
+  )
+  const positions: number[] = []
+  rawParagraphs.forEach((raw, position) => {
+    const paragraph = asParagraphs([raw])[0]
+    if (!paragraph?.bbox) return
+    const lines = paragraph.lines ?? []
+    let doubted = false
+    if (!lines.length && paragraph.text.length > 200) doubted = true
+    if (lines.length && lines.filter((line) => !line.bbox).length > lines.length / 2) {
+      doubted = true
+    }
+    if (lines.some((line) => line.bbox && (line.bbox.x <= 0.005 || line.bbox.x + line.bbox.width >= 0.995))) {
+      doubted = true
+    }
+    if (
+      medianHeight &&
+      lines.some((line) => line.bbox && line.bbox.height >= 1.7 * medianHeight)
+    ) {
+      doubted = true
+    }
+    if (
+      lines.length &&
+      canonChars(lines.map((line) => line.text).join(' ')) !== canonChars(paragraph.text) &&
+      !rebuildLineTexts(paragraph, lines)
+    ) {
+      doubted = true
+    }
+    if (doubted) positions.push(position)
+  })
+  return positions
+}
+
+async function rereadDoubtedParagraphs(
+  imagePath: string,
+  rawParagraphs: unknown[],
+  target: VisionTarget,
+  strongTarget: VisionTarget | undefined,
+  feedback?: string
+): Promise<unknown[]> {
+  const out = [...rawParagraphs]
+  const positions = doubtedRawParagraphPositions(rawParagraphs).slice(0, 4)
+  for (const position of positions) {
+    const oldRaw = out[position]
+    const oldParagraph = asParagraphs([oldRaw])[0]
+    if (!oldParagraph?.bbox) continue
+    const crop = clampCropBox(oldParagraph.bbox, 0.03, 0.015)
+    let bestRaw = oldRaw
+    let bestScore = paragraphRereadScore(oldRaw)
+    const targets = [target]
+    if (strongTarget && !sameVisionTarget(target, strongTarget)) targets.push(strongTarget)
+    for (const currentTarget of targets) {
+      try {
+        const dataUri = await cropDataUri(imagePath, crop)
+        const reply = await visionResponsesJson(
+          scanParagraphCropPrompt(oldParagraph.index, feedback),
+          dataUri,
+          `paragraph ${oldParagraph.index} crop reread`,
+          8000,
+          currentTarget
+        )
+        const candidateRaw = remapRawParagraph(
+          reply.paragraph ?? (Array.isArray(reply.paragraphs) ? reply.paragraphs[0] : null),
+          crop
+        )
+        if (!candidateRaw) continue
+        candidateRaw.index = oldParagraph.index
+        const score = paragraphRereadScore(candidateRaw)
+        if (score < bestScore) {
+          bestRaw = candidateRaw
+          bestScore = score
+        }
+        if (bestScore === 0) break
+      } catch (err) {
+        console.error(
+          'scan paragraph crop reread failed',
+          err instanceof Error ? err.message : err
+        )
+      }
+    }
+    out[position] = bestRaw
+  }
+  return out
+}
+
+async function rereadHandwritingAnnotations(
+  imagePath: string,
+  rawAnnotations: unknown[],
+  target: VisionTarget,
+  strongTarget: VisionTarget | undefined,
+  feedback?: string
+): Promise<unknown[]> {
+  const out = rawAnnotations.map((item) =>
+    item && typeof item === 'object' && !Array.isArray(item)
+      ? { ...(item as Record<string, unknown>) }
+      : item
+  )
+  const illegibleCount = (text: string) => (text.match(/\[illegible\]/gi) ?? []).length
+  let checked = 0
+  for (const item of out) {
+    if (checked >= 8) break
+    const annotation = asAnnotations([item])[0]
+    if (!annotation || annotation.kind !== 'handwriting' || !annotation.bbox) continue
+    const oldText = annotation.text ?? ''
+    const oldWeak = !oldText || illegibleCount(oldText) > 0
+    const hasStrong = Boolean(
+      strongTarget && !sameVisionTarget(target, strongTarget)
+    )
+    // A same-model crop reread is not evidence enough to replace
+    // a clean whole-page handwriting reading. It is used for weak
+    // readings, or as a disagreement check before strong review.
+    if (!oldWeak && !hasStrong) continue
+    checked++
+    const readWith = async (
+      currentTarget: VisionTarget
+    ): Promise<{ text: string; confidence?: string } | null> => {
+      try {
+        const dataUri = await cropDataUri(
+          imagePath,
+          clampCropBox(annotation.bbox!, 0.05, 0.04)
+        )
+        const reply = await visionResponsesJson(
+          withUserFeedback(SCAN_HANDWRITING_CROP_PROMPT, feedback),
+          dataUri,
+          'handwriting crop reread',
+          4000,
+          currentTarget,
+          'low'
+        )
+        return {
+          text: asText(reply.text),
+          confidence: typeof reply.confidence === 'string' ? reply.confidence : undefined,
+        }
+      } catch (err) {
+        console.error(
+          'scan handwriting crop reread failed',
+          err instanceof Error ? err.message : err
+        )
+        return null
+      }
+    }
+    const primary = await readWith(target)
+    let chosen = primary
+    let chosenFromStrong = false
+    const needsStrong =
+      hasStrong &&
+      (!primary?.text ||
+        illegibleCount(primary.text) > 0 ||
+        primary.confidence?.toLowerCase() !== 'high' ||
+        (!oldWeak &&
+          squash(primary.text).toLowerCase() !== squash(oldText).toLowerCase()))
+    if (needsStrong) {
+      const strong = await readWith(strongTarget!)
+      if (
+        strong?.text &&
+        (!primary?.text || illegibleCount(strong.text) <= illegibleCount(primary.text))
+      ) {
+        chosen = strong
+        chosenFromStrong = true
+      }
+    }
+    if (
+      chosen?.text &&
+      (oldWeak
+        ? illegibleCount(chosen.text) <= illegibleCount(oldText)
+        : chosenFromStrong && chosen.confidence?.toLowerCase() === 'high') &&
+      item &&
+      typeof item === 'object' &&
+      !Array.isArray(item)
+    ) {
+      ;(item as Record<string, unknown>).text = chosen.text
+    }
+  }
+  return out
+}
+
+async function readFolioLabel(
+  imagePath: string,
+  target: VisionTarget,
+  strongTarget: VisionTarget | undefined,
+  feedback?: string
+): Promise<string | null> {
+  try {
+    const dataUri = await stackedCropDataUri(imagePath, [
+      { x: 0, y: 0, width: 1, height: 0.18 },
+      { x: 0, y: 0.82, width: 1, height: 0.18 },
+    ])
+    const targets = [target]
+    if (strongTarget && !sameVisionTarget(target, strongTarget)) targets.push(strongTarget)
+    for (const currentTarget of targets) {
+      const reply = await visionResponsesJson(
+        withUserFeedback(SCAN_FOLIO_CROP_PROMPT, feedback),
+        dataUri,
+        'folio crop check',
+        4000,
+        currentTarget,
+        'low'
+      )
+      const label = asLabel(reply.pageLabel ?? reply.pageNumber ?? reply.page)
+      if (label) return label
+    }
+  } catch (err) {
+    console.error('scan folio crop check failed', err instanceof Error ? err.message : err)
+  }
+  return null
+}
+
+function candidateNearbyLines(
+  paragraphs: readonly ExtractedParagraph[],
+  segment: PageSegment
+): string[] {
+  const lines = mappedLines(paragraphs)
+  if (!lines.length) return []
+  const flanked = segmentFlankedLineIndexes(paragraphs, segment, lines)
+  let first = 0
+  let last = Math.min(lines.length - 1, 5)
+  if (flanked) {
+    first = flanked.first
+    last = flanked.last
+  } else if (segment.bbox) {
+    const overlapping = lines
+      .map((line, index) => ({ line, index }))
+      .filter(({ line }) => verticalOverlap(line.bbox, segment.bbox!) > 0)
+    if (overlapping.length) {
+      first = overlapping[0].index
+      last = overlapping[overlapping.length - 1].index
+    }
+  }
+  return lines
+    .slice(Math.max(0, first - 2), Math.min(lines.length, last + 3))
+    .map((line, offset) => `L${Math.max(0, first - 2) + offset}: ${line.text}`)
+}
+
+function parseCropCheck(
+  raw: Record<string, unknown>,
+  candidate: number
+): ScanCropCheck | null {
+  if (typeof raw.strokeVisible !== 'boolean') return null
+  const clampDelta = (value: unknown) => {
+    const parsed = num(value)
+    return parsed == null ? 0 : Math.max(-3, Math.min(3, Math.round(parsed)))
+  }
+  return {
+    candidate,
+    strokeVisible: raw.strokeVisible,
+    startDeltaLines: clampDelta(raw.startDeltaLines),
+    endDeltaLines: clampDelta(raw.endDeltaLines),
+    confidence: typeof raw.confidence === 'string' ? raw.confidence : undefined,
+  }
+}
+
+async function checkOneCandidate(
+  imagePath: string,
+  segment: PageSegment,
+  candidate: number,
+  paragraphs: readonly ExtractedParagraph[],
+  target: VisionTarget,
+  feedback?: string
+): Promise<ScanCropCheck | null> {
+  try {
+    const dataUri = await candidateCropDataUri(imagePath, segment)
+    if (!dataUri) return null
+    const reply = await visionResponsesJson(
+      scanCandidateCropPrompt(segment, candidateNearbyLines(paragraphs, segment), feedback),
+      dataUri,
+      `candidate ${candidate} crop check`,
+      4000,
+      target,
+      'low'
+    )
+    return parseCropCheck(reply, candidate)
+  } catch (err) {
+    console.error(
+      'scan candidate crop check failed',
+      err instanceof Error ? err.message : err
+    )
+    return null
+  }
+}
+
+async function runCandidateCropChecks(
+  imagePath: string,
+  normalized: NormalizedExtraction,
+  target: VisionTarget,
+  strongTarget: VisionTarget | undefined,
+  feedback?: string
+): Promise<ScanCropCheck[]> {
+  const paragraphs = normalized.paragraphs ?? []
+  const checks: ScanCropCheck[] = []
+  for (const [candidate, segment] of normalized.segments.entries()) {
+    if (segment.kind !== 'passage' || segment.continuationOnly) continue
+    let check = await checkOneCandidate(
+      imagePath,
+      segment,
+      candidate,
+      paragraphs,
+      target,
+      feedback
+    )
+    const needsStrong =
+      strongTarget &&
+      !sameVisionTarget(target, strongTarget) &&
+      (!check ||
+        !check.strokeVisible ||
+        check.startDeltaLines !== 0 ||
+        check.endDeltaLines !== 0 ||
+        check.confidence?.toLowerCase() !== 'high')
+    if (needsStrong) {
+      const strong = await checkOneCandidate(
+        imagePath,
+        segment,
+        candidate,
+        paragraphs,
+        strongTarget,
+        feedback
+      )
+      if (strong?.confidence?.toLowerCase() === 'high') {
+        check = strong
+      } else if (
+        check &&
+        strong &&
+        check.strokeVisible === strong.strokeVisible &&
+        check.startDeltaLines === strong.startDeltaLines &&
+        check.endDeltaLines === strong.endDeltaLines
+      ) {
+        check = { ...check, confidence: 'medium' }
+      } else if (strong) {
+        check = {
+          candidate,
+          strokeVisible: true,
+          startDeltaLines: 0,
+          endDeltaLines: 0,
+          confidence: 'medium',
+        }
+      }
+    }
+    if (check) checks.push(check)
+  }
+  return checks
+}
+
+async function extractPageBaseline(
+  imagePath: string,
+  target: VisionTarget,
+  options?: ScanExtractionOptions
+): Promise<NormalizedExtraction> {
+  const effectiveTarget: VisionTarget = options?.imageDetail
+    ? { ...target, detail: options.imageDetail }
+    : target
   // Sniffed: non-image bytes fail the page locally (#405) instead of
   // surfacing as a provider 400.
-  const imageDataUri = await imageFileAsDataUri(imagePath)
+  const imageDataUri = options?.downscaleMaxDimension
+    ? await downscaledImageFileAsDataUri(imagePath, options.downscaleMaxDimension)
+    : await imageFileAsDataUri(imagePath)
   // Annotation detection (whole pencil objects) and printed-text
   // OCR look at the same photograph but do not depend on each
   // other, so they run side by side. Verification still waits:
   // it is grounded in the OCR text and the geometry candidates
   // built from both. The merged raw object is what stored
   // batches re-normalize from.
+  const feedback = normalizeScanFeedback(options?.feedback)
   const [annotationRaw, ocrRaw] = await Promise.all([
+    annotatePage(imagePath, imageDataUri, effectiveTarget, feedback),
     visionResponsesJson(
-      SCAN_ANNOTATION_PROMPT,
+      withUserFeedback(SCAN_OCR_PROMPT, feedback),
       imageDataUri,
-      'annotation detection',
-      4000
+      'OCR',
+      16000,
+      effectiveTarget
     ),
-    visionResponsesJson(SCAN_OCR_PROMPT, imageDataUri, 'OCR'),
   ])
   if (!Array.isArray(annotationRaw.annotations)) {
     throw new Error('Scan annotation detection did not return an annotations array')
@@ -1559,6 +3265,12 @@ export const extractPageWithVision: PageExtractor = async (imagePath) => {
     pageLabel: ocrRaw.pageLabel ?? ocrRaw.pageNumber ?? ocrRaw.page ?? null,
     annotations: annotationRaw.annotations,
     paragraphs: ocrRaw.paragraphs,
+    model: target.model,
+    pipeline: 'baseline',
+    imageDetail: effectiveTarget.detail,
+    ...(options?.downscaleMaxDimension
+      ? { downscaleMaxDimension: options.downscaleMaxDimension }
+      : {}),
   }
   const normalized = normalizeExtraction(raw)
   // Text-first verification over the geometry candidates. A
@@ -1567,10 +3279,15 @@ export const extractPageWithVision: PageExtractor = async (imagePath) => {
   if (normalized.paragraphs?.length && annotationRaw.annotations.length) {
     try {
       const verification = await visionResponsesJson(
-        scanVerificationPrompt(normalized.paragraphs, normalized.segments),
+        scanVerificationPrompt(normalized.paragraphs, normalized.segments, feedback),
         imageDataUri,
-        'verification'
+        'verification',
+        16000,
+        effectiveTarget
       )
+      if (!Array.isArray(verification.notes)) {
+        throw new Error('Scan verification did not return a notes array')
+      }
       const rawWithVerification = { ...raw, verification }
       return { ...normalizeExtraction(rawWithVerification), raw: rawWithVerification }
     } catch (err) {
@@ -1578,7 +3295,217 @@ export const extractPageWithVision: PageExtractor = async (imagePath) => {
         'scan verification failed',
         err instanceof Error ? err.message : err
       )
+      const rawWithError = {
+        ...raw,
+        verificationError: err instanceof Error ? err.message : String(err),
+      }
+      return { ...normalizeExtraction(rawWithError), raw: rawWithError }
     }
   }
   return { ...normalized, raw }
 }
+
+function isComplexAnnotationSet(rawAnnotations: unknown[]): boolean {
+  const annotations = asAnnotations(rawAnnotations)
+  const kinds = new Set(annotations.map((annotation) => annotation.kind))
+  const highlights = annotations.filter((annotation) => annotation.kind === 'highlight').length
+  return kinds.size >= 3 || highlights >= 2 || annotations.length >= 7
+}
+
+// Guarded test pipeline: annotation and OCR remain separate jobs,
+// then deterministic geometry creates candidates. Focused crop
+// rereads repair doubted paragraphs and handwriting, and each
+// candidate gets a narrow crop verdict instead of a whole-page
+// note rewrite. Crowded pages can be routed to the strong target
+// immediately after the cheap annotation inventory.
+async function extractPageGuarded(
+  imagePath: string,
+  target: VisionTarget,
+  options?: ScanExtractionOptions & { strongTarget?: VisionTarget }
+): Promise<NormalizedExtraction> {
+  const feedback = normalizeScanFeedback(options?.feedback)
+  const strongTarget =
+    options?.strongTarget && !sameVisionTarget(target, options.strongTarget)
+      ? options.strongTarget
+      : undefined
+  const imageDataUri = await imageFileAsDataUri(imagePath)
+  const annotationRaw = await annotatePage(imagePath, imageDataUri, target, feedback)
+  if (!Array.isArray(annotationRaw.annotations)) {
+    throw new Error('Scan annotation detection did not return an annotations array')
+  }
+  if (strongTarget && isComplexAnnotationSet(annotationRaw.annotations)) {
+    const strong = await extractPageBaseline(imagePath, strongTarget, { feedback })
+    const raw =
+      strong.raw && typeof strong.raw === 'object' && !Array.isArray(strong.raw)
+        ? {
+            ...(strong.raw as Record<string, unknown>),
+            model: strongTarget.model,
+            pipeline: 'guarded-cascade',
+            preRouted: 'complex-page',
+          }
+        : strong.raw
+    return {
+      ...strong,
+      raw,
+      model: strongTarget.model,
+      pipeline: 'guarded-cascade',
+      escalated: true,
+      doubts: [...new Set([...(strong.doubts ?? []), 'complex-page'])],
+    }
+  }
+
+  const ocrRaw = await visionResponsesJson(
+    withUserFeedback(SCAN_OCR_PROMPT, feedback),
+    imageDataUri,
+    'OCR',
+    16000,
+    target
+  )
+  if (!Array.isArray(ocrRaw.paragraphs)) {
+    throw new Error('Scan OCR did not return a paragraphs array')
+  }
+  const paragraphs = await rereadDoubtedParagraphs(
+    imagePath,
+    ocrRaw.paragraphs,
+    target,
+    strongTarget,
+    feedback
+  )
+  const annotations = await rereadHandwritingAnnotations(
+    imagePath,
+    annotationRaw.annotations,
+    target,
+    strongTarget,
+    feedback
+  )
+  let raw: Record<string, unknown> = {
+    pageLabel: ocrRaw.pageLabel ?? ocrRaw.pageNumber ?? ocrRaw.page ?? null,
+    annotations,
+    paragraphs,
+    model: target.model,
+    pipeline: strongTarget ? 'guarded-cascade' : 'guarded',
+  }
+  let normalized = normalizeExtraction(raw)
+  if (!normalized.pageLabel) {
+    const folio = await readFolioLabel(imagePath, target, strongTarget, feedback)
+    if (folio) {
+      raw = { ...raw, pageLabel: folio }
+      normalized = normalizeExtraction(raw)
+    }
+  }
+  if (annotations.length && normalized.paragraphs?.length) {
+    const cropChecks = await runCandidateCropChecks(
+      imagePath,
+      normalized,
+      target,
+      strongTarget,
+      feedback
+    )
+    const rawWithChecks = { ...raw, cropChecks }
+    return { ...normalizeExtraction(rawWithChecks), raw: rawWithChecks }
+  }
+  return { ...normalized, raw }
+}
+
+export const extractPageWithVision: PageExtractor = (imagePath, options) =>
+  extractPageBaseline(imagePath, liveTarget(), options)
+
+// Test path for the decomposed architecture on the live model.
+// Live routes do not call this yet.
+export const extractPageWithGuardedVision: PageExtractor = (imagePath, options) =>
+  extractPageGuarded(imagePath, liveTarget(), options)
+
+// Eval only: same prompts and normalization as the live path, but
+// every pass runs on the Meta model under test. Imported only by
+// scripts/scan-model-eval.mjs; no live route uses it.
+export const extractPageWithMetaEmber = (
+  imagePath: string,
+  modelOverride?: string,
+  options?: ScanExtractionOptions
+): Promise<NormalizedExtraction> =>
+  extractPageBaseline(imagePath, metaEvalTarget(modelOverride), options)
+
+// Eval only: the decomposed pipeline on Ember, with no strong
+// local adjudicator. This isolates architecture gains from model
+// fallback gains in head-to-head runs.
+export const extractPageWithGuardedMetaEmber = (
+  imagePath: string,
+  modelOverride?: string,
+  options?: ScanExtractionOptions
+): Promise<NormalizedExtraction> =>
+  extractPageGuarded(imagePath, metaEvalTarget(modelOverride), options)
+
+// --- Cascade -------------------------------------------------------
+// Cheap model first; a page it handles cleanly never pays for the
+// strong model. Doubts from normalization, a hard error, or a stall
+// past the deadline escalate that one page. The raced-out primary
+// request is not cancelled (the SDK call runs on and may still
+// bill), so the deadline bounds wait time, not spend.
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`Cascade primary timed out after ${ms}ms (${label})`)),
+      ms
+    )
+  })
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer))
+}
+
+// Doubts that normalization already repaired with certainty:
+// rebuilt lines are slices of the model's own paragraph text cut
+// at its own line tails, and sorted lines keep their own boxes.
+// Everything else leaves residual risk and escalates.
+const REPAIRED_DOUBTS = new Set(['lines-rebuilt', 'line-order'])
+
+export function makeCascadeExtractor(
+  primary: PageExtractor,
+  fallback: PageExtractor,
+  timeoutMs = 180_000
+): PageExtractor {
+  return async (imagePath, options) => {
+    try {
+      const first = await withTimeout(primary(imagePath, options), timeoutMs, imagePath)
+      if (first.escalated) return first
+      const standing = (first.doubts ?? []).filter((d) => !REPAIRED_DOUBTS.has(d))
+      if (!standing.length) return first
+      console.log(`scan cascade: escalating on doubts [${standing.join(', ')}]`)
+    } catch (err) {
+      console.log(
+        `scan cascade: escalating on error (${err instanceof Error ? err.message : err})`
+      )
+    }
+    const second = await fallback(imagePath, options)
+    return { ...second, escalated: true }
+  }
+}
+
+// Eval/opt-in: Ember first, Sol on doubt. Live routes still use
+// extractPageWithVision; flipping them is a separate decision.
+export const extractPageWithCascade = (
+  imagePath: string,
+  modelOverride?: string,
+  options?: ScanExtractionOptions
+): Promise<NormalizedExtraction> =>
+  makeCascadeExtractor(
+    (p, opts) => extractPageBaseline(p, metaEvalTarget(modelOverride), opts),
+    extractPageWithVision
+  )(imagePath, options)
+
+// Eval/opt-in guarded cascade: Ember crop stages first, Sol for
+// local adjudication and crowded pages, then whole-page Sol only
+// when standing doubts remain after those local checks.
+export const extractPageWithGuardedCascade = (
+  imagePath: string,
+  modelOverride?: string,
+  options?: ScanExtractionOptions
+): Promise<NormalizedExtraction> =>
+  makeCascadeExtractor(
+    (p, opts) =>
+      extractPageGuarded(p, metaEvalTarget(modelOverride), {
+        ...opts,
+        strongTarget: liveTarget(),
+      }),
+    extractPageWithVision,
+    240_000
+  )(imagePath, options)

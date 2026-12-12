@@ -89,6 +89,8 @@ export default function ScanReview() {
   const [selectedPageId, setSelectedPageId] = useState<string>('')
   const [focusedDraftId, setFocusedDraftId] = useState<string>('')
   const [imageUrls, setImageUrls] = useState<Record<string, string>>({})
+  const [rescanFeedback, setRescanFeedback] = useState<Record<string, string>>({})
+  const [rescanError, setRescanError] = useState('')
   const [busy, setBusy] = useState(false)
   const objectUrls = useRef<string[]>([])
   const pagePaneRef = useRef<HTMLDivElement | null>(null)
@@ -107,6 +109,13 @@ export default function ScanReview() {
             pageLabel: d.pageLabel ?? '',
           }
         }
+      }
+      return next
+    })
+    setRescanFeedback((prev) => {
+      const next = { ...prev }
+      for (const page of scan.pages) {
+        if (!(page._id in next)) next[page._id] = page.extractionFeedback ?? ''
       }
       return next
     })
@@ -163,7 +172,9 @@ export default function ScanReview() {
   // content as drafts load, split, merge, and change.
   useEffect(() => {
     document
-      .querySelectorAll<HTMLTextAreaElement>('.scan-draft-text, .scan-draft-take')
+      .querySelectorAll<HTMLTextAreaElement>(
+        '.scan-draft-text, .scan-draft-take, .scan-rescan-feedback'
+      )
       .forEach((el) => {
         autosize(el)
         autosize.update(el)
@@ -222,6 +233,34 @@ export default function ScanReview() {
     } finally {
       setBusy(false)
     }
+  }
+
+  const selectedRescanFeedback = selectedPage
+    ? rescanFeedback[selectedPage._id] ?? selectedPage.extractionFeedback ?? ''
+    : ''
+
+  const rescanSelectedPage = () => {
+    if (!selectedPage) return
+    if (
+      !window.confirm(
+        'Rescan this page with your feedback? Pending drafts are rebuilt from all extracted pages, so unsaved draft edits can be lost. Approved notes are kept.'
+      )
+    ) {
+      return
+    }
+    setRescanError('')
+    setEdits({})
+    setDirty({})
+    run(async () => {
+      try {
+        await db.rescanScanPage(batchId, selectedPage._id, selectedRescanFeedback.trim())
+      } catch (e) {
+        const message =
+          (e as { response?: { data?: { message?: string } } }).response?.data?.message ??
+          (e instanceof Error ? e.message : 'Rescan failed')
+        setRescanError(message)
+      }
+    })
   }
 
   const approve = (draft: ScanDraft, allowNoPage = false) =>
@@ -366,6 +405,25 @@ export default function ScanReview() {
                   Extraction failed: {selectedPage.extractionError || 'unknown error'}
                 </div>
               )}
+              {selectedPage.extractionError && selectedPage.extractionStatus !== 'failed' && (
+                <div className="scan-page-note">
+                  Last extraction attempt failed: {selectedPage.extractionError}
+                </div>
+              )}
+              {selectedPage.extractionDoubts?.length ? (
+                <div className="scan-page-note">
+                  Extraction doubts: {selectedPage.extractionDoubts.join(', ')}
+                </div>
+              ) : null}
+              {(selectedPage.extractionModel || selectedPage.extractionPipeline) && (
+                <div className="scan-page-meta">
+                  {selectedPage.extractionModel ?? 'unknown model'}
+                  {selectedPage.extractionPipeline
+                    ? ` · ${selectedPage.extractionPipeline}`
+                    : ''}
+                  {selectedPage.extractionEscalated ? ' · escalated' : ''}
+                </div>
+              )}
               <div className="scan-page-image-wrap">
                 {imageUrls[selectedPage._id] ? (
                   <img
@@ -387,6 +445,38 @@ export default function ScanReview() {
                     style={bboxStyle(bbox) ?? undefined}
                   />
                 ))}
+              </div>
+              <div className="scan-rescan">
+                <label className="scan-rescan-label">
+                  Rescan this page
+                  <textarea
+                    className="scan-rescan-feedback"
+                    value={selectedRescanFeedback}
+                    rows={3}
+                    maxLength={2000}
+                    placeholder="Tell the model what it missed or got wrong on this page"
+                    onChange={(ev) =>
+                      setRescanFeedback((prev) => ({
+                        ...prev,
+                        [selectedPage._id]: ev.target.value,
+                      }))
+                    }
+                  />
+                </label>
+                <div className="scan-rescan-actions">
+                  <button
+                    type="button"
+                    className="button"
+                    disabled={busy || extracting}
+                    onClick={rescanSelectedPage}
+                  >
+                    {selectedPage.extractionStatus === 'extracting'
+                      ? 'Rescanning…'
+                      : 'Rescan this page'}
+                  </button>
+                  <span>Feedback is sent with this page only.</span>
+                </div>
+                {rescanError && <div className="scan-rescan-error">{rescanError}</div>}
               </div>
             </>
           )}
