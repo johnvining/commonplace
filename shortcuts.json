@@ -1,0 +1,397 @@
+{
+ "bindings": [
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "ctrl+o",
+   "concept": "quickbar.toggle",
+   "scope": "global"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "/",
+   "concept": "quickbar.open",
+   "scope": "global"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "shift+/",
+   "concept": "help.toggle",
+   "display": "?",
+   "scope": "global"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "ctrl+/",
+   "concept": "help.toggle",
+   "scope": "global"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "h",
+   "concept": "nav.home",
+   "scope": "global"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "c",
+   "concept": "item.create",
+   "scope": "global"
+  },
+  {
+   "apps": [
+    "commonplace-web",
+    "todo"
+   ],
+   "chord": "d",
+   "concept": "theme.cycle",
+   "note": "ruled 2026-12-12: web surfaces keep d; native follows OS (documented exception)",
+   "scope": "global"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "ctrl+shift+1",
+   "concept": "view.full",
+   "scope": "global"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "ctrl+shift+2",
+   "concept": "view.slim",
+   "scope": "global"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "ctrl+shift+3",
+   "concept": "view.grid",
+   "scope": "global"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "ctrl+shift+4",
+   "concept": "view.tile",
+   "scope": "global"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "escape",
+   "concept": "escape",
+   "scope": "global"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "cmd+.",
+   "concept": "escape",
+   "note": "alias",
+   "scope": "global"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "ctrl+[",
+   "concept": "escape",
+   "note": "alias",
+   "scope": "global"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "cmd+k",
+   "concept": "search.quick",
+   "note": "ruled 2026-12-12: search wins; todo clean-up moves off this chord",
+   "scope": "global"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "j",
+   "concept": "list.next",
+   "scope": "list"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "k",
+   "concept": "list.prev",
+   "scope": "list"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "return",
+   "concept": "item.open",
+   "scope": "list"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "e",
+   "concept": "item.edit",
+   "scope": "list"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "ctrl+e",
+   "concept": "item.edit",
+   "scope": "selected"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "o",
+   "concept": "item.openPage",
+   "scope": "list"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "x",
+   "concept": "select.toggle",
+   "scope": "list"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "shift+8",
+   "concept": "select.all",
+   "display": "*",
+   "scope": "list"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "shift+3",
+   "concept": "item.delete",
+   "display": "#",
+   "scope": "list"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "y",
+   "concept": "item.copy",
+   "scope": "list"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "[",
+   "concept": "page.prev",
+   "note": "todo: also week/date by view",
+   "scope": "list"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "]",
+   "concept": "page.next",
+   "note": "todo: also week/date by view",
+   "scope": "list"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "p",
+   "concept": "assign.container",
+   "note": "ruled 2026-12-12: plain key edits assignment, ctrl jumps",
+   "scope": "selected"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "ctrl+t",
+   "concept": "assign.tags",
+   "note": "ideas / zones; browser-reserved on web, plain-key alt required",
+   "scope": "selected"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "ctrl+l",
+   "concept": "item.link",
+   "note": "chord TBD under plain-edit/ctrl-jump ruling; ctrl+l becomes jump-to-tag in todo",
+   "scope": "selected"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "ctrl+s",
+   "concept": "item.starOrSuggest",
+   "scope": "selected"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "ctrl+a",
+   "concept": "edit.save",
+   "note": "inside fields ctrl/cmd+a stays select-all (shield)",
+   "scope": "edit"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "ctrl+n",
+   "concept": "item.createInContext",
+   "note": "browser-reserved on web",
+   "scope": "entity_page"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "ctrl+return",
+   "concept": "form.submit",
+   "scope": "edit"
+  },
+  {
+   "concept": "search.quick",
+   "chord": "ctrl+k",
+   "scope": "global",
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "note": "web form of cmd+k"
+  },
+  {
+   "concept": "jump.container",
+   "chord": "ctrl+p",
+   "scope": "selected",
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "note": "jump to assigned pile/project"
+  },
+  {
+   "concept": "assign.tags",
+   "chord": "l",
+   "scope": "selected",
+   "apps": [
+    "todo"
+   ],
+   "note": "zones; commonplace plain-l TBD (links)"
+  },
+  {
+   "concept": "jump.tags",
+   "chord": "ctrl+l",
+   "scope": "selected",
+   "apps": [
+    "todo"
+   ],
+   "note": "jump to zone"
+  }
+ ],
+ "scopes": [
+  {
+   "id": "autocomplete",
+   "priority": 0
+  },
+  {
+   "id": "search_bar",
+   "priority": 1
+  },
+  {
+   "id": "edit",
+   "priority": 1
+  },
+  {
+   "id": "selected",
+   "priority": 2
+  },
+  {
+   "id": "list",
+   "priority": 4
+  },
+  {
+   "id": "review",
+   "priority": 5
+  },
+  {
+   "id": "entity_edit",
+   "priority": 6
+  },
+  {
+   "id": "entity_page",
+   "priority": 7
+  },
+  {
+   "id": "global",
+   "priority": 10
+  }
+ ],
+ "updated": "2026-12-12",
+ "version": 1
+}
