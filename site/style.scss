@@ -1772,23 +1772,6 @@ mark.search-highlight {
     margin: 16px 8px 4px;
   }
 
-  .related-notes-preview {
-    display: block;
-    padding: 8px;
-    margin: 8px;
-    border-radius: 4px;
-    font-size: var(--font-size-lg);
-
-    &:hover {
-      background-color: $note_background_edit;
-    }
-  }
-
-  .related-notes-nick {
-    font-family: $sans_font;
-    font-size: var(--font-size-sm);
-    opacity: 0.6;
-  }
 }
 
 .help-overlay {

@@ -15,6 +15,7 @@ import controllers, {
   reqGetNoteDetails,
   reqGetRandomNotes,
   reqGetRecentNotes,
+  reqGetRelatedNotes,
   reqGetSuggestedIdeasForNote,
   reqGetSuggestionForNoteTitle,
   reqRemoveIdeaFromNote,
@@ -85,6 +86,8 @@ router.route('/:id/image/').delete(requireObjectIdParam('id'), reqRemoveImageFro
 
 router.route('/:id/title/suggest').get(reqGetSuggestionForNoteTitle)
 router.route('/:id/ideas/suggest').get(reqGetSuggestedIdeasForNote)
+
+router.route('/:id/related').get(asyncWrapper(reqGetRelatedNotes, 200))
 
 router.route('/:id/ocr').get(asyncWrapper(reqOcrForNote, 200))
 

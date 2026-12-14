@@ -1,38 +1,27 @@
 import React from 'react'
-import { Link } from 'react-router'
 import * as db from './Database'
 import NoteResult from './NoteResult'
 
-// Quick previews under a note: the notes linked to it, and five
-// semantically related notes. Related comes from the existing hybrid
-// search (note/unified-search), which scores every note's stored
-// embedding against an embedding of this note's own content — the same
-// embeddings search already uses, no new pipeline. It loads after the
-// note page, in its own request, so the page itself stays fast; if it
-// is slow or fails, the note is unaffected and the section just stays
-// empty. A linked note never also appears as related: linked ids (and
-// the note itself) are dropped from the search results and the list
-// fills back up to five from the next-best matches, which is why we
-// ask search for more than five.
+// Quick previews under a note: the notes linked to it, and five related
+// notes. Related is pure embedding similarity — the server ranks other
+// notes' stored embeddings against this note's stored embedding by
+// cosine (GET /note/:id/related); no keyword score, no query embedding.
+// Both lists render like a note on a search result page. It loads after
+// the note page, in its own requests, so the page itself stays fast; if
+// the related lookup is slow or fails, the note is unaffected and that
+// section just stays empty. A linked note never also appears as
+// related: linked ids (and the note itself) are dropped from the
+// related results and the list fills back up to five from the
+// next-nearest matches, which is why we ask for more than five.
 
 export const RELATED_COUNT = 5
 // Enough headroom to refill after dropping self + linked duplicates.
-const SEARCH_LIMIT = 30
+const RELATED_LIMIT = 30
 
-// The text search embeds, mirroring what was embedded for this note
-// (title, text, take — see buildEmbeddingInput on the server), capped
-// so a long note doesn't make a huge query.
-export function relatedQuery(note: any): string {
-  return [note?.title, note?.text, note?.take]
-    .filter(Boolean)
-    .join('. ')
-    .slice(0, 2000)
-    .trim()
-}
-
-// Search results (best first) minus the note itself and anything
-// already shown as linked, cut to `count`. Order is preserved, so
-// removing a duplicate pulls the next-best match up into the five.
+// Related candidates (nearest first) minus the note itself and
+// anything already shown as linked, cut to `count`. Order is
+// preserved, so removing a duplicate pulls the next-nearest match up
+// into the five.
 export function pickRelated(
   candidates: any[],
   excludeIds: Iterable<string>,
@@ -49,11 +38,6 @@ export function pickRelated(
     if (picked.length >= count) break
   }
   return picked
-}
-
-function previewText(note: any): string {
-  const text = note.title || note.text || note.take || 'Untitled note'
-  return text.length > 160 ? text.slice(0, 160) + '…' : text
 }
 
 function RelatedNotes({ note }: { note: any }) {
@@ -80,19 +64,14 @@ function RelatedNotes({ note }: { note: any }) {
       if (cancelled) return
       setLinked(linkedNotes)
 
-      const query = relatedQuery(note)
-      if (!query) {
-        setRelated([])
-        return
-      }
       try {
-        const response: any = await db.unifiedSearch(query, SEARCH_LIMIT, controller.signal)
+        const response: any = await db.getRelatedNotes(note._id, RELATED_LIMIT, controller.signal)
         if (cancelled) return
-        const candidates = (response?.data?.data ?? [])
-          .filter((result: any) => result.type === 'note')
-          .map((result: any) => result.item)
         setRelated(
-          pickRelated(candidates, [note._id, ...linkedNotes.map((n: any) => n._id)])
+          pickRelated(response?.data?.data ?? [], [
+            note._id,
+            ...linkedNotes.map((n: any) => n._id),
+          ])
         )
       } catch (error: any) {
         if (!cancelled && error?.name !== 'CanceledError') {
@@ -119,16 +98,7 @@ function RelatedNotes({ note }: { note: any }) {
         <section>
           <h2 className="related-notes-heading">Linked notes</h2>
           {linked.map((linkedNote: any) => (
-            <Link
-              to={'/note/' + linkedNote._id}
-              key={'linked-' + linkedNote._id}
-              className="related-notes-preview"
-            >
-              {previewText(linkedNote)}
-              {linkedNote.nick ? (
-                <span className="related-notes-nick"> {linkedNote.nick}</span>
-              ) : null}
-            </Link>
+            <NoteResult key={'linked-' + linkedNote._id} note={linkedNote} />
           ))}
         </section>
       )}

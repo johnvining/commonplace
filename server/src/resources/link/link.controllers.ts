@@ -99,7 +99,16 @@ export const reqGetLinksForNote = async (req: Request, res: Response) => {
   const [notes, keys] = await Promise.all([
     // Most recently updated first, with _id as a tiebreak, so the order is
     // stable between renders (#325).
-    Note.find({ _id: { $in: linkedIds } }).sort({ updatedAt: -1, _id: -1 }).lean().exec(),
+    // Populated like a search result, so clients can render linked
+    // notes the same way; embeddings stay server-side.
+    Note.find({ _id: { $in: linkedIds } })
+      .select('-embedding -ocrText')
+      .populate('authors')
+      .populate('people')
+      .populate('ideas')
+      .populate('piles')
+      .populate({ path: 'work', populate: { path: 'authors' } })
+      .sort({ updatedAt: -1, _id: -1 }).lean().exec(),
     nickKeysFor('note', linkedIds),
   ])
   notes.forEach((n: any) => { n.nick = keys.get(String(n._id)) ?? null })

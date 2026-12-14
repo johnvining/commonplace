@@ -505,6 +505,14 @@ export async function getLinkedNotes(noteId: string) {
   return axios.get(url_api + 'link/note/' + noteId)
 }
 
+// Notes nearest this note by stored-embedding cosine similarity,
+// best first. Ask for more than will be shown so dropping linked
+// duplicates still leaves a full list.
+export async function getRelatedNotes(noteId: string, limit = 30, signal?: AbortSignal) {
+  const opts = signal ? { signal, params: { limit } } : { params: { limit } }
+  return axios.get(url_api + 'note/' + noteId + '/related', opts)
+}
+
 // Remove the link between two notes, in either order (#371)
 export async function unlinkNotes(noteId: string, otherId: string) {
   return axios.delete(url_api + 'link/between/' + noteId + '/' + otherId)

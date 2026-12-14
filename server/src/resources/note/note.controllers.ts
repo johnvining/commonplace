@@ -62,6 +62,7 @@ type PopulatedNote = Record<string, unknown> & {
   score?: number
   _hybridScore?: number
   _semantic?: boolean
+  _similarity?: number
 }
 
 // Keyword search over notes (#297), used by unified search and
@@ -738,6 +739,74 @@ function scoreEntityName(name: string | undefined, query: string): number {
   if (n.startsWith(q)) return 0.85
   if (n.includes(q)) return 0.7
   return 0.5
+}
+
+// Pure embedding similarity: rank every other note's stored embedding
+// against this note's stored embedding by cosine. No keyword score and
+// no query embedding — nothing is sent to OpenAI at request time. The
+// note itself is excluded here; the client drops linked notes and cuts
+// to five, so it asks for headroom (limit, capped).
+export function rankByEmbedding(
+  cache: Map<string, number[]>,
+  selfId: string,
+  selfEmbedding: number[],
+  limit: number
+): { id: string; score: number }[] {
+  const scored: { id: string; score: number }[] = []
+  for (const [id, embedding] of cache) {
+    if (id === selfId || embedding.length !== selfEmbedding.length) continue
+    const score = cosineSimilarity(selfEmbedding, embedding)
+    if (Number.isFinite(score)) scored.push({ id, score })
+  }
+  scored.sort((a, b) => b.score - a.score)
+  return scored.slice(0, limit)
+}
+
+export const reqGetRelatedNotes = async (req: Request, res: Response) => {
+  const id = String(req.params.id)
+  if (!isValidObjectId(id)) return []
+  const requested = Number(req.query.limit)
+  const limit = Number.isFinite(requested) && requested > 0 ? Math.min(Math.floor(requested), 50) : 5
+
+  const cache = await getEmbeddingCache()
+  // The cache reloads every ten minutes; a note embedded by another
+  // process since then is in Mongo but not the cache, so fall back to
+  // reading just this note's embedding. No embedding, no related list —
+  // never a keyword fallback.
+  let selfEmbedding = cache.get(id)
+  if (!selfEmbedding?.length) {
+    const self = await Note.findById(id).select('embedding').lean().exec()
+    selfEmbedding = (self as any)?.embedding
+  }
+  if (!selfEmbedding?.length) return []
+
+  // Rank from the in-memory cache first, then populate only the top
+  // results, the same way search results are populated. The cache can
+  // hold a note deleted by another process since the last reload, so
+  // walk the ranking in chunks until the limit is filled with notes
+  // that still exist.
+  const ranking = rankByEmbedding(cache, id, selfEmbedding, cache.size)
+  const ranked: PopulatedNote[] = []
+  for (let i = 0; i < ranking.length && ranked.length < limit; i += limit) {
+    const chunk = ranking.slice(i, i + limit)
+    const notes = (await Note.find({ _id: { $in: chunk.map((t) => t.id) } })
+      .select(LIST_OMIT)
+      .populate('authors')
+      .populate('people')
+      .populate('ideas')
+      .populate('piles')
+      .populate({ path: 'work', populate: { path: 'authors' } })
+      .lean()
+      .exec()) as PopulatedNote[]
+    const byId = new Map(notes.map((n) => [String(n._id), n]))
+    for (const t of chunk) {
+      const note = byId.get(t.id)
+      if (note) ranked.push({ ...note, _semantic: true, _similarity: t.score })
+      if (ranked.length >= limit) break
+    }
+  }
+  await attachNicks(ranked)
+  return ranked
 }
 
 export const reqUnifiedSearch = async (req: Request, res: Response) => {
