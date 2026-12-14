@@ -797,7 +797,7 @@ export const reqGetRelatedNotes = async (req: Request, res: Response) => {
       .populate('piles')
       .populate({ path: 'work', populate: { path: 'authors' } })
       .lean()
-      .exec()) as PopulatedNote[]
+      .exec()) as unknown as PopulatedNote[]
     const byId = new Map(notes.map((n) => [String(n._id), n]))
     for (const t of chunk) {
       const note = byId.get(t.id)
