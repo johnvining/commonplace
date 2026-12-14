@@ -349,8 +349,11 @@ final class TimerStore: ObservableObject {
                 return timerStopFailed("That work is gone; pick something else.")
             }
         }
+        // The whole entry belongs to the day the timer started, so
+        // a timer that crosses midnight does not move last night's
+        // minutes into the new day's total.
         let body = TimeEntryBody(title: subject.title, pile: subject.pileId, work: subject.workId,
-                                 kind: timerKind, minutes: elapsedMinutes, date: localDayString(),
+                                 kind: timerKind, minutes: elapsedMinutes, date: localDayString(at),
                                  startedAt: formatServerISO8601(at), endedAt: formatServerISO8601(Date()))
         do {
             _ = try await client.createTimeEntry(body)

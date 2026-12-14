@@ -457,7 +457,10 @@ function Time(props: any) {
     const body: any = {
       kind: timerKind,
       minutes: elapsedMin,
-      date: todayLocal(),
+      // The whole entry belongs to the day the timer started, so a
+      // timer that crosses midnight does not move last night's
+      // minutes into the new day's total.
+      date: toLocalDay(new Date(timerStartedAt)),
       startedAt: new Date(timerStartedAt).toISOString(),
       endedAt: new Date().toISOString(),
     }

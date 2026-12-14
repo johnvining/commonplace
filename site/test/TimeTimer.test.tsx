@@ -66,6 +66,7 @@ afterEach(() => {
   vi.clearAllMocks()
   localStorage.clear()
   vi.restoreAllMocks()
+  vi.useRealTimers()
 })
 
 describe('Time timer (#417, #418)', () => {
@@ -139,5 +140,38 @@ describe('Time timer (#417, #418)', () => {
     expect(createTimeEntry).not.toHaveBeenCalled()
     // The timer is still running: Discard is the way out.
     expect(screen.getByText('Discard')).toBeTruthy()
+  })
+
+  it('Stop after midnight dates the whole entry on the start day', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    vi.setSystemTime(new Date(2026, 11, 12, 0, 28))
+    mockLoad()
+    getRunningTimer.mockResolvedValue({
+      data: {
+        data: {
+          timer: {
+            key: PILE_KEY,
+            kind: 'reading',
+            label: 'Piece',
+            startedAt: new Date(2026, 11, 11, 23, 44).toISOString(),
+          },
+        },
+      },
+    })
+    getInfo.mockResolvedValue({ data: { data: { name: 'Piece' } } })
+
+    render(
+      <MemoryRouter>
+        <Time setPageTitle={() => {}} />
+      </MemoryRouter>
+    )
+
+    expect(await screen.findByText('Stop')).toBeTruthy()
+    fireEvent.click(screen.getByText('Stop'))
+    await waitFor(() => expect(createTimeEntry).toHaveBeenCalled())
+    expect(createTimeEntry.mock.calls[0][0]).toMatchObject({
+      minutes: 44,
+      date: '2026-12-11',
+    })
   })
 })
