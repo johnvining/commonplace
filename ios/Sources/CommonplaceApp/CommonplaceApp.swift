@@ -129,6 +129,7 @@ struct CommonplaceApp: App {
                 ShortcutID.globalToggleSearch: { state.quickBarOpen.toggle() },
                 ShortcutID.globalSearch: { state.quickBarOpen = true },
                 ShortcutID.globalQuickSearch: { state.quickBarOpen = true },
+                ShortcutID.globalQuickSearchCtrl: { state.quickBarOpen = true },
                 ShortcutID.globalHelpQuestion: { state.helpOpen.toggle() },
                 ShortcutID.globalHelpCtrlSlash: { state.helpOpen.toggle() },
                 ShortcutID.globalEscape: { state.escapeShortcut() },
@@ -259,6 +260,21 @@ struct CommonplaceApp: App {
                     .environmentObject(state)
                     .environmentObject(state.router)
                     .frame(minWidth: 420, minHeight: 480)
+                    // The window has its own router (above), so it
+                    // needs its own global registration or Ctrl+O
+                    // and friends are dead here (#458). The quick
+                    // bar and help themselves render in the main
+                    // window, as the multiline fields' Ctrl+O
+                    // forward already assumed.
+                    .keyboardShortcuts(.global, isActive: state.isSignedIn, actions: [
+                        ShortcutID.globalToggleSearch: { state.quickBarOpen.toggle() },
+                        ShortcutID.globalSearch: { state.quickBarOpen = true },
+                        ShortcutID.globalQuickSearch: { state.quickBarOpen = true },
+                        ShortcutID.globalQuickSearchCtrl: { state.quickBarOpen = true },
+                        ShortcutID.globalHelpQuestion: { state.helpOpen.toggle() },
+                        ShortcutID.globalHelpCtrlSlash: { state.helpOpen.toggle() },
+                        ShortcutID.globalEscape: { state.escapeShortcut() },
+                    ])
                 }
             }
         }
@@ -369,6 +385,7 @@ struct UnreachableView: View {
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(DS.background)
+        .keyboardTextInput(serverFocused)
         .onAppear { serverFocused = true }
     }
 

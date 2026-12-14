@@ -615,7 +615,7 @@ struct NoteListView: View {
                 DSButton(title: "Idea") { startBulk("idea") }.help("Idea (Ctrl+T)")
                 DSButton(title: "Work") { startBulk("work") }.help("Work (w)")
                 DSButton(title: "Author") { startBulk("auth") }.help("Author (@)")
-                DSButton(title: "Pile") { startBulk("pile") }.help("Pile (Ctrl+P)")
+                DSButton(title: "Pile") { startBulk("pile") }.help("Pile (p)")
                 DSButton(title: "OCR") { confirmingBulkOcr = true }.help("OCR (Ctrl+R)")
                 DSButton(title: "Suggest Title") { confirmingBulkSuggest = true }.help("Suggest Title (Ctrl+S)")
                 DSButton(title: "List to Clipboard") { copySelectedAsList() }.help("List to Clipboard (y)")
@@ -1013,6 +1013,11 @@ struct NoteListView: View {
         var actions: [String: () -> Void] = [
             ShortcutID.noteListNext: { moveFocus(1) },
             ShortcutID.noteListPrev: { moveFocus(-1) },
+            // Ctrl+P jumps to the focused note's first pile;
+            // plain p edits the assignment (#455/#458 ruling).
+            ShortcutID.noteListJumpPile: {
+                if let pile = focusedNote?.piles?.first { router.push(.pile(id: pile.id)) }
+            },
         ]
         if pagesAllowed && showPager {
             actions[ShortcutID.noteListPrevPage] = {
@@ -1029,8 +1034,8 @@ struct NoteListView: View {
             actions[ShortcutID.noteListOpen] = { openFocused() }
             actions[ShortcutID.noteListEditKey] = { openFocused(edit: true) }
             actions[ShortcutID.noteListEditCtrl] = { openFocused(edit: true) }
-            // Full-view Ctrl+P/T enter pile/idea modes inline
-            // in the list, as on web.
+            // Full-view p / Ctrl+T enter pile/idea modes inline
+            // in the list (plain key edits assignment, #455).
             actions[ShortcutID.noteListAddIdea] = { openFocused(startMode: .editIdeas) }
             actions[ShortcutID.noteListAddPile] = { openFocused(startMode: .editPiles) }
             if focusedIndex != nil {
@@ -1400,7 +1405,7 @@ struct NoteCardView: View {
                 if starred { state.queueUnpin(type: "note", id: id) }
                 else { state.queuePin(type: "note", id: id, label: notePinLabel(note), href: "/note/\(id)") }
             }
-            actionButton("tray.full", label: "Piles", shortcut: "Ctrl+P") { onOpenEditor(.editPiles) }
+            actionButton("tray.full", label: "Piles", shortcut: "p") { onOpenEditor(.editPiles) }
             actionButton("tag", label: "Ideas", shortcut: "Ctrl+T") { onOpenEditor(.editIdeas) }
             actionButton("doc.text", label: "Open note", shortcut: "o or Enter") { onOpen() }
             actionButton("link", label: "Links", shortcut: "Ctrl+L") { onOpenEditor(.editLinks) }
@@ -1483,6 +1488,10 @@ struct NoteInlineEditor: View {
 
     private enum EditField: Hashable { case title, text, take, url, year, page }
     @FocusState private var focusedField: EditField?
+    /// Links mode has no EditField stop, so its nick field needs
+    /// its own focus flag in the shield condition (#454), the
+    /// same split the note page already uses.
+    @FocusState private var linkFocused: Bool
     private enum FormField: Hashable {
         case title, text, take, authors, people, work, url, page, year
     }
@@ -1746,7 +1755,7 @@ struct NoteInlineEditor: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .keyboardTextInput(focusedField != nil)
+        .keyboardTextInput(focusedField != nil || linkFocused)
         // The list editor is a full note-edit surface, so it owns
         // the same mode scopes and action ids as the note page.
         // The surrounding list scopes are inactive while inline
@@ -1765,7 +1774,7 @@ struct NoteInlineEditor: View {
             NoteImageReaderView(note: current, initialIndex: readerIndex)
         }
         .task {
-            if mode == .editLinks { reloadLinked() }
+            if mode == .editLinks { reloadLinked(); linkFocused = true }
             if mode == .edit { focusedField = .title }
             if mode == .editPiles { focusTickPiles += 1 }
             if mode == .editIdeas { focusTickIdeas += 1 }
@@ -1928,6 +1937,8 @@ struct NoteInlineEditor: View {
             }
             HStack {
                 TextField("Link by nick (e.g. n123456)", text: $linkNick)
+                    .focused($linkFocused)
+                    .accessibilityIdentifier(A11yID.noteLinkField)
                     .onSubmit { linkByNick() }
                 DSButton(title: "Link") { linkByNick() }
                     .disabled(linkNick.trimmingCharacters(in: .whitespaces).isEmpty)

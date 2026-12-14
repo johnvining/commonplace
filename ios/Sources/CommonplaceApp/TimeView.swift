@@ -694,6 +694,8 @@ struct TimeView: View {
                         DSLabel(text: "Title")
                         TextField("e.g. Morning pages", text: $formTitle)
                             .focused($focusedFormField, equals: .title)
+                            .accessibilityIdentifier(A11yID.timeTitleField)
+                            .keyboardTextInput(focusedFormField == .title)
                             .onTabKey { moveFormFocus(from: .title, backward: $0) }
                     }
                     GridRow {

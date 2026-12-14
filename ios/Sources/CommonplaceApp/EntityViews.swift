@@ -98,6 +98,7 @@ struct WorksListView: View {
     @State private var query = ""
     @State private var searchTask: Task<Void, Never>?
     @State private var error: String?
+    @FocusState private var searchFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -105,6 +106,8 @@ struct WorksListView: View {
                 if let error { Text(error).font(DS.ui(12)).foregroundStyle(DS.danger) }
                 TextField("Search works", text: $query)
                     .font(DS.ui(14))
+                    .focused($searchFocused)
+                    .accessibilityIdentifier(A11yID.listSearch("works"))
                     .onChange(of: query) { scheduleSearch() }
             }
             .padding(.horizontal, DS.Space.contentMargin)
@@ -114,6 +117,7 @@ struct WorksListView: View {
             }
         }
         .navigationTitle("Works")
+        .keyboardTextInput(searchFocused)
         .task { do { works = try await state.client.recentWorks() } catch { self.error = "Load failed: \(describe(error))" } }
     }
 
@@ -146,6 +150,7 @@ struct AuthorsListView: View {
     @State private var query = ""
     @State private var searchTask: Task<Void, Never>?
     @State private var error: String?
+    @FocusState private var searchFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -153,6 +158,8 @@ struct AuthorsListView: View {
                 if let error { Text(error).font(DS.ui(12)).foregroundStyle(DS.danger) }
                 TextField("Search authors", text: $query)
                     .font(DS.ui(14))
+                    .focused($searchFocused)
+                    .accessibilityIdentifier(A11yID.listSearch("authors"))
                     .onChange(of: query) { scheduleSearch() }
             }
             .padding(.horizontal, DS.Space.contentMargin)
@@ -162,6 +169,7 @@ struct AuthorsListView: View {
             }
         }
         .navigationTitle("Authors")
+        .keyboardTextInput(searchFocused)
         .task { do { authors = try await state.client.recentAuthors() } catch { self.error = "Load failed: \(describe(error))" } }
     }
 
@@ -194,6 +202,7 @@ struct IdeasListView: View {
     @State private var query = ""
     @State private var searchTask: Task<Void, Never>?
     @State private var error: String?
+    @FocusState private var searchFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -201,6 +210,8 @@ struct IdeasListView: View {
                 if let error { Text(error).font(DS.ui(12)).foregroundStyle(DS.danger) }
                 TextField("Search ideas", text: $query)
                     .font(DS.ui(14))
+                    .focused($searchFocused)
+                    .accessibilityIdentifier(A11yID.listSearch("ideas"))
                     .onChange(of: query) { scheduleSearch() }
             }
             .padding(.horizontal, DS.Space.contentMargin)
@@ -210,6 +221,7 @@ struct IdeasListView: View {
             }
         }
         .navigationTitle("Ideas")
+        .keyboardTextInput(searchFocused)
         .task { do { ideas = try await state.client.recentIdeas() } catch { self.error = "Load failed: \(describe(error))" } }
     }
 
@@ -524,7 +536,11 @@ struct WorkDetailView: View {
                 onToggleStar: toggleStar,
                 onDelete: { confirmingDelete = true },
                 onNewNote: addNoteForWork,
-                onEditPiles: { enterMode(.editPiles) }, onEditIdeas: { enterMode(.editIdeas) },
+                onEditPiles: { enterMode(.editPiles) },
+                onJumpPile: {
+                    if let pile = work?.piles?.first { router.push(.pile(id: pile.id)) }
+                },
+                onEditIdeas: { enterMode(.editIdeas) },
                 onRead: { router.push(.read(workId: workId)) },
                 onImport: { enterMode(mode == .importing ? .viewing : .importing) },
                 onUploadImages: { showUploader = true },
@@ -660,7 +676,7 @@ struct WorkDetailView: View {
     private var primaryWorkActions: [WorkAction] {
         [
             WorkAction(id: "edit", title: "Edit", shortcut: "Ctrl+E") { enterMode(.editing) },
-            WorkAction(id: "piles", title: "Piles", shortcut: "Ctrl+P") { enterMode(.editPiles) },
+            WorkAction(id: "piles", title: "Piles", shortcut: "p") { enterMode(.editPiles) },
             WorkAction(id: "ideas", title: "Ideas", shortcut: "Ctrl+T") { enterMode(.editIdeas) },
             WorkAction(id: "delete", title: "Delete", shortcut: "#") { confirmingDelete = true },
         ]
@@ -1290,7 +1306,8 @@ struct AuthorDetailView: View {
                 Section {
                     ForEach(works, id: \.stableId) { w in
                         NavigationLink { WorkDetailView(workId: w._id ?? "") } label: {
-                            WorkListRow(work: w)
+                            WorkListRow(work: w, authorBirthYear: a.birth_year,
+                                        authorDeathYear: a.death_year)
                         }
                     }
                 }
@@ -1298,7 +1315,8 @@ struct AuthorDetailView: View {
                     Section("Edited") {
                         ForEach(editedWorks, id: \.stableId) { w in
                             NavigationLink { WorkDetailView(workId: w._id ?? "") } label: {
-                                WorkListRow(work: w)
+                                WorkListRow(work: w, authorBirthYear: a.birth_year,
+                                            authorDeathYear: a.death_year)
                             }
                         }
                     }
@@ -1307,7 +1325,8 @@ struct AuthorDetailView: View {
                     Section("Translated") {
                         ForEach(translatedWorks, id: \.stableId) { w in
                             NavigationLink { WorkDetailView(workId: w._id ?? "") } label: {
-                                WorkListRow(work: w)
+                                WorkListRow(work: w, authorBirthYear: a.birth_year,
+                                            authorDeathYear: a.death_year)
                             }
                         }
                     }

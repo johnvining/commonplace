@@ -26,6 +26,12 @@ struct PileListView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
+                // The toolbar search field is a system search
+                // field with no FocusState to bind; report the
+                // searchable editing state to the input shield so
+                // plain letters cannot fire global shortcuts
+                // while filtering piles (#458, same class as #451).
+                SearchShieldReader()
                 if let error {
                     Text(error).font(DS.ui(12)).foregroundStyle(DS.danger)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -120,5 +126,18 @@ struct PileListView: View {
                 await MainActor.run { self.error = "Load failed — retry." }
             }
         }
+    }
+}
+
+/// Reads the `.searchable` editing state (only valid inside the
+/// searchable content) and feeds it to the keyboard router's
+/// input shield.
+private struct SearchShieldReader: View {
+    @Environment(\.isSearching) private var isSearching
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .keyboardTextInput(isSearching)
     }
 }

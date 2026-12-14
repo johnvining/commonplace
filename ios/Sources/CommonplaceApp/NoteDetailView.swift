@@ -99,6 +99,12 @@ struct NoteDetailView: View {
     /// focus into the surrounding List.
     private enum EditField: Hashable { case title, text, take, url, year, page }
     @FocusState private var focusedField: EditField?
+    /// The Mac Text/Take fields are NSTextViews, so no SwiftUI
+    /// view holds `.focused($focusedField, equals:)` for them and
+    /// `@FocusState` reads back nil while they edit (#450). Their
+    /// editing state is plain state, set from become/resign first
+    /// responder, and joins the shield condition below.
+    @State private var macEditingField: EditField?
 
     /// Every stop in the Edit form, in Tab order (U4 FormFocus):
     /// the web DOM order Title → Text → Take → Authors → About →
@@ -413,6 +419,7 @@ struct NoteDetailView: View {
                             HStack {
                                 TextField("Link by nick (e.g. n123456)", text: $linkNick)
                                     .focused($linkFocused)
+                                    .accessibilityIdentifier(A11yID.noteLinkField)
                                     .onSubmit { linkByNick() }
                                 DSButton(title: "Link") { linkByNick() }
                                     .disabled(linkNick.trimmingCharacters(in: .whitespaces).isEmpty)
@@ -472,7 +479,7 @@ struct NoteDetailView: View {
         // NoteMode.keyboardScope), only one registration at a
         // time, so modes' keys cannot collide. Pill editors
         // report their own typing.
-        .keyboardTextInput(focusedField != nil || linkFocused)
+        .keyboardTextInput(focusedField != nil || macEditingField != nil || linkFocused)
         .keyboardShortcuts(
             mode.keyboardScope ?? .noteSelected,
             isActive: note != nil && mode.keyboardScope != nil,
@@ -515,6 +522,7 @@ struct NoteDetailView: View {
                 case .editLinks: linkFocused = true
                 case .view, .selected:
                     focusedField = nil
+                    macEditingField = nil
                     linkFocused = false
                 }
             }
@@ -649,6 +657,11 @@ struct NoteDetailView: View {
                 ShortcutID.noteSelectedEdit: { enterMode(.edit) },
                 ShortcutID.noteSelectedEditIdeas: { enterMode(.editIdeas) },
                 ShortcutID.noteSelectedEditPiles: { enterMode(.editPiles) },
+                // Jump to the first assigned pile (Ctrl+P); plain
+                // p edits the assignment (#455/#458 ruling).
+                ShortcutID.noteSelectedJumpPile: {
+                    if let pile = note?.piles?.first { cardRoute = .pile(pile.id) }
+                },
                 ShortcutID.noteSelectedLinks: { enterMode(.editLinks) },
                 ShortcutID.noteSelectedStar: { toggleStar() },
                 ShortcutID.noteSelectedDelete: { confirming = true },
@@ -845,7 +858,7 @@ struct NoteDetailView: View {
             // Ctrl+A/F/R and image keys keep working in the sheet
             // (the current mode's scope, same actions as the form
             // underneath).
-            .keyboardTextInput(focusedField != nil)
+            .keyboardTextInput(focusedField != nil || macEditingField != nil)
             .keyboardShortcuts(mode.keyboardScope ?? .noteEdit, isActive: true, actions: noteKeyboardActions)
         }
     }
@@ -982,14 +995,23 @@ struct NoteDetailView: View {
             font: NSFont(name: "Iowan Old Style", size: size) ?? NSFont(name: "Georgia", size: size) ?? .systemFont(ofSize: size),
             takeStyle: takeStyle,
             isFocused: focusedField == field,
-            onFocus: { focusedField = field },
+            onEditingChange: { editing in
+                if editing {
+                    macEditingField = field
+                    focusedField = field
+                } else if macEditingField == field {
+                    macEditingField = nil
+                }
+            },
             onTab: { backward in advanceFromMultiline(field, backward: backward) },
             onToggleQuickBar: { state.quickBarOpen.toggle() }
         )
-        .dsInput(isFocused: focusedField == field)
+        .dsInput(isFocused: focusedField == field || macEditingField == field)
+        .accessibilityIdentifier(field == .take ? A11yID.noteTakeField : A11yID.noteTextField)
         #else
         TextField(placeholder, text: text, axis: .vertical)
             .dsInput(focused: $focusedField, equals: field)
+            .accessibilityIdentifier(field == .take ? A11yID.noteTakeField : A11yID.noteTextField)
             .font(DS.reading(size))
             // Take edits in the quiet italic style it reads in
             // (web .note-take.edit).
@@ -1048,7 +1070,7 @@ struct NoteDetailView: View {
             case .editIdeas, .editPiles, .editLinks:
                 DSIconButton(systemImage: "checkmark", label: "Done", shortcut: "Esc") { exitToSelected(discarding: false) }
             case .view, .selected:
-                DSIconButton(systemImage: "tray.full", label: "Piles", shortcut: "Ctrl+P") { enterMode(.editPiles) }
+                DSIconButton(systemImage: "tray.full", label: "Piles", shortcut: "p") { enterMode(.editPiles) }
                 DSIconButton(systemImage: "tag", label: "Ideas", shortcut: "Ctrl+T") { enterMode(.editIdeas) }
                 DSIconButton(systemImage: "link", label: "Links", shortcut: "Ctrl+L") { enterMode(.editLinks) }
                 DSIconButton(systemImage: "pencil", label: "Edit", shortcut: "Ctrl+E") { enterMode(.edit) }
@@ -1485,6 +1507,26 @@ private extension Note {
 }
 
 #if os(macOS)
+/// NSTextView that reports first-responder changes into plain
+/// state. The input shield cannot read AppKit-editor focus from
+/// `@FocusState` (#450): no SwiftUI view binds the field's case,
+/// so the value reads back nil while the text view edits.
+private final class FocusReportingTextView: NSTextView {
+    var onFirstResponderChange: ((Bool) -> Void)?
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted { onFirstResponderChange?(true) }
+        return accepted
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let accepted = super.resignFirstResponder()
+        if accepted { onFirstResponderChange?(false) }
+        return accepted
+    }
+}
+
 /// NSTextView wrapper whose Tab/Shift-Tab leave the field (form
 /// navigation) instead of inserting a tab character.
 private struct MacMultilineField: NSViewRepresentable {
@@ -1493,7 +1535,7 @@ private struct MacMultilineField: NSViewRepresentable {
     /// Take fields edit in the italic muted style they read in.
     var takeStyle: Bool = false
     var isFocused: Bool
-    var onFocus: () -> Void
+    var onEditingChange: (Bool) -> Void
     var onTab: (Bool) -> Void
     var onToggleQuickBar: (() -> Void)? = nil
 
@@ -1509,8 +1551,26 @@ private struct MacMultilineField: NSViewRepresentable {
         scroll.borderType = .noBorder
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
-        guard let tv = scroll.documentView as? NSTextView else { return scroll }
-        tv.delegate = context.coordinator
+        // Swap the stock text view for the focus-reporting one,
+        // keeping the geometry `scrollableTextView()` set up.
+        let stock = scroll.documentView as? NSTextView
+        let tv = FocusReportingTextView(frame: stock?.frame ?? scroll.contentView.bounds)
+        tv.minSize = stock?.minSize ?? .zero
+        tv.maxSize = stock?.maxSize ?? NSSize(
+            width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        tv.isVerticallyResizable = stock?.isVerticallyResizable ?? true
+        tv.isHorizontallyResizable = stock?.isHorizontallyResizable ?? false
+        tv.autoresizingMask = stock?.autoresizingMask ?? [.width]
+        tv.textContainer?.containerSize = stock?.textContainer?.containerSize
+            ?? NSSize(width: scroll.contentView.bounds.width,
+                      height: CGFloat.greatestFiniteMagnitude)
+        tv.textContainer?.widthTracksTextView = stock?.textContainer?.widthTracksTextView ?? true
+        let coordinator = context.coordinator
+        tv.onFirstResponderChange = { [weak coordinator] editing in
+            coordinator?.parent.onEditingChange(editing)
+        }
+        scroll.documentView = tv
+        tv.delegate = coordinator
         tv.font = effectiveFont
         if takeStyle { tv.textColor = .secondaryLabelColor }
         tv.isRichText = false
@@ -1518,8 +1578,12 @@ private struct MacMultilineField: NSViewRepresentable {
         tv.drawsBackground = false
         tv.textContainerInset = NSSize(width: 2, height: 4)
         tv.string = text
-        context.coordinator.textView = tv
+        coordinator.textView = tv
         return scroll
+    }
+
+    static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
+        coordinator.parent.onEditingChange(false)
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
@@ -1557,7 +1621,9 @@ private struct MacMultilineField: NSViewRepresentable {
             parent.text = tv.string
         }
 
-        func textDidBeginEditing(_ notification: Notification) { parent.onFocus() }
+        func textDidBeginEditing(_ notification: Notification) { parent.onEditingChange(true) }
+
+        func textDidEndEditing(_ notification: Notification) { parent.onEditingChange(false) }
 
         func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
             if commandSelector == #selector(NSResponder.insertTab(_:)) {

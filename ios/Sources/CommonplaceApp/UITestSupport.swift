@@ -86,4 +86,14 @@ enum A11yID {
     static let timerStop = "timer.stop"
     static let notesSearch = "notes.search"
     static let notesNew = "notes.new"
+    // Input-shield probe fields (#450-#454, #458): every text
+    // field the conformance walk types plain shortcut letters into.
+    static func listSearch(_ kind: String) -> String { "list.search.\(kind)" }
+    static let importNotesEditor = "import.notesEditor"
+    static let importTimeEditor = "import.timeEditor"
+    static let timeTitleField = "time.titleField"
+    static let timeMinutesField = "time.minutesField"
+    static let noteTextField = "note.textField"
+    static let noteTakeField = "note.takeField"
+    static let noteLinkField = "note.linkField"
 }

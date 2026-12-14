@@ -216,6 +216,52 @@ final class KeyboardProbeTests: ParityTestCase {
                "Escape leaves the inline editor")
     }
 
+    /// Input-shield conformance (#451, #458): plain shortcut
+    /// letters typed into the Works/Authors/Ideas search fields
+    /// must only type. Before the fix `c` created a note and
+    /// `h` went home, so the typed text never stayed in the
+    /// field — the field's own value is the evidence.
+    func testInputShieldListSearchFields() throws {
+        #if os(iOS)
+        throw XCTSkip("hardware-keyboard shield walk — Mac only")
+        #endif
+        launchSignedIn(theme: "light")
+        for (section, fieldId) in [("Works", "list.search.works"),
+                                    ("Authors", "list.search.authors"),
+                                    ("Ideas", "list.search.ideas")] {
+            let label = app.staticTexts[section].firstMatch
+            XCTAssertTrue(label.waitForExistence(timeout: 10))
+            label.tap()
+            let field = app.descendants(matching: .any)[fieldId].firstMatch
+            XCTAssertTrue(field.waitForExistence(timeout: 10))
+            field.tap()
+            app.typeText("ch")
+            record("shield-\(section.lowercased())-search",
+                   (field.value as? String) == "ch"
+                   && !app.descendants(matching: .any)["quickbar.field"].exists,
+                   "c/h typed into \(section) search instead of firing shortcuts")
+            field.tap()
+            app.typeKey("a", modifierFlags: [.command])
+            app.typeKey(XCUIKeyboardKey.delete, modifierFlags: [])
+        }
+        // Ctrl+O must toggle the quick bar even from inside a
+        // field (#458): focus Works search again, then toggle.
+        let works = app.staticTexts["Works"].firstMatch
+        XCTAssertTrue(works.waitForExistence(timeout: 10))
+        works.tap()
+        let worksField = app.descendants(matching: .any)["list.search.works"].firstMatch
+        XCTAssertTrue(worksField.waitForExistence(timeout: 10))
+        worksField.tap()
+        app.typeKey("o", modifierFlags: [.control])
+        record("ctrl-o-from-field-opens-quickbar",
+               app.descendants(matching: .any)["quickbar.field"].waitForExistence(timeout: 10),
+               "Ctrl+O inside Works search opens the quick bar")
+        app.typeKey("o", modifierFlags: [.control])
+        record("ctrl-o-inside-quickbar-closes",
+               !app.descendants(matching: .any)["quickbar.field"].waitForExistence(timeout: 3),
+               "Ctrl+O inside the quick bar closes it")
+    }
+
     func testHelpOverlayKeyboard() throws {
         launchSignedIn(theme: "light")
         let help = app.staticTexts.containing(

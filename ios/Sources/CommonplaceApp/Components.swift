@@ -746,6 +746,7 @@ struct EntityKeyboardScope: View {
     var onDelete: () -> Void
     var onNewNote: (() -> Void)? = nil
     var onEditPiles: (() -> Void)? = nil
+    var onJumpPile: (() -> Void)? = nil
     var onEditIdeas: (() -> Void)? = nil
     var onViewNotes: (() -> Void)? = nil
     var onNarrow: (() -> Void)? = nil
@@ -777,6 +778,7 @@ struct EntityKeyboardScope: View {
         ]
         if let onNewNote { actions[ShortcutID.entityNewNote] = onNewNote }
         if let onEditPiles { actions[ShortcutID.entityEditPiles] = onEditPiles }
+        if let onJumpPile { actions[ShortcutID.entityJumpPile] = onJumpPile }
         if let onEditIdeas { actions[ShortcutID.entityEditIdeas] = onEditIdeas }
         if let onViewNotes { actions[ShortcutID.entityViewNotes] = onViewNotes }
         if let onNarrow { actions[ShortcutID.entityNarrow] = onNarrow }
@@ -793,6 +795,10 @@ struct EntityKeyboardScope: View {
 struct WorkListRow: View {
     @EnvironmentObject var state: AppState
     let work: Work
+    /// Set only on an author page (web ResultWork authorBirthYear):
+    /// the author's age at the work year rides beside the year.
+    var authorBirthYear: Int? = nil
+    var authorDeathYear: Int? = nil
 
     private var metaPiles: [PopulatedRef] {
         (work.piles ?? [])
@@ -820,6 +826,12 @@ struct WorkListRow: View {
         }
         if let year = work.year {
             text = text + Text(" \(formatYear(year))")
+                .font(DS.reading(DS.FontSize.lg))
+                .foregroundColor(DS.muted)
+        }
+        if let age = ageAtYear(birthYear: authorBirthYear, year: work.year,
+                               deathYear: authorDeathYear) {
+            text = text + Text(" · age \(age)")
                 .font(DS.reading(DS.FontSize.lg))
                 .foregroundColor(DS.muted)
         }
@@ -1569,6 +1581,11 @@ struct MinutesField: View {
         HStack(spacing: 8) {
             TextField("Minutes", text: $minutes)
                 .focused($textFocused)
+                .accessibilityIdentifier(A11yID.timeMinutesField)
+                // Digits are not the only keys here: without the
+                // shield a plain letter fires global shortcuts
+                // before the digit clamp can drop it (#453).
+                .keyboardTextInput(textFocused)
                 .onChange(of: focusSignal?.wrappedValue) { _, newValue in
                     if let newValue, newValue > 0 { textFocused = true }
                 }

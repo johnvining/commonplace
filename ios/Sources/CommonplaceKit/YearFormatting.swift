@@ -38,6 +38,18 @@ public func yearsLabel(_ author: Author) -> String? {
     yearsLabel(birthYear: author.birth_year, deathYear: author.death_year)
 }
 
+/// Age in a given calendar year — an author's age at a work's
+/// publication (#444, web `ageAtYear`). Negative stored years
+/// are BC labels, so a span crossing into AD does not count an
+/// invented year zero. A work dated after a known death year,
+/// before the birth year, or with either year missing gets nil.
+public func ageAtYear(birthYear: Int?, year: Int?, deathYear: Int? = nil) -> Int? {
+    guard let birthYear, let year else { return nil }
+    if let deathYear, year > deathYear { return nil }
+    let age = year - birthYear - (birthYear < 0 && year > 0 ? 1 : 0)
+    return age >= 0 ? age : nil
+}
+
 public func yearsLabel(_ idea: Idea) -> String? {
     yearsLabel(startYear: idea.start_year, endYear: idea.end_year)
 }

@@ -239,6 +239,11 @@ struct ImportView: View {
     @State private var timeText = ""
     @State private var timeReport: String?
     @State private var timeBusy = false
+    /// Both import boxes are SwiftUI TextEditors, so a FocusState
+    /// case per box plus one shield registration keeps plain
+    /// letters typing instead of firing global shortcuts (#452).
+    private enum EditorField: Hashable { case notes, time }
+    @FocusState private var focusedEditor: EditorField?
 
     private var helpText: String {
         switch format {
@@ -286,6 +291,8 @@ struct ImportView: View {
                     DSLabel(text: editorLabel, variant: .topLevel)
                     TextEditor(text: $text)
                         .font(DS.mono(12))
+                        .focused($focusedEditor, equals: .notes)
+                        .accessibilityIdentifier(A11yID.importNotesEditor)
                         .frame(minHeight: 160)
                         .overlay(RoundedRectangle(cornerRadius: DS.Radius.input)
                             .stroke(DS.hairline, lineWidth: 1))
@@ -325,6 +332,7 @@ struct ImportView: View {
             .padding(.vertical, DS.Space.md)
         }
         .navigationTitle("Import Notes")
+        .keyboardTextInput(focusedEditor != nil)
         .keyboardShortcuts(.entityEdit, actions: [
             ShortcutID.entityImportDone: { if !importing { run() } },
             ShortcutID.entityExitEdit: { if importing { cancelRequested = true } },
@@ -338,6 +346,8 @@ struct ImportView: View {
             Text("date,kind,minutes,title,pile").font(DS.mono(11)).foregroundStyle(DS.muted)
             TextEditor(text: $timeText)
                 .font(DS.mono(12))
+                .focused($focusedEditor, equals: .time)
+                .accessibilityIdentifier(A11yID.importTimeEditor)
                 .frame(minHeight: 100)
                 .overlay(RoundedRectangle(cornerRadius: DS.Radius.input)
                     .stroke(DS.hairline, lineWidth: 1))

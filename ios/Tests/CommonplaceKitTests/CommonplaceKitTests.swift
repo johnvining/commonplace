@@ -305,6 +305,23 @@ final class YearsLabelTests: XCTestCase {
         XCTAssertEqual(yearsLabel(birthYear: -384, deathYear: nil), "b. 384 BC")
     }
 
+    // Web ageAtYear cases (site/test/utils.test.tsx, #444): the
+    // native author page must agree with the website work by work.
+    func testAgeAtYear() {
+        XCTAssertEqual(ageAtYear(birthYear: 1842, year: 1890), 48)
+        XCTAssertEqual(ageAtYear(birthYear: 1842, year: 1842), 0)
+        XCTAssertNil(ageAtYear(birthYear: nil, year: 1890))
+        XCTAssertNil(ageAtYear(birthYear: 1842, year: nil))
+        XCTAssertNil(ageAtYear(birthYear: 1842, year: 1800))
+        // BC spans do not invent a year zero.
+        XCTAssertEqual(ageAtYear(birthYear: -384, year: -350), 34)
+        XCTAssertEqual(ageAtYear(birthYear: -4, year: 65), 68)
+        // No age for a work dated after a known death year.
+        XCTAssertEqual(ageAtYear(birthYear: -384, year: -322, deathYear: -322), 62)
+        XCTAssertNil(ageAtYear(birthYear: -384, year: 2001, deathYear: -322))
+        XCTAssertNil(ageAtYear(birthYear: 1842, year: 2020, deathYear: 1924))
+    }
+
     func testRangeYears() {
         XCTAssertEqual(yearsLabel(startYear: 1947, endYear: 1991), "1947\u{2013}1991")
         XCTAssertEqual(yearsLabel(startYear: 1947, endYear: nil), "1947\u{2013}")
@@ -414,6 +431,223 @@ final class KeyboardResolverTests: XCTestCase {
                 chord: KeyChord(key: "[", modifiers: [.control]),
                 activeScopes: [.noteEdit, .global])?.id,
             ShortcutID.noteEditExit)
+    }
+
+    // Registry core on the Mac surface (#455/#458, PR #456
+    // shortcuts.json): every concept the registry binds for
+    // Commonplace resolves in the native table, and the rulings
+    // (plain edits, Ctrl jumps; Cmd/Ctrl+K search; no native `d`)
+    // hold. Scope names differ natively (noteList/noteSelected/
+    // entityPage cover registry list/selected).
+    func testRegistryCoreBindingsResolve() {
+        let global: Set<KeyboardScopeID> = [.global]
+        XCTAssertEqual(KeyboardResolver.resolve(chord: .ctrl("o"), activeScopes: global)?.id,
+                       ShortcutID.globalToggleSearch)
+        XCTAssertEqual(KeyboardResolver.resolve(chord: .plain("/"), activeScopes: global)?.id,
+                       ShortcutID.globalSearch)
+        XCTAssertEqual(KeyboardResolver.resolve(chord: .cmd("k"), activeScopes: global)?.id,
+                       ShortcutID.globalQuickSearch)
+        XCTAssertEqual(KeyboardResolver.resolve(chord: .ctrl("k"), activeScopes: global)?.id,
+                       ShortcutID.globalQuickSearchCtrl)
+        XCTAssertEqual(KeyboardResolver.resolve(chord: .questionMark, activeScopes: global)?.id,
+                       ShortcutID.globalHelpQuestion)
+        XCTAssertEqual(KeyboardResolver.resolve(chord: .ctrl("/"), activeScopes: global)?.id,
+                       ShortcutID.globalHelpCtrlSlash)
+        XCTAssertEqual(KeyboardResolver.resolve(chord: .plain("h"), activeScopes: global)?.id,
+                       ShortcutID.globalHome)
+        XCTAssertEqual(KeyboardResolver.resolve(chord: .plain("c"), activeScopes: global)?.id,
+                       ShortcutID.globalCreateNote)
+        for (digit, id) in [("1", ShortcutID.globalViewFull), ("2", ShortcutID.globalViewSlim),
+                            ("3", ShortcutID.globalViewGrid), ("4", ShortcutID.globalViewTile)] {
+            XCTAssertEqual(KeyboardResolver.resolve(chord: .ctrlShift(digit), activeScopes: global)?.id, id)
+        }
+        // `d` theme cycle is web-only; native follows the OS.
+        XCTAssertNil(KeyboardResolver.resolve(chord: .plain("d"), activeScopes: global))
+        XCTAssertFalse(ShortcutTable.all.contains {
+            $0.scope == .global && $0.chord == .plain("d")
+        })
+
+        let list: Set<KeyboardScopeID> = [.noteList, .global]
+        XCTAssertEqual(KeyboardResolver.resolve(chord: .plain("j"), activeScopes: list)?.id,
+                       ShortcutID.noteListNext)
+        XCTAssertEqual(KeyboardResolver.resolve(chord: .plain("k"), activeScopes: list)?.id,
+                       ShortcutID.noteListPrev)
+        XCTAssertEqual(KeyboardResolver.resolve(chord: .returnKey, activeScopes: list)?.id,
+                       ShortcutID.noteListOpenReturn)
+        XCTAssertEqual(KeyboardResolver.resolve(chord: .plain("e"), activeScopes: list)?.id,
+                       ShortcutID.noteListEditKey)
+        XCTAssertEqual(KeyboardResolver.resolve(chord: .plain("o"), activeScopes: list)?.id,
+                       ShortcutID.noteListOpen)
+        XCTAssertEqual(KeyboardResolver.resolve(chord: .plain("x"), activeScopes: list)?.id,
+                       ShortcutID.noteListToggleSelect)
+        XCTAssertEqual(KeyboardResolver.resolve(chord: .asterisk, activeScopes: list)?.id,
+                       ShortcutID.noteListSelectAll)
+        XCTAssertEqual(KeyboardResolver.resolve(chord: .hash, activeScopes: list)?.id,
+                       ShortcutID.noteListDeleteSelected)
+        XCTAssertEqual(KeyboardResolver.resolve(chord: .plain("y"), activeScopes: list)?.id,
+                       ShortcutID.noteListCopySelected)
+        XCTAssertEqual(KeyboardResolver.resolve(chord: .plain("["), activeScopes: list)?.id,
+                       ShortcutID.noteListPrevPage)
+        XCTAssertEqual(KeyboardResolver.resolve(chord: .plain("]"), activeScopes: list)?.id,
+                       ShortcutID.noteListNextPage)
+        // Plain p edits the pile assignment, Ctrl+P jumps to it.
+        XCTAssertEqual(KeyboardResolver.resolve(chord: .plain("p"), activeScopes: list)?.id,
+                       ShortcutID.noteListAddPile)
+        XCTAssertEqual(KeyboardResolver.resolve(chord: .ctrl("p"), activeScopes: list)?.id,
+                       ShortcutID.noteListJumpPile)
+
+        let selected: Set<KeyboardScopeID> = [.noteSelected, .global]
+        XCTAssertEqual(KeyboardResolver.resolve(chord: .ctrl("e"), activeScopes: selected)?.id,
+                       ShortcutID.noteSelectedEdit)
+        XCTAssertEqual(KeyboardResolver.resolve(chord: .plain("p"), activeScopes: selected)?.id,
+                       ShortcutID.noteSelectedEditPiles)
+        XCTAssertEqual(KeyboardResolver.resolve(chord: .ctrl("p"), activeScopes: selected)?.id,
+                       ShortcutID.noteSelectedJumpPile)
+        XCTAssertEqual(KeyboardResolver.resolve(chord: .ctrl("t"), activeScopes: selected)?.id,
+                       ShortcutID.noteSelectedEditIdeas)
+        XCTAssertEqual(KeyboardResolver.resolve(chord: .ctrl("s"), activeScopes: selected)?.id,
+                       ShortcutID.noteSelectedStar)
+
+        let entity: Set<KeyboardScopeID> = [.entityPage, .global]
+        XCTAssertEqual(KeyboardResolver.resolve(chord: .plain("p"), activeScopes: entity)?.id,
+                       ShortcutID.entityEditPiles)
+        XCTAssertEqual(KeyboardResolver.resolve(chord: .ctrl("p"), activeScopes: entity)?.id,
+                       ShortcutID.entityJumpPile)
+        XCTAssertEqual(KeyboardResolver.resolve(chord: .ctrl("n"), activeScopes: entity)?.id,
+                       ShortcutID.entityNewNote)
+
+        // Edit-scope Ctrl+K stays next-image and outranks global
+        // quick search, exactly like other scope layering.
+        XCTAssertEqual(
+            KeyboardResolver.resolve(chord: .ctrl("k"), activeScopes: [.noteEdit, .global])?.id,
+            ShortcutID.noteEditNextImage)
+        XCTAssertEqual(
+            KeyboardResolver.resolve(chord: .ctrl("a"), activeScopes: [.noteEdit, .global])?.id,
+            ShortcutID.noteEditSave)
+        XCTAssertEqual(
+            KeyboardResolver.resolve(
+                chord: KeyChord(key: "return", modifiers: [.control]),
+                activeScopes: [.entityEdit, .global])?.id,
+            ShortcutID.entityImportDone)
+    }
+
+    private struct RegistryFile: Decodable {
+        struct Binding: Decodable {
+            let apps: [String]
+            let chord: String
+            let concept: String
+            let scope: String
+        }
+        let bindings: [Binding]
+    }
+
+    /// Registry chord grammar (SHORTCUT_SYSTEM.md §2): modifiers
+    /// plus the unmodified base key. Returns nil for a chord the
+    /// test cannot read, so new grammar fails loudly here.
+    private func parseRegistryChord(_ raw: String) -> KeyChord? {
+        let parts = raw.split(separator: "+").map(String.init)
+        guard let key = parts.last else { return nil }
+        var modifiers: KeyModifiers = []
+        for part in parts.dropLast() {
+            switch part {
+            case "ctrl": modifiers.insert(.control)
+            case "shift": modifiers.insert(.shift)
+            case "cmd": modifiers.insert(.command)
+            case "opt": modifiers.insert(.option)
+            default: return nil
+            }
+        }
+        return KeyChord(key: key, modifiers: modifiers)
+    }
+
+    // The registry is the contract (#455/#458): every binding it
+    // assigns to Commonplace (or the Mac variant) must resolve in
+    // the native table to the concept's native id below. A new
+    // registry binding with no manifest row fails this test until
+    // the Mac surface implements it — that is the point.
+    func testNativeTableMatchesRegistryFile() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent() // drop the file name
+            .deletingLastPathComponent() // CommonplaceKitTests/
+            .deletingLastPathComponent() // Tests/
+            .deletingLastPathComponent() // ios/ -> repo root
+        let data = try Data(contentsOf: root.appendingPathComponent("shortcuts.json"))
+        let registry = try JSONDecoder().decode(RegistryFile.self, from: data)
+
+        // Registry scope -> native scopes checked (edit covers the
+        // note and entity edit scopes; resolver priority picks).
+        let nativeScopes: [String: Set<KeyboardScopeID>] = [
+            "autocomplete": [.autocomplete],
+            "search_bar": [.searchBar],
+            "edit": [.noteEdit, .entityEdit],
+            "selected": [.noteSelected],
+            "list": [.noteList],
+            "review": [.flip],
+            "entity_edit": [.entityEdit],
+            "entity_page": [.entityPage],
+            "global": [.global],
+        ]
+        // Concepts with one native id regardless of chord; the
+        // two-alias concepts are keyed by chord underneath.
+        let byConcept: [String: String] = [
+            "quickbar.toggle": ShortcutID.globalToggleSearch,
+            "quickbar.open": ShortcutID.globalSearch,
+            "nav.home": ShortcutID.globalHome,
+            "item.create": ShortcutID.globalCreateNote,
+            "view.full": ShortcutID.globalViewFull,
+            "view.slim": ShortcutID.globalViewSlim,
+            "view.grid": ShortcutID.globalViewGrid,
+            "view.tile": ShortcutID.globalViewTile,
+            "escape": ShortcutID.globalEscape,
+            "list.next": ShortcutID.noteListNext,
+            "list.prev": ShortcutID.noteListPrev,
+            "item.open": ShortcutID.noteListOpenReturn,
+            "item.openPage": ShortcutID.noteListOpen,
+            "select.toggle": ShortcutID.noteListToggleSelect,
+            "select.all": ShortcutID.noteListSelectAll,
+            "item.delete": ShortcutID.noteListDeleteSelected,
+            "item.copy": ShortcutID.noteListCopySelected,
+            "page.prev": ShortcutID.noteListPrevPage,
+            "page.next": ShortcutID.noteListNextPage,
+            "assign.container": ShortcutID.noteSelectedEditPiles,
+            "assign.tags": ShortcutID.noteSelectedEditIdeas,
+            "item.link": ShortcutID.noteSelectedLinks,
+            "item.starOrSuggest": ShortcutID.noteSelectedStar,
+            "edit.save": ShortcutID.noteEditSave,
+            "item.createInContext": ShortcutID.entityNewNote,
+            "form.submit": ShortcutID.entityImportDone,
+            "jump.container": ShortcutID.noteSelectedJumpPile,
+            "nav.reload": ShortcutID.nativeRefresh,
+        ]
+        let byConceptChord: [String: String] = [
+            "help.toggle|shift+/": ShortcutID.globalHelpQuestion,
+            "help.toggle|ctrl+/": ShortcutID.globalHelpCtrlSlash,
+            "search.quick|cmd+k": ShortcutID.globalQuickSearch,
+            "search.quick|ctrl+k": ShortcutID.globalQuickSearchCtrl,
+            "item.edit|e": ShortcutID.noteListEditKey,
+            "item.edit|ctrl+e": ShortcutID.noteSelectedEdit,
+        ]
+
+        var checked = 0
+        for binding in registry.bindings {
+            // Native surfaces carry `commonplace` and the mac
+            // variant; web-only and todo-only rows are not ours.
+            let applicable = binding.apps.contains("commonplace")
+                || binding.apps.contains("commonplace-mac")
+            guard applicable else { continue }
+            checked += 1
+            let label = "\(binding.concept) \(binding.chord) (\(binding.scope))"
+            let expected = byConceptChord["\(binding.concept)|\(binding.chord)"]
+                ?? byConcept[binding.concept]
+            let expectedId = try XCTUnwrap(expected, "no native manifest row for \(label)")
+            let chord = try XCTUnwrap(parseRegistryChord(binding.chord), "unreadable chord \(label)")
+            let scopes = try XCTUnwrap(nativeScopes[binding.scope], "unmapped scope \(label)")
+            XCTAssertEqual(
+                KeyboardResolver.resolve(chord: chord, activeScopes: scopes)?.id,
+                expectedId, label)
+        }
+        // Guard against the file drifting empty under the test.
+        XCTAssertGreaterThanOrEqual(checked, 30)
     }
 
     func testInputShield() {

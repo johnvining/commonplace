@@ -136,6 +136,7 @@ public enum ShortcutID {
     public static let globalToggleSearch = "global.toggleSearch"
     public static let globalSearch = "global.search"
     public static let globalQuickSearch = "global.quickSearch"
+    public static let globalQuickSearchCtrl = "global.quickSearchCtrl"
     public static let globalHelpQuestion = "global.help.question"
     public static let globalHelpCtrlSlash = "global.help.ctrlSlash"
     public static let globalHome = "global.home"
@@ -148,6 +149,7 @@ public enum ShortcutID {
     public static let nativeSections = "native.sections"
     public static let nativeNewNote = "native.newNote"
     public static let nativeStopTimer = "native.stopTimer"
+    public static let nativeRefresh = "native.refresh"
 
     public static let searchClose = "search.close"
     public static let searchExecute = "search.execute"
@@ -166,6 +168,7 @@ public enum ShortcutID {
     public static let entityDelete = "entity.delete"
     public static let entityNewNote = "entity.newNote"
     public static let entityEditPiles = "entity.editPiles"
+    public static let entityJumpPile = "entity.jumpPile"
     public static let entityEditIdeas = "entity.editIdeas"
     public static let entityViewNotes = "entity.viewNotes"
     public static let entityNarrow = "entity.narrow"
@@ -192,6 +195,7 @@ public enum ShortcutID {
     public static let noteListAddWork = "noteList.addWork"
     public static let noteListAddAuthor = "noteList.addAuthor"
     public static let noteListAddPile = "noteList.addPile"
+    public static let noteListJumpPile = "noteList.jumpPile"
     public static let noteListOcrSelected = "noteList.ocrSelected"
     public static let noteListSuggestSelected = "noteList.suggestSelected"
     public static let noteListCopySelected = "noteList.copySelected"
@@ -240,6 +244,7 @@ public enum ShortcutID {
     public static let noteSelectedEdit = "noteSelected.edit"
     public static let noteSelectedEditIdeas = "noteSelected.editIdeas"
     public static let noteSelectedEditPiles = "noteSelected.editPiles"
+    public static let noteSelectedJumpPile = "noteSelected.jumpPile"
     public static let noteSelectedStar = "noteSelected.star"
     public static let noteSelectedDelete = "noteSelected.delete"
     public static let noteSelectedCopyNick = "noteSelected.copyNick"
@@ -335,6 +340,11 @@ public enum ShortcutTable {
               display: "/", action: "Search (quick bar)", help: [.global]),
         .init(id: ShortcutID.globalQuickSearch, scope: .global, chord: .cmd("k"),
               display: "⌘K", action: "Quick search", help: [.global]),
+        // Registry: Cmd/Ctrl+K both mean quick search (#455/#458).
+        // Edit scopes keep Ctrl+K for next-image; they outrank
+        // global, so this only fires where they do not claim it.
+        .init(id: ShortcutID.globalQuickSearchCtrl, scope: .global, chord: .ctrl("k"),
+              display: "Ctrl+K", action: "Quick search", help: [.global]),
         .init(id: ShortcutID.globalHelpQuestion, scope: .global, chord: .questionMark,
               display: "?", action: "Toggle this help", help: [.global]),
         .init(id: ShortcutID.globalHelpCtrlSlash, scope: .global, chord: .ctrl("/"),
@@ -364,6 +374,11 @@ public enum ShortcutTable {
         .init(id: ShortcutID.nativeStopTimer, scope: .global,
               chord: KeyChord(key: "t", modifiers: [.command, .shift]),
               display: "⌘⇧T", action: "Stop timer (while one runs)", help: [.global]),
+        // Mac platform extra (registry §7): Cmd+R reloads, bound
+        // on the sidebar Refresh button, not the router — listed
+        // so no live Mac binding is unregistered (#458).
+        .init(id: ShortcutID.nativeRefresh, scope: .global, chord: .cmd("r"),
+              display: "⌘R", action: "Reload current view (Mac)", help: [.global]),
     ]
 
     static let searchBindings: [ShortcutBinding] = [
@@ -397,8 +412,12 @@ public enum ShortcutTable {
               display: "Ctrl+S", action: "Star / unstar", help: [.entityPage]),
         .init(id: ShortcutID.entityNewNote, scope: .entityPage, chord: .ctrl("n"),
               display: "Ctrl+N", action: "Create new note", help: [.entityPage]),
-        .init(id: ShortcutID.entityEditPiles, scope: .entityPage, chord: .ctrl("p"),
-              display: "Ctrl+P", action: "Edit piles", help: [.entityPage]),
+        // Plain key edits the assignment, Ctrl+key jumps to it
+        // (registry ruling 2026-12-12, #455/#458).
+        .init(id: ShortcutID.entityEditPiles, scope: .entityPage, chord: .plain("p"),
+              display: "p", action: "Edit piles", help: [.entityPage]),
+        .init(id: ShortcutID.entityJumpPile, scope: .entityPage, chord: .ctrl("p"),
+              display: "Ctrl+P", action: "Go to pile", help: [.entityPage]),
         .init(id: ShortcutID.entityEditIdeas, scope: .entityPage, chord: .ctrl("t"),
               display: "Ctrl+T", action: "Edit ideas (work)", help: [.entityPage]),
         .init(id: ShortcutID.entityViewNotes, scope: .entityPage, chord: .plain("v"),
@@ -451,8 +470,10 @@ public enum ShortcutTable {
               display: "w", action: "Add work to selected", help: [.selectingNotes]),
         .init(id: ShortcutID.noteListAddAuthor, scope: .noteList, chord: .atSign,
               display: "@", action: "Add author to selected", help: [.selectingNotes]),
-        .init(id: ShortcutID.noteListAddPile, scope: .noteList, chord: .ctrl("p"),
-              display: "Ctrl+P", action: "Add pile to selected", help: [.selectingNotes, .noteListFull]),
+        .init(id: ShortcutID.noteListAddPile, scope: .noteList, chord: .plain("p"),
+              display: "p", action: "Add pile to selected", help: [.selectingNotes, .noteListFull]),
+        .init(id: ShortcutID.noteListJumpPile, scope: .noteList, chord: .ctrl("p"),
+              display: "Ctrl+P", action: "Go to focused note's pile", help: [.noteListFull]),
         .init(id: ShortcutID.noteListOcrSelected, scope: .noteList, chord: .ctrl("r"),
               display: "Ctrl+R", action: "OCR selected", help: [.selectingNotes]),
         .init(id: ShortcutID.noteListSuggestSelected, scope: .noteList, chord: .ctrl("s"),
@@ -547,8 +568,10 @@ public enum ShortcutTable {
               display: "Ctrl+E", action: "Edit note", help: [.noteEditing]),
         .init(id: ShortcutID.noteSelectedEditIdeas, scope: .noteSelected, chord: .ctrl("t"),
               display: "Ctrl+T", action: "Edit ideas", help: [.noteEditing]),
-        .init(id: ShortcutID.noteSelectedEditPiles, scope: .noteSelected, chord: .ctrl("p"),
-              display: "Ctrl+P", action: "Edit piles", help: [.noteEditing]),
+        .init(id: ShortcutID.noteSelectedEditPiles, scope: .noteSelected, chord: .plain("p"),
+              display: "p", action: "Edit piles", help: [.noteEditing]),
+        .init(id: ShortcutID.noteSelectedJumpPile, scope: .noteSelected, chord: .ctrl("p"),
+              display: "Ctrl+P", action: "Go to pile", help: [.noteEditing]),
         .init(id: ShortcutID.noteSelectedStar, scope: .noteSelected, chord: .ctrl("s"),
               display: "Ctrl+S", action: "Star / unstar note", help: [.noteEditing]),
         .init(id: ShortcutID.noteSelectedCopyNick, scope: .noteSelected, chord: .plain("y"),
