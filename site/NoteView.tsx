@@ -2,6 +2,7 @@ import * as constants from './constants'
 import * as db from './Database'
 import { notePageTitle } from './utils'
 import NoteList from './NoteList'
+import RelatedNotes from './RelatedNotes'
 import Missing, { whatBecameOf } from './Missing'
 import { noteStatus } from './noteStatus'
 import React from 'react'
@@ -76,6 +77,7 @@ function NoteView(props: any) {
         fromNoteView={true}
         setPageTitle={props.setPageTitle}
       />
+      {note && <RelatedNotes note={note} />}
     </>
   )
 }

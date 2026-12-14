@@ -2376,6 +2376,31 @@ mark.search-highlight {
   margin-right: 6px;
 }
 
+.related-notes {
+  margin-top: 24px;
+}
+.related-notes .related-notes-heading {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  font-size: var(--font-size-sm);
+  opacity: 0.7;
+  margin: 16px 8px 4px;
+}
+.related-notes .related-notes-preview {
+  display: block;
+  padding: 8px;
+  margin: 8px;
+  border-radius: 4px;
+  font-size: var(--font-size-lg);
+}
+.related-notes .related-notes-preview:hover {
+  background-color: var(--note-background-edit);
+}
+.related-notes .related-notes-nick {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  font-size: var(--font-size-sm);
+  opacity: 0.6;
+}
+
 .help-overlay {
   position: fixed;
   top: 0;
