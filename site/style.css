@@ -3775,6 +3775,12 @@ input {
   backdrop-filter: none;
 }
 
+.search-overlay {
+  align-items: flex-start;
+  padding-top: 30vh;
+  padding-top: 30dvh;
+}
+
 .search-overlay-content,
 .help-overlay-content {
   background-color: var(--background-color);
@@ -3789,6 +3795,11 @@ input {
 
 .search-overlay-content {
   padding: 10px;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(70vh - 24px);
+  max-height: calc(70dvh - 24px);
+  overflow: hidden;
 }
 
 .help-overlay-hint {
@@ -4312,11 +4323,26 @@ a.grid-link > a {
 
 .search-bar.container {
   border: none;
-  border-bottom: 1px solid var(--hairline);
   border-radius: 0;
   background: transparent;
+  flex-direction: column;
+  align-items: stretch;
+  flex: 1;
+  min-height: 0;
+}
+.search-bar.header-row {
+  display: flex;
   align-items: center;
   gap: 8px;
+  border-bottom: 1px solid var(--hairline);
+  flex: none;
+}
+.search-bar.autocomplete-div {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
 }
 .search-bar.current-modifier {
   margin: 0;
@@ -4329,11 +4355,87 @@ a.grid-link > a {
   letter-spacing: 0.04em;
   text-transform: uppercase;
   vertical-align: middle;
+  flex: none;
 }
 .search-bar.search-box {
   margin: 0;
   padding: 8px 2px;
   font-size: var(--font-size-xl);
+  flex: 1;
+  min-width: 0;
+  width: auto;
+}
+.search-bar.group-label {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--faint);
+  padding: 10px 10px 4px;
+  flex: none;
+}
+.search-bar.ul {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  list-style: none;
+  overflow-y: auto;
+  min-height: 0;
+  padding: 2px 0 0;
+  margin: 0;
+}
+.search-bar.li {
+  display: block;
+}
+.search-bar.option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  color: var(--ink);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  font-size: var(--font-size-lg);
+  margin: 0;
+  padding: 8px 10px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.search-bar.option .option-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.search-bar.option .pill-input-years {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: var(--font-size-sm);
+  opacity: 1;
+  flex: none;
+}
+.search-bar.option:hover {
+  background: var(--hover);
+}
+.search-bar.option:focus {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
+  outline: none;
+}
+.search-bar.option:not(.new)::after {
+  content: none;
+}
+.search-bar.option.new::before {
+  content: none;
+  background: none;
+}
+
+.search-bar-close {
+  flex: none;
 }
 
 .sidebar-pin-row .sidebar-item {

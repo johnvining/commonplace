@@ -96,7 +96,10 @@ private struct MacQuickBarField: NSViewRepresentable {
 #endif
 
 /// The quick bar — the web's Ctrl+O search bar, in the window: a dim
-/// backdrop and a centred card, never a sheet. Keyword modifiers work
+/// backdrop and a top-anchored card, never a sheet. The card's top
+/// edge (the input row) sits 30% down the window and does not move
+/// as suggestions come and go; the list grows downward below it.
+/// Keyword modifiers work
 /// like the site's: type `auth`, `idea`, `work`, `read`, `scan`, `pile` (or
 /// `note`, `find`, `list`) and the word becomes a pill; suggestions run
 /// for entity keywords. Enter applies the web's rules in web order
@@ -150,7 +153,7 @@ struct QuickBarView: View {
 
     var body: some View {
             GeometryReader { geo in
-                ZStack {
+                ZStack(alignment: .top) {
                     Color.black.opacity(0.35)
                         .ignoresSafeArea()
                         .onTapGesture { close() }
@@ -175,6 +178,9 @@ struct QuickBarView: View {
                     .overlay(RoundedRectangle(cornerRadius: DS.Radius.focusRing).stroke(DS.hairline, lineWidth: 1))
                     .clipShape(RoundedRectangle(cornerRadius: DS.Radius.focusRing))
                     .shadow(color: .black.opacity(0.12), radius: 16, x: 0, y: 12)
+                    // Top-anchored like the web: the input row sits
+                    // 30% down and stays put however many rows show.
+                    .padding(.top, geo.size.height * 0.30)
                 }
             }
             #if os(iOS)
@@ -293,22 +299,50 @@ struct QuickBarView: View {
         .overlay(alignment: .bottom) { Rectangle().fill(DS.hairline).frame(height: 1) }
     }
 
+    /// Option-list heading and create-row wording per entity
+    /// modifier (web SearchBar groupForModifier).
+    private var groupLabels: (group: String, singular: String)? {
+        switch modifier {
+        case "auth": return ("Authors", "author")
+        case "idea": return ("Ideas", "idea")
+        case "work", "read", "scan": return ("Works", "work")
+        case "pile": return ("Piles", "pile")
+        default: return nil
+        }
+    }
+
     // The shared autocomplete panel, in-flow inside the card (the
     // card itself is the overlay; web SearchBar's list sits the
-    // same way). Hover syncs the highlight via the engine.
+    // same way), under its group heading (web `.group-label`).
+    // Hover syncs the highlight via the engine.
     private var suggestionsList: some View {
-        AutocompletePanel(
-            entries: engine.matches,
-            highlighted: engine.highlighted,
-            createLabel: canCreateSuggestion ? trimmedText : nil,
-            rowIdentifier: A11yID.quickBarSuggestion,
-            onPick: { pick($0) },
-            onCreate: { createEntity(name: trimmedText) },
-            // Hover is selection, not decoration: if the row under
-            // the pointer is highlighted, Enter must open that row.
-            onHover: { engine.highlighted = $0; highlightChosen = true }
-        )
-        .padding(.top, DS.Space.md)
+        VStack(alignment: .leading, spacing: 0) {
+            if let groupLabels {
+                Text(groupLabels.group.uppercased())
+                    .font(DS.ui(DS.FontSize.xs, weight: .semibold))
+                    .tracking(DS.FontSize.xs * 0.06)
+                    .foregroundStyle(DS.faint)
+                    .padding(.horizontal, DS.Space.buttonPadH)
+                    .padding(.top, DS.Space.buttonPadH)
+                    .padding(.bottom, DS.Space.xs)
+            }
+            AutocompletePanel(
+                entries: engine.matches,
+                highlighted: engine.highlighted,
+                createLabel: canCreateSuggestion ? trimmedText : nil,
+                createText: canCreateSuggestion
+                    ? groupLabels.map { "Create \($0.singular) '\(trimmedText)'" }
+                    : nil,
+                metaTrailing: true,
+                rowIdentifier: A11yID.quickBarSuggestion,
+                onPick: { pick($0) },
+                onCreate: { createEntity(name: trimmedText) },
+                // Hover is selection, not decoration: if the row under
+                // the pointer is highlighted, Enter must open that row.
+                onHover: { engine.highlighted = $0; highlightChosen = true }
+            )
+        }
+        .padding(.top, DS.Space.xs)
     }
 
     private var trimmedText: String {

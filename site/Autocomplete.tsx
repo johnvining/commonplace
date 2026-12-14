@@ -212,8 +212,11 @@ class Autocomplete extends React.Component<any, any> {
     if (val?.stopPropagation) {
       val.stopPropagation()
     }
-    const selectedId = val.target.id || val.target.getAttribute('data-id')
-    const selectedName = val.target.name || val.target.getAttribute('data-name')
+    // Rows carry inner spans (name, years); the button, not the
+    // span the click landed on, holds the id and name.
+    const button = val.currentTarget || val.target
+    const selectedId = button.id || button.getAttribute('data-id')
+    const selectedName = button.name || button.getAttribute('data-name')
     this.setState(
       {
         currentTypedText: selectedName,
@@ -263,38 +266,60 @@ class Autocomplete extends React.Component<any, any> {
 
   render() {
     const { responses } = this.state
+    const hasHeaderRow = Boolean(this.props.headerPrefix || this.props.headerSuffix)
+    const showCreateRow =
+      this.state.currentTypedText?.length > 0 &&
+      !this.state.responseIncludesExactMatch
+    const suggestButton = this.props.showSuggestedIdeas ? (
+      <button
+        className={'button action-button'}
+        tabIndex={-1}
+        onClick={() => {
+          this.handleFetchIdeaSuggestions()
+        }}
+      >
+        {this.state.fetchingIdeaSuggestions ? (
+          <img src={loader}></img>
+        ) : (
+          <img src={lightbulb}></img>
+        )}
+      </button>
+    ) : (
+      ''
+    )
+    const input = (
+      <input
+        id={this.props.inputName}
+        autoFocus={this.props.dontAutofocus ? false : true}
+        className={this.style.searchBox}
+        data-allow-shortcuts="true"
+        value={this.state.currentTypedText || ''}
+        onChange={this.handleTypingChange.bind(this)}
+        onKeyDown={this.handleInputKeyDown}
+        {...NO_AUTOFILL}
+      ></input>
+    )
     return (
       <div
         className={this.props.className + ' autocomplete-div'}
         ref={this.containerRef}
       >
-        {this.props.showSuggestedIdeas ? (
-          <button
-            className={'button action-button'}
-            tabIndex={-1}
-            onClick={() => {
-              this.handleFetchIdeaSuggestions()
-            }}
-          >
-            {this.state.fetchingIdeaSuggestions ? (
-              <img src={loader}></img>
-            ) : (
-              <img src={lightbulb}></img>
-            )}
-          </button>
+        {/* Quick bar: chip, input and close share one header row, so
+            the option list can hang full-width below it. Other
+            consumers pass no prefix/suffix and get the plain input. */}
+        {hasHeaderRow ? (
+          <div className={this.props.className + ' header-row'}>
+            {this.props.headerPrefix}
+            {suggestButton}
+            {input}
+            {this.props.headerSuffix}
+          </div>
         ) : (
-          ''
+          <>
+            {suggestButton}
+            {input}
+          </>
         )}
-        <input
-          id={this.props.inputName}
-          autoFocus={this.props.dontAutofocus ? false : true}
-          className={this.style.searchBox}
-          data-allow-shortcuts="true"
-          value={this.state.currentTypedText || ''}
-          onChange={this.handleTypingChange.bind(this)}
-          onKeyDown={this.handleInputKeyDown}
-          {...NO_AUTOFILL}
-        ></input>
         {this.state.hideResults ? (
           <>
             {/* Generated Options */}
@@ -322,6 +347,11 @@ class Autocomplete extends React.Component<any, any> {
         ) : (
           <>
             {/* Options */}
+            {this.props.groupLabel && (responses?.length || showCreateRow) ? (
+              <div className={this.props.className + ' group-label'}>
+                {this.props.groupLabel}
+              </div>
+            ) : null}
             <ul className={this.style.ul}>
               {responses?.map((res: any) => {
                 const optionId = res?._id || res?.id
@@ -336,14 +366,13 @@ class Autocomplete extends React.Component<any, any> {
                       onClick={this.handleOptionSelect.bind(this)}
                       onKeyDown={this.handleOptionKeyDown}
                     >
-                      {res.name}
+                      <span className="option-label">{res.name}</span>
                       {yearsLabel(res) && <span className="pill-input-years">{yearsLabel(res)}</span>}
                     </button>
                   </li>
                 )
               })}
-              {this.state.currentTypedText?.length > 0 &&
-              !this.state.responseIncludesExactMatch ? (
+              {showCreateRow ? (
                 <li key="_new-li" className={this.style.li}>
                   <button
                     id="_new"
@@ -352,7 +381,11 @@ class Autocomplete extends React.Component<any, any> {
                     onClick={this.handleNewSelect.bind(this)}
                     onKeyDown={this.handleOptionKeyDown}
                   >
-                    {this.state.currentTypedText}
+                    {this.props.createLabel
+                      ? this.props.createLabel(
+                          (this.state.currentTypedText ?? '').trim()
+                        )
+                      : this.state.currentTypedText}
                   </button>
                 </li>
               ) : null}

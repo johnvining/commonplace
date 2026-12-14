@@ -364,14 +364,40 @@ function SearchBar(props: any) {
     return false
   }
 
+  // Option-list heading and create-row wording per entity
+  // modifier, e.g. AUTHORS / "Create author 'mark'".
+  const groupForModifier = (value: string) => {
+    switch (value) {
+      case constants.modifiers.auth:
+        return { group: 'Authors', singular: 'author' }
+      case constants.modifiers.idea:
+        return { group: 'Ideas', singular: 'idea' }
+      case constants.modifiers.work:
+      case constants.modifiers.read:
+      case constants.modifiers.scan:
+        return { group: 'Works', singular: 'work' }
+      case constants.modifiers.pile:
+        return { group: 'Piles', singular: 'pile' }
+    }
+    return null
+  }
+
   var showAutocomplete = shouldShowAutocomplete()
+  const group = groupForModifier(modifier)
+  const modifierChip = modifier.length ? (
+    <div className="search-bar current-modifier">{modifier}</div>
+  ) : null
+  const closeButton = props.onClose ? (
+    <button
+      type="button"
+      className="search-bar-close"
+      title="Close search (Esc)"
+      aria-label="Close search"
+      onClick={props.onClose}
+    >×</button>
+  ) : null
   return (
     <div className="search-bar container">
-      {modifier.length ? (
-        <div className="search-bar current-modifier">{modifier}</div>
-      ) : null}
-      {searchError && <div className="search-bar-error">{searchError}</div>}
-
       {showAutocomplete ? (
         <Autocomplete
           inputName="searchBar"
@@ -383,26 +409,30 @@ function SearchBar(props: any) {
           onEnter={(text: string) => void openOrSearchEntity(modifier, text)}
           escape={handleEscape}
           onClose={props.onClose}
+          groupLabel={group?.group}
+          createLabel={
+            group
+              ? (text: string) => `Create ${group.singular} '${text}'`
+              : undefined
+          }
+          headerPrefix={modifierChip}
+          headerSuffix={closeButton}
         />
       ) : (
-        <input
-          className="search-bar search-box"
-          data-allow-shortcuts="true"
-          autoFocus
-          value={typedText}
-          onChange={(event: any) => handleTextChange(event)}
-          {...NO_AUTOFILL}
-        ></input>
+        <div className="search-bar header-row">
+          {modifierChip}
+          <input
+            className="search-bar search-box"
+            data-allow-shortcuts="true"
+            autoFocus
+            value={typedText}
+            onChange={(event: any) => handleTextChange(event)}
+            {...NO_AUTOFILL}
+          ></input>
+          {closeButton}
+        </div>
       )}
-      {props.onClose ? (
-        <button
-          type="button"
-          className="search-bar-close"
-          title="Close search (Esc)"
-          aria-label="Close search"
-          onClick={props.onClose}
-        >×</button>
-      ) : null}
+      {searchError && <div className="search-bar-error">{searchError}</div>}
     </div>
   )
 }

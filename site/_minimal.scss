@@ -989,6 +989,16 @@ input {
   backdrop-filter: none;
 }
 
+// The quick bar is top-anchored, never centred: its top edge (the
+// input row) sits 30% down the viewport and does not move as
+// options come and go. The panel grows downward from there, capped
+// so it stays on screen; the option list scrolls inside it.
+.search-overlay {
+  align-items: flex-start;
+  padding-top: 30vh;
+  padding-top: 30dvh;
+}
+
 .search-overlay-content,
 .help-overlay-content {
   background-color: var(--background-color);
@@ -1001,6 +1011,11 @@ input {
 
 .search-overlay-content {
   padding: 10px;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 30vh - 24px);
+  max-height: calc(100dvh - 30dvh - 24px);
+  overflow: hidden;
 }
 
 .help-overlay-hint {
@@ -1613,15 +1628,35 @@ a.grid-link {
 // ---- Search box -----------------------------------------------------------------------
 
 // The overlay is the frame; the box inside is borderless, and the active
-// mode ("work", "idea"…) is a quiet label, not a black block.
+// mode ("work", "idea"…) is a quiet label, not a black block. Chip,
+// input and close sit on one header row (the divider under it), and
+// options hang below as full-width list rows — one per line, years as
+// right-hand meta, a group heading over them — never wrapping chips.
 .search-bar {
   &.container {
     border: none;
-    border-bottom: 1px solid var(--hairline);
     border-radius: 0;
     background: transparent;
+    flex-direction: column;
+    align-items: stretch;
+    flex: 1;
+    min-height: 0;
+  }
+
+  &.header-row {
+    display: flex;
     align-items: center;
     gap: 8px;
+    border-bottom: 1px solid var(--hairline);
+    flex: none;
+  }
+
+  &.autocomplete-div {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    width: 100%;
   }
 
   &.current-modifier {
@@ -1635,13 +1670,99 @@ a.grid-link {
     letter-spacing: 0.04em;
     text-transform: uppercase;
     vertical-align: middle;
+    flex: none;
   }
 
   &.search-box {
     margin: 0;
     padding: 8px 2px;
     font-size: var(--font-size-xl);
+    flex: 1;
+    min-width: 0;
+    width: auto;
   }
+
+  &.group-label {
+    font-family: $main_font;
+    font-size: var(--font-size-xs);
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--faint);
+    padding: 10px 10px 4px;
+    flex: none;
+  }
+
+  &.ul {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    list-style: none;
+    overflow-y: auto;
+    min-height: 0;
+    padding: 2px 0 0;
+    margin: 0;
+  }
+
+  &.li {
+    display: block;
+  }
+
+  &.option {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    background: transparent;
+    border: none;
+    border-radius: 6px;
+    color: var(--ink);
+    font-family: $main_font;
+    font-size: var(--font-size-lg);
+    margin: 0;
+    padding: 8px 10px;
+    text-align: left;
+    white-space: nowrap;
+    cursor: pointer;
+
+    .option-label {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .pill-input-years {
+      margin-left: auto;
+      color: var(--muted);
+      font-size: var(--font-size-sm);
+      opacity: 1;
+      flex: none;
+    }
+
+    &:hover {
+      background: var(--hover);
+    }
+
+    &:focus {
+      background: var(--accent-soft);
+      box-shadow: inset 2px 0 0 var(--accent);
+      outline: none;
+    }
+
+    &:not(.new)::after {
+      content: none;
+    }
+
+    &.new::before {
+      content: none;
+      background: none;
+    }
+  }
+}
+
+.search-bar-close {
+  flex: none;
 }
 
 // ---- Sidebar starred items --------------------------------------------------------------

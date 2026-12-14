@@ -1880,6 +1880,12 @@ struct AutocompletePanel: View {
     var pileLabels: Bool = false
     /// Trimmed typed text for the create row; nil hides the row.
     var createLabel: String? = nil
+    /// Full create-row wording (quick bar: "Create author 'mark'");
+    /// nil keeps the plain "+ name" row the pickers use.
+    var createText: String? = nil
+    /// Quick bar rows put the years subtitle at the trailing edge
+    /// (web quick-bar rows); pickers keep it beside the name.
+    var metaTrailing: Bool = false
     var rowIdentifier: String = A11yID.autocompleteOption
     let onPick: (PickOption) -> Void
     var onCreate: (() -> Void)? = nil
@@ -1919,9 +1925,6 @@ struct AutocompletePanel: View {
                             } else {
                                 Text(option.name).lineLimit(1)
                             }
-                            if let sub = option.subtitle {
-                                Text(sub).font(DS.ui(DS.FontSize.xs)).foregroundStyle(DS.muted)
-                            }
                             if let tag = option.tag {
                                 Text(tag.uppercased())
                                     .font(DS.ui(DS.FontSize.micro))
@@ -1932,7 +1935,11 @@ struct AutocompletePanel: View {
                                     .background(DS.accentSoft)
                                     .clipShape(RoundedRectangle(cornerRadius: DS.Radius.pill))
                             }
-                            Spacer()
+                            if metaTrailing { Spacer() }
+                            if let sub = option.subtitle {
+                                Text(sub).font(DS.ui(DS.FontSize.xs)).foregroundStyle(DS.muted)
+                            }
+                            if !metaTrailing { Spacer() }
                         }
                     }
                 }
@@ -1945,7 +1952,7 @@ struct AutocompletePanel: View {
             if let createLabel, let onCreate {
                 Button { onCreate() } label: {
                     chrome(idx: entries.count) {
-                        Text("+ \(createLabel)")
+                        Text(createText ?? "+ \(createLabel)")
                             .font(DS.ui(DS.FontSize.md, weight: .medium))
                             .foregroundStyle(highlightBar)
                             .lineLimit(1)
