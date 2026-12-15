@@ -31,6 +31,10 @@ struct ArticleListView: View {
     @State private var showSaveSheet = false
     @State private var confirmingDelete: Article?
     @State private var path: [String] = []
+    /// Audio status polled locally while a row is rendering, so
+    /// the row can settle without refetching the whole queue.
+    @State private var audioOverrides: [String: ArticleTtsSummary] = [:]
+    @State private var startingAudio: Set<String> = []
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -87,6 +91,9 @@ struct ArticleListView: View {
         }
         .onChange(of: state.pendingArticleId) { _, _ in
             consumePendingArticle()
+        }
+        .task(id: preparingAudioKey) {
+            await pollPreparingAudio()
         }
         .onChange(of: tab) { _, newTab in
             Task { await load(newTab) }
@@ -183,6 +190,22 @@ struct ArticleListView: View {
                             }
                         }
                         .contextMenu {
+                            if article.fetchStatus != "failed" {
+                                switch articleAudioView(audioSummary(for: article)) {
+                                case .prepare:
+                                    Button("Prepare audio", systemImage: "waveform.badge.plus") {
+                                        Task { await startAudio(article) }
+                                    }
+                                    .disabled(article._id.map { startingAudio.contains($0) } ?? false)
+                                case .failed:
+                                    Button("Retry audio", systemImage: "arrow.clockwise") {
+                                        Task { await startAudio(article) }
+                                    }
+                                    .disabled(article._id.map { startingAudio.contains($0) } ?? false)
+                                case .preparing, .ready:
+                                    EmptyView()
+                                }
+                            }
                             if article.state == "archived" {
                                 Button("Unarchive", systemImage: "tray.and.arrow.up") {
                                     Task { await setArchived(article, false) }
@@ -233,6 +256,9 @@ struct ArticleListView: View {
                         .foregroundStyle(RDS.rowError)
                         .padding(.top, 3)
                 }
+                if article.fetchStatus != "failed" {
+                    audioRow(article)
+                }
                 if progress > 0 {
                     GeometryReader { geo in
                         ZStack(alignment: .leading) {
@@ -260,6 +286,102 @@ struct ArticleListView: View {
         }
     }
 
+
+    // MARK: Audio status (on demand only: Prepare is the only
+    // thing that starts a render, and ready articles never re-render)
+
+    private func audioSummary(for article: Article) -> ArticleTtsSummary? {
+        guard let id = article._id else { return article.tts }
+        return audioOverrides[id] ?? article.tts
+    }
+
+    private func summary(from full: APIClient.ArticleTts) -> ArticleTtsSummary {
+        ArticleTtsSummary(
+            status: full.status, mock: full.mock,
+            durationSeconds: full.durationSeconds,
+            positionSeconds: full.positionSeconds,
+            error: full.error,
+            chunksReady: full.chunksReady ?? full.chunkList?.count,
+            chunksTotal: full.chunksTotal)
+    }
+
+    @ViewBuilder
+    private func audioRow(_ article: Article) -> some View {
+        let view = articleAudioView(audioSummary(for: article))
+        HStack(spacing: 6) {
+            switch view {
+            case .prepare:
+                EmptyView()
+            case .preparing(let label):
+                ProgressView().controlSize(.small)
+                Text(label).font(RDS.ui(12)).foregroundStyle(RDS.muted)
+            case .ready(let label):
+                Image(systemName: "waveform")
+                    .font(.system(size: 11))
+                    .foregroundStyle(RDS.muted)
+                Text(label).font(RDS.ui(12)).foregroundStyle(RDS.muted)
+            case .failed(_, let error):
+                Image(systemName: "exclamationmark.triangle")
+                    .font(.system(size: 11))
+                    .foregroundStyle(RDS.rowError)
+                Text("Audio failed").font(RDS.ui(12)).foregroundStyle(RDS.rowError)
+                if let error, !error.isEmpty {
+                    Text(error)
+                        .font(RDS.ui(12)).foregroundStyle(RDS.rowError)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .padding(.top, 4)
+    }
+
+    private func startAudio(_ article: Article) async {
+        guard let id = article._id else { return }
+        // Ready audio is final: never ask the server to render again.
+        if articleAudioView(audioSummary(for: article)).label.hasPrefix("Audio")
+            || audioSummary(for: article)?.status == "ready" { return }
+        startingAudio.insert(id)
+        defer { startingAudio.remove(id) }
+        do {
+            let full = try await state.client.startArticleTts(id: id)
+            audioOverrides[id] = summary(from: full)
+            if full.status == "ready" {
+                state.showToast(.success, full.mock ? "Mock audio ready." : "Audio ready.")
+            }
+        } catch is CancellationError {
+            // Leaving the screen is not a failure.
+        } catch {
+            audioOverrides[id] = ArticleTtsSummary(
+                status: "failed", error: "Could not start audio.")
+        }
+    }
+
+    /// Ids whose audio is rendering; drives one shared poll loop.
+    private var preparingAudioKey: String {
+        articles.compactMap { article -> String? in
+            guard let id = article._id,
+                  audioSummary(for: article)?.isPreparing == true else { return nil }
+            return id
+        }.sorted().joined(separator: ",")
+    }
+
+    private func pollPreparingAudio() async {
+        while !Task.isCancelled {
+            let ids = articles.compactMap { article -> String? in
+                guard let id = article._id,
+                      audioSummary(for: article)?.isPreparing == true else { return nil }
+                return id
+            }
+            if ids.isEmpty { return }
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            if Task.isCancelled { return }
+            for id in ids {
+                if let full = try? await state.client.articleTts(id: id) {
+                    audioOverrides[id] = summary(from: full)
+                }
+            }
+        }
+    }
 
     // MARK: Data
 
