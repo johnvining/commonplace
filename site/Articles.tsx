@@ -8,6 +8,7 @@ import {
   bookmarkletStatusLine,
 } from './articlesBookmarkletSection'
 import { showToast } from './Toast'
+import { articleAudioView, audioIsPreparing } from './articleAudioStatus'
 
 type Tab = 'unread' | 'archived' | 'all'
 
@@ -49,6 +50,66 @@ function metaLine(article: Article): string {
   return parts.join(' · ')
 }
 
+// Audio state for one queue row: Prepare audio when there is none,
+// Preparing… while a render runs, Audio ready · N min when it exists,
+// Retry after a failure. Preparing is on demand only — this button is
+// the press that spends; a ready row has no button and never re-renders.
+function ArticleAudioControl({
+  article,
+  onTts,
+}: {
+  article: Article
+  onTts: (id: string, tts: Article['tts']) => void
+}) {
+  const [starting, setStarting] = useState(false)
+  const view = articleAudioView(article.tts)
+
+  if (view.kind === 'preparing' || view.kind === 'ready') {
+    return (
+      <span className="articles-row-audio" role="status">
+        {view.label}
+      </span>
+    )
+  }
+  // No text to speak until the fetch is fixed; a retry of the audio
+  // would only fail the same way.
+  if (article.fetchStatus === 'failed') return null
+
+  const prepare = async () => {
+    if (starting) return
+    setStarting(true)
+    try {
+      const tts = await db.startArticleTts(article._id)
+      onTts(article._id, {
+        status: tts.status,
+        mock: tts.mock,
+        durationSeconds: tts.durationSeconds ?? null,
+        positionSeconds: tts.positionSeconds,
+        error: tts.error ?? null,
+      })
+    } catch {
+      // Toasted by the Database interceptor; row keeps its old state.
+    } finally {
+      setStarting(false)
+    }
+  }
+
+  return (
+    <button
+      className="button compact"
+      onClick={prepare}
+      disabled={starting}
+      title={
+        view.kind === 'failed' && view.error
+          ? `Audio failed: ${view.error}`
+          : 'Render listening audio for this article'
+      }
+    >
+      {starting ? 'Preparing audio…' : view.label}
+    </button>
+  )
+}
+
 // The read-later queue: save a URL, read it here later, archive when done.
 function Articles(props: any) {
   const [tab, setTab] = useState<Tab>('unread')
@@ -87,6 +148,39 @@ function Articles(props: any) {
   useEffect(() => {
     load(tab)
   }, [tab, load])
+
+  const setArticleTts = useCallback((id: string, tts: Article['tts']) => {
+    setArticles(prev =>
+      prev.map(a => (a._id === id ? { ...a, tts } : a)),
+    )
+  }, [])
+
+  // Rows with a render in flight poll until ready/failed; settled
+  // rows never poll.
+  const preparingIds = articles
+    .filter(a => audioIsPreparing(a.tts))
+    .map(a => a._id)
+    .join(',')
+  useEffect(() => {
+    if (!preparingIds) return
+    const ids = preparingIds.split(',')
+    const timer = window.setInterval(() => {
+      ids.forEach(id => {
+        db.getArticleTts(id)
+          .then(tts =>
+            setArticleTts(id, {
+              status: tts.status,
+              mock: tts.mock,
+              durationSeconds: tts.durationSeconds ?? null,
+              positionSeconds: tts.positionSeconds,
+              error: tts.error ?? null,
+            }),
+          )
+          .catch(() => {})
+      })
+    }, 5000)
+    return () => window.clearInterval(timer)
+  }, [preparingIds, setArticleTts])
 
   // React refuses javascript: hrefs, so the bookmarklet's href is set
   // directly on the element. Drag it to the bookmarks bar; clicking it
@@ -464,6 +558,7 @@ function Articles(props: any) {
                   ) : null}
                 </div>
                 <div className="articles-row-actions">
+                  <ArticleAudioControl article={article} onTts={setArticleTts} />
                   {article.state === 'archived' ? (
                     <button
                       className="button compact"

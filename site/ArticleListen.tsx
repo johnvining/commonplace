@@ -395,7 +395,9 @@ export default function ArticleListen({
     <>
       <button className="button compact" onClick={startListening} disabled={rendering}>
         {rendering
-          ? 'Preparing audio…'
+          ? tts?.mode === 'mock'
+            ? 'Preparing mock audio…'
+            : 'Preparing audio…'
           : ready
             ? playing
               ? 'Pause'
@@ -511,10 +513,6 @@ export default function ArticleListen({
             </span>
           ) : null}
         </div>
-      ) : rendering ? (
-        <span className="article-tts-status" role="status">
-          Rendering audio{tts?.mode === 'mock' ? ' (mock)' : ''}…
-        </span>
       ) : null}
     </>
   )

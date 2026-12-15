@@ -5786,6 +5786,28 @@ a.grid-link > a {
   color: var(--muted);
 }
 
+.articles-row-audio {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .articles-row {
+    flex-direction: column;
+    gap: 8px;
+  }
+  .articles-row-main {
+    width: 100%;
+  }
+  .articles-row-title {
+    overflow-wrap: break-word;
+  }
+  .articles-row-actions {
+    justify-content: flex-start;
+    width: 100%;
+  }
+}
+
 .article-body {
   font-family: "Iowan Old Style", Charter, "Source Serif Pro", Georgia, serif;
   font-size: 18px;
