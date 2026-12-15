@@ -505,7 +505,6 @@ function Articles(props: any) {
       ) : (
         <ul className="articles-list">
           {articles.map(article => {
-            const workId = db.articleWorkId(article)
             const progress = Math.min(1, Math.max(0, article.progress || 0))
             const failed = article.fetchStatus === 'failed'
             return (
@@ -550,7 +549,7 @@ function Articles(props: any) {
                   {article.state === 'archived' ? (
                     <button
                       type="button"
-                      className="articles-row-action"
+                      className="button compact"
                       onClick={() => setArchived(article, false)}
                     >
                       Unarchive
@@ -558,28 +557,15 @@ function Articles(props: any) {
                   ) : (
                     <button
                       type="button"
-                      className="articles-row-action"
+                      className="button compact"
                       onClick={() => setArchived(article, true)}
                     >
                       Archive
                     </button>
                   )}
-                  <a
-                    className="articles-row-link"
-                    href={article.url}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    Original
-                  </a>
-                  {workId ? (
-                    <Link className="articles-row-link" to={`/work/${workId}`}>
-                      Work
-                    </Link>
-                  ) : null}
                   <button
                     type="button"
-                    className="articles-row-action articles-delete"
+                    className="button compact articles-delete"
                     onClick={() => remove(article)}
                   >
                     Delete

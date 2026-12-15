@@ -5605,39 +5605,17 @@ a.grid-link > a {
 .article-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
   padding-bottom: 16px;
   margin-bottom: 20px;
   border-bottom: 1px solid var(--hairline);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-  font-size: var(--font-size-md);
 }
-
-.article-action-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  min-height: 38px;
-  padding: 7px 16px;
-  box-sizing: border-box;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-  font-size: var(--font-size-md);
-  line-height: 1;
-  color: var(--ink);
-  background: var(--surface);
-  border: 1px solid var(--hairline);
-  border-radius: 8px;
+.article-actions .button {
+  margin: 0;
   text-decoration: none;
-  cursor: pointer;
   white-space: nowrap;
-}
-.article-action-button:hover:not(:disabled) {
-  background: var(--hover);
-}
-.article-action-button:disabled {
-  opacity: 0.55;
-  cursor: default;
 }
 
 .article-listen-button {
@@ -5654,14 +5632,14 @@ a.grid-link > a {
   .article-title {
     font-size: 30px;
   }
-  .article-action-button {
-    padding: 7px 12px;
-  }
 }
 .articles-save {
   display: flex;
   gap: 8px;
   margin: 14px 0 6px;
+}
+.articles-save .button {
+  margin: 0;
 }
 
 .articles-save input {
@@ -5831,32 +5809,13 @@ a.grid-link > a {
 .articles-row-actions {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
   flex-wrap: wrap;
   justify-content: flex-end;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-  font-size: var(--font-size-sm);
-  padding-top: 4px;
+  padding-top: 2px;
 }
-
-.articles-row-link, .articles-row-action {
-  color: var(--muted);
-  white-space: nowrap;
-  text-decoration: none;
-}
-
-.articles-row-action {
-  background: none;
-  border: none;
-  padding: 0;
-  cursor: pointer;
-  font: inherit;
-}
-
-.articles-row-link:hover, .articles-row-action:hover {
-  color: var(--ink);
-  text-decoration: underline;
-  text-underline-offset: 2px;
+.articles-row-actions .button {
+  margin: 0;
 }
 
 .articles-row-audio {
@@ -5877,6 +5836,14 @@ a.grid-link > a {
   color: var(--ink);
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+.articles-row-audio-button:focus-visible {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 2px;
 }
 .articles-row-audio-button:disabled {
   opacity: 0.6;

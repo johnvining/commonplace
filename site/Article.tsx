@@ -713,16 +713,16 @@ function Article(props: any) {
       ) : null}
       <div className="article-actions">
         {article.state === 'archived' ? (
-          <button className="article-action-button" disabled={busy} onClick={() => setArchived(false)}>
+          <button className="button compact" disabled={busy} onClick={() => setArchived(false)}>
             Unarchive
           </button>
         ) : (
-          <button className="article-action-button" disabled={busy} onClick={() => setArchived(true)}>
+          <button className="button compact" disabled={busy} onClick={() => setArchived(true)}>
             Archive
           </button>
         )}
         <a
-          className="article-action-button"
+          className="button compact"
           href={article.url}
           target="_blank"
           rel="noreferrer"
@@ -730,7 +730,7 @@ function Article(props: any) {
           Original
         </a>
         {workId ? (
-          <Link className="article-action-button" to={`/work/${workId}`}>
+          <Link className="button compact" to={`/work/${workId}`}>
             Work
           </Link>
         ) : null}

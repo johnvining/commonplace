@@ -679,7 +679,7 @@ export default function ArticleListen({
   return (
     <>
       <button
-        className="article-action-button article-listen-button"
+        className="button compact article-listen-button"
         onClick={startListening}
         disabled={starting || (rendering && !playable && waiting)}
       >
