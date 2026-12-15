@@ -29,6 +29,7 @@ import cookieParser from 'cookie-parser'
 import fileUpload from 'express-fileupload'
 import { requireXhr } from './utils/requireXhr.js'
 import { scheduleEmbeddingRefresh } from './utils/embeddingRefresh.js'
+import { ensureTtsBuffer } from './resources/article/articleTts.controllers.js'
 
 export const app = express()
 
@@ -140,6 +141,10 @@ export const start = async () => {
 
   // Pick up notes left stale when the server last stopped (#373)
   scheduleEmbeddingRefresh()
+
+  // Auto-prepare listening buffer: top 1-2 unread articles, ~30 min
+  // (see ensureTtsBuffer; TTS_AUTO_PREPARE=0 disables).
+  void ensureTtsBuffer('startup')
 
   // server.close() refuses to terminate while a request is in flight —
   // long OpenAI calls (OCR / bulk embed) can hold the socket for tens of

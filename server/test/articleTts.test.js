@@ -7,10 +7,13 @@ import { mkdtemp, rm } from 'fs/promises'
 import { tmpdir } from 'os'
 import path from 'path'
 import {
+  autoPrepareEnabled,
   chunkText,
   chunkTextForSpeech,
   FIRST_CHUNK_CHARS,
+  estimatedAudioSeconds,
   readTtsChunkCache,
+  selectAutoPrepare,
   writeTtsChunkCache,
   mockChunk,
   normalizeForSpeech,
@@ -335,5 +338,87 @@ describe('progressive chunking', () => {
       .digest('hex')
       .slice(0, 16)
     expect(ttsCacheKey('hello', mock)).toBe(expectedMock)
+  })
+})
+
+
+describe('auto-prepare buffer selection', () => {
+  const cand = (id, status, minutes, extra = {}) => ({
+    id,
+    status,
+    fetchStatus: 'ok',
+    wordCount: minutes * 150,
+    readingMinutes: minutes,
+    ...extra,
+  })
+
+  it('prepares top article alone when it is >= 30 min', () => {
+    expect(
+      selectAutoPrepare([cand('a', 'none', 35), cand('b', 'none', 10)])
+    ).toEqual(['a'])
+  })
+
+  it('prepares two short articles, stops at two even under target', () => {
+    expect(
+      selectAutoPrepare([
+        cand('a', 'none', 10),
+        cand('b', 'none', 10),
+        cand('c', 'none', 10),
+      ])
+    ).toEqual(['a', 'b'])
+  })
+
+  it('ready/rendering count toward the buffer whoever started them', () => {
+    expect(
+      selectAutoPrepare([cand('a', 'ready', 35), cand('b', 'none', 10)])
+    ).toEqual([])
+    expect(
+      selectAutoPrepare([
+        cand('a', 'ready', 10),
+        cand('b', 'rendering', 10),
+        cand('c', 'none', 10),
+      ])
+    ).toEqual([])
+    expect(
+      selectAutoPrepare([cand('a', 'ready', 10), cand('b', 'none', 25)])
+    ).toEqual(['b'])
+  })
+
+  it('skips failed renders without retrying, next candidate fills in', () => {
+    expect(
+      selectAutoPrepare([
+        cand('a', 'failed', 20),
+        cand('b', 'none', 20),
+        cand('c', 'none', 20),
+      ])
+    ).toEqual(['b', 'c'])
+  })
+
+  it('skips articles without speakable text', () => {
+    expect(
+      selectAutoPrepare([
+        cand('a', 'none', 20, { fetchStatus: 'failed' }),
+        cand('b', 'none', 20, { wordCount: 0 }),
+        cand('c', 'none', 20),
+      ])
+    ).toEqual(['c'])
+  })
+
+  it('empty queue and all-ready buffer start nothing', () => {
+    expect(selectAutoPrepare([])).toEqual([])
+    expect(selectAutoPrepare([cand('a', 'ready', 20)])).toEqual([])
+  })
+
+  it('duration estimate prefers actual, then chars, then words', () => {
+    expect(estimatedAudioSeconds(cand('a', 'ready', 10, { durationSeconds: 123 }))).toBe(123)
+    expect(estimatedAudioSeconds({ id: 'a', status: 'none', chars: 30000 })).toBe(2000)
+    expect(estimatedAudioSeconds(cand('a', 'none', 10))).toBe(600)
+  })
+
+  it('kill switch', () => {
+    expect(autoPrepareEnabled({})).toBe(true)
+    expect(autoPrepareEnabled({ TTS_AUTO_PREPARE: '0' })).toBe(false)
+    expect(autoPrepareEnabled({ TTS_AUTO_PREPARE: 'false' })).toBe(false)
+    expect(autoPrepareEnabled({ TTS_AUTO_PREPARE: '1' })).toBe(true)
   })
 })

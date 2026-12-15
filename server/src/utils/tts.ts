@@ -882,3 +882,85 @@ export async function deleteTtsChunkCache(
   }
   await Promise.all(files.map((f) => fs.rm(f, { force: true }).catch(() => {})))
 }
+
+// ------------------------------------------------------ auto-prepare
+// Buffer rule (John, Dec 15 2026): always have 1-2 top unread
+// articles prepared, totalling ~30 min of audio. Manual Listen /
+// Prepare still works for anything; this only tops the buffer up.
+// Pure selection so it is unit-testable without Mongo.
+
+export const AUTO_PREPARE_TARGET_SECONDS = 30 * 60
+export const AUTO_PREPARE_MAX_ARTICLES = 2
+
+export interface AutoPrepareCandidate {
+  id: string
+  status: string // none | queued | rendering | ready | failed
+  fetchStatus?: string | null
+  wordCount?: number | null
+  readingMinutes?: number | null
+  // From the tts subdoc when a render exists/existed.
+  chars?: number | null
+  durationSeconds?: number | null
+  estDurationSeconds?: number | null
+}
+
+// Listening runs ~150 wpm vs the 200 wpm reading estimate; spoken
+// text is ~15 chars/sec at that pace (30k chars ≈ 33 min measured).
+export function estimatedAudioSeconds(c: AutoPrepareCandidate): number {
+  if (c.durationSeconds && c.durationSeconds > 0) return c.durationSeconds
+  if (c.estDurationSeconds && c.estDurationSeconds > 0) {
+    return c.estDurationSeconds
+  }
+  if (c.chars && c.chars > 0) return c.chars / 15
+  if (c.wordCount && c.wordCount > 0) return (c.wordCount / 150) * 60
+  if (c.readingMinutes && c.readingMinutes > 0) return c.readingMinutes * 80
+  return 0
+}
+
+// Which candidates (unread queue order, newest first — same as the
+// list) to start rendering now. Ready/rendering count toward the
+// buffer whoever started them. Failed renders are skipped, never
+// auto-retried (no spend loop), and do not count toward the buffer,
+// so the next speakable article fills in. Articles without speakable
+// text (fetch not ok / no words) are skipped the same way. Stops at
+// the target duration or the article cap, whichever comes first:
+// a >=30 min top article prepares alone; two short ones stop at two
+// even under target.
+export function selectAutoPrepare(
+  candidates: AutoPrepareCandidate[],
+  targetSeconds: number = AUTO_PREPARE_TARGET_SECONDS,
+  maxArticles: number = AUTO_PREPARE_MAX_ARTICLES
+): string[] {
+  const toStart: string[] = []
+  let bufferCount = 0
+  let bufferSeconds = 0
+  for (const candidate of candidates) {
+    if (bufferCount >= maxArticles || bufferSeconds >= targetSeconds) break
+    if (candidate.fetchStatus !== 'ok' || !(candidate.wordCount ?? 0)) {
+      continue
+    }
+    if (candidate.status === 'failed') continue
+    const seconds = estimatedAudioSeconds(candidate)
+    if (
+      candidate.status === 'ready' ||
+      candidate.status === 'rendering' ||
+      candidate.status === 'queued'
+    ) {
+      bufferCount++
+      bufferSeconds += seconds
+      continue
+    }
+    // status none (or anything unexpected): start it.
+    toStart.push(candidate.id)
+    bufferCount++
+    bufferSeconds += seconds
+  }
+  return toStart
+}
+
+export function autoPrepareEnabled(
+  env: NodeJS.ProcessEnv = process.env
+): boolean {
+  const value = env.TTS_AUTO_PREPARE?.trim().toLowerCase()
+  return value !== '0' && value !== 'false' && value !== 'no'
+}

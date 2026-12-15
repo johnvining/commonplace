@@ -1,9 +1,17 @@
 import { createReadStream, promises as fs } from 'fs'
 import type { Request, Response } from 'express'
 import Article from './article.model.js'
-import { getArticleOr404, httpError } from './article.controllers.js'
+import Work from '../work/work.model.js'
+import Pile from '../pile/pile.model.js'
 import {
+  getArticleOr404,
+  httpError,
+  READ_LATER_PILE,
+} from './article.controllers.js'
+import {
+  autoPrepareEnabled,
   chunkTextForSpeech,
+  selectAutoPrepare,
   deleteTtsChunkCache,
   readTtsChunkAlignment,
   readTtsChunkCache,
@@ -230,21 +238,28 @@ async function runRender(articleId: string, force = false): Promise<void> {
     ).catch(() => {})
   } finally {
     rendering.delete(articleId)
+    // Render complete/fail is a buffer trigger: a finished buffer
+    // article may need the next one prepared, and a failed one is
+    // skipped for the next candidate (never auto-retried itself).
+    void ensureTtsBuffer('render-finished')
   }
 }
 
-export const reqStartArticleTts = async (req: Request) => {
-  const article = await getArticleOr404(req.params.id)
+// Start a render if one is needed. Shared by the manual endpoint
+// and the auto-prepare buffer. Idempotent: a ready render of
+// exactly this text/voice/model is served from cache and never
+// re-billed; changing the text, voice, model, or adding the API
+// key changes the key and re-renders.
+async function kickRender(
+  articleId: string,
+  force = false
+): Promise<boolean> {
+  const article = await getArticleOr404(articleId)
   const config = ttsConfig()
   const text = spokenTextForArticle(article)
-  if (!text) throw httpError(400, 'Article has no speakable text yet')
+  if (!text) return false
   const cacheKey = ttsCacheKey(text, config)
-  const force = req.body?.force === true
   const tts = article.tts
-
-  // Idempotent: a ready render of exactly this text/voice/model is
-  // served from cache and never re-billed. Changing the text, voice,
-  // model, or adding the API key changes the key and re-renders.
   if (
     !force &&
     tts?.status === 'ready' &&
@@ -252,12 +267,11 @@ export const reqStartArticleTts = async (req: Request) => {
     tts.audioFile &&
     (await ttsCacheExists(config, String(article._id), cacheKey, tts.audioFile))
   ) {
-    return statusPayload(article, config)
+    return false
   }
   if (!force && rendering.has(String(article._id))) {
-    return statusPayload(article, config)
+    return false
   }
-
   await Article.updateOne(
     { _id: article._id },
     {
@@ -274,8 +288,101 @@ export const reqStartArticleTts = async (req: Request) => {
   // Fire and forget: clients poll GET .../tts. Errors land in
   // tts.status/tts.error, never as an unhandled rejection.
   void runRender(String(article._id), force)
+  return true
+}
+
+export const reqStartArticleTts = async (req: Request) => {
+  const article = await getArticleOr404(req.params.id)
+  if (!spokenTextForArticle(article)) {
+    throw httpError(400, 'Article has no speakable text yet')
+  }
+  await kickRender(String(article._id), req.body?.force === true)
   const fresh = await getArticleOr404(req.params.id)
-  return statusPayload(fresh, config)
+  return statusPayload(fresh, ttsConfig())
+}
+
+// ---------------------------------------------------- auto-prepare
+// Buffer rule (John, Dec 15 2026): always have 1-2 top unread
+// articles prepared, totalling ~30 min. Supersedes strict
+// on-demand-only; manual Listen/Prepare is unchanged and manual
+// prepares beyond the buffer are untouched. Triggers are
+// event-driven: server startup, article save, archive/unarchive
+// (and markdown/refetch updates), render complete/fail. No periodic
+// check: every state change that can open a buffer slot goes
+// through one of those paths in this process. (Hand-editing piles
+// in the generic pile UI is the one uncovered path; the next save,
+// archive, render, or restart re-checks.) Kill switch:
+// TTS_AUTO_PREPARE=0. Mock mode renders mock audio, labelled, $0.
+let bufferCheckRunning = false
+let bufferCheckPending = false
+
+export async function ensureTtsBuffer(reason: string): Promise<void> {
+  if (!autoPrepareEnabled()) return
+  if (bufferCheckRunning) {
+    bufferCheckPending = true
+    return
+  }
+  bufferCheckRunning = true
+  try {
+    do {
+      bufferCheckPending = false
+      const pile = await Pile.findOne({ name: READ_LATER_PILE })
+        .select('_id')
+        .lean()
+      if (!pile) return
+      const works = await Work.find({ piles: pile._id }).select('_id').lean()
+      if (!works.length) return
+      // Same order the list shows: newest saved first. Selection
+      // only needs summaries; full text loads per started render.
+      const articles = await Article.find({
+        work: { $in: works.map((w) => w._id) },
+      })
+        .sort({ savedAt: -1 })
+        .limit(50)
+        .select('title fetchStatus wordCount readingMinutes tts')
+        .lean()
+      const candidates = articles.map((a) => {
+        const chunkList = a.tts?.chunkList ?? []
+        const renderedSeconds = chunkList.length
+          ? chunkList[chunkList.length - 1].startSeconds +
+            chunkList[chunkList.length - 1].durationSeconds
+          : null
+        const renderedChars = chunkList.reduce(
+          (sum, c) => sum + (c.chars ?? 0),
+          0
+        )
+        return {
+          id: String(a._id),
+          status: a.tts?.status ?? 'none',
+          fetchStatus: a.fetchStatus,
+          wordCount: a.wordCount,
+          readingMinutes: a.readingMinutes,
+          chars: a.tts?.chars ?? null,
+          durationSeconds: a.tts?.durationSeconds ?? null,
+          estDurationSeconds:
+            renderedSeconds && renderedChars > 0 && a.tts?.chars
+              ? renderedSeconds * (a.tts.chars / renderedChars)
+              : null,
+        }
+      })
+      const toStart = selectAutoPrepare(candidates)
+      for (const id of toStart) {
+        const started = await kickRender(id).catch(() => false)
+        if (started) {
+          const article = articles.find((a) => String(a._id) === id)
+          console.log(
+            `[tts auto-prepare] ${reason}: started ${id}` +
+              (article?.title ? ` "${article.title}"` : '')
+          )
+        }
+      }
+    } while (bufferCheckPending)
+  } catch (e) {
+    // Buffer maintenance must never break the triggering request.
+    console.error('[tts auto-prepare] check failed', e)
+  } finally {
+    bufferCheckRunning = false
+  }
 }
 
 async function readyCacheOr404(article: LeanArticle) {

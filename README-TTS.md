@@ -7,9 +7,22 @@ Research: `~/workspace/read-later-tts/report.md` on the Muse VM.
 This ports the standalone demo pipeline (`read-later-tts/demo/demo.py`)
 into Commonplace proper.
 
-**On demand only:** audio is generated only when Listen is pressed
-(`POST /api/article/:id/tts`). Saving/fetching an article never
-renders. The render is then cached, so replays are instant and free.
+**Manual + auto-prepare buffer:** Listen/Prepare renders on demand
+(`POST /api/article/:id/tts`), and since Dec 15, 2026 an
+auto-prepare buffer keeps the top 1–2 unread articles (list order,
+newest saved first) prepared, totalling ~30 min of audio: a ≥30 min
+top article prepares alone, two short ones stop at two even under
+target. Ready/rendering articles count toward the buffer whoever
+started them; manual prepares beyond the buffer are untouched.
+Failed renders are skipped, never auto-retried (no spend loop) —
+the next speakable article fills in; articles without speakable
+text (fetch not ok) are skipped the same way. Triggers are
+event-driven (server startup, article save, archive/unarchive,
+markdown/refetch update, article delete, render complete/fail); no
+periodic check, so hand-editing queue piles in the generic pile UI
+re-checks on the next event or restart. Kill switch:
+`TTS_AUTO_PREPARE=0` in the server env. Renders are cached, so
+replays are instant and free.
 
 **Progressive playback** (Dec 15, 2026): the first chunk is small
 (~1,500 chars), later chunks ≤9,000. Each chunk is playable as soon

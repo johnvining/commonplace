@@ -42,6 +42,16 @@ export type ArticleState = 'unread' | 'archived'
 export const httpError = (status: number, message: string) =>
   Object.assign(new Error(message), { status })
 
+// Auto-prepare buffer trigger (see ensureTtsBuffer in
+// articleTts.controllers.ts). Dynamic import: that module imports
+// helpers from this one, so a static import would be circular.
+// Fire-and-forget; buffer maintenance never blocks the request.
+function scheduleTtsBufferCheck(reason: string) {
+  void import('./articleTts.controllers.js')
+    .then((m) => m.ensureTtsBuffer(reason))
+    .catch(() => {})
+}
+
 const readingMinutesFor = (wordCount: number) =>
   wordCount > 0 ? Math.max(1, Math.ceil(wordCount / 200)) : 0
 
@@ -411,6 +421,7 @@ export const reqCreateArticle = async (req: Request, res: Response) => {
     'progress',
   ])
   const { article, existed, keptExisting } = await saveArticle(body)
+  scheduleTtsBufferCheck('article-save')
   if (existed) {
     // 200, not the router's 201: nothing was created.
     res.status(200).json({ data: { ...article, existed, keptExisting } })
@@ -465,6 +476,7 @@ export const reqPublicSaveArticle = async (req: Request, res: Response) => {
     }
     const body = pickAllowed(req.body, ['url', 'html', 'text', 'title'])
     const { article, existed, keptExisting } = await saveArticle(body)
+    scheduleTtsBufferCheck('article-save')
     await ArticleSaveToken.updateOne(
       { _id: doc!._id },
       { lastUsedAt: new Date() }
@@ -583,6 +595,11 @@ export const reqUpdateArticle = async (req: Request) => {
   const updated = Object.keys(updates).length
     ? await Article.findByIdAndUpdate(article._id, updates, { new: true }).lean()
     : await Article.findById(article._id).lean()
+  if (body.state !== undefined || body.markdown !== undefined) {
+    scheduleTtsBufferCheck(
+      body.state !== undefined ? 'archive-change' : 'article-update'
+    )
+  }
   return serialize(updated as LeanArticle, await queuePiles(false), { full: true })
 }
 
@@ -613,6 +630,7 @@ export const reqRefetchArticle = async (req: Request) => {
       await Work.updateOne({ _id: article.work }, workUpdates)
     }
   }
+  scheduleTtsBufferCheck('article-refetch')
   return serialize(updated as LeanArticle, await queuePiles(false), { full: true })
 }
 
@@ -624,6 +642,7 @@ export const reqRefetchArticle = async (req: Request) => {
 export const reqDeleteArticle = async (req: Request) => {
   const article = await getArticleOr404(req.params.id)
   await Article.deleteOne({ _id: article._id })
+  scheduleTtsBufferCheck('article-delete')
   return { deleted: true, _id: article._id }
 }
 
