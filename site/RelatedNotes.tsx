@@ -2,7 +2,7 @@ import React from 'react'
 import * as db from './Database'
 import NoteResult from './NoteResult'
 
-// Quick previews under a note: the notes linked to it, and five related
+// Quick previews under a note: the notes linked to it, and ten related
 // notes. Related is pure embedding similarity — the server ranks other
 // notes' stored embeddings against this note's stored embedding by
 // cosine (GET /note/:id/related); no keyword score, no query embedding.
@@ -11,17 +11,17 @@ import NoteResult from './NoteResult'
 // the related lookup is slow or fails, the note is unaffected and that
 // section just stays empty. A linked note never also appears as
 // related: linked ids (and the note itself) are dropped from the
-// related results and the list fills back up to five from the
-// next-nearest matches, which is why we ask for more than five.
+// related results and the list fills back up to ten from the
+// next-nearest matches, which is why we ask for more than ten.
 
-export const RELATED_COUNT = 5
+export const RELATED_COUNT = 10
 // Enough headroom to refill after dropping self + linked duplicates.
-const RELATED_LIMIT = 30
+const RELATED_LIMIT = 40
 
 // Related candidates (nearest first) minus the note itself and
 // anything already shown as linked, cut to `count`. Order is
 // preserved, so removing a duplicate pulls the next-nearest match up
-// into the five.
+// into the ten.
 export function pickRelated(
   candidates: any[],
   excludeIds: Iterable<string>,
@@ -52,7 +52,7 @@ function RelatedNotes({ note }: { note: any }) {
     setRelated(null)
 
     // Linked first (one fast indexed lookup), then related, so the
-    // dedupe knows every linked id before picking the five.
+    // dedupe knows every linked id before picking the ten.
     ;(async () => {
       let linkedNotes: any[] = []
       try {
