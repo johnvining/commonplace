@@ -229,15 +229,45 @@ interface SaveResult {
 // good body. A fetch failure still saves a shell (fetchStatus
 // 'failed') so the link is not lost; a non-public URL is a 400 and
 // saves nothing.
+// Import options (authenticated POST /article only; the bookmarklet
+// path never passes these): attach to an existing Work instead of
+// creating one, land directly in a queue state, and keep the source
+// saved date / reading progress. Work and Article stay 1:1.
+function importOptions(body: Record<string, unknown>) {
+  const workId = typeof body.workId === 'string' ? body.workId.trim() : ''
+  if (workId && !isValidObjectId(workId)) throw httpError(400, 'workId is not a valid id')
+  const state = body.state === undefined ? 'unread' : body.state
+  if (state !== 'unread' && state !== 'archived') {
+    throw httpError(400, 'state must be unread or archived')
+  }
+  let savedAt = new Date()
+  if (body.savedAt !== undefined) {
+    savedAt = new Date(body.savedAt as string)
+    if (Number.isNaN(savedAt.getTime())) throw httpError(400, 'savedAt is not a valid date')
+  }
+  let progress = 0
+  if (body.progress !== undefined) {
+    if (typeof body.progress !== 'number' || Number.isNaN(body.progress)) {
+      throw httpError(400, 'progress must be a number 0..1')
+    }
+    progress = Math.min(1, Math.max(0, body.progress))
+  }
+  return { workId: workId || null, state: state as ArticleState, savedAt, progress }
+}
+
 async function saveArticle(body: Record<string, unknown>): Promise<SaveResult> {
   const rawUrl = typeof body.url === 'string' ? body.url.trim() : ''
   const normalized = normalizeUrl(rawUrl)
   if (!normalized) throw httpError(400, 'Give an http(s) url to save')
+  const opts = importOptions(body)
 
   const existing = await Article.findOne({
     $or: [{ url: normalized }, { canonicalUrl: normalized }],
   }).lean()
   if (existing) {
+    if (opts.workId && String(existing.work) !== opts.workId) {
+      throw httpError(409, 'That url already has an article on a different work')
+    }
     let keptExisting = false
     if (hasSuppliedContent(body)) {
       const extracted = await extractFromBody(body, normalized)
@@ -265,10 +295,10 @@ async function saveArticle(body: Record<string, unknown>): Promise<SaveResult> {
         keptExisting = true
       }
     }
-    await moveWorkToState(existing.work, 'unread')
+    await moveWorkToState(existing.work, opts.state)
     const updated = await Article.findByIdAndUpdate(
       existing._id,
-      { savedAt: new Date() },
+      { savedAt: opts.savedAt },
       { new: true }
     ).lean()
     const article = await serialize(updated as LeanArticle, await queuePiles(false), {
@@ -286,25 +316,46 @@ async function saveArticle(body: Record<string, unknown>): Promise<SaveResult> {
   const piles = await queuePiles(true)
   // No summary: Work.summary is John's own field, never generated.
   // The extracted excerpt lives on the Article record only.
-  const work = await Work.create({
-    name: title,
-    url: extracted.canonicalUrl ?? normalized,
-    year: extracted.publishedYear ?? undefined,
-    authors: await authorIdsForByline(extracted.byline),
-    piles: piles.unreadId ? [piles.unreadId] : [],
-  })
+  let work
+  let createdWork = false
+  if (opts.workId) {
+    work = await Work.findById(opts.workId)
+    if (!work) throw httpError(404, 'Work not found')
+    const attached = await Article.findOne({ work: work._id }).lean()
+    if (attached) throw httpError(409, 'That work already has an article')
+    // Backfill only what the work lacks; never rename it or replace
+    // authors John already set.
+    const backfill: Record<string, unknown> = {}
+    if (!work.url) backfill.url = extracted.canonicalUrl ?? normalized
+    if (!work.year && extracted.publishedYear) backfill.year = extracted.publishedYear
+    if (!work.authors?.length) {
+      const authorIds = await authorIdsForByline(extracted.byline)
+      if (authorIds.length) backfill.authors = authorIds
+    }
+    if (Object.keys(backfill).length) await Work.updateOne({ _id: work._id }, backfill)
+  } else {
+    work = await Work.create({
+      name: title,
+      url: extracted.canonicalUrl ?? normalized,
+      year: extracted.publishedYear ?? undefined,
+      authors: await authorIdsForByline(extracted.byline),
+      piles: [],
+    })
+    createdWork = true
+  }
   let article
   try {
     article = await Article.create({
       work: work._id,
-      savedAt: new Date(),
-      progress: 0,
+      savedAt: opts.savedAt,
+      progress: opts.progress,
       ...articleFields({ ...extracted, title }, normalized),
     })
   } catch (e) {
-    await Work.deleteOne({ _id: work._id }).catch(() => {})
+    if (createdWork) await Work.deleteOne({ _id: work._id }).catch(() => {})
     throw e
   }
+  await moveWorkToState(work._id, opts.state)
   const serialized = await serialize(article.toObject() as LeanArticle, piles, {
     full: true,
   })
@@ -312,8 +363,18 @@ async function saveArticle(body: Record<string, unknown>): Promise<SaveResult> {
 }
 
 // POST /article {url} | {url, html} | {url, text, title?}
+// Import form adds {workId?, state?, savedAt?, progress?}.
 export const reqCreateArticle = async (req: Request, res: Response) => {
-  const body = pickAllowed(req.body, ['url', 'html', 'text', 'title'])
+  const body = pickAllowed(req.body, [
+    'url',
+    'html',
+    'text',
+    'title',
+    'workId',
+    'state',
+    'savedAt',
+    'progress',
+  ])
   const { article, existed, keptExisting } = await saveArticle(body)
   if (existed) {
     // 200, not the router's 201: nothing was created.
