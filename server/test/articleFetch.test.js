@@ -77,6 +77,25 @@ describe('extractFromHtml', () => {
     expect(out.error).toBeNull()
   })
 
+  it('strips newsletter boilerplate and unwraps linked figures', () => {
+    const html = articleHtml.replace(
+      '<p><img src="/images/desk.png" alt="A tidy desk"></p>',
+      `<figure><a href="https://open.substack.com/pub/x/p/notes"><img src="/images/desk.png" alt="A tidy desk"></a></figure>
+<p class="button-wrapper"><a class="button primary" href="https://x.substack.com/subscribe">Subscribe</a></p>
+<p><a href="https://x.substack.com/action/share">Share</a></p>
+<p>Keep <a href="https://example.com">Subscribe</a> when it is part of a sentence.</p>
+<img src="https://x.substack.com/open?token=abc" width="1" height="1">`
+    )
+    const out = extractFromHtml(html, 'https://example.com/notes')
+    expect(out.status).toBe('ok')
+    expect(out.markdown).toContain('![A tidy desk](https://example.com/images/desk.png)')
+    expect(out.markdown).not.toContain('open.substack.com')
+    expect(out.markdown).not.toContain('[Subscribe](https://x.substack.com/subscribe)')
+    expect(out.markdown).not.toContain('[Share]')
+    expect(out.markdown).not.toContain('token=abc')
+    expect(out.markdown).toContain('[Subscribe](https://example.com/)')
+  })
+
   it('falls back to JSON-LD articleBody when the body is a stub', () => {
     const body = Array.from({ length: 6 }, (_, i) =>
       `Jsonld paragraph ${i + 1} holds the real text of this piece, ` +

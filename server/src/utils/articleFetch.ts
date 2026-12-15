@@ -353,11 +353,47 @@ const turndown = new TurndownService({
 })
 turndown.remove(['script', 'style', 'noscript', 'iframe', 'form', 'nav', 'aside', 'footer'])
 
+// Newsletter boilerplate is page chrome, not article text: button
+// paragraphs (Subscribe / Share / Leave a comment), subscribe
+// widgets, and tracking pixels. Image-only links (Substack's
+// figure form) unwrap to the image itself, so saved Markdown
+// carries the picture instead of a link to a picture page.
+const BOILERPLATE_LABELS = new Set([
+  'subscribe', 'subscribe now', 'share', 'share this post',
+  'leave a comment', 'view comments', 'like', 'restack',
+  'sign in', 'join now', 'get the app',
+])
+
+function stripNewsletterBoilerplate(document: Document) {
+  document
+    .querySelectorAll(
+      '[class*="subscription-widget"], [class*="subscribe-widget"], ' +
+        '[class*="paid-subscription-widget"], [class*="share-dialog"]'
+    )
+    .forEach((el) => el.remove())
+  document.querySelectorAll('a[href]').forEach((el) => {
+    const img = el.querySelector('img')
+    const label = (el.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase()
+    if (img && !label) {
+      el.replaceWith(img)
+      return
+    }
+    if (!BOILERPLATE_LABELS.has(label)) return
+    const className = el.getAttribute('class') || ''
+    const parentText = (el.parentElement?.textContent || '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase()
+    if (/(^|\s)button(\s|$)/.test(className) || parentText === label) el.remove()
+  })
+}
+
 // Absolutize link/image URLs against the page so saved Markdown keeps
 // working outside the site, then convert to Markdown.
 function htmlToMarkdown(html: string, baseUrl: string): string {
   // linkedom needs a full document; a bare <body> fragment parses empty.
   const { document } = parseHTML(`<html><body>${html}</body></html>`)
+  stripNewsletterBoilerplate(document as unknown as Document)
   document.querySelectorAll('a[href]').forEach((el) => {
     const href = el.getAttribute('href')
     if (!href || href.startsWith('#') || /^(mailto|tel|javascript):/i.test(href)) return
@@ -370,7 +406,12 @@ function htmlToMarkdown(html: string, baseUrl: string): string {
       el.getAttribute('src') ||
       el.getAttribute('data-src') ||
       el.getAttribute('srcset')?.split(',')[0]?.trim().split(/\s+/)[0]
-    if (!src || src.startsWith('data:')) {
+    const width = Number(el.getAttribute('width'))
+    const height = Number(el.getAttribute('height'))
+    const isPixel =
+      /pixel|spacer|tracking|\/open\?|open\.substack/i.test(src || '') ||
+      (width > 0 && width <= 2 && height > 0 && height <= 2)
+    if (!src || src.startsWith('data:') || isPixel) {
       el.remove()
       return
     }
