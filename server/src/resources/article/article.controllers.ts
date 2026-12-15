@@ -520,7 +520,7 @@ export const reqGetArticle = async (req: Request) => {
 // `state` moves the work between queue piles; it is never stored.
 export const reqUpdateArticle = async (req: Request) => {
   const article = await getArticleOr404(req.params.id)
-  const body = pickAllowed(req.body, ['state', 'progress', 'markdown', 'title'])
+  const body = pickAllowed(req.body, ['state', 'progress', 'markdown', 'title', 'publishedAt'])
   const updates: Record<string, unknown> = {}
 
   if (body.state !== undefined) {
@@ -554,6 +554,11 @@ export const reqUpdateArticle = async (req: Request) => {
     await Work.updateOne({ _id: article.work }, { name: updates.title })
   }
 
+  if (body.publishedAt !== undefined) {
+    const d = new Date(body.publishedAt as string)
+    if (Number.isNaN(d.getTime())) throw httpError(400, 'publishedAt is not a valid date')
+    updates.publishedAt = d
+  }
   const updated = Object.keys(updates).length
     ? await Article.findByIdAndUpdate(article._id, updates, { new: true }).lean()
     : await Article.findById(article._id).lean()
