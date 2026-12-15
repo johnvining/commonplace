@@ -47,6 +47,10 @@ export function outletForUrl(raw: string | null | undefined, siteName?: string |
   const parts = host.split('.')
   if (parts.length > 2 && KNOWN[parts.slice(-2).join('.')]) return KNOWN[parts.slice(-2).join('.')]
   if (parts.length > 2 && parts[parts.length - 2] === 'substack') return `${parts[0]} (Substack)`
+  // Multi-part public suffixes and hosted blogs keep three labels:
+  // bbc.co.uk, foo.blogspot.com.
+  const multi = ['co.uk', 'org.uk', 'ac.uk', 'com.au', 'co.nz', 'blogspot.com', 'wordpress.com', 'github.io', 'medium.com']
+  if (parts.length > 2 && multi.includes(parts.slice(-2).join('.'))) return parts.slice(-3).join('.')
   const base = parts.length > 2 ? parts.slice(-2).join('.') : host
   return base
 }
