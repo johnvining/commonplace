@@ -1,0 +1,321 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Link, useSearchParams } from 'react-router'
+import * as db from './Database'
+import type { Article } from './Database'
+import { showToast } from './Toast'
+
+type Tab = 'unread' | 'archived' | 'all'
+
+const TABS: Array<{ key: Tab; label: string }> = [
+  { key: 'unread', label: 'Unread' },
+  { key: 'archived', label: 'Archive' },
+  { key: 'all', label: 'All' },
+]
+
+function savedDate(article: Article): string {
+  const raw = article.savedAt || article.createdAt
+  if (!raw) return ''
+  const date = new Date(raw)
+  if (Number.isNaN(date.getTime())) return ''
+  return date.toLocaleDateString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  })
+}
+
+function metaLine(article: Article): string {
+  const parts: string[] = []
+  if (article.byline) parts.push(article.byline)
+  if (article.siteName) parts.push(article.siteName)
+  if (article.readingMinutes) {
+    parts.push(`${Math.max(1, Math.round(article.readingMinutes))} min`)
+  }
+  const date = savedDate(article)
+  if (date) parts.push(date)
+  const highlights = article.highlightCount ?? article.highlights?.length ?? 0
+  if (highlights) {
+    parts.push(`${highlights} highlight${highlights === 1 ? '' : 's'}`)
+  }
+  if (article.state === 'archived') parts.push('archived')
+  return parts.join(' · ')
+}
+
+// The read-later queue: save a URL, read it here later, archive when done.
+function Articles(props: any) {
+  const [tab, setTab] = useState<Tab>('unread')
+  const [articles, setArticles] = useState<Article[]>([])
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
+  const [url, setUrl] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [searchParams, setSearchParams] = useSearchParams()
+  const bookmarkletRef = useRef<HTMLAnchorElement | null>(null)
+  const autoSavedRef = useRef<string | null>(null)
+
+  props.setPageTitle('Read later')
+
+  const load = useCallback(async (which: Tab) => {
+    setLoading(true)
+    setLoadError('')
+    try {
+      const response = await db.getArticles(which)
+      setArticles(db.articlesFromResponse(response.data))
+    } catch (error: any) {
+      setLoadError(error?.response?.data?.message || 'Could not load the queue.')
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    load(tab)
+  }, [tab, load])
+
+  // React refuses javascript: hrefs, so the bookmarklet's href is set
+  // directly on the element. Drag it to the bookmarks bar; clicking it
+  // on any page opens this queue with that page's URL to save.
+  useEffect(() => {
+    const link = bookmarkletRef.current
+    if (!link) return
+    const target = `${window.location.origin}/articles?save=`
+    link.href =
+      `javascript:void(window.open('${target}'+encodeURIComponent(location.href),'_blank'))`
+  }, [])
+
+  const save = useCallback(
+    async (rawUrl: string) => {
+      const trimmed = rawUrl.trim()
+      if (!trimmed || saving) return
+      setSaving(true)
+      try {
+        const response = await db.createArticle(trimmed)
+        const article = db.articleFromResponse(response.data)
+        setUrl('')
+        if (article?.fetchStatus === 'failed') {
+          showToast({
+            kind: 'error',
+            message: 'Saved, but fetching the article failed. Open it to paste the text.',
+          })
+        } else {
+          showToast({
+            kind: 'success',
+            message: article?.existed ? 'Already in your queue.' : 'Saved to read later.',
+          })
+        }
+        if (tab !== 'unread') setTab('unread')
+        else load('unread')
+      } catch {
+        // The Database interceptor already toasted the server's message.
+      } finally {
+        setSaving(false)
+      }
+    },
+    [saving, tab, load],
+  )
+
+  // ?save=<url> (the bookmarklet) saves on load, then clears the param
+  // so a refresh doesn't save again.
+  useEffect(() => {
+    const toSave = searchParams.get('save')
+    if (!toSave || autoSavedRef.current === toSave) return
+    autoSavedRef.current = toSave
+    const next = new URLSearchParams(searchParams)
+    next.delete('save')
+    setSearchParams(next, { replace: true })
+    save(toSave)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams])
+
+  const setArchived = async (article: Article, archived: boolean) => {
+    try {
+      await db.updateArticle(article._id, {
+        state: archived ? 'archived' : 'unread',
+      })
+      setArticles(prev =>
+        tab === 'all'
+          ? prev.map(a =>
+              a._id === article._id
+                ? { ...a, state: archived ? 'archived' : 'unread' }
+                : a,
+            )
+          : prev.filter(a => a._id !== article._id),
+      )
+      showToast({
+        kind: 'success',
+        message: archived ? 'Archived.' : 'Moved back to unread.',
+      })
+    } catch {
+      // Toasted by the Database interceptor.
+    }
+  }
+
+  const remove = async (article: Article) => {
+    if (!window.confirm(`Delete "${article.title || article.url}" from the queue?`)) {
+      return
+    }
+    try {
+      await db.deleteArticle(article._id)
+      setArticles(prev => prev.filter(a => a._id !== article._id))
+      showToast({ kind: 'success', message: 'Deleted.' })
+    } catch {
+      // Toasted by the Database interceptor.
+    }
+  }
+
+  return (
+    <div className="articles">
+      <h1 className="articles-title">Read later</h1>
+
+      <form
+        className="articles-save"
+        onSubmit={event => {
+          event.preventDefault()
+          save(url)
+        }}
+      >
+        <input
+          type="text"
+          inputMode="url"
+          placeholder="Paste a URL to save"
+          aria-label="URL to save"
+          value={url}
+          onChange={event => setUrl(event.target.value)}
+        />
+        <button type="submit" className="button compact" disabled={saving || !url.trim()}>
+          {saving ? 'Saving…' : 'Save'}
+        </button>
+      </form>
+      <p className="articles-bookmarklet">
+        Drag{' '}
+        <a
+          ref={bookmarkletRef}
+          href="/articles"
+          onClick={event => {
+            event.preventDefault()
+            showToast({
+              kind: 'info',
+              message: 'Drag this link to your bookmarks bar, then click it on a page to save that page.',
+            })
+          }}
+        >
+          Save to Commonplace
+        </a>{' '}
+        to your bookmarks bar to save pages from anywhere.
+      </p>
+
+      <div className="articles-tabs" role="tablist" aria-label="Queue">
+        {TABS.map(({ key, label }) => (
+          <button
+            key={key}
+            role="tab"
+            aria-selected={tab === key}
+            className={'articles-tab' + (tab === key ? ' selected' : '')}
+            onClick={() => setTab(key)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {loading ? (
+        <p className="articles-empty">Loading…</p>
+      ) : loadError ? (
+        <p className="articles-empty">
+          {loadError}{' '}
+          <button className="button compact" onClick={() => load(tab)}>
+            Retry
+          </button>
+        </p>
+      ) : articles.length === 0 ? (
+        <p className="articles-empty">
+          {tab === 'archived'
+            ? 'Nothing archived yet.'
+            : 'Nothing to read. Save a URL above.'}
+        </p>
+      ) : (
+        <ul className="articles-list">
+          {articles.map(article => {
+            const workId = db.articleWorkId(article)
+            const progress = Math.min(1, Math.max(0, article.progress || 0))
+            const failed = article.fetchStatus === 'failed'
+            return (
+              <li key={article._id} className="articles-row">
+                <div className="articles-row-main">
+                  <Link to={`/article/${article._id}`} className="articles-row-title">
+                    {article.title || article.url}
+                  </Link>
+                  <div className="articles-row-meta">{metaLine(article)}</div>
+                  {failed ? (
+                    <div className="articles-row-error">
+                      Fetch failed{article.fetchError ? `: ${article.fetchError}` : ''}.{' '}
+                      <Link to={`/article/${article._id}`}>Open to paste the text</Link> or
+                      refetch.
+                    </div>
+                  ) : article.fetchStatus === 'partial' ? (
+                    <div className="articles-row-error">
+                      Only part of this article could be fetched.
+                    </div>
+                  ) : null}
+                  {progress > 0 ? (
+                    <div
+                      className="articles-progress"
+                      role="progressbar"
+                      aria-valuenow={Math.round(progress * 100)}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-label="Reading progress"
+                    >
+                      <div
+                        className="articles-progress-bar"
+                        style={{ width: `${Math.round(progress * 100)}%` }}
+                      />
+                    </div>
+                  ) : null}
+                </div>
+                <div className="articles-row-actions">
+                  {article.state === 'archived' ? (
+                    <button
+                      className="button compact"
+                      onClick={() => setArchived(article, false)}
+                    >
+                      Unarchive
+                    </button>
+                  ) : (
+                    <button
+                      className="button compact"
+                      onClick={() => setArchived(article, true)}
+                    >
+                      Archive
+                    </button>
+                  )}
+                  <a
+                    className="articles-row-link"
+                    href={article.url}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Original
+                  </a>
+                  {workId ? (
+                    <Link className="articles-row-link" to={`/work/${workId}`}>
+                      Work
+                    </Link>
+                  ) : null}
+                  <button
+                    className="button compact articles-delete"
+                    onClick={() => remove(article)}
+                  >
+                    Delete
+                  </button>
+                </div>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+export default Articles

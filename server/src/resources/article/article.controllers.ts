@@ -1,0 +1,446 @@
+import { isValidObjectId, Types } from 'mongoose'
+import type { Request, Response } from 'express'
+import Article, { type ArticleDoc } from './article.model.js'
+import Work from '../work/work.model.js'
+import Pile from '../pile/pile.model.js'
+import Idea from '../idea/idea.model.js'
+import Note from '../note/note.model.js'
+import { findOrCreateAuthor } from '../auth/auth.controllers.js'
+import { findOrCreatePile } from '../pile/pile.controllers.js'
+import { findOrCreateIdea } from '../idea/idea.controllers.js'
+import { pickAllowed } from '../../utils/pickAllowed.js'
+import {
+  assertPublicUrl,
+  cleanByline,
+  countWords,
+  extractFromHtml,
+  fetchArticle,
+  markdownToPlainText,
+  normalizeUrl,
+  type ExtractedArticle,
+} from '../../utils/articleFetch.js'
+
+// Queue state lives on the Work's piles, never on the Article (see
+// article.model.ts). Found-or-created by exact name, like every pile.
+export const READ_LATER_PILE = 'Read Later'
+export const READ_LATER_ARCHIVE_PILE = 'Read Later: Archive'
+
+export type ArticleState = 'unread' | 'archived'
+
+const httpError = (status: number, message: string) =>
+  Object.assign(new Error(message), { status })
+
+const readingMinutesFor = (wordCount: number) =>
+  wordCount > 0 ? Math.max(1, Math.ceil(wordCount / 200)) : 0
+
+const idStrings = (ids: unknown[] | undefined) =>
+  (ids ?? []).map((id) => String(id))
+
+interface QueuePiles {
+  unreadId: string | null
+  archivedId: string | null
+}
+
+// Look the queue piles up; only create them on writes that need them,
+// so a plain list on a fresh install creates nothing.
+async function queuePiles(create: boolean): Promise<QueuePiles> {
+  if (create) {
+    const [unread, archived] = await Promise.all([
+      findOrCreatePile(READ_LATER_PILE),
+      findOrCreatePile(READ_LATER_ARCHIVE_PILE),
+    ])
+    return {
+      unreadId: unread ? String(unread._id) : null,
+      archivedId: archived ? String(archived._id) : null,
+    }
+  }
+  const piles = await Pile.find({
+    name: { $in: [READ_LATER_PILE, READ_LATER_ARCHIVE_PILE] },
+  })
+    .select('name')
+    .lean()
+  const byName = new Map(piles.map((p) => [p.name, String(p._id)]))
+  return {
+    unreadId: byName.get(READ_LATER_PILE) ?? null,
+    archivedId: byName.get(READ_LATER_ARCHIVE_PILE) ?? null,
+  }
+}
+
+// Unread wins if a work somehow sits in both piles; in neither pile
+// (piles edited by hand) the state is null, not a guessed 'archived'.
+function derivedState(
+  workPileIds: string[],
+  piles: QueuePiles
+): ArticleState | null {
+  if (piles.unreadId && workPileIds.includes(piles.unreadId)) return 'unread'
+  if (piles.archivedId && workPileIds.includes(piles.archivedId)) return 'archived'
+  return null
+}
+
+async function moveWorkToState(workId: Types.ObjectId, state: ArticleState) {
+  const piles = await queuePiles(true)
+  const add = state === 'unread' ? piles.unreadId : piles.archivedId
+  const remove = state === 'unread' ? piles.archivedId : piles.unreadId
+  // Two updates: $addToSet and $pull on the same path conflict in Mongo.
+  if (remove) await Work.updateOne({ _id: workId }, { $pull: { piles: remove } })
+  if (add) await Work.updateOne({ _id: workId }, { $addToSet: { piles: add } })
+}
+
+type LeanArticle = ArticleDoc & { _id: Types.ObjectId }
+
+async function serialize(
+  article: LeanArticle,
+  piles: QueuePiles,
+  { full }: { full: boolean }
+) {
+  const work = await Work.findById(article.work).select('name piles ideas').lean()
+  const workPileIds = idStrings(work?.piles)
+  const { markdown, highlights, ...rest } = article
+  const base = {
+    ...rest,
+    state: derivedState(workPileIds, piles),
+    highlightCount: highlights?.length ?? 0,
+    workName: work?.name ?? null,
+  }
+  if (!full) return base
+  const [workPiles, workIdeas] = await Promise.all([
+    Pile.find({ _id: { $in: work?.piles ?? [] } }).select('name').lean(),
+    Idea.find({ _id: { $in: work?.ideas ?? [] } }).select('name').lean(),
+  ])
+  const order = (ids: string[], docs: Array<{ _id: Types.ObjectId; name?: string }>) => {
+    const byId = new Map(docs.map((d) => [String(d._id), d]))
+    return ids
+      .map((id) => byId.get(id))
+      .filter(Boolean)
+      .map((d) => ({ _id: d!._id, name: d!.name }))
+  }
+  return {
+    ...base,
+    markdown,
+    highlights,
+    workPiles: order(workPileIds, workPiles),
+    workIdeas: order(idStrings(work?.ideas), workIdeas),
+  }
+}
+
+async function getArticleOr404(id: unknown): Promise<LeanArticle> {
+  if (!isValidObjectId(id)) throw httpError(404, 'Article not found')
+  const article = await Article.findById(id).lean()
+  if (!article) throw httpError(404, 'Article not found')
+  return article as LeanArticle
+}
+
+// "By Jane Doe and John Roe" -> one author record per name. Anything
+// long or URL-shaped is a site credit, not a person; skip it rather
+// than mint a junk author.
+async function authorIdsForByline(byline: string | null): Promise<Types.ObjectId[]> {
+  const cleaned = cleanByline(byline)
+  if (!cleaned) return []
+  const names = cleaned
+    .split(/\s+and\s+|,\s*|\s*&\s*/i)
+    .map((n) => n.trim())
+    .filter((n) => n && n.length <= 80 && !/https?:|www\.|@/.test(n))
+    .slice(0, 5)
+  const ids: Types.ObjectId[] = []
+  for (const name of names) {
+    const author = await findOrCreateAuthor(name)
+    if (author) ids.push(author._id)
+  }
+  return ids
+}
+
+function articleFields(extracted: ExtractedArticle, url: string) {
+  return {
+    url,
+    canonicalUrl: extracted.canonicalUrl ?? undefined,
+    title: extracted.title ?? undefined,
+    byline: extracted.byline ?? undefined,
+    siteName: extracted.siteName ?? undefined,
+    excerpt: extracted.excerpt ?? undefined,
+    markdown: extracted.markdown,
+    wordCount: extracted.wordCount,
+    readingMinutes: readingMinutesFor(extracted.wordCount),
+    fetchedAt: new Date(),
+    fetchStatus: extracted.status,
+    fetchError: extracted.error ?? undefined,
+  }
+}
+
+// POST /article {url} | {url, html} | {url, text, title?}
+// Re-saving a known URL resurrects it: back to the queue pile, savedAt
+// bumped, 200 with existed:true. A fetch failure still saves a shell
+// (fetchStatus 'failed') so the link is not lost; a non-public URL is
+// a 400 and saves nothing.
+export const reqCreateArticle = async (req: Request, res: Response) => {
+  const body = pickAllowed(req.body, ['url', 'html', 'text', 'title'])
+  const rawUrl = typeof body.url === 'string' ? body.url.trim() : ''
+  const normalized = normalizeUrl(rawUrl)
+  if (!normalized) throw httpError(400, 'Give an http(s) url to save')
+
+  const existing = await Article.findOne({
+    $or: [{ url: normalized }, { canonicalUrl: normalized }],
+  }).lean()
+  if (existing) {
+    await moveWorkToState(existing.work, 'unread')
+    const updated = await Article.findByIdAndUpdate(
+      existing._id,
+      { savedAt: new Date() },
+      { new: true }
+    ).lean()
+    const data = await serialize(updated as LeanArticle, await queuePiles(false), {
+      full: true,
+    })
+    // 200, not the router's 201: nothing was created.
+    res.status(200).json({ data: { ...data, existed: true } })
+    return
+  }
+
+  let extracted: ExtractedArticle
+  if (typeof body.html === 'string' && body.html.trim()) {
+    extracted = extractFromHtml(body.html, normalized)
+  } else if (typeof body.text === 'string' && body.text.trim()) {
+    const markdown = body.text.trim()
+    extracted = {
+      title: typeof body.title === 'string' ? body.title.trim() || null : null,
+      byline: null,
+      siteName: new URL(normalized).hostname,
+      excerpt: null,
+      markdown,
+      wordCount: countWords(markdownToPlainText(markdown).text),
+      publishedYear: null,
+      canonicalUrl: normalized,
+      status: 'ok',
+      error: null,
+    }
+  } else {
+    // Reject private/metadata URLs outright instead of shelling them.
+    await assertPublicUrl(normalized)
+    extracted = await fetchArticle(normalized)
+  }
+
+  const hostname = new URL(normalized).hostname
+  const title =
+    extracted.title ??
+    (typeof body.title === 'string' ? body.title.trim() || null : null) ??
+    hostname
+  const piles = await queuePiles(true)
+  const work = await Work.create({
+    name: title,
+    url: extracted.canonicalUrl ?? normalized,
+    year: extracted.publishedYear ?? undefined,
+    authors: await authorIdsForByline(extracted.byline),
+    summary: extracted.excerpt ?? undefined,
+    piles: piles.unreadId ? [piles.unreadId] : [],
+  })
+  let article
+  try {
+    article = await Article.create({
+      work: work._id,
+      savedAt: new Date(),
+      progress: 0,
+      ...articleFields({ ...extracted, title }, normalized),
+    })
+  } catch (e) {
+    await Work.deleteOne({ _id: work._id }).catch(() => {})
+    throw e
+  }
+  const data = await serialize(article.toObject() as LeanArticle, piles, { full: true })
+  return { ...data, existed: false }
+}
+
+// GET /article?state=unread|archived|all (default unread)
+// Queue list: no markdown, newest saved first.
+export const reqListArticles = async (req: Request) => {
+  const state = typeof req.query.state === 'string' ? req.query.state : 'unread'
+  if (!['unread', 'archived', 'all'].includes(state)) {
+    throw httpError(400, 'state must be unread, archived, or all')
+  }
+  const piles = await queuePiles(false)
+  let filter: Record<string, unknown> = {}
+  if (state !== 'all') {
+    const pileId = state === 'unread' ? piles.unreadId : piles.archivedId
+    if (!pileId) return []
+    const works = await Work.find({ piles: pileId }).select('_id').lean()
+    filter = { work: { $in: works.map((w) => w._id) } }
+  }
+  const articles = await Article.find(filter).sort({ savedAt: -1 }).lean()
+  return Promise.all(
+    articles.map((a) => serialize(a as LeanArticle, piles, { full: false }))
+  )
+}
+
+// GET /article/:id — full text, derived state, the work's piles/ideas.
+export const reqGetArticle = async (req: Request) => {
+  const article = await getArticleOr404(req.params.id)
+  return serialize(article, await queuePiles(false), { full: true })
+}
+
+// PUT /article/:id {state?, progress?, markdown?, title?}
+// `state` moves the work between queue piles; it is never stored.
+export const reqUpdateArticle = async (req: Request) => {
+  const article = await getArticleOr404(req.params.id)
+  const body = pickAllowed(req.body, ['state', 'progress', 'markdown', 'title'])
+  const updates: Record<string, unknown> = {}
+
+  if (body.state !== undefined) {
+    if (body.state !== 'unread' && body.state !== 'archived') {
+      throw httpError(400, 'state must be unread or archived')
+    }
+    await moveWorkToState(article.work, body.state)
+  }
+  if (body.progress !== undefined) {
+    if (typeof body.progress !== 'number' || Number.isNaN(body.progress)) {
+      throw httpError(400, 'progress must be a number 0..1')
+    }
+    updates.progress = Math.min(1, Math.max(0, body.progress))
+  }
+  if (body.markdown !== undefined) {
+    if (typeof body.markdown !== 'string') {
+      throw httpError(400, 'markdown must be a string')
+    }
+    const wordCount = countWords(markdownToPlainText(body.markdown).text)
+    updates.markdown = body.markdown
+    updates.wordCount = wordCount
+    updates.readingMinutes = readingMinutesFor(wordCount)
+    updates.fetchStatus = 'ok'
+    updates.fetchError = null
+  }
+  if (body.title !== undefined) {
+    if (typeof body.title !== 'string' || !body.title.trim()) {
+      throw httpError(400, 'title must be a non-empty string')
+    }
+    updates.title = body.title.trim()
+    await Work.updateOne({ _id: article.work }, { name: updates.title })
+  }
+
+  const updated = Object.keys(updates).length
+    ? await Article.findByIdAndUpdate(article._id, updates, { new: true }).lean()
+    : await Article.findById(article._id).lean()
+  return serialize(updated as LeanArticle, await queuePiles(false), { full: true })
+}
+
+// POST /article/:id/refetch — re-run extraction. On failure the old
+// text/title stay; only fetchStatus/fetchError/fetchedAt change.
+export const reqRefetchArticle = async (req: Request) => {
+  const article = await getArticleOr404(req.params.id)
+  await assertPublicUrl(article.url)
+  const extracted = await fetchArticle(article.url)
+  let updated
+  if (extracted.status === 'failed') {
+    updated = await Article.findByIdAndUpdate(
+      article._id,
+      { fetchStatus: 'failed', fetchError: extracted.error, fetchedAt: new Date() },
+      { new: true }
+    ).lean()
+  } else {
+    updated = await Article.findByIdAndUpdate(
+      article._id,
+      articleFields(extracted, article.url),
+      { new: true }
+    ).lean()
+    const workUpdates: Record<string, unknown> = {}
+    if (extracted.title) workUpdates.name = extracted.title
+    if (extracted.canonicalUrl) workUpdates.url = extracted.canonicalUrl
+    if (extracted.publishedYear) workUpdates.year = extracted.publishedYear
+    if (Object.keys(workUpdates).length) {
+      await Work.updateOne({ _id: article.work }, workUpdates)
+    }
+  }
+  return serialize(updated as LeanArticle, await queuePiles(false), { full: true })
+}
+
+// DELETE /article/:id — the article only. The work, its highlight
+// notes, and its pile memberships (including Read Later) are kept:
+// deleting the saved text must not delete the bibliographic record or
+// the notes taken from it. Remove the work from piles by hand if the
+// queue entry should go too.
+export const reqDeleteArticle = async (req: Request) => {
+  const article = await getArticleOr404(req.params.id)
+  await Article.deleteOne({ _id: article._id })
+  return { deleted: true, _id: article._id }
+}
+
+const stringArray = (v: unknown, field: string): string[] => {
+  if (v === undefined) return []
+  if (!Array.isArray(v) || v.some((x) => typeof x !== 'string')) {
+    throw httpError(400, `${field} must be an array of strings`)
+  }
+  return v
+}
+
+const idArray = (v: unknown, field: string): string[] => {
+  const ids = stringArray(v, field)
+  if (ids.some((id) => !isValidObjectId(id))) {
+    throw httpError(400, `${field} must contain valid ids`)
+  }
+  return ids
+}
+
+// POST /article/:id/highlight
+// {text, prefix?, suffix?, take?, ideaIds?, newIdeaNames?, pileIds?,
+//  newPileNames?} — a highlight is a Note on the work, so it shows up
+// everywhere notes do. Re-highlighting the exact same text returns the
+// existing highlight (200, existed:true) and changes nothing.
+export const reqCreateHighlight = async (req: Request, res: Response) => {
+  const article = await getArticleOr404(req.params.id)
+  const body = pickAllowed(req.body, [
+    'text', 'prefix', 'suffix', 'take',
+    'ideaIds', 'newIdeaNames', 'pileIds', 'newPileNames',
+  ])
+  const text = typeof body.text === 'string' ? body.text.trim() : ''
+  if (!text) throw httpError(400, 'Highlight text is required')
+
+  const existing = article.highlights.find((h) => h.text === text)
+  if (existing) {
+    res.status(200).json({ data: { highlight: existing, existed: true } })
+    return
+  }
+
+  const ideaIds = new Set(idArray(body.ideaIds, 'ideaIds'))
+  for (const name of stringArray(body.newIdeaNames, 'newIdeaNames')) {
+    const idea = await findOrCreateIdea(name.trim())
+    if (idea) ideaIds.add(String(idea._id))
+  }
+  const pileIds = new Set(idArray(body.pileIds, 'pileIds'))
+  for (const name of stringArray(body.newPileNames, 'newPileNames')) {
+    const pile = await findOrCreatePile(name.trim())
+    if (pile) pileIds.add(String(pile._id))
+  }
+
+  const work = await Work.findById(article.work).select('authors year').lean()
+  const note = await Note.create({
+    text,
+    work: article.work,
+    authors: work?.authors ?? [],
+    url: article.canonicalUrl ?? article.url,
+    year: work?.year,
+    take: typeof body.take === 'string' && body.take.trim() ? body.take.trim() : undefined,
+    ideas: [...ideaIds],
+    piles: [...pileIds],
+  })
+  const highlight = {
+    _id: new Types.ObjectId(),
+    note: note._id,
+    text,
+    prefix: typeof body.prefix === 'string' ? body.prefix : undefined,
+    suffix: typeof body.suffix === 'string' ? body.suffix : undefined,
+    createdAt: new Date(),
+  }
+  await Article.updateOne({ _id: article._id }, { $push: { highlights: highlight } })
+  return { highlight, existed: false }
+}
+
+// DELETE /article/:id/highlight/:highlightId — removes the highlight
+// anchor only; the note it created is kept.
+export const reqDeleteHighlight = async (req: Request) => {
+  const article = await getArticleOr404(req.params.id)
+  const highlight = article.highlights.find(
+    (h) => String(h._id) === String(req.params.highlightId)
+  )
+  if (!highlight) throw httpError(404, 'Highlight not found')
+  await Article.updateOne(
+    { _id: article._id },
+    { $pull: { highlights: { _id: highlight._id } } }
+  )
+  return { deleted: true, highlightId: highlight._id, note: highlight.note }
+}

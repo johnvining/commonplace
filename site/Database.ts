@@ -569,3 +569,150 @@ export async function setRunningTimer(timer: { key: string; kind: string; label?
 export async function clearRunningTimer() {
   return axios.delete(url_api + 'time/timer')
 }
+
+// Read later: saved articles (the Instapaper-style queue at /articles).
+// Saving a URL fetches and extracts it server-side and creates the
+// article's Work; highlighting a passage creates a Note on that Work.
+// Queue state is pile-derived server-side: the Work sits in the
+// "Read Later" pile (unread), the "Read Later: Archive" pile
+// (archived), or neither (none). PUT {state} moves it between piles;
+// there is no 'reading' state, only progress.
+export type ArticleState = 'unread' | 'archived' | 'none'
+export type ArticleFetchStatus = 'ok' | 'partial' | 'failed' | string
+
+export interface ArticleHighlight {
+  _id: string
+  // The note this highlight created: an id, or a populated note object.
+  note?: string | { _id: string } | null
+  text: string
+  prefix?: string | null
+  suffix?: string | null
+  createdAt?: string
+}
+
+export interface Article {
+  _id: string
+  title?: string | null
+  byline?: string | null
+  siteName?: string | null
+  url: string
+  // The article's Work: an id, or a populated work object.
+  work?: string | { _id: string; name?: string } | null
+  markdown?: string | null
+  readingMinutes?: number | null
+  wordCount?: number | null
+  savedAt?: string | null
+  createdAt?: string | null
+  progress?: number | null
+  state?: ArticleState | string | null
+  fetchStatus?: ArticleFetchStatus | null
+  fetchError?: string | null
+  highlightCount?: number | null
+  highlights?: ArticleHighlight[]
+  // The Work's piles/ideas, when the server includes them (reader header).
+  workPiles?: Array<{ _id: string; name: string }>
+  workIdeas?: Array<{ _id: string; name: string }>
+  // Set on the save response when the URL was already in the queue.
+  existed?: boolean
+}
+
+// The article endpoints may return the record bare, wrapped in the
+// usual { data } envelope, or (for save/highlight) alongside flags like
+// `existed`. Unwrap all three shapes the same way.
+export function articleFromResponse(data: any): Article | null {
+  if (!data || typeof data !== 'object') return null
+  if (data.article) return { ...data.article, existed: data.existed }
+  if (data.data && typeof data.data === 'object' && !Array.isArray(data.data)) {
+    const inner = articleFromResponse(data.data)
+    if (inner) return { ...inner, existed: inner.existed ?? data.existed }
+  }
+  return data._id ? data : null
+}
+
+export function articlesFromResponse(data: any): Article[] {
+  if (Array.isArray(data)) return data
+  if (Array.isArray(data?.data)) return data.data
+  if (Array.isArray(data?.articles)) return data.articles
+  return []
+}
+
+// A highlight creation returns { highlight, note, existed? } in some
+// wrapping; normalize to the highlight with its note id attached.
+export function highlightFromResponse(
+  data: any,
+): { highlight: ArticleHighlight | null; existed: boolean } {
+  const body = data?.data && typeof data.data === 'object' ? data.data : data
+  const highlight = body?.highlight || (body?._id && body?.text ? body : null)
+  if (!highlight) return { highlight: null, existed: !!body?.existed }
+  const note = highlight.note ?? body.note ?? body.noteId ?? null
+  return {
+    highlight: { ...highlight, note },
+    existed: !!(body.existed ?? highlight.existed),
+  }
+}
+
+export function articleWorkId(article: Article | null | undefined): string | null {
+  const work = article?.work
+  if (!work) return null
+  return typeof work === 'string' ? work : work._id || null
+}
+
+export function highlightNoteId(
+  highlight: ArticleHighlight | null | undefined,
+): string | null {
+  const note: any = highlight?.note ?? (highlight as any)?.noteId
+  if (!note) return null
+  return typeof note === 'string' ? note : note._id || null
+}
+
+export async function createArticle(url: string) {
+  return axios.post(url_api + 'article', { url })
+}
+
+export async function getArticles(state: 'unread' | 'archived' | 'all' = 'unread') {
+  return axios.get(url_api + 'article', { params: { state } })
+}
+
+export async function getArticle(id: string) {
+  return axios.get(url_api + 'article/' + id)
+}
+
+export async function updateArticle(
+  id: string,
+  fields: {
+    state?: 'unread' | 'archived'
+    progress?: number
+    markdown?: string
+    title?: string
+  },
+) {
+  return axios.put(url_api + 'article/' + id, fields)
+}
+
+export async function refetchArticle(id: string) {
+  return axios.post(url_api + 'article/' + id + '/refetch')
+}
+
+export async function deleteArticle(id: string) {
+  return axios.delete(url_api + 'article/' + id)
+}
+
+export async function createArticleHighlight(
+  id: string,
+  highlight: {
+    text: string
+    prefix?: string
+    suffix?: string
+    take?: string
+    ideaIds?: string[]
+    newIdeaNames?: string[]
+    pileIds?: string[]
+    newPileNames?: string[]
+  },
+) {
+  return axios.post(url_api + 'article/' + id + '/highlight', highlight)
+}
+
+export async function deleteArticleHighlight(id: string, highlightId: string) {
+  return axios.delete(url_api + 'article/' + id + '/highlight/' + highlightId)
+}

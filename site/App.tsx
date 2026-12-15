@@ -76,6 +76,8 @@ const ScanReview  = React.lazy(() => import('./ScanReview'))
 const Read        = React.lazy(() => import('./Read'))
 const Time        = React.lazy(() => import('./Time'))
 const Timeline    = React.lazy(() => import('./Timeline'))
+const Articles    = React.lazy(() => import('./Articles'))
+const Article     = React.lazy(() => import('./Article'))
 
 class App extends React.Component<any, any> {
   // auth: see AuthGate. Starts 'checking', so the login page doesn't
@@ -450,6 +452,14 @@ class App extends React.Component<any, any> {
               <Route
                 path="/timeline"
                 element={<Timeline setPageTitle={this.setPageTitle.bind(this)} />}
+              />
+              <Route
+                path="/articles"
+                element={<Articles setPageTitle={this.setPageTitle.bind(this)} />}
+              />
+              <Route
+                path="/article/:id"
+                element={<Article setPageTitle={this.setPageTitle.bind(this)} />}
               />
             </Routes>
             </Suspense>

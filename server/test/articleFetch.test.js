@@ -1,0 +1,252 @@
+// Pure tests for articleFetch: no setup.js, no Mongo, no network.
+// (tweetFetch.test.js imports setup.js for its API half; this file must
+// stay runnable on its own — `npx vitest run test/articleFetch.test.js`.)
+import { describe, expect, it, vi } from 'vitest'
+import {
+  assertPublicUrl,
+  extractFromHtml,
+  fetchArticle,
+  isPrivateIp,
+  markdownToPlainText,
+  normalizeUrl,
+} from '../src/utils/articleFetch.js'
+
+const PARAS = [
+  'Paragraph 1 opens with the desk itself, the notebooks stacked by size, ' +
+    'the pencils worn to stubs, and the small ritual of clearing a surface ' +
+    'before any thinking can honestly begin in earnest.',
+  'By the second paragraph the argument has moved to capture: writing a ' +
+    'thought down within the hour, before it cools, matters more than the ' +
+    'tool chosen, the app subscribed to, or the template downloaded.',
+  'Review is the third habit and the least glamorous, a weekly pass over ' +
+    'recent notes where half are deleted, a quarter are merged, and the ' +
+    'rest earn a sentence explaining why they deserved to survive.',
+  'Linking comes fourth, though links made too eagerly turn a notebook ' +
+    'into a hairball; the useful connection is the one noticed while ' +
+    'writing something else, not the one manufactured on a schedule.',
+  'The fifth paragraph concedes the obvious objections: systems decay, ' +
+    'inboxes fill, and any method that needs daily maintenance will be ' +
+    'abandoned by February, so the method has to forgive neglect.',
+  'It closes by returning to the desk, now covered again, and to the ' +
+    'claim that a notebook is less a warehouse for thoughts than a place ' +
+    'where thoughts are allowed to argue with each other in private.',
+]
+const para = (n) => `<p>${PARAS[n - 1]}</p>`
+
+const articleHtml = `<!doctype html>
+<html><head>
+<title>The Quiet Craft of Note Taking</title>
+<meta property="og:site_name" content="Example Journal">
+<meta name="author" content="By Jane Doe">
+<meta property="article:published_time" content="2024-03-02T10:00:00Z">
+<link rel="canonical" href="https://example.com/notes?utm_source=feed">
+</head><body>
+<header><nav>NAVJUNK Home Sections Subscribe Sign in</nav></header>
+<div class="ad">ADJUNK Buy widgets now, limited offer</div>
+<article>
+<h1>The Quiet Craft of Note Taking</h1>
+${para(1)}${para(2)}${para(3)}
+<h2>A subheading worth keeping</h2>
+${para(4)}${para(5)}
+<p>See <a href="/related">the related piece</a> for more.</p>
+<p><img src="/images/desk.png" alt="A tidy desk"></p>
+${para(6)}
+</article>
+<aside>ASIDEJUNK Most read this week</aside>
+<footer>FOOTERJUNK Copyright and privacy links</footer>
+<script>var tracker = 'SCRIPTJUNK';</script>
+</body></html>`
+
+describe('extractFromHtml', () => {
+  it('extracts clean markdown: heading, link, image; no nav/script/ads', () => {
+    const out = extractFromHtml(articleHtml, 'https://example.com/notes')
+    expect(out.status).toBe('ok')
+    expect(out.title).toBe('The Quiet Craft of Note Taking')
+    expect(out.byline).toBe('Jane Doe')
+    expect(out.siteName).toBe('Example Journal')
+    expect(out.publishedYear).toBe(2024)
+    expect(out.canonicalUrl).toBe('https://example.com/notes')
+    expect(out.markdown).toContain('## A subheading worth keeping')
+    expect(out.markdown).toContain('[the related piece](https://example.com/related)')
+    expect(out.markdown).toContain('![A tidy desk](https://example.com/images/desk.png)')
+    expect(out.markdown).toContain('Paragraph 1 opens with the desk')
+    for (const junk of ['NAVJUNK', 'ADJUNK', 'ASIDEJUNK', 'FOOTERJUNK', 'SCRIPTJUNK']) {
+      expect(out.markdown).not.toContain(junk)
+    }
+    expect(out.wordCount).toBeGreaterThan(200)
+    expect(out.error).toBeNull()
+  })
+
+  it('falls back to JSON-LD articleBody when the body is a stub', () => {
+    const body = Array.from({ length: 6 }, (_, i) =>
+      `Jsonld paragraph ${i + 1} holds the real text of this piece, ` +
+      `shipped in structured data because the visible page is rendered ` +
+      `by scripts and shows only a loading spinner to a plain fetch.`
+    ).join('\n\n')
+    const html = `<!doctype html><html><head><title>Stub Page</title>
+<script type="application/ld+json">${JSON.stringify({
+      '@context': 'https://schema.org',
+      '@type': 'NewsArticle',
+      headline: 'The Structured Story',
+      author: { '@type': 'Person', name: 'John Roe' },
+      datePublished: '2023-11-05',
+      publisher: { '@type': 'Organization', name: 'Structured Times' },
+      articleBody: body,
+    })}</script></head>
+<body><div id="app">Loading…</div></body></html>`
+    const out = extractFromHtml(html, 'https://example.com/stub')
+    expect(out.status).toBe('ok')
+    expect(out.title).toBe('The Structured Story')
+    expect(out.byline).toBe('John Roe')
+    expect(out.siteName).toBe('Structured Times')
+    expect(out.publishedYear).toBe(2023)
+    expect(out.markdown).toContain('Jsonld paragraph 1')
+    expect(out.markdown).toContain('Jsonld paragraph 6')
+    expect(out.wordCount).toBeGreaterThan(100)
+  })
+
+  it('falls back to og:description + title as a partial extraction', () => {
+    const html = `<!doctype html><html><head>
+<title>Paywalled Piece</title>
+<meta property="og:title" content="Paywalled Piece">
+<meta property="og:description" content="A summary of the piece that sits behind the paywall.">
+</head><body><div>Subscribe to continue reading.</div></body></html>`
+    const out = extractFromHtml(html, 'https://example.com/paywalled')
+    expect(out.status).toBe('partial')
+    expect(out.title).toBe('Paywalled Piece')
+    expect(out.markdown).toContain('summary of the piece')
+  })
+})
+
+describe('SSRF guard', () => {
+  const publicResolver = async () => ['93.184.216.34']
+
+  it.each([
+    'http://localhost/admin',
+    'http://localhost:3000/api',
+    'http://127.0.0.1/',
+    'http://10.0.0.5/',
+    'http://192.168.1.1/router',
+    'http://172.16.0.9/',
+    'http://100.64.1.2/',
+    'http://169.254.169.254/latest/meta-data/',
+    'http://[::1]/',
+    'http://[fe80::1]/',
+    'http://printer.local/',
+    'file:///etc/passwd',
+    'ftp://example.com/file',
+    'gopher://example.com/',
+    'https://user:pass@example.com/',
+    'not a url',
+  ])('rejects %s', async (url) => {
+    await expect(assertPublicUrl(url, publicResolver)).rejects.toThrow()
+  })
+
+  it('rejects a public name that resolves to a private address', async () => {
+    await expect(
+      assertPublicUrl('https://sneaky.example.com/', async () => ['10.1.2.3'])
+    ).rejects.toThrow(/non-public/)
+    await expect(
+      assertPublicUrl('https://mixed.example.com/', async () => [
+        '93.184.216.34',
+        '127.0.0.1',
+      ])
+    ).rejects.toThrow(/non-public/)
+  })
+
+  it('allows a public host via the injected resolver', async () => {
+    const url = await assertPublicUrl('https://example.com/post', publicResolver)
+    expect(url.hostname).toBe('example.com')
+    await expect(
+      assertPublicUrl('https://93.184.216.34/post', publicResolver)
+    ).resolves.toBeInstanceOf(URL)
+  })
+
+  it('isPrivateIp covers the ranges that matter', () => {
+    for (const ip of [
+      '127.0.0.1', '10.255.255.1', '192.168.0.1', '172.31.0.1',
+      '100.64.0.1', '100.127.255.255', '169.254.169.254', '0.0.0.0',
+      '::1', 'fe80::1', 'fd00::1', '::ffff:127.0.0.1', 'garbage',
+    ]) {
+      expect(isPrivateIp(ip), ip).toBe(true)
+    }
+    for (const ip of ['93.184.216.34', '8.8.8.8', '100.128.0.1', '172.32.0.1', '2606:4700::1']) {
+      expect(isPrivateIp(ip), ip).toBe(false)
+    }
+  })
+
+  it('fetchArticle re-validates redirects and never dials a private hop', async () => {
+    const fetchImpl = vi.fn(async () =>
+      new Response(null, {
+        status: 302,
+        headers: { location: 'http://169.254.169.254/latest/meta-data/' },
+      })
+    )
+    const out = await fetchArticle('https://example.com/redirect', {
+      resolver: publicResolver,
+      fetchImpl,
+    })
+    expect(out.status).toBe('failed')
+    expect(out.error).toMatch(/not public/)
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+
+  it('fetchArticle extracts a public page through injected fetch', async () => {
+    const fetchImpl = vi.fn(async () =>
+      new Response(articleHtml, {
+        status: 200,
+        headers: { 'content-type': 'text/html; charset=utf-8' },
+      })
+    )
+    const out = await fetchArticle('https://example.com/notes', {
+      resolver: publicResolver,
+      fetchImpl,
+    })
+    expect(out.status).toBe('ok')
+    expect(out.title).toBe('The Quiet Craft of Note Taking')
+  })
+})
+
+describe('normalizeUrl', () => {
+  it('strips tracking params, fragment, www, and default ports', () => {
+    expect(
+      normalizeUrl('https://www.Example.com:443/post/?utm_source=x&utm_medium=y&b=2&a=1#frag')
+    ).toBe('https://example.com/post?a=1&b=2')
+    expect(normalizeUrl('http://example.com:80/a?fbclid=zzz')).toBe('http://example.com/a')
+    expect(normalizeUrl('https://example.com/')).toBe('https://example.com/')
+  })
+
+  it('rejects non-http and garbage', () => {
+    expect(normalizeUrl('file:///etc/passwd')).toBeNull()
+    expect(normalizeUrl('example.com/no-scheme')).toBeNull()
+    expect(normalizeUrl('')).toBeNull()
+    expect(normalizeUrl(null)).toBeNull()
+  })
+})
+
+describe('markdownToPlainText', () => {
+  it('keeps link text, drops images, splits paragraphs', () => {
+    const md = [
+      '# Heading One',
+      '',
+      'First **bold** paragraph with a [link](https://example.com) and ![alt](https://example.com/i.png) inline.',
+      '',
+      '> A quoted line.',
+      '',
+      '- item one',
+      '- item two',
+      '',
+      '```',
+      'code stays',
+      '```',
+    ].join('\n')
+    const { text, paragraphs } = markdownToPlainText(md)
+    expect(paragraphs[0]).toBe('Heading One')
+    expect(paragraphs[1]).toBe('First bold paragraph with a link and inline.')
+    expect(paragraphs[2]).toBe('A quoted line.')
+    expect(paragraphs[3]).toBe('item one item two')
+    expect(paragraphs[4]).toBe('code stays')
+    expect(text).toBe(paragraphs.join('\n\n'))
+    expect(text).not.toContain('https://')
+  })
+})

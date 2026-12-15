@@ -19,6 +19,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@mozilla/readability": "^0.6.0",
     "@swc/cli": "^0.8.1",
     "@swc/core": "^1.15.26",
     "bcryptjs": "^2.4.3",
@@ -33,12 +34,14 @@
     "express-rate-limit": "^8.5.1",
     "helmet": "^8.1.0",
     "jsonwebtoken": "^9.0.2",
+    "linkedom": "^0.18.15",
     "lodash": "^4.17.21",
     "mongoose": "^9.13.4",
     "morgan": "^1.10.0",
     "openai": "^5",
     "rimraf": "^6.1.4",
-    "sharp": "^0.35.6"
+    "sharp": "^0.35.6",
+    "turndown": "^7.2.5"
   },
   "devDependencies": {
     "@eslint/js": "^9",

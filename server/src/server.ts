@@ -21,6 +21,7 @@ import userRouter from './resources/user/user.router'
 import statsRouter from './resources/stats/stats.router'
 import timeRouter from './resources/time/time.router'
 import scanRouter from './resources/scan/scan.router'
+import articleRouter from './resources/article/article.router'
 import { reqAuthenticate } from './resources/user/user.controllers.js'
 import cookieParser from 'cookie-parser'
 import fileUpload from 'express-fileupload'
@@ -90,6 +91,7 @@ app.use('/api/stats', statsRouter)
 app.use('/api/time', timeRouter)
 app.use('/api/maintenance', maintenanceRouter)
 app.use('/api/scan', scanRouter)
+app.use('/api/article', articleRouter)
 
 export const start = async () => {
   try {
