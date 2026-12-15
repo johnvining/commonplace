@@ -1,0 +1,426 @@
+import CommonplaceKit
+import SwiftUI
+import UIKit
+
+/// One applied highlight mark in the rendered body.
+struct BodyMark: Equatable {
+    var range: NSRange
+    var highlightId: String
+    var noteId: String?
+}
+
+struct BuiltArticleBody {
+    var attributed: NSAttributedString
+    var plain: String
+    var marks: [BodyMark]
+}
+
+private let highlightIdKey = NSAttributedString.Key("ReaderHighlightID")
+
+/// UTF-16 offset of a Character offset in `string`.
+func utf16Offset(ofCharOffset offset: Int, in string: String, chars: [Character]? = nil) -> Int {
+    let all = chars ?? Array(string)
+    return all.prefix(offset).reduce(0) { $0 + String($1).utf16.count }
+}
+
+/// Character offset of a UTF-16 offset in `string`, clamped.
+func charOffset(ofUTF16Offset offset: Int, in string: String) -> Int {
+    let index = string.utf16.index(string.utf16.startIndex,
+                                    offsetBy: max(0, offset),
+                                    limitedBy: string.utf16.endIndex) ?? string.utf16.endIndex
+    guard let charIndex = index.samePosition(in: string) else { return string.count }
+    return string.distance(from: string.startIndex, to: charIndex)
+}
+
+/// Build the article body as one attributed string: the markdown
+/// blocks through the Kit's block split and inline pass, in the
+/// reading face at the web's 18/1.6 (17 on narrow screens), with
+/// saved highlights marked #f6e27a / #66591c as on the web.
+/// Overlapping marks are skipped rather than nested, as the web's
+/// wrapRange does.
+func buildArticleBody(markdown: String, highlights: [ArticleHighlight],
+                      narrow: Bool, images: [String: UIImage] = [:],
+                      bodyWidth: CGFloat = 640) -> BuiltArticleBody {
+    let bodySize: CGFloat = narrow ? 17 : 18
+    let blocks = markdownBlocks(markdown)
+    let result = NSMutableAttributedString()
+
+    func paragraphStyle(lineMultiple: CGFloat = 1.6, fontSize: CGFloat,
+                        spacingAfter: CGFloat? = nil, spacingBefore: CGFloat = 0,
+                        firstLineIndent: CGFloat = 0, headIndent: CGFloat = 0) -> NSParagraphStyle {
+        let style = NSMutableParagraphStyle()
+        style.minimumLineHeight = fontSize * lineMultiple
+        style.maximumLineHeight = fontSize * lineMultiple
+        style.paragraphSpacing = spacingAfter ?? fontSize
+        style.paragraphSpacingBefore = spacingBefore
+        style.firstLineHeadIndent = firstLineIndent
+        style.headIndent = headIndent
+        return style
+    }
+
+    func inline(_ text: String, size: CGFloat, bold: Bool = false,
+                color: UIColor = RDS.inkUI, mono: Bool = false) -> NSAttributedString {
+        let parsed = markdownInline(text, linksFocusable: true, rewriteNicks: false)
+        // The inline parser carries an image as its alt text with
+        // an NSImageURL attribute; swap loaded images in as text
+        // attachments and keep the alt text until one lands.
+        let bridged = NSAttributedString(parsed)
+        var imageByStart: [Int: String] = [:]
+        bridged.enumerateAttribute(
+            NSAttributedString.Key("NSImageURL"),
+            in: NSRange(location: 0, length: bridged.length)) { value, range, _ in
+            if let url = value as? URL { imageByStart[range.location] = url.absoluteString }
+            else if let string = value as? String { imageByStart[range.location] = string }
+        }
+        let output = NSMutableAttributedString()
+        var utf16Cursor = 0
+        for run in parsed.runs {
+            let segment = String(parsed[run.range].characters)
+            let segmentUTF16 = segment.utf16.count
+            if let imageURL = imageByStart[utf16Cursor], let image = images[imageURL] {
+                let attachment = NSTextAttachment()
+                attachment.image = image
+                let scale = image.size.width > 0 ? min(1, bodyWidth / image.size.width) : 1
+                attachment.bounds = CGRect(
+                    x: 0, y: 0,
+                    width: image.size.width * scale,
+                    height: image.size.height * scale)
+                output.append(NSAttributedString(attachment: attachment))
+                utf16Cursor += segmentUTF16
+                continue
+            }
+            utf16Cursor += segmentUTF16
+            if segment.isEmpty { continue }
+            let intent = run.inlinePresentationIntent
+            let isCode = mono || (intent?.contains(.code) ?? false)
+            let isBold = bold || (intent?.contains(.stronglyEmphasized) ?? false)
+            let isItalic = intent?.contains(.emphasized) ?? false
+            let font: UIFont = isCode
+                ? UIFont.monospacedSystemFont(ofSize: size * 0.88, weight: .regular)
+                : RDS.readingUIFont(size, bold: isBold, italic: isItalic)
+            var attributes: [NSAttributedString.Key: Any] = [
+                .font: font,
+                .foregroundColor: color,
+            ]
+            if let link = run.link {
+                attributes[.link] = link
+                // Links read by their underline, in ink like the text.
+                attributes[.foregroundColor] = RDS.inkUI
+                attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
+            }
+            if intent?.contains(.strikethrough) ?? false {
+                attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
+            }
+            output.append(NSAttributedString(string: segment, attributes: attributes))
+        }
+        if output.length == 0, !text.isEmpty {
+            output.append(NSAttributedString(string: text, attributes: [
+                .font: RDS.readingUIFont(size, bold: bold),
+                .foregroundColor: color,
+            ]))
+        }
+        return output
+    }
+
+    func appendBlock(_ segment: NSAttributedString, style: NSParagraphStyle) {
+        if result.length > 0 {
+            result.append(NSAttributedString(string: "\n\n", attributes: [
+                .font: RDS.readingUIFont(bodySize),
+                .foregroundColor: RDS.inkUI,
+                .paragraphStyle: paragraphStyle(fontSize: bodySize, spacingAfter: 0),
+            ]))
+        }
+        let styled = NSMutableAttributedString(attributedString: segment)
+        styled.addAttribute(.paragraphStyle, value: style,
+                            range: NSRange(location: 0, length: styled.length))
+        result.append(styled)
+    }
+
+    for block in blocks {
+        switch block {
+        case .heading(let level, let text):
+            let size: CGFloat = level <= 1 ? 26 : level == 2 ? 23 : 20
+            appendBlock(inline(text, size: size, bold: true),
+                        style: paragraphStyle(lineMultiple: 1.3, fontSize: size,
+                                              spacingAfter: size * 0.5,
+                                              spacingBefore: result.length == 0 ? 0 : size * 0.7))
+        case .paragraph(let text):
+            appendBlock(inline(text, size: bodySize),
+                        style: paragraphStyle(fontSize: bodySize))
+        case .bulletList(let items):
+            let segment = NSMutableAttributedString()
+            for (i, item) in items.enumerated() {
+                if i > 0 { segment.append(NSAttributedString(string: "\n")) }
+                segment.append(NSAttributedString(string: "• ", attributes: [
+                    .font: RDS.readingUIFont(bodySize), .foregroundColor: RDS.inkUI,
+                ]))
+                segment.append(inline(item, size: bodySize))
+            }
+            appendBlock(segment, style: paragraphStyle(fontSize: bodySize, headIndent: 18))
+        case .numberedList(let start, let items):
+            let segment = NSMutableAttributedString()
+            for (i, item) in items.enumerated() {
+                if i > 0 { segment.append(NSAttributedString(string: "\n")) }
+                segment.append(NSAttributedString(string: "\(start + i). ", attributes: [
+                    .font: RDS.readingUIFont(bodySize), .foregroundColor: RDS.inkUI,
+                ]))
+                segment.append(inline(item, size: bodySize))
+            }
+            appendBlock(segment, style: paragraphStyle(fontSize: bodySize, headIndent: 18))
+        case .blockquote(let text):
+            appendBlock(inline(text, size: bodySize, color: RDS.mutedUI),
+                        style: paragraphStyle(fontSize: bodySize,
+                                              firstLineIndent: 16, headIndent: 16))
+        case .code(let text):
+            let segment = NSAttributedString(string: text, attributes: [
+                .font: UIFont.monospacedSystemFont(ofSize: 14, weight: .regular),
+                .foregroundColor: RDS.inkUI,
+                .backgroundColor: RDS.hoverUI,
+            ])
+            appendBlock(segment, style: paragraphStyle(lineMultiple: 1.45, fontSize: 14))
+        case .table(let header, let rows):
+            let lines = ([header] + rows).map { $0.joined(separator: " | ") }
+            appendBlock(inline(lines.joined(separator: "\n"), size: 16),
+                        style: paragraphStyle(fontSize: 16))
+        case .thematicBreak:
+            appendBlock(NSAttributedString(string: "— — —", attributes: [
+                .font: RDS.readingUIFont(bodySize), .foregroundColor: RDS.mutedUI,
+            ]), style: paragraphStyle(fontSize: bodySize))
+        }
+    }
+
+    let plain = result.string
+    let chars = Array(plain)
+    var marks: [BodyMark] = []
+    for highlight in highlights {
+        guard let id = highlight._id, !highlight.text.isEmpty,
+              let range = findHighlightRange(in: plain, highlight: highlight) else { continue }
+        let start16 = utf16Offset(ofCharOffset: range.start, in: plain, chars: chars)
+        let end16 = utf16Offset(ofCharOffset: range.end, in: plain, chars: chars)
+        let nsRange = NSRange(location: start16, length: end16 - start16)
+        if marks.contains(where: { NSIntersectionRange($0.range, nsRange).length > 0 }) { continue }
+        result.addAttributes([
+            .backgroundColor: RDS.markUI,
+            highlightIdKey: id,
+        ], range: nsRange)
+        marks.append(BodyMark(range: nsRange, highlightId: id, noteId: highlight.noteId))
+    }
+    return BuiltArticleBody(attributed: result, plain: plain, marks: marks)
+}
+
+/// The article body: one selectable, non-editable text view, so
+/// selection can be observed and settled exactly as the web
+/// reader settles it (debounced, then a highlight is created at
+/// once). Tapping a mark with no selection opens its note.
+struct ArticleBodyView: UIViewRepresentable {
+    var built: BuiltArticleBody
+    /// Increment to clear the current selection (after a create).
+    var clearSelectionSignal: Int
+    var onSettledSelection: (HighlightAnchor?) -> Void
+    var onTapNote: (BodyMark) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    func makeUIView(context: Context) -> UITextView {
+        let textView = UITextView()
+        textView.delegate = context.coordinator
+        textView.isEditable = false
+        textView.isSelectable = true
+        textView.isScrollEnabled = false
+        textView.backgroundColor = .clear
+        textView.textContainerInset = .zero
+        textView.textContainer.lineFragmentPadding = 0
+        textView.linkTextAttributes = [
+            .foregroundColor: RDS.inkUI,
+            .underlineStyle: NSUnderlineStyle.single.rawValue,
+        ]
+        textView.attributedText = built.attributed
+        let tap = UITapGestureRecognizer(
+            target: context.coordinator,
+            action: #selector(Coordinator.handleTap(_:)))
+        tap.delegate = context.coordinator
+        textView.addGestureRecognizer(tap)
+        let touchObserver = TouchObserverRecognizer()
+        touchObserver.delegate = context.coordinator
+        touchObserver.onTouchCountChanged = { [weak coordinator = context.coordinator] count in
+            coordinator?.touchesChanged(count)
+        }
+        textView.addGestureRecognizer(touchObserver)
+        context.coordinator.textView = textView
+        context.coordinator.appliedToken = ObjectIdentifier(built.attributed)
+        return textView
+    }
+
+    func updateUIView(_ textView: UITextView, context: Context) {
+        context.coordinator.parent = self
+        let token = ObjectIdentifier(built.attributed)
+        if context.coordinator.appliedToken != token {
+            context.coordinator.appliedToken = token
+            let selected = textView.selectedRange
+            textView.attributedText = built.attributed
+            // Keep the user's selection across mark re-renders.
+            if selected.location != NSNotFound,
+               selected.location + selected.length <= (built.attributed.length) {
+                textView.selectedRange = selected
+            }
+        }
+        if context.coordinator.appliedClearSignal != clearSelectionSignal {
+            context.coordinator.appliedClearSignal = clearSelectionSignal
+            if textView.selectedRange.length > 0 {
+                textView.selectedRange = NSRange(location: textView.selectedRange.location, length: 0)
+            }
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView,
+                      context: Context) -> CGSize? {
+        guard let width = proposal.width, width.isFinite, width > 0 else { return nil }
+        let size = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+        return CGSize(width: width, height: ceil(size.height))
+    }
+
+    final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate {
+        var parent: ArticleBodyView
+        var appliedToken: ObjectIdentifier?
+        var appliedClearSignal = 0
+        weak var textView: UITextView?
+        private var settleTask: Task<Void, Never>?
+        private var activeTouchCount = 0
+
+        init(parent: ArticleBodyView) { self.parent = parent }
+
+        // Highlight only once the selection is done. A timer
+        // alone saved the first word of a long press before the
+        // reader could drag the handles out (the web settles on
+        // mouseup because a mouse selection is finished then;
+        // an iOS touch selection usually is not). So: never
+        // while a finger is down, then the selection must sit
+        // unchanged for the whole settle delay, and the edit
+        // menu's Highlight action settles it at once whenever
+        // the reader is done sooner.
+        func textViewDidChangeSelection(_ textView: UITextView) {
+            if activeTouchCount > 0 {
+                settleTask?.cancel()
+                return
+            }
+            scheduleSettle()
+        }
+
+        func touchesChanged(_ count: Int) {
+            activeTouchCount = count
+            if count > 0 {
+                settleTask?.cancel()
+            } else {
+                scheduleSettle()
+            }
+        }
+
+        private func scheduleSettle() {
+            settleTask?.cancel()
+            guard let textView else { return }
+            let range = textView.selectedRange
+            guard range.location != NSNotFound, range.length > 0 else { return }
+            let started = Date()
+            settleTask = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: UInt64(selectionSettleDelay * 1_000_000_000))
+                if Task.isCancelled { return }
+                guard textView.selectedRange == range,
+                      selectionIsReadyToSettle(
+                          activeTouches: activeTouchCount,
+                          selectionLength: range.length,
+                          stableFor: Date().timeIntervalSince(started))
+                else { return }
+                settleNow(range: range)
+            }
+        }
+
+        private func settleNow(range: NSRange) {
+            settleTask?.cancel()
+            guard range.location != NSNotFound, range.length > 0 else { return }
+            let built = parent.built
+            let start = charOffset(ofUTF16Offset: range.location, in: built.plain)
+            let end = charOffset(ofUTF16Offset: range.location + range.length, in: built.plain)
+            let overlaps = built.marks.contains {
+                NSIntersectionRange($0.range, range).length > 0
+            }
+            parent.onSettledSelection(makeSelectionAnchor(
+                fullText: built.plain,
+                range: HighlightRange(start: start, end: end),
+                overlapsMark: overlaps))
+        }
+
+        /// The explicit "I am done" signal: Highlight at the head
+        /// of the text menu, ahead of Copy and the rest.
+        func textView(_ textView: UITextView, editMenuForTextIn range: NSRange,
+                      suggestedActions: [UIMenuElement]) -> UIMenu? {
+            guard range.length > 0 else { return UIMenu(children: suggestedActions) }
+            let highlight = UIAction(title: "Highlight",
+                                     image: UIImage(systemName: "highlighter")) { [weak self] _ in
+                self?.settleNow(range: textView.selectedRange)
+            }
+            return UIMenu(children: [highlight] + suggestedActions)
+        }
+
+        @objc func handleTap(_ recognizer: UITapGestureRecognizer) {
+            guard let textView = recognizer.view as? UITextView else { return }
+            // A tap that ends a selection is not a mark tap.
+            guard textView.selectedRange.length == 0 else { return }
+            var location = recognizer.location(in: textView)
+            location.x -= textView.textContainerInset.left
+            location.y -= textView.textContainerInset.top
+            let index = textView.layoutManager.characterIndex(
+                for: location, in: textView.textContainer, fractionOfDistanceBetweenInsertionPoints: nil)
+            guard let mark = parent.built.marks.first(where: {
+                index >= $0.range.location && index < $0.range.location + $0.range.length
+            }), mark.noteId != nil else { return }
+            parent.onTapNote(mark)
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            true
+        }
+    }
+}
+
+/// Watches raw touches without ever claiming them, so the
+/// coordinator knows while a finger is still down (long press,
+/// handle drag) and never settles a selection mid-gesture.
+final class TouchObserverRecognizer: UIGestureRecognizer {
+    var onTouchCountChanged: ((Int) -> Void)?
+    private var activeTouches = Set<UITouch>()
+
+    override init(target: Any?, action: Selector?) {
+        super.init(target: target, action: action)
+        cancelsTouchesInView = false
+        delaysTouchesBegan = false
+        delaysTouchesEnded = false
+    }
+
+    override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+    override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesBegan(touches, with: event)
+        activeTouches.formUnion(touches)
+        onTouchCountChanged?(activeTouches.count)
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesEnded(touches, with: event)
+        activeTouches.subtract(touches)
+        onTouchCountChanged?(activeTouches.count)
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesCancelled(touches, with: event)
+        activeTouches.subtract(touches)
+        onTouchCountChanged?(activeTouches.count)
+    }
+
+    override func reset() {
+        super.reset()
+        activeTouches.removeAll()
+    }
+}
+

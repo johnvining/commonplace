@@ -20,6 +20,7 @@
 #   ./build.sh          Mac app (default)
 #   ./build.sh mac      Mac app
 #   ./build.sh ios      iOS app (compile only, no signing)
+#   ./build.sh reader   Read Later app + share extension (compile only)
 #   ./build.sh kit      SwiftPM package only (fast check)
 #   ./build.sh test     SwiftPM tests
 #   ./build.sh all      kit, then Mac, then iOS
@@ -51,11 +52,18 @@ ios() {
     -destination 'generic/platform=iOS' build
 }
 
+reader() {
+  # shellcheck disable=SC2086
+  xcodebuild $XCODE_FLAGS -scheme Reader -configuration Debug \
+    -destination 'generic/platform=iOS' build
+}
+
 case "${1:-mac}" in
   kit) kit ;;
   test) tests ;;
   mac) mac ;;
   ios) ios ;;
-  all) kit; mac; ios ;;
-  *) echo "usage: $0 [mac|ios|kit|test|all]" >&2; exit 2 ;;
+  reader) reader ;;
+  all) kit; mac; ios; reader ;;
+  *) echo "usage: $0 [mac|ios|reader|kit|test|all]" >&2; exit 2 ;;
 esac

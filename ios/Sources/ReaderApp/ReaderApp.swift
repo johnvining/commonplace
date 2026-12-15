@@ -1,0 +1,238 @@
+import CommonplaceKit
+import SwiftUI
+
+/// Read Later: the separate reading app for Commonplace saved
+/// articles (web /articles + /article/:id). Opens on the queue;
+/// the reader is distraction-free, with highlight-on-select.
+/// Audio is the web's v0 Listen (system speech over paragraphs);
+/// the fuller audio work lands separately.
+@main
+struct ReaderApp: App {
+    @StateObject private var state = ReaderState()
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some Scene {
+        WindowGroup {
+            ZStack {
+                Group {
+                    if state.authChecking && !state.isSignedIn {
+                        // No login flash for a signed-in user (web AuthGate).
+                        RDS.background
+                    } else if state.unreachable && !state.isSignedIn {
+                        ReaderUnreachableView()
+                    } else if state.isSignedIn {
+                        ArticleListView()
+                    } else {
+                        ReaderLoginView()
+                    }
+                }
+                ReaderToastHost()
+            }
+            .environmentObject(state)
+            .task {
+                await state.validateSession()
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active && state.isSignedIn {
+                    state.publishShareSnapshot()
+                }
+            }
+            .onOpenURL { url in
+                // Widget rows: commonplacereader://article/<id>
+                guard url.scheme == "commonplacereader",
+                      url.host == "article",
+                      let id = url.pathComponents.dropFirst().first, !id.isEmpty
+                else { return }
+                state.pendingArticleId = id
+            }
+        }
+    }
+}
+
+/// Sign-in: server URL, username, password, as the main app.
+struct ReaderLoginView: View {
+    @EnvironmentObject var state: ReaderState
+    @State private var password = ""
+    @State private var busy = false
+    @State private var error: String?
+    @FocusState private var passwordFocused: Bool
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Read later")
+                    .font(RDS.reading(28, weight: .semibold))
+                    .foregroundStyle(RDS.ink)
+                field("Server URL") {
+                    TextField("Server URL", text: $state.serverURLString)
+                        .font(RDS.mono(13))
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.URL)
+                }
+                field("Username") {
+                    TextField("Username", text: $state.username)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                }
+                field("Password") {
+                    SecureField("Password", text: $password)
+                        .textContentType(.password)
+                        .focused($passwordFocused)
+                        .onSubmit { signIn() }
+                }
+                if let error {
+                    Text(error).font(RDS.ui(12)).foregroundStyle(RDS.danger)
+                }
+                HStack {
+                    Button(busy ? "Signing in…" : "Sign In") { signIn() }
+                        .buttonStyle(ReaderButtonStyle())
+                        .disabled(busy || password.isEmpty)
+                    Spacer()
+                }
+            }
+            .padding(24)
+            .frame(maxWidth: 460, alignment: .leading)
+            .background(RDS.surface, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(RDS.hairline, lineWidth: 1))
+            .padding(24)
+            .frame(maxWidth: .infinity)
+        }
+        .background(RDS.background)
+        .onAppear { passwordFocused = true }
+    }
+
+    @ViewBuilder
+    private func field<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label.uppercased())
+                .font(RDS.ui(12))
+                .tracking(12 * 0.04)
+                .foregroundStyle(RDS.muted)
+            content().readerInput()
+        }
+    }
+
+    private func signIn() {
+        busy = true
+        error = nil
+        Task {
+            do {
+                _ = try await state.client.login(username: state.username, password: password)
+                state.isSignedIn = true
+                state.unreachable = false
+                password = ""
+                state.publishShareSnapshot()
+            } catch let e as APIError {
+                error = loginErrorMessage(for: e)
+            } catch {
+                self.error = loginErrorMessage(status: nil, serverMessage: nil)
+            }
+            busy = false
+        }
+    }
+}
+
+/// Cold-launch unreachable gate, with the server URL editable
+/// (a fresh install defaults to localhost).
+struct ReaderUnreachableView: View {
+    @EnvironmentObject var state: ReaderState
+    @State private var serverOnAppear = ""
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Can't reach the Commonplace server.")
+                    .font(RDS.ui(13)).foregroundStyle(RDS.muted)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("SERVER URL")
+                        .font(RDS.ui(12)).tracking(12 * 0.04).foregroundStyle(RDS.muted)
+                    TextField("Server URL", text: $state.serverURLString)
+                        .font(RDS.mono(13))
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.URL)
+                        .readerInput()
+                        .onSubmit { retry() }
+                }
+                Text("First time here? Set your server above (include /api), then Retry.")
+                    .font(RDS.ui(12)).foregroundStyle(RDS.muted)
+                HStack(spacing: 6) {
+                    Button("Retry") { retry() }.buttonStyle(ReaderButtonStyle())
+                    Button("Go to sign-in") {
+                        state.applyServerChange(oldURLString: serverOnAppear)
+                        state.unreachable = false
+                    }
+                    .buttonStyle(ReaderButtonStyle())
+                    Spacer()
+                }
+            }
+            .padding(24)
+            .frame(maxWidth: 460, alignment: .leading)
+            .background(RDS.surface, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(RDS.hairline, lineWidth: 1))
+            .padding(24)
+            .frame(maxWidth: .infinity)
+        }
+        .background(RDS.background)
+        .onAppear { serverOnAppear = state.serverURLString }
+    }
+
+    private func retry() {
+        state.applyServerChange(oldURLString: serverOnAppear)
+        serverOnAppear = state.serverURLString
+        Task { await state.validateSession() }
+    }
+}
+
+/// Settings: server URL, sign out, web version. The queue page's
+/// bookmarklet block owns save-token create/rotate/revoke, as on
+/// the web.
+struct ReaderSettingsView: View {
+    @EnvironmentObject var state: ReaderState
+    @State private var serverOnAppear = ""
+
+    var body: some View {
+        Form {
+            Section("Server") {
+                TextField("Server URL", text: $state.serverURLString)
+                    .font(RDS.mono(13))
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .keyboardType(.URL)
+                TextField("Username", text: $state.username)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                Button("Apply server change") {
+                    state.applyServerChange(oldURLString: serverOnAppear)
+                    serverOnAppear = state.serverURLString
+                    Task { await state.validateSession() }
+                }
+            }
+            Section {
+                if let web = state.webURL {
+                    Link(destination: web) {
+                        HStack {
+                            Text("Open web version")
+                            Spacer()
+                            Image(systemName: "safari").foregroundStyle(RDS.muted)
+                        }
+                    }
+                }
+                Button("Sign out", role: .destructive) {
+                    Task { await state.signOut() }
+                }
+            }
+            Section {
+                Text(state.storedSaveToken != nil
+                     ? "A save token is stored for the share extension. Saving from the share sheet uses it first."
+                     : "The share sheet signs in with this app's session. Browser bookmarklet tokens are managed on the web read later page.")
+                    .font(RDS.ui(12))
+                    .foregroundStyle(RDS.muted)
+            }
+        }
+        .navigationTitle("Settings")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear { serverOnAppear = state.serverURLString }
+    }
+}
