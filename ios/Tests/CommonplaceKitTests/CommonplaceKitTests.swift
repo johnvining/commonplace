@@ -724,6 +724,23 @@ final class KeyboardResolverTests: XCTestCase {
             }
         }
     }
+
+    /// #459 iOS surface rules that are pure table facts: native
+    /// has no `d` theme key (appearance follows the OS), and the
+    /// Mac-only registry extras live in their own list so iOS
+    /// builds neither resolve nor advertise them.
+    func testIOSSurfaceTableRules() {
+        let plainD = ShortcutTable.all.filter {
+            $0.chord == KeyChord(key: "d", modifiers: [])
+        }
+        XCTAssertTrue(plainD.isEmpty, "native must not bind plain d (theme follows the OS)")
+        #if os(macOS)
+        XCTAssertEqual(ShortcutTable.macGlobalExtras.map(\.id), [ShortcutID.nativeRefresh])
+        #else
+        XCTAssertTrue(ShortcutTable.macGlobalExtras.isEmpty)
+        XCTAssertNil(ShortcutTable.binding(id: ShortcutID.nativeRefresh))
+        #endif
+    }
 }
 
 final class FormFocusChainTests: XCTestCase {

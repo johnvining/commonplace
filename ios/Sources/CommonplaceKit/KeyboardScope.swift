@@ -374,12 +374,23 @@ public enum ShortcutTable {
         .init(id: ShortcutID.nativeStopTimer, scope: .global,
               chord: KeyChord(key: "t", modifiers: [.command, .shift]),
               display: "⌘⇧T", action: "Stop timer (while one runs)", help: [.global]),
-        // Mac platform extra (registry §7): Cmd+R reloads, bound
-        // on the sidebar Refresh button, not the router — listed
-        // so no live Mac binding is unregistered (#458).
-        .init(id: ShortcutID.nativeRefresh, scope: .global, chord: .cmd("r"),
-              display: "⌘R", action: "Reload current view (Mac)", help: [.global]),
-    ]
+    ] + macGlobalExtras
+
+    /// Mac platform extras (registry `commonplace-mac`): Cmd+R
+    /// reloads, bound on the sidebar Refresh button, not the
+    /// router — listed so no live Mac binding is unregistered
+    /// (#458). Empty on iOS, where the registry does not bind it
+    /// and Help must not promise it (#459).
+    static let macGlobalExtras: [ShortcutBinding] = {
+        #if os(macOS)
+        return [
+            .init(id: ShortcutID.nativeRefresh, scope: .global, chord: .cmd("r"),
+                  display: "⌘R", action: "Reload current view (Mac)", help: [.global]),
+        ]
+        #else
+        return []
+        #endif
+    }()
 
     static let searchBindings: [ShortcutBinding] = [
         .init(id: ShortcutID.searchExecute, scope: .searchBar, chord: .returnKey,
