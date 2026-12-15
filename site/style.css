@@ -5554,7 +5554,8 @@ a.grid-link > a {
 }
 
 .articles-title {
-  font-size: 28px;
+  font-size: 34px;
+  margin-bottom: 14px;
 }
 
 .article {
@@ -5563,41 +5564,100 @@ a.grid-link > a {
 }
 
 .article-title {
-  font-size: 32px;
+  font-size: 34px;
+  line-height: 1.2;
+  margin: 6px 0 10px;
 }
 
 .article-back {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   font-size: var(--font-size-sm);
   margin: 8px 0 0;
 }
 .article-back a {
   color: var(--muted);
+  text-decoration: none;
+}
+.article-back a:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .article-meta, .articles-row-meta {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   font-size: var(--font-size-sm);
   color: var(--muted);
+  line-height: 1.45;
 }
 
 .article-meta {
-  margin: 0 0 12px;
+  margin: 0 0 16px;
+}
+.article-meta a {
+  color: inherit;
+  text-decoration: none;
+}
+.article-meta a:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .article-actions {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 10px;
   flex-wrap: wrap;
-  padding-bottom: 14px;
-  margin-bottom: 18px;
+  padding-bottom: 16px;
+  margin-bottom: 20px;
   border-bottom: 1px solid var(--hairline);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   font-size: var(--font-size-md);
 }
-.article-actions a {
-  color: var(--accent);
+
+.article-action-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 38px;
+  padding: 7px 16px;
+  box-sizing: border-box;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  font-size: var(--font-size-md);
+  line-height: 1;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.article-action-button:hover:not(:disabled) {
+  background: var(--hover);
+}
+.article-action-button:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 
+.article-listen-button {
+  margin-left: auto;
+}
+
+.article-listen-icon {
+  width: 11px;
+  height: 11px;
+  flex: none;
+}
+
+@media (max-width: 640px) {
+  .article-title {
+    font-size: 30px;
+  }
+  .article-action-button {
+    padding: 7px 12px;
+  }
+}
 .articles-save {
   display: flex;
   gap: 8px;
@@ -5608,7 +5668,7 @@ a.grid-link > a {
   flex: 1;
   min-width: 0;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-  font-size: var(--font-size-lg);
+  font-size: var(--font-size-md);
   background: var(--input-background);
   border: 1px solid var(--hairline);
   border-radius: 4px;
@@ -5673,9 +5733,9 @@ a.grid-link > a {
 
 .articles-tabs {
   display: flex;
-  gap: 4px;
+  gap: 18px;
   border-bottom: 1px solid var(--hairline);
-  margin-bottom: 6px;
+  margin-bottom: 4px;
 }
 
 .articles-tab {
@@ -5685,7 +5745,8 @@ a.grid-link > a {
   background: none;
   border: none;
   border-bottom: 2px solid transparent;
-  padding: 7px 10px;
+  padding: 7px 2px;
+  margin-bottom: -1px;
   cursor: pointer;
 }
 .articles-tab.selected {
@@ -5710,7 +5771,7 @@ a.grid-link > a {
   display: flex;
   gap: 16px;
   align-items: flex-start;
-  padding: 14px 0;
+  padding: 16px 0;
   border-bottom: 1px solid var(--hairline);
 }
 
@@ -5721,7 +5782,7 @@ a.grid-link > a {
 
 .articles-row-title {
   font-family: "Iowan Old Style", Charter, "Source Serif Pro", Georgia, serif;
-  font-size: 19px;
+  font-size: 20px;
   line-height: 1.35;
   color: var(--ink);
   text-decoration: none;
@@ -5758,8 +5819,7 @@ a.grid-link > a {
   height: 4px;
   border-radius: 2px;
   background: var(--hairline);
-  margin-top: 8px;
-  max-width: 320px;
+  margin-top: 9px;
   overflow: hidden;
 }
 
@@ -5771,24 +5831,56 @@ a.grid-link > a {
 .articles-row-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   flex-wrap: wrap;
   justify-content: flex-end;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   font-size: var(--font-size-sm);
+  padding-top: 4px;
 }
 
-.articles-row-link {
-  color: var(--accent);
-  white-space: nowrap;
-}
-
-.articles-delete {
+.articles-row-link, .articles-row-action {
   color: var(--muted);
+  white-space: nowrap;
+  text-decoration: none;
+}
+
+.articles-row-action {
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  font: inherit;
+}
+
+.articles-row-link:hover, .articles-row-action:hover {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .articles-row-audio {
   color: var(--muted);
   white-space: nowrap;
+}
+
+.articles-row-audio-button {
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  font: inherit;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.articles-row-audio-button:hover:not(:disabled) {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.articles-row-audio-button:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 
 @media (max-width: 640px) {
@@ -6047,9 +6139,10 @@ a.grid-link > a {
 }
 
 .articles-bookmarklet-compact {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   font-size: var(--font-size-sm);
   color: var(--muted);
-  margin: 4px 0 16px;
+  margin: 4px 0 10px;
 }
 
 .articles-manage-link {

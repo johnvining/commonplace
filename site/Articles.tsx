@@ -18,18 +18,6 @@ const TABS: Array<{ key: Tab; label: string }> = [
   { key: 'all', label: 'All' },
 ]
 
-function savedDate(article: Article): string {
-  const raw = article.savedAt || article.createdAt
-  if (!raw) return ''
-  const date = new Date(raw)
-  if (Number.isNaN(date.getTime())) return ''
-  return date.toLocaleDateString(undefined, {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-  })
-}
-
 function metaLine(article: Article): string {
   const parts: string[] = []
   if (article.byline) parts.push(article.byline)
@@ -38,10 +26,6 @@ function metaLine(article: Article): string {
   if (article.readingMinutes) {
     parts.push(`${Math.max(1, Math.round(article.readingMinutes))} min`)
   }
-  const date = savedDate(article)
-  if (date) parts.push(`saved ${date}`)
-  if (article.publishedAt) parts.push(`published ${savedDate({savedAt: article.publishedAt} as Article)}`)
-  else if (article.workYear) parts.push(`published ${article.workYear}`)
   const highlights = article.highlightCount ?? article.highlights?.length ?? 0
   if (highlights) {
     parts.push(`${highlights} highlight${highlights === 1 ? '' : 's'}`)
@@ -96,7 +80,8 @@ function ArticleAudioControl({
 
   return (
     <button
-      className="button compact"
+      type="button"
+      className="articles-row-audio-button"
       onClick={prepare}
       disabled={starting}
       title={
@@ -332,6 +317,20 @@ function Articles(props: any) {
     <div className="articles">
       <h1 className="articles-title">Read later</h1>
 
+      <div className="articles-tabs" role="tablist" aria-label="Queue">
+        {TABS.map(({ key, label }) => (
+          <button
+            key={key}
+            role="tab"
+            aria-selected={tab === key}
+            className={'articles-tab' + (tab === key ? ' selected' : '')}
+            onClick={() => setTab(key)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
       <form
         className="articles-save"
         onSubmit={event => {
@@ -488,20 +487,6 @@ function Articles(props: any) {
         )
       })()}
 
-      <div className="articles-tabs" role="tablist" aria-label="Queue">
-        {TABS.map(({ key, label }) => (
-          <button
-            key={key}
-            role="tab"
-            aria-selected={tab === key}
-            className={'articles-tab' + (tab === key ? ' selected' : '')}
-            onClick={() => setTab(key)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
       {loading ? (
         <p className="articles-empty">Loading…</p>
       ) : loadError ? (
@@ -529,7 +514,11 @@ function Articles(props: any) {
                   <Link to={`/article/${article._id}`} className="articles-row-title">
                     {article.title || article.url}
                   </Link>
-                  <div className="articles-row-meta">{metaLine(article)}</div>
+                  <div className="articles-row-meta">
+                    {metaLine(article)}
+                    {!failed && metaLine(article) ? ' · ' : null}
+                    <ArticleAudioControl article={article} onTts={setArticleTts} />
+                  </div>
                   {failed ? (
                     <div className="articles-row-error">
                       Fetch failed{article.fetchError ? `: ${article.fetchError}` : ''}.{' '}
@@ -558,17 +547,18 @@ function Articles(props: any) {
                   ) : null}
                 </div>
                 <div className="articles-row-actions">
-                  <ArticleAudioControl article={article} onTts={setArticleTts} />
                   {article.state === 'archived' ? (
                     <button
-                      className="button compact"
+                      type="button"
+                      className="articles-row-action"
                       onClick={() => setArchived(article, false)}
                     >
                       Unarchive
                     </button>
                   ) : (
                     <button
-                      className="button compact"
+                      type="button"
+                      className="articles-row-action"
                       onClick={() => setArchived(article, true)}
                     >
                       Archive
@@ -588,7 +578,8 @@ function Articles(props: any) {
                     </Link>
                   ) : null}
                   <button
-                    className="button compact articles-delete"
+                    type="button"
+                    className="articles-row-action articles-delete"
                     onClick={() => remove(article)}
                   >
                     Delete

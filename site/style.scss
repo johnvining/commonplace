@@ -2792,26 +2792,47 @@ mark.search-highlight {
   font-family: $reading_font; font-weight: 600; color: var(--ink);
   margin: 12px 0 8px; line-height: 1.25;
 }
-.articles-title { font-size: 28px; }
+.articles-title { font-size: 34px; margin-bottom: 14px; }
 .article { max-width: 38em; margin: 0 auto; }
-.article-title { font-size: 32px; }
-.article-back { font-size: var(--font-size-sm); margin: 8px 0 0;
-  a { color: var(--muted); } }
+.article-title { font-size: 34px; line-height: 1.2; margin: 6px 0 10px; }
+.article-back { font-family: $main_font; font-size: var(--font-size-sm); margin: 8px 0 0;
+  a { color: var(--muted); text-decoration: none;
+    &:hover { text-decoration: underline; text-underline-offset: 2px; } } }
 .article-meta, .articles-row-meta {
   font-family: $main_font; font-size: var(--font-size-sm); color: var(--muted);
+  line-height: 1.45;
 }
-.article-meta { margin: 0 0 12px; }
+.article-meta { margin: 0 0 16px;
+  a { color: inherit; text-decoration: none;
+    &:hover { text-decoration: underline; text-underline-offset: 2px; } } }
+// Reader header actions, matched to the iOS reader: one row of
+// uniform outline buttons, Listen pushed to the right.
 .article-actions {
-  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
-  padding-bottom: 14px; margin-bottom: 18px;
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding-bottom: 16px; margin-bottom: 20px;
   border-bottom: 1px solid var(--hairline);
-  font-size: var(--font-size-md);
-  a { color: var(--accent); }
+  font-family: $main_font; font-size: var(--font-size-md);
+}
+.article-action-button {
+  display: inline-flex; align-items: center; gap: 7px;
+  min-height: 38px; padding: 7px 16px; box-sizing: border-box;
+  font-family: $main_font; font-size: var(--font-size-md); line-height: 1;
+  color: var(--ink); background: var(--surface);
+  border: 1px solid var(--hairline); border-radius: 8px;
+  text-decoration: none; cursor: pointer; white-space: nowrap;
+  &:hover:not(:disabled) { background: var(--hover); }
+  &:disabled { opacity: 0.55; cursor: default; }
+}
+.article-listen-button { margin-left: auto; }
+.article-listen-icon { width: 11px; height: 11px; flex: none; }
+@media (max-width: 640px) {
+  .article-title { font-size: 30px; }
+  .article-action-button { padding: 7px 12px; }
 }
 
 .articles-save { display: flex; gap: 8px; margin: 14px 0 6px; }
 .articles-save input {
-  flex: 1; min-width: 0; font-family: $main_font; font-size: var(--font-size-lg);
+  flex: 1; min-width: 0; font-family: $main_font; font-size: var(--font-size-md);
   background: var(--input-background); border: 1px solid var(--hairline);
   border-radius: 4px; padding: 7px 10px; color: var(--ink);
 }
@@ -2838,24 +2859,24 @@ mark.search-highlight {
   padding: 7px 10px; color: var(--ink);
 }
 .articles-tabs {
-  display: flex; gap: 4px; border-bottom: 1px solid var(--hairline);
-  margin-bottom: 6px;
+  display: flex; gap: 18px; border-bottom: 1px solid var(--hairline);
+  margin-bottom: 4px;
 }
 .articles-tab {
   font-family: $main_font; font-size: var(--font-size-md); color: var(--muted);
   background: none; border: none; border-bottom: 2px solid transparent;
-  padding: 7px 10px; cursor: pointer;
+  padding: 7px 2px; margin-bottom: -1px; cursor: pointer;
   &.selected { color: var(--ink); font-weight: 600; border-bottom-color: var(--accent); }
 }
 .articles-empty { color: var(--muted); font-size: var(--font-size-md); padding: 18px 0; }
 .articles-list { list-style: none; margin: 0; padding: 0; }
 .articles-row {
   display: flex; gap: 16px; align-items: flex-start;
-  padding: 14px 0; border-bottom: 1px solid var(--hairline);
+  padding: 16px 0; border-bottom: 1px solid var(--hairline);
 }
 .articles-row-main { flex: 1; min-width: 0; }
 .articles-row-title {
-  font-family: $reading_font; font-size: 19px; line-height: 1.35;
+  font-family: $reading_font; font-size: 20px; line-height: 1.35;
   color: var(--ink); text-decoration: none;
   &:hover { text-decoration: underline; text-underline-offset: 2px; }
 }
@@ -2868,16 +2889,33 @@ mark.search-highlight {
 :root[data-theme='dark'] .articles-row-error { color: #f2b8b5; }
 .articles-progress {
   height: 4px; border-radius: 2px; background: var(--hairline);
-  margin-top: 8px; max-width: 320px; overflow: hidden;
+  margin-top: 9px; overflow: hidden;
 }
 .articles-progress-bar { height: 100%; background: var(--accent); }
 .articles-row-actions {
-  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-  justify-content: flex-end; font-size: var(--font-size-sm);
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  justify-content: flex-end; font-family: $main_font;
+  font-size: var(--font-size-sm); padding-top: 4px;
 }
-.articles-row-link { color: var(--accent); white-space: nowrap; }
-.articles-delete { color: var(--muted); }
+.articles-row-link, .articles-row-action {
+  color: var(--muted); white-space: nowrap; text-decoration: none;
+}
+.articles-row-action {
+  background: none; border: none; padding: 0; cursor: pointer;
+  font: inherit;
+}
+.articles-row-link:hover, .articles-row-action:hover {
+  color: var(--ink); text-decoration: underline; text-underline-offset: 2px;
+}
 .articles-row-audio { color: var(--muted); white-space: nowrap; }
+.articles-row-audio-button {
+  background: none; border: none; padding: 0; cursor: pointer;
+  font: inherit; color: var(--muted); white-space: nowrap;
+  &:hover:not(:disabled) {
+    color: var(--ink); text-decoration: underline; text-underline-offset: 2px;
+  }
+  &:disabled { opacity: 0.6; cursor: default; }
+}
 @media (max-width: 640px) {
   .articles-row { flex-direction: column; gap: 8px; }
   .articles-row-main { width: 100%; }
@@ -2981,7 +3019,8 @@ mark.search-highlight {
 .app-shell-reader { margin-top: 0; }
 .article-highlighted-label { font-weight: 600; }
 .articles-bookmarklet-compact {
-  font-size: var(--font-size-sm); color: var(--muted); margin: 4px 0 16px;
+  font-family: $main_font;
+  font-size: var(--font-size-sm); color: var(--muted); margin: 4px 0 10px;
 }
 .articles-manage-link {
   background: none; border: none; padding: 0; cursor: pointer;

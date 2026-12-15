@@ -679,20 +679,41 @@ export default function ArticleListen({
   return (
     <>
       <button
-        className="button compact"
+        className="article-action-button article-listen-button"
         onClick={startListening}
         disabled={starting || (rendering && !playable && waiting)}
       >
+        {playing ? (
+          <svg
+            className="article-listen-icon"
+            viewBox="0 0 12 12"
+            aria-hidden="true"
+          >
+            <rect x="2" y="1.5" width="3" height="9" fill="currentColor" />
+            <rect x="7" y="1.5" width="3" height="9" fill="currentColor" />
+          </svg>
+        ) : playable || (!rendering && tts?.status !== 'failed') ? (
+          <svg
+            className="article-listen-icon"
+            viewBox="0 0 12 12"
+            aria-hidden="true"
+          >
+            <path d="M3 1.5 L10 6 L3 10.5 Z" fill="currentColor" />
+          </svg>
+        ) : null}
         {playable
           ? playing
             ? 'Pause'
-            : tts && tts.positionSeconds > 5 && currentTime === 0
-              ? 'Resume listening'
+            : currentTime > 0 || (tts && tts.positionSeconds > 5)
+              ? 'Resume'
               : 'Listen'
           : rendering
-            ? tts?.mode === 'mock'
-              ? 'Preparing mock audio…'
-              : 'Preparing audio…'
+            ? (tts?.mode === 'mock'
+                ? 'Preparing mock audio…'
+                : 'Preparing audio…') +
+              (tts?.chunksTotal && tts.chunksTotal > 1
+                ? ` ${tts.chunksReady ?? 0}/${tts.chunksTotal}`
+                : '')
             : tts?.status === 'failed'
               ? 'Retry listen'
               : 'Listen'}
