@@ -30,7 +30,14 @@ export function renderMarkdown(
     const hit = renderedCache.get(key)
     if (hit !== undefined) return hit
   }
-  const raw = marked.parse(input, { async: false }) as string
+  // Extractors emit linked images with blank lines inside the link
+  // text, which marked renders as a literal bracket pair around
+  // the image. Collapse to one line.
+  const normalized = input.replace(
+    /\[\s*!\[([^\]]*)\]\(([^)]+)\)\s*\]\(([^)]+)\)/g,
+    "[![$1]($2)]($3)"
+  )
+  const raw = marked.parse(normalized, { async: false }) as string
   const html = DOMPurify.sanitize(raw, {
     USE_PROFILES: { html: true },
     // Block javascript:, data:, vbscript: URIs in href/src

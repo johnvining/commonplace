@@ -379,7 +379,13 @@ function htmlToMarkdown(html: string, baseUrl: string): string {
     } catch { /* keep as-is */ }
     el.removeAttribute('srcset')
   })
-  return turndown.turndown(document.body.innerHTML).replace(/\n{3,}/g, '\n\n').trim()
+  return turndown
+    .turndown(document.body.innerHTML)
+    // Linked images come out with blank lines inside the link text,
+    // which breaks markdown rendering; collapse to one line.
+    .replace(/\[\s*!\[([^\]]*)\]\(([^)]+)\)\s*\]\(([^)]+)\)/g, "[![$1]($2)]($3)")
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
 }
 
 function plainBodyToMarkdown(body: string): string {
