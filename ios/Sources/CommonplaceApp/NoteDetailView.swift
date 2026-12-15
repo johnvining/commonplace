@@ -41,6 +41,11 @@ struct NoteDetailView: View {
     @State private var pileOptions: [PickOption] = []
     @State private var ideaOptions: [PickOption] = []
     @State private var linked: [Note] = []
+    /// Related previews under the note (#465; web
+    /// RelatedNotes): nearest by embedding, linked excluded.
+    /// Loaded after the note so the page itself stays fast; a
+    /// failure just leaves the section empty.
+    @State private var related: [Note] = []
     @State private var linkNick = ""
     @FocusState private var linkFocused: Bool
     @State private var imageDatas: [Data] = []
@@ -426,6 +431,26 @@ struct NoteDetailView: View {
                             }
                             modeDoneRow
                         }
+                    }
+                }
+                // Linked and related previews under the note, as
+                // search-result rows like the web (#465). Reading
+                // modes only; the edit modes own their editors.
+                // Empty lists render nothing — no bare headings.
+                if mode == .view || mode == .selected {
+                    if !linked.isEmpty {
+                        Section("Linked notes") {
+                            previewRows(linked)
+                        }
+                        .listRowSeparator(.hidden)
+                        .listSectionSeparator(.hidden)
+                    }
+                    if !related.isEmpty {
+                        Section("Related notes") {
+                            previewRows(related)
+                        }
+                        .listRowSeparator(.hidden)
+                        .listSectionSeparator(.hidden)
                     }
                 }
             } else if missing {
@@ -878,6 +903,34 @@ struct NoteDetailView: View {
         moveFormFocus(from: formField, backward: backward)
     }
 
+    /// One preview list (linked or related): the slim
+    /// search-result row, tapped through the card stack.
+    @ViewBuilder
+    private func previewRows(_ rows: [Note]) -> some View {
+        ForEach(rows, id: \.stableId) { n in
+            if let id = n._id {
+                Button { cardRoute = .note(id) } label: {
+                    NoteRow(note: n)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .dsHandCursor()
+                .listRowInsets(.standardRow)
+            }
+        }
+    }
+
+    /// Fetch related after linked, so the dedupe knows every
+    /// linked id (web order). Silent on failure: the note is
+    /// unaffected and the section simply stays empty.
+    private func loadRelated(excluding linkedIds: Set<String>) async {
+        guard let candidates = try? await state.client.relatedNotes(noteId: noteId) else { return }
+        let picked = pickRelatedNotes(candidates: candidates,
+                                      excludeIds: linkedIds.union([noteId]))
+        await MainActor.run { related = picked }
+    }
+
     /// The shared citation line (authors, italic work, year/URL
     /// combo, page), under the web visibility rule.
     @ViewBuilder
@@ -1120,8 +1173,14 @@ struct NoteDetailView: View {
                 // Best-effort and silent (plan §2.6/U14): a failed
                 // opened-count never surfaces anywhere.
                 await state.recordOpened(noteId: noteId)
-                do { let links = try await state.client.linkedNotes(noteId: noteId); await MainActor.run { linked = links } }
+                var linkedIds = Set<String>()
+                do {
+                    let links = try await state.client.linkedNotes(noteId: noteId)
+                    linkedIds = Set(links.compactMap(\._id))
+                    await MainActor.run { linked = links }
+                }
                 catch { await MainActor.run { self.error = "Linked notes failed: \(describe(error))" } }
+                await loadRelated(excluding: linkedIds)
                 loadImages()
             } catch {
                 await MainActor.run {
