@@ -39,7 +39,7 @@ export const READ_LATER_ARCHIVE_PILE = 'Read Later: Archive'
 
 export type ArticleState = 'unread' | 'archived'
 
-const httpError = (status: number, message: string) =>
+export const httpError = (status: number, message: string) =>
   Object.assign(new Error(message), { status })
 
 const readingMinutesFor = (wordCount: number) =>
@@ -107,9 +107,20 @@ async function serialize(
 ) {
   const work = await Work.findById(article.work).select('name piles ideas authors year outlet').lean()
   const workPileIds = idStrings(work?.piles)
-  const { markdown, highlights, ...rest } = article
+  const { markdown, highlights, tts, ...rest } = article
   const base = {
     ...rest,
+    // Listening status without the on-disk cache internals; the full
+    // contract is GET /article/:id/tts (articleTts.controllers.ts).
+    tts: tts
+      ? {
+          status: tts.status,
+          mock: tts.mock ?? false,
+          durationSeconds: tts.durationSeconds ?? null,
+          positionSeconds: tts.positionSeconds ?? 0,
+          error: tts.error ?? null,
+        }
+      : { status: 'none', mock: false, durationSeconds: null, positionSeconds: 0, error: null },
     state: derivedState(workPileIds, piles),
     highlightCount: highlights?.length ?? 0,
     workName: work?.name ?? null,
@@ -139,7 +150,7 @@ async function serialize(
   }
 }
 
-async function getArticleOr404(id: unknown): Promise<LeanArticle> {
+export async function getArticleOr404(id: unknown): Promise<LeanArticle> {
   if (!isValidObjectId(id)) throw httpError(404, 'Article not found')
   const article = await Article.findById(id).lean()
   if (!article) throw httpError(404, 'Article not found')

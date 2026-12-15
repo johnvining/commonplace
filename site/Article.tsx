@@ -6,7 +6,7 @@ import { renderMarkdown } from './safeMarkdown'
 import { findHighlightRange } from './articleHighlights'
 import { anchorKey, decideSelection } from './articleSelection'
 import type { SelectionAnchor } from './articleSelection'
-import { markdownToPlainText } from './articleText'
+import ArticleListen from './ArticleListen'
 import IdeasPillList from './IdeasPillList'
 import PilesPillList from './PilesPillList'
 import { showToast } from './Toast'
@@ -187,7 +187,6 @@ function Article(props: any) {
   const [take, setTake] = useState('')
   const [noteIdeas, setNoteIdeas] = useState<NotePill[]>([])
   const [notePiles, setNotePiles] = useState<NotePill[]>([])
-  const [speaking, setSpeaking] = useState<'off' | 'playing' | 'paused'>('off')
   const [pasteText, setPasteText] = useState('')
   const [pasteTitle, setPasteTitle] = useState('')
   const [busy, setBusy] = useState(false)
@@ -592,47 +591,6 @@ function Article(props: any) {
   }
 
 
-  // Text-to-speech v0: speak the plain-text paragraphs in order.
-  const toggleSpeech = () => {
-    if (!('speechSynthesis' in window)) {
-      showToast({ kind: 'info', message: 'Speech is not available in this browser.' })
-      return
-    }
-    if (speaking === 'playing') {
-      window.speechSynthesis.pause()
-      setSpeaking('paused')
-      return
-    }
-    if (speaking === 'paused') {
-      window.speechSynthesis.resume()
-      setSpeaking('playing')
-      return
-    }
-    const { paragraphs } = markdownToPlainText(article?.markdown)
-    const lines = [
-      ...(article?.title ? [article.title] : []),
-      ...paragraphs,
-    ]
-    if (!lines.length) return
-    window.speechSynthesis.cancel()
-    lines.forEach((line, index) => {
-      const utterance = new SpeechSynthesisUtterance(line)
-      if (index === lines.length - 1) {
-        utterance.onend = () => setSpeaking('off')
-        utterance.onerror = () => setSpeaking('off')
-      }
-      window.speechSynthesis.speak(utterance)
-    })
-    setSpeaking('playing')
-  }
-
-  const stopSpeech = useCallback(() => {
-    if ('speechSynthesis' in window) window.speechSynthesis.cancel()
-    setSpeaking('off')
-  }, [])
-
-  useEffect(() => stopSpeech, [id, stopSpeech])
-
   const setArchived = async (archived: boolean) => {
     setBusy(true)
     try {
@@ -768,18 +726,7 @@ function Article(props: any) {
         </a>
         {workId ? <Link to={`/work/${workId}`}>Work</Link> : null}
         {article.markdown ? (
-          <button className="button compact" onClick={toggleSpeech}>
-            {speaking === 'playing'
-              ? 'Pause'
-              : speaking === 'paused'
-                ? 'Resume'
-                : 'Listen'}
-          </button>
-        ) : null}
-        {speaking !== 'off' ? (
-          <button className="button compact" onClick={stopSpeech}>
-            Stop
-          </button>
+          <ArticleListen articleId={id} bodyRef={bodyRef} />
         ) : null}
       </div>
 

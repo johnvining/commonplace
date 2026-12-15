@@ -2985,3 +2985,23 @@ mark.search-highlight {
   display: inline-flex; align-items: center; white-space: nowrap;
   text-decoration: none;
 }
+
+// Listen player (server TTS): full-width row inside .article-actions.
+.article-tts-player {
+  flex-basis: 100%; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  font-family: $main_font; font-size: var(--font-size-sm); color: var(--muted);
+}
+.article-tts-seek { flex: 1; min-width: 120px; accent-color: var(--accent); }
+.article-tts-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.article-tts-speed {
+  font-family: $main_font; font-size: var(--font-size-sm);
+  background: var(--input-background); color: var(--ink);
+  border: 1px solid var(--hairline); border-radius: 4px; padding: 4px 6px;
+}
+.article-tts-mock, .article-tts-status, .article-tts-cost { color: var(--muted); }
+.article-tts-error { color: var(--danger, #b3261e); flex-basis: 100%; }
+// Current spoken word. Distinct from saved-highlight marks.
+.article-body mark.tts-current {
+  background: var(--accent); color: var(--background-color);
+  border-radius: 2px; padding: 0 1px;
+}

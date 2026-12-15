@@ -956,6 +956,81 @@ public final class APIClient: Sendable {
         try await post("time/import", body: ["entries": entries])
     }
 
+
+    // MARK: - Article listening / TTS (`/api/article/:id/tts`)
+
+    /// Render state for an article's listening audio. `mock` audio is
+    /// placeholder tones (server has no ElevenLabs key yet) and must
+    /// be labelled as such in UI.
+    public struct ArticleTts: Codable, Sendable {
+        public var articleId: String
+        public var status: String // none | queued | rendering | ready | failed
+        public var mode: String // mock | live: what a new render would be
+        public var mock: Bool
+        public var modelId: String?
+        public var voiceId: String?
+        public var chars: Int?
+        public var chunks: Int?
+        public var durationSeconds: Double?
+        public var estCostUsd: Double?
+        public var error: String?
+        public var positionSeconds: Double
+        public var audioUrl: String?
+        public var alignmentUrl: String?
+    }
+
+    public struct ArticleTtsWord: Codable, Sendable {
+        public var w: String
+        public var start: Double
+        public var end: Double
+        public var charStart: Int
+        public var charEnd: Int
+    }
+
+    public struct ArticleTtsAlignment: Codable, Sendable {
+        public var duration: Double
+        public var mock: Bool
+        public var words: [ArticleTtsWord]
+    }
+
+    public func articleTts(id: String) async throws -> ArticleTts {
+        try await get("article/\(id)/tts")
+    }
+
+    /// Start a render. Idempotent server-side: a ready render of the
+    /// same text/voice/model returns at once and never re-bills.
+    /// Poll `articleTts(id:)` until status is ready or failed.
+    public func startArticleTts(id: String) async throws -> ArticleTts {
+        try await post("article/\(id)/tts", body: EmptyBody())
+    }
+
+    /// Word timings. This endpoint answers the bare alignment JSON,
+    /// not the usual { data: } envelope.
+    public func articleTtsAlignment(id: String) async throws -> ArticleTtsAlignment {
+        try await performRaw(try request(path: "article/\(id)/tts/alignment", method: "GET"))
+    }
+
+    private struct TtsPositionBody: Encodable { let positionSeconds: Double }
+
+    public func putArticleTtsPosition(id: String, positionSeconds: Double) async throws -> ArticleTts {
+        try await put("article/\(id)/tts/position",
+                      body: TtsPositionBody(positionSeconds: positionSeconds))
+    }
+
+    /// Absolute audio URL for AVPlayer. The endpoint requires the
+    /// session cookie, which a bare AVPlayerItem will not send: hand
+    /// the player the cookies via AVURLAssetHTTPCookiesKey (see
+    /// ArticleListenPlayer). The server supports HTTP Range, which
+    /// AVPlayer needs for streaming/seeking.
+    public func articleTtsAudioURL(id: String) -> URL {
+        baseURL.appendingPathComponent("article/\(id)/tts/audio")
+    }
+
+    /// Session cookies for the audio URL, for AVURLAssetHTTPCookiesKey.
+    public func articleTtsAudioCookies(id: String) -> [HTTPCookie] {
+        HTTPCookieStorage.shared.cookies(for: articleTtsAudioURL(id: id)) ?? []
+    }
+
     // MARK: - Maintenance (`/api/maintenance`)
 
     public func maintenanceList() async throws -> [MaintenanceItem] {

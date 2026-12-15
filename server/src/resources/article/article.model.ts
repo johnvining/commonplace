@@ -20,6 +20,35 @@ export interface ArticleHighlight {
   createdAt: Date
 }
 
+// Listening render state (ElevenLabs TTS, see utils/tts.ts). The audio
+// and alignment live on disk in the TTS cache dir, keyed by cacheKey
+// (hash of spoken text + model + voice + format, or mock + text); this
+// subdoc is the status/record clients poll. positionSeconds is the
+// cross-device resume point, deliberately separate from scroll
+// `progress` so listening never fights reading position.
+export type ArticleTtsStatus = 'none' | 'queued' | 'rendering' | 'ready' | 'failed'
+
+export interface ArticleTts {
+  status: ArticleTtsStatus
+  // True when the cached audio is placeholder tones (no API key).
+  mock?: boolean
+  modelId?: string
+  voiceId?: string
+  outputFormat?: string
+  chars?: number
+  chunks?: number
+  durationSeconds?: number
+  estCostUsd?: number
+  cacheKey?: string
+  audioFile?: string
+  contentType?: string
+  error?: string
+  requestedAt?: Date
+  renderedAt?: Date
+  positionSeconds: number
+  positionUpdatedAt?: Date
+}
+
 export interface ArticleDoc {
   _id: Types.ObjectId
   work: Types.ObjectId
@@ -39,6 +68,7 @@ export interface ArticleDoc {
   fetchStatus: FetchStatus
   fetchError?: string
   highlights: ArticleHighlight[]
+  tts?: ArticleTts
   createdAt: Date
   updatedAt: Date
 }
@@ -53,6 +83,33 @@ const highlightSchema = new Schema<ArticleHighlight>(
     createdAt: { type: Date, default: Date.now },
   },
   { _id: true }
+)
+
+const ttsSchema = new Schema<ArticleTts>(
+  {
+    status: {
+      type: String,
+      enum: ['none', 'queued', 'rendering', 'ready', 'failed'],
+      default: 'none',
+    },
+    mock: Boolean,
+    modelId: String,
+    voiceId: String,
+    outputFormat: String,
+    chars: Number,
+    chunks: Number,
+    durationSeconds: Number,
+    estCostUsd: Number,
+    cacheKey: String,
+    audioFile: String,
+    contentType: String,
+    error: String,
+    requestedAt: Date,
+    renderedAt: Date,
+    positionSeconds: { type: Number, default: 0, min: 0 },
+    positionUpdatedAt: Date,
+  },
+  { _id: false }
 )
 
 const articleSchema = new Schema<ArticleDoc>(
@@ -86,6 +143,7 @@ const articleSchema = new Schema<ArticleDoc>(
     },
     fetchError: String,
     highlights: [highlightSchema],
+    tts: { type: ttsSchema, default: () => ({ status: 'none', positionSeconds: 0 }) },
   },
   { timestamps: true }
 )

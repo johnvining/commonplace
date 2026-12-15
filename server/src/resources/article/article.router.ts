@@ -13,6 +13,13 @@ import {
   reqRefetchArticle,
   reqUpdateArticle,
 } from './article.controllers'
+import {
+  reqGetArticleTts,
+  reqGetArticleTtsAlignment,
+  reqGetArticleTtsAudio,
+  reqPutArticleTtsPosition,
+  reqStartArticleTts,
+} from './articleTts.controllers.js'
 import { asyncWrapper } from '../../utils/requests.js'
 
 const router = Router()
@@ -36,6 +43,16 @@ router
 router.route('/by-work/:workId').get(asyncWrapper(reqGetArticleByWork, 200))
 
 router.route('/:id/refetch').post(asyncWrapper(reqRefetchArticle, 200))
+
+// Listening (TTS): start/status, alignment, audio (Range), resume
+// position. See articleTts.controllers.ts for the contract.
+router
+  .route('/:id/tts')
+  .get(asyncWrapper(reqGetArticleTts, 200))
+  .post(asyncWrapper(reqStartArticleTts, 202))
+router.route('/:id/tts/alignment').get(asyncWrapper(reqGetArticleTtsAlignment, 200))
+router.route('/:id/tts/audio').get(asyncWrapper(reqGetArticleTtsAudio, 200))
+router.route('/:id/tts/position').put(asyncWrapper(reqPutArticleTtsPosition, 200))
 router.route('/:id/highlight').post(asyncWrapper(reqCreateHighlight, 201))
 router
   .route('/:id/highlight/:highlightId')

@@ -19,6 +19,9 @@
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>fetch</string>
+		<!-- Article listening (TTS): keep AVPlayer playing with the
+		     screen locked / app backgrounded. -->
+		<string>audio</string>
 	</array>
 	<key>CFBundleURLTypes</key>
 	<array>

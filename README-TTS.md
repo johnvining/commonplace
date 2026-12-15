@@ -1,0 +1,238 @@
+# Article listening (ElevenLabs TTS)
+
+Dec 15, 2026. Merged to master and deployed to prod on johnnyserv
+Dec 15, 2026, with the ElevenLabs key in the prod server env
+(mode-600 `.env` next to the compose file, never committed).
+Research: `~/workspace/read-later-tts/report.md` on the Muse VM.
+This ports the standalone demo pipeline (`read-later-tts/demo/demo.py`)
+into Commonplace proper.
+
+**On demand only:** audio is generated only when Listen is pressed
+(`POST /api/article/:id/tts`). Saving/fetching an article never
+renders. The render is then cached, so replays are instant and free.
+Without an API key, renders are **mock** (placeholder tone blips
+timed to reading speed, labelled "Mock audio" in web and iOS UI);
+setting the key env var (below) flips new renders live.
+
+## What was built
+
+### Server (`server/src/utils/tts.ts`, `articleTts.controllers.ts`)
+
+- Spoken text: title (unless the body already opens with it) + body
+  paragraphs from stored markdown via existing `markdownToPlainText`,
+  then normalization: numbers/currency/percent/dates/years expanded to
+  words, abbreviations expanded (Dr., e.g., U.S., …), bare URLs and
+  emails dropped.
+- Chunking on sentence boundaries, ≤9,000 chars, previous/next
+  context sent to ElevenLabs per chunk.
+- Synthesis: `POST api.elevenlabs.io/v1/text-to-speech/{voice}/with-timestamps`,
+  `apply_text_normalization: auto`, character alignment collapsed to
+  word timings `{w, start, end, charStart, charEnd}` (char offsets
+  into the normalized spoken text). If the API returns no alignment,
+  the render fails with an error saying to retry with
+  `ELEVENLABS_MODEL_ID=eleven_multilingual_v2`.
+- Defaults (env-configurable): model `eleven_v4_turbo`, voice Rachel
+  `21m00Tcm4TlvDq8ikWAM` (placeholder), format `pcm_22050` (WAV;
+  sample-exact stitching, ~2.6 MB/min — see gaps).
+- Cache: audio + alignment JSON on disk under `TTS_CACHE_DIR`
+  (default `<server cwd>/tts-cache`; compose mounts the `tts-cache`
+  named volume at `/usr/src/app/tts-cache`, so renders survive
+  container rebuilds). Files are `<cacheKey>-audio.wav|mp3` +
+  `<cacheKey>-alignment.json` per article directory; cacheKey hashes
+  spoken text + model + voice + format (or mock + text), so changing
+  text/voice/model — or adding the key — re-renders, and an unchanged
+  ready render is served from cache and **never re-billed**.
+- Render state on the Article doc (`tts` subdoc): status
+  `none|queued|rendering|ready|failed`, mock flag, model/voice,
+  chars, chunks, duration, estimated cost, error, timestamps, and
+  `positionSeconds` (cross-device resume, separate from scroll
+  `progress`). Renders run async in-process; a double start cannot
+  double-bill (in-flight guard + idempotent ready check). A render
+  orphaned by a server restart sits in queued/rendering until the
+  next POST re-kicks it.
+
+### API (same auth as the rest of `/api/article`)
+
+Session JWT cookie or Bearer personal access token; mutating routes
+need `X-Requested-With: XMLHttpRequest` (web axios and iOS APIClient
+already send it).
+
+- `GET /api/article/:id/tts` — status payload: status, `mode`
+  (mock/live: what a new render would be), `mock` (what the cached
+  audio is), modelId, voiceId, chars, chunks, durationSeconds,
+  estCostUsd, error, positionSeconds, audioUrl/alignmentUrl when ready.
+- `POST /api/article/:id/tts` — start render, 202 + status. Poll GET.
+  Idempotent. Body `{force: true}` re-renders even if ready (re-bills
+  when live; no UI exposes it yet).
+- `GET /api/article/:id/tts/alignment` — bare JSON
+  `{duration, mock, words: [{w, start, end, charStart, charEnd}]}`.
+- `GET /api/article/:id/tts/audio` — audio with HTTP Range
+  (206/Content-Range/Accept-Ranges, suffix ranges, 416 when
+  unsatisfiable), correct content type, `Cache-Control: private,
+  no-transform`. **Not public**: web `<audio>` sends the cookie
+  same-origin; iOS must pass cookies explicitly (below).
+- `PUT /api/article/:id/tts/position` `{positionSeconds}` — save
+  resume point (clamped to duration).
+
+### Web (`site/ArticleListen.tsx`)
+
+Reader Listen button replaces the speechSynthesis v0: render-or-play
+with "Preparing audio…" state, poll, then player bar (play/pause,
+−15s/+15s, seek slider, time, 0.75–2× speed persisted in
+localStorage, mock label / model+cost). Highlight-as-it-reads wraps
+the current word in `mark.tts-current` and scrolls it into view;
+click-a-word seeks. Word→DOM mapping is sequential token matching
+anchored on a 3-word run (spoken title/expanded numbers don't latch
+onto body text); unmapped words don't highlight. Selection-to-highlight
+and highlight-note clicks are preserved (click-seek ignores selections
+and note marks). Resume position saves every 10s, on pause, and on
+unmount; reopening resumes. Failed renders show the server error and
+a Retry button.
+
+### iOS (`ios/Sources/CommonplaceApp/ArticleListenPlayer.swift`)
+
+There is **no Read Later article screen in the iOS tree yet**
+(`ReadView.swift` is the work-notes page), so this is the
+self-contained start-playing path to drop into the future reader:
+`ArticleListenPlayer` (ObservableObject) + `ArticleListenView`,
+constructed with the shared `APIClient`, article id, and title.
+It loads status, starts/polls renders, streams via AVPlayer with
+`AVURLAssetHTTPCookiesKey` carrying the session cookies (the app
+authenticates by httpOnly `jwt` cookie in shared HTTPCookieStorage —
+a bare AVPlayer URL would 401), sets the `.playback`/`.spokenAudio`
+audio session, installs lock-screen remote commands (play/pause/
+toggle/±15s/scrub) and Now Playing info, saves resume position, and
+publishes `words` + `currentWordIndex` for highlight-as-it-reads.
+`APIClient` gained `articleTts/startArticleTts/articleTtsAlignment/
+putArticleTtsPosition/articleTtsAudioURL/articleTtsAudioCookies`.
+`audio` added to `UIBackgroundModes` in `Commonplace-Info.plist`;
+new file added to `project.pbxproj` (both app targets) and picked up
+automatically by SwiftPM.
+
+**iOS is uncompiled** — no Xcode on johnnyserv. Syntax/API-reviewed
+only; first build may need small fixes.
+
+**What John must wire in the iOS Read Later app:** when the article
+reader screen exists, create `@StateObject ArticleListenPlayer(client:
+state.client, articleId: article.id, title: article.title)` and place
+`ArticleListenView(player:)` in the reader header. Nothing else —
+status/render/play/resume/remote controls are inside. Highlight sync
+needs the reader body to observe `player.currentWordIndex` against
+`player.words` (char offsets are into the normalized spoken text, so
+map by sequential token matching like the web, or render the spoken
+text).
+
+## Adding the API key (going live)
+
+1. Put the key where the server environment reads it. `docker-compose.yml`
+   passes `ELEVENLABS_API_KEY` (plus optional
+   `ELEVENLABS_VOICE_ID`, `ELEVENLABS_MODEL_ID`,
+   `ELEVENLABS_OUTPUT_FORMAT`) through from the shell or a mode-600
+   `.env` next to the compose file. Never commit the key.
+2. Recreate/restart the server container so it picks up the env.
+   That is the only change: status `mode` flips mock→live, existing
+   mock renders have different cache keys, so the next Listen press
+   on each article renders live (~$1.20 per typical 30k-char article
+   on v4 Turbo) and caches it.
+3. First live run verifies, in order:
+   - **Timestamps on v4 Turbo** (unverified in research): if the API
+     returns no alignment, the render fails with an error naming the
+     fix — set `ELEVENLABS_MODEL_ID=eleven_multilingual_v2`, restart,
+     press Listen again ($2.40/article).
+   - **Highlight sync** across chunk joins on a long article
+     (chunks are 9k chars ≈ 10 min).
+   - **Long-form drift** (pacing/energy past ~800 words) and
+     number/date handling on a real article.
+   - **Voice choice**: Rachel is a placeholder; A/B premade voices
+     via `ELEVENLABS_VOICE_ID` (each voice caches separately).
+
+## Costs
+
+v4 Turbo $0.04/1k chars ≈ $1.20 per 30k-char article, ~$36/month at
+30 articles. v4 / Multilingual v2 double that. Cached replays are
+free; `estCostUsd` is recorded per render and shown in the web
+player. Mock renders cost $0.
+
+## Verification done (Dec 15, 2026)
+
+- Server unit tests: `npx vitest run test/articleTts.test.js
+  test/articleFetch.test.js test/articleSaveToken.test.js` in the
+  trial server container — **50/50 passed** (17 new TTS tests:
+  normalization, chunking, alignment merge, mock render/stitch,
+  config/cache-key). Full server suite not run.
+- Server typecheck: 16 errors, same as the pre-existing baseline,
+  none in TTS files. Site typecheck: clean. Site article tests:
+  15/15. Site build: trial image builds; bundle contains the player.
+  `style.css` regenerated with sass from `style.scss`.
+- End-to-end against the trial (scripted HTTP, real article saved
+  via `POST /api/article`): unauthenticated TTS status 401; status
+  none→queued→ready in mock mode; idempotent re-POST (same
+  renderedAt, no re-render); alignment 139 words, monotonic starts,
+  normalized date/currency present, URL absent; audio full 200
+  `audio/wav` RIFF 2,909,262 bytes; Range `bytes=1000-1999` → 206,
+  exact slice; suffix range → 206; unsatisfiable → 416; position
+  PUT/GET round-trip 12.5s, negative rejected 400; article payload
+  carries TTS summary without cache internals; `/articles` and
+  `/article/:id` serve 200 from the trial site. Two bugs found and
+  fixed by this pass: asyncWrapper JSON-wrapping the audio stream
+  (fixed with flushHeaders) and month-name off-by-one in numeric
+  dates.
+
+## Known gaps
+
+- iOS uncompiled (above); no iOS article reader screen to attach to yet.
+- Live ElevenLabs path verified 2026-12-15 on the trial (see Live
+  verification at the end): Turbo timestamps yes. Long-form drift
+  and voice quality still unchecked.
+- WAV cache size: pcm_22050 is ~2.6 MB/min (~86 MB per 33-min
+  article). Fine for a trial; before heavy use, either transcode to
+  Opus/MP3 server-side after stitching (keeps exact offsets) or set
+  `ELEVENLABS_OUTPUT_FORMAT=mp3_44100_128` (~1 MB/min, small
+  highlight drift risk across chunks). No cache eviction yet.
+- Render queue is in-process and sequential per article; no global
+  concurrency limit or retry/backoff on ElevenLabs 429/5xx (a failed
+  render is one Listen press to retry).
+- Listening position does not update reading `progress` or
+  auto-archive; the two positions are independent by design.
+- Web highlight mapping can miss words around heavy markup/captions;
+  unmapped words simply don't highlight. Click-seek only lands on
+  mapped words.
+- Old cache files for superseded renders (text/voice changes) are
+  not cleaned up.
+
+## Files changed
+
+New: `server/src/utils/tts.ts`,
+`server/src/resources/article/articleTts.controllers.ts`,
+`server/test/articleTts.test.js`, `site/ArticleListen.tsx`,
+`ios/Sources/CommonplaceApp/ArticleListenPlayer.swift`,
+`README-TTS.md` (this file).
+
+Modified: `server/src/resources/article/article.model.ts` (tts
+subdoc), `article.router.ts` (tts routes), `article.controllers.ts`
+(export helpers, sanitize tts in serialize), `site/Article.tsx`
+(Listen player replaces speechSynthesis v0), `site/Database.ts`
+(TTS API + types), `site/style.scss` + `style.css`/`style.css.map`
+(player styles), `ios/Sources/CommonplaceKit/APIClient.swift` (TTS
+client), `ios/Commonplace-Info.plist` (audio background mode),
+`ios/Commonplace.xcodeproj/project.pbxproj` (new file in both
+targets), `docker-compose.yml` (tts-cache volume + ElevenLabs env
+passthrough), `.gitignore` (tts-cache, `.env`).
+
+## Live verification (2026-12-15)
+
+First live render run on the trial instance (seeded article
+"Listening to Articles"):
+
+- `eleven_v4_turbo` + Rachel placeholder voice, mode live, mock
+  false. 850 chars, 1 chunk, 52.8 s audio, est. cost $0.034,
+  rendered in ~7 s (requested 19:56:31Z, ready 19:56:38Z).
+- **Timestamps: yes.** v4 Turbo returned alignment: 139 words,
+  monotonic, first "Listening" 0.00–0.40 s, last "off."
+  52.32–52.88 s (last word end 0.08 s past the 52.8 s duration).
+  No Multilingual v2 fallback needed for timestamps.
+- Audio: 200 `audio/wav`, 2,328,524 bytes RIFF; Range
+  `bytes=1000-1999` → 206, exact slice. Repeat POST idempotent
+  (same renderedAt, no re-render). Web reader 200.
+- Still unverified live: long-form drift / highlight sync across
+  chunk joins on a full-length article, voice choice.

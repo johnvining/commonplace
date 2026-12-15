@@ -26,6 +26,10 @@ services:
     volumes:
       - ./server/:/usr/src/app
       - image-store:/usr/src/app/image-store
+      # Article listening (TTS) audio+alignment cache; a named volume
+      # so renders survive container rebuilds (re-rendering live
+      # audio re-bills ElevenLabs).
+      - tts-cache:/usr/src/app/tts-cache
       - /usr/src/app/node_modules
     ports:
       - "3000:3000"
@@ -33,6 +37,15 @@ services:
       - mongo
     environment:
       - NODE_ENV=production
+      # ElevenLabs TTS (article listening). Empty key = mock audio.
+      # Set ELEVENLABS_API_KEY in the shell/.env next to this file
+      # (mode 600) and recreate the server container to go live;
+      # see README-TTS.md.
+      - ELEVENLABS_API_KEY=${ELEVENLABS_API_KEY:-}
+      - ELEVENLABS_VOICE_ID=${ELEVENLABS_VOICE_ID:-}
+      - ELEVENLABS_MODEL_ID=${ELEVENLABS_MODEL_ID:-}
+      - ELEVENLABS_OUTPUT_FORMAT=${ELEVENLABS_OUTPUT_FORMAT:-}
+      - TTS_CACHE_DIR=/usr/src/app/tts-cache
     networks:
       - app-network
   mongo:
@@ -67,6 +80,7 @@ networks:
 
 volumes:
   image-store:
+  tts-cache:
   mongo-data:
   node_modules:
   web-root:

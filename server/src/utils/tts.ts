@@ -1,0 +1,650 @@
+import { createHash } from 'crypto'
+import { promises as fs } from 'fs'
+import path from 'path'
+import { markdownToPlainText } from './articleFetch.js'
+
+// Article listening (read-later TTS). Port of the Dec 15 2026 standalone
+// demo (~/workspace/read-later-tts/demo/demo.py): normalize -> chunk on
+// sentence boundaries -> synthesize per chunk with character alignment ->
+// stitch audio -> merge alignment into word timings -> cache per article.
+//
+// Provider: ElevenLabs with-timestamps endpoint. The API key comes from
+// the server environment only (ELEVENLABS_API_KEY); it is never stored in
+// the database, logged, or sent anywhere but api.elevenlabs.io. With no
+// key (or TTS_MOCK=1) renders are MOCK: placeholder tone blips timed to
+// reading speed with synthetic alignment, clearly labelled as mock in
+// the status payload and both UIs. Everything else — chunking,
+// stitching, caching, highlighting, seeking — is the real pipeline, so
+// going live is only setting the env var and restarting the server.
+
+export const DEFAULT_VOICE_ID = '21m00Tcm4TlvDq8ikWAM' // Rachel, premade placeholder
+export const DEFAULT_MODEL_ID = 'eleven_v4_turbo'
+export const DEFAULT_OUTPUT_FORMAT = 'pcm_22050'
+export const CHUNK_CHARS = 9000
+
+// $ per 1k chars, list prices from the Dec 15 2026 research report.
+const PRICE_PER_1K: Record<string, number> = {
+  eleven_v4_turbo: 0.04,
+  eleven_v4: 0.08,
+  eleven_multilingual_v2: 0.08,
+  eleven_flash_v2_5: 0.04,
+}
+
+export interface TtsConfig {
+  apiKey: string | null
+  voiceId: string
+  modelId: string
+  outputFormat: string
+  mock: boolean
+  cacheDir: string
+}
+
+export function ttsConfig(env: NodeJS.ProcessEnv = process.env): TtsConfig {
+  const apiKey = env.ELEVENLABS_API_KEY?.trim() || null
+  return {
+    apiKey,
+    voiceId: env.ELEVENLABS_VOICE_ID?.trim() || DEFAULT_VOICE_ID,
+    modelId: env.ELEVENLABS_MODEL_ID?.trim() || DEFAULT_MODEL_ID,
+    outputFormat: env.ELEVENLABS_OUTPUT_FORMAT?.trim() || DEFAULT_OUTPUT_FORMAT,
+    // No key means mock. TTS_MOCK=1 forces mock even with a key, so a
+    // trial instance can never bill by accident.
+    mock: !apiKey || env.TTS_MOCK === '1',
+    // Survives container rebuilds when this is a mounted volume (see
+    // docker-compose.yml tts-cache). Default sits next to image-store.
+    cacheDir: env.TTS_CACHE_DIR?.trim() || path.join(process.cwd(), 'tts-cache'),
+  }
+}
+
+export interface TtsWord {
+  w: string
+  start: number
+  end: number
+  // Character offsets into the normalized spoken text (see
+  // spokenTextForArticle), so a client can map a word back to the
+  // text it rendered. Normalized words (expanded numbers etc.) may
+  // not appear verbatim in the article body; clients skip those.
+  charStart: number
+  charEnd: number
+}
+
+export interface TtsAlignment {
+  duration: number
+  mock: boolean
+  words: TtsWord[]
+}
+
+export interface TtsRenderResult {
+  audio: Buffer
+  audioFile: string
+  contentType: string
+  alignment: TtsAlignment
+  chars: number
+  chunks: number
+  durationSeconds: number
+  estCostUsd: number
+  mock: boolean
+  modelId: string | null
+  voiceId: string | null
+  outputFormat: string
+  cacheKey: string
+}
+
+// ---------------------------------------------------------------- text
+
+const ONES = [
+  'zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight',
+  'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen',
+  'sixteen', 'seventeen', 'eighteen', 'nineteen',
+]
+const TENS = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety']
+
+export function numberToWords(n: number): string {
+  if (!Number.isFinite(n)) return String(n)
+  if (n < 0) return 'minus ' + numberToWords(-n)
+  if (n < 20) return ONES[n]
+  if (n < 100) {
+    const rest = n % 10
+    return TENS[Math.floor(n / 10)] + (rest ? '-' + ONES[rest] : '')
+  }
+  if (n < 1000) {
+    const rest = n % 100
+    return ONES[Math.floor(n / 100)] + ' hundred' + (rest ? ' ' + numberToWords(rest) : '')
+  }
+  const scales: Array<[number, string]> = [
+    [1_000_000_000, 'billion'],
+    [1_000_000, 'million'],
+    [1_000, 'thousand'],
+  ]
+  for (const [value, name] of scales) {
+    if (n >= value) {
+      const rest = n % value
+      return (
+        numberToWords(Math.floor(n / value)) +
+        ' ' +
+        name +
+        (rest ? ' ' + numberToWords(rest) : '')
+      )
+    }
+  }
+  return String(n)
+}
+
+function yearToWords(year: number): string {
+  if (year >= 2000 && year < 2010) return 'two thousand' + (year % 100 ? ' ' + ONES[year % 100] : '')
+  if (year >= 2010 && year < 2100) return 'twenty ' + numberToWords(year % 100)
+  if (year >= 1100 && year < 2000) {
+    const rest = year % 100
+    return numberToWords(Math.floor(year / 100)) + (rest ? ' ' + (rest < 10 ? 'oh ' + ONES[rest] : numberToWords(rest)) : ' hundred')
+  }
+  return numberToWords(year)
+}
+
+const MONTHS: Record<string, string> = {
+  jan: 'January', feb: 'February', mar: 'March', apr: 'April', may: 'May',
+  jun: 'June', jul: 'July', aug: 'August', sep: 'September', sept: 'September',
+  oct: 'October', nov: 'November', dec: 'December',
+  january: 'January', february: 'February', march: 'March', april: 'April',
+  june: 'June', july: 'July', august: 'August', september: 'September',
+  october: 'October', november: 'November', december: 'December',
+}
+
+const MONTH_NAMES = [
+  'January', 'February', 'March', 'April', 'May', 'June', 'July',
+  'August', 'September', 'October', 'November', 'December',
+]
+
+const ORDINALS: Record<string, string> = {
+  one: 'first', two: 'second', three: 'third', five: 'fifth', eight: 'eighth',
+  nine: 'ninth', twelve: 'twelfth',
+}
+function ordinalWords(n: number): string {
+  const words = numberToWords(n)
+  const parts = words.split(/([\s-])/)
+  const last = parts[parts.length - 1]
+  if (ORDINALS[last]) parts[parts.length - 1] = ORDINALS[last]
+  else if (last.endsWith('y')) parts[parts.length - 1] = last.slice(0, -1) + 'ieth'
+  else parts[parts.length - 1] = last + 'th'
+  return parts.join('')
+}
+
+const ABBREVIATIONS: Array<[RegExp, string]> = [
+  [/\bDr\./g, 'Doctor'],
+  [/\bMr\./g, 'Mister'],
+  [/\bMrs\./g, 'Missus'],
+  [/\bMs\./g, 'Miss'],
+  [/\bProf\./g, 'Professor'],
+  [/\bSt\./g, 'Saint'],
+  [/\bvs\./gi, 'versus'],
+  [/\betc\./gi, 'etcetera'],
+  [/\be\.g\./gi, 'for example'],
+  [/\bi\.e\./gi, 'that is'],
+  [/\bapprox\./gi, 'approximately'],
+  [/\bFig\./g, 'Figure'],
+  [/\bNo\.\s*(?=\d)/g, 'number '],
+  [/\bU\.S\.A?\./g, 'U S'],
+  [/\bU\.K\./g, 'U K'],
+  [/\bD\.C\./g, 'D C'],
+]
+
+// Spoken form of plain text: expand what a voice would otherwise
+// misread. ElevenLabs also gets apply_text_normalization=auto, but
+// doing it here keeps mock and live renders aligned to the same text
+// (and the alignment offsets meaningful to clients).
+export function normalizeForSpeech(text: string): string {
+  let out = text.replace(/\r\n/g, '\n')
+  // Bare URLs and emails are not speakable prose.
+  out = out.replace(/https?:\/\/\S+/g, ' ')
+  out = out.replace(/\bwww\.\S+/g, ' ')
+  out = out.replace(/\b[\w.+-]+@[\w-]+\.[\w.]+\b/g, ' ')
+  for (const [pattern, replacement] of ABBREVIATIONS) {
+    out = out.replace(pattern, replacement)
+  }
+  // Dates: December 15, 2026 / Dec. 15 2026
+  out = out.replace(
+    /\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b/g,
+    (_m, month: string, day: string, year: string) =>
+      `${MONTHS[month.toLowerCase()]} ${ordinalWords(Number(day))}, ${yearToWords(Number(year))}`
+  )
+  // Dates: 12/15/2026 (US order, matching the rest of the app)
+  out = out.replace(/\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/g, (_m, m: string, d: string, y: string) => {
+    const month = MONTH_NAMES[Number(m) - 1]
+    return month ? `${month} ${ordinalWords(Number(d))}, ${yearToWords(Number(y))}` : _m
+  })
+  // Currency: $1,200.50 / $5 / $2.5 million
+  out = out.replace(
+    /\$([\d,]+(?:\.\d+)?)\s*(million|billion|thousand)?\b/gi,
+    (_m, amount: string, scale?: string) => {
+      const value = Number(amount.replace(/,/g, ''))
+      if (scale) return `${decimalToWords(amount)} ${scale.toLowerCase()} dollars`
+      const dollars = Math.floor(value)
+      const cents = Math.round((value - dollars) * 100)
+      let spoken = `${numberToWords(dollars)} ${dollars === 1 ? 'dollar' : 'dollars'}`
+      if (cents) spoken += ` and ${numberToWords(cents)} ${cents === 1 ? 'cent' : 'cents'}`
+      return spoken
+    }
+  )
+  // Percent: 12.5%
+  out = out.replace(/([\d,]+(?:\.\d+)?)\s*%/g, (_m, amount: string) =>
+    `${decimalToWords(amount)} percent`
+  )
+  // Standalone years read as years, not quantities.
+  out = out.replace(/\b(1[1-9]\d\d|20\d\d)\b/g, (m) => yearToWords(Number(m)))
+  // Remaining numbers (comma-grouped, decimals, plain integers).
+  out = out.replace(/\b\d[\d,]*(?:\.\d+)?\b/g, (m) => decimalToWords(m))
+  out = out.replace(/[ \t]+/g, ' ')
+  out = out.replace(/\n{3,}/g, '\n\n')
+  // Tidy spaces left where URLs/emails were removed.
+  out = out.replace(/ +([.,!?;:])/g, '$1')
+  return out.trim()
+}
+
+function decimalToWords(amount: string): string {
+  const clean = amount.replace(/,/g, '')
+  if (!clean.includes('.')) return numberToWords(Number(clean))
+  const [whole, fraction] = clean.split('.')
+  const digits = fraction.split('').map((d) => ONES[Number(d)]).join(' ')
+  return `${numberToWords(Number(whole))} point ${digits}`
+}
+
+// The exact text that will be synthesized for an article: title first
+// (as the web v0 Listen button did), then the body paragraphs.
+export function spokenTextForArticle(article: {
+  title?: string | null
+  markdown?: string | null
+}): string {
+  const { paragraphs } = markdownToPlainText(article.markdown ?? '')
+  const title = article.title?.trim()
+  // Extracted markdown often opens with the title as a heading;
+  // don't speak it twice.
+  const titleInBody =
+    title &&
+    paragraphs[0]?.toLowerCase().replace(/[^a-z0-9 ]/g, '') ===
+      title.toLowerCase().replace(/[^a-z0-9 ]/g, '')
+  const parts = [...(title && !titleInBody ? [title] : []), ...paragraphs]
+  return normalizeForSpeech(parts.join('\n\n'))
+}
+
+// Split on sentence boundaries into chunks of at most `limit` chars.
+// Smaller chunks limit long-form drift and let previous/next context
+// smooth the joins. Paragraph breaks become sentence breaks.
+export function chunkText(text: string, limit: number = CHUNK_CHARS): string[] {
+  const sentences = text
+    .replace(/\n+/g, ' ')
+    .split(/(?<=[.!?])\s+/)
+  const chunks: string[] = []
+  let cur = ''
+  const flush = () => {
+    if (cur) chunks.push(cur)
+    cur = ''
+  }
+  for (let sentence of sentences) {
+    sentence = sentence.trim()
+    if (!sentence) continue
+    if (sentence.length > limit) {
+      // Pathological sentence: hard-split on words.
+      flush()
+      while (sentence.length > limit) {
+        const cut = sentence.lastIndexOf(' ', limit)
+        const at = cut > 0 ? cut : limit
+        chunks.push(sentence.slice(0, at))
+        sentence = sentence.slice(at + 1)
+      }
+    }
+    if (cur && cur.length + 1 + sentence.length > limit) {
+      flush()
+      cur = sentence
+    } else {
+      cur = cur ? `${cur} ${sentence}` : sentence
+    }
+  }
+  flush()
+  return chunks
+}
+
+// ------------------------------------------------------------- alignment
+
+export interface CharAlignment {
+  characters: string[]
+  character_start_times_seconds: number[]
+  character_end_times_seconds: number[]
+}
+
+// Collapse character alignment into word timings. `timeOffset` is the
+// chunk's start in the stitched audio; `charOffset` is the chunk's
+// start in the normalized spoken text. Chunks are joined with a single
+// space in spoken-text coordinates (see renderTts), matching how
+// chunkText joins sentences.
+export function wordsFromAlignment(
+  align: CharAlignment,
+  timeOffset: number,
+  charOffset: number
+): TtsWord[] {
+  const words: TtsWord[] = []
+  let cur: TtsWord | null = null
+  const chars = align.characters ?? []
+  const starts = align.character_start_times_seconds ?? []
+  const ends = align.character_end_times_seconds ?? []
+  for (let i = 0; i < chars.length; i++) {
+    const ch = chars[i]
+    if (/\s/.test(ch)) {
+      if (cur) {
+        words.push(cur)
+        cur = null
+      }
+    } else if (!cur) {
+      cur = {
+        w: ch,
+        start: round3(timeOffset + (starts[i] ?? 0)),
+        end: round3(timeOffset + (ends[i] ?? starts[i] ?? 0)),
+        charStart: charOffset + i,
+        charEnd: charOffset + i + 1,
+      }
+    } else {
+      cur.w += ch
+      cur.end = round3(timeOffset + (ends[i] ?? starts[i] ?? 0))
+      cur.charEnd = charOffset + i + 1
+    }
+  }
+  if (cur) words.push(cur)
+  return words
+}
+
+const round3 = (n: number) => Math.round(n * 1000) / 1000
+
+export function ttsCacheKey(text: string, config: TtsConfig): string {
+  const source = config.mock
+    ? `mock\n${text}`
+    : `${config.modelId}\n${config.voiceId}\n${config.outputFormat}\n${text}`
+  return createHash('sha256').update(source).digest('hex').slice(0, 16)
+}
+
+// ------------------------------------------------------------- synthesis
+
+const MOCK_RATE = 22050 // Hz, mono 16-bit
+
+function wavBuffer(pcm: Buffer, sampleRate: number): Buffer {
+  const header = Buffer.alloc(44)
+  header.write('RIFF', 0)
+  header.writeUInt32LE(36 + pcm.length, 4)
+  header.write('WAVE', 8)
+  header.write('fmt ', 12)
+  header.writeUInt32LE(16, 16) // fmt chunk size
+  header.writeUInt16LE(1, 20) // PCM
+  header.writeUInt16LE(1, 22) // mono
+  header.writeUInt32LE(sampleRate, 24)
+  header.writeUInt32LE(sampleRate * 2, 28) // byte rate
+  header.writeUInt16LE(2, 32) // block align
+  header.writeUInt16LE(16, 34) // bits per sample
+  header.write('data', 36)
+  header.writeUInt32LE(pcm.length, 40)
+  return Buffer.concat([header, pcm])
+}
+
+// Extract the PCM payload + sample rate from a canonical WAV buffer
+// (the ones wavBuffer and the live PCM path produce).
+export function wavPcm(wav: Buffer): { pcm: Buffer; sampleRate: number } {
+  if (wav.length < 44 || wav.toString('ascii', 0, 4) !== 'RIFF') {
+    throw new Error('Not a WAV buffer')
+  }
+  const sampleRate = wav.readUInt32LE(24)
+  // Walk chunks to the data chunk rather than assuming offset 44.
+  let offset = 12
+  while (offset + 8 <= wav.length) {
+    const id = wav.toString('ascii', offset, offset + 4)
+    const size = wav.readUInt32LE(offset + 4)
+    if (id === 'data') {
+      return { pcm: wav.subarray(offset + 8, offset + 8 + size), sampleRate }
+    }
+    offset += 8 + size + (size % 2)
+  }
+  throw new Error('WAV buffer has no data chunk')
+}
+
+export function stitchAudio(
+  parts: Buffer[],
+  outputFormat: string,
+  mock: boolean
+): { audio: Buffer; audioFile: string; contentType: string } {
+  if (mock || outputFormat.startsWith('pcm_')) {
+    // WAV parts re-framed sample-exact, so word offsets stay true.
+    const decoded = parts.map(wavPcm)
+    const sampleRate = decoded[0]?.sampleRate ?? MOCK_RATE
+    const pcm = Buffer.concat(decoded.map((d) => d.pcm))
+    return { audio: wavBuffer(pcm, sampleRate), audioFile: 'audio.wav', contentType: 'audio/wav' }
+  }
+  // MP3 parts concatenated; browsers and AVPlayer play this fine, but
+  // word offsets come from alignment end times, so a small drift can
+  // accumulate across chunks. PCM (the default) avoids that.
+  return { audio: Buffer.concat(parts), audioFile: 'audio.mp3', contentType: 'audio/mpeg' }
+}
+
+interface ChunkResult {
+  audio: Buffer
+  alignment: CharAlignment
+  duration: number
+}
+
+// Placeholder audio: a soft tone blip per word, timed ~150 wpm.
+// Deterministic pitch from the word's characters.
+export function mockChunk(text: string): ChunkResult {
+  const words = text.split(/\s+/).filter(Boolean)
+  const frames: number[] = []
+  const chars: string[] = []
+  const starts: number[] = []
+  const ends: number[] = []
+  let t = 0
+  words.forEach((word, i) => {
+    const dur = 0.16 + 0.045 * word.length
+    const gap = /[.!?]$/.test(word) ? 0.28 : 0.07
+    const hash = [...word].reduce((sum, ch) => sum + ch.charCodeAt(0), 0)
+    const freq = 320 + (hash % 5) * 60
+    const n = Math.floor(dur * MOCK_RATE)
+    for (let j = 0; j < n; j++) {
+      const env = Math.sin((Math.PI * j) / n)
+      frames.push(Math.floor(6000 * env * Math.sin((2 * Math.PI * freq * j) / MOCK_RATE)))
+    }
+    const gapFrames = Math.floor(gap * MOCK_RATE)
+    for (let j = 0; j < gapFrames; j++) frames.push(0)
+    for (let k = 0; k < word.length; k++) {
+      chars.push(word[k])
+      starts.push(t + (dur * k) / word.length)
+      ends.push(t + (dur * (k + 1)) / word.length)
+    }
+    if (i < words.length - 1) {
+      chars.push(' ')
+      starts.push(t + dur)
+      ends.push(t + dur + gap)
+    }
+    t += dur + gap
+  })
+  const pcm = Buffer.alloc(frames.length * 2)
+  frames.forEach((sample, i) => pcm.writeInt16LE(sample, i * 2))
+  return {
+    audio: wavBuffer(pcm, MOCK_RATE),
+    alignment: {
+      characters: chars,
+      character_start_times_seconds: starts,
+      character_end_times_seconds: ends,
+    },
+    duration: t,
+  }
+}
+
+async function liveChunk(
+  text: string,
+  prevText: string,
+  nextText: string,
+  config: TtsConfig
+): Promise<ChunkResult> {
+  const body: Record<string, unknown> = {
+    text,
+    model_id: config.modelId,
+    apply_text_normalization: 'auto',
+  }
+  if (prevText) body.previous_text = prevText.slice(-300)
+  if (nextText) body.next_text = nextText.slice(0, 300)
+  const url =
+    `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(config.voiceId)}` +
+    `/with-timestamps?output_format=${encodeURIComponent(config.outputFormat)}`
+  let response: Response
+  try {
+    response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'xi-api-key': config.apiKey as string,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(300_000),
+    })
+  } catch (e) {
+    throw new Error(`ElevenLabs request failed: ${(e as Error).message}`)
+  }
+  if (!response.ok) {
+    const detail = (await response.text().catch(() => '')).slice(0, 500)
+    throw new Error(`ElevenLabs HTTP ${response.status}: ${detail}`)
+  }
+  const payload = (await response.json()) as {
+    audio_base64?: string
+    alignment?: CharAlignment
+    normalized_alignment?: CharAlignment
+  }
+  if (!payload.audio_base64) throw new Error('ElevenLabs returned no audio')
+  const alignment = payload.normalized_alignment ?? payload.alignment
+  if (!alignment) {
+    // The one unverified thing in the research: with-timestamps on
+    // v4 Turbo. Say exactly how to recover, as the demo did.
+    throw new Error(
+      `ElevenLabs returned no alignment — timestamps may not be supported ` +
+        `on model ${config.modelId}. Retry with ` +
+        `ELEVENLABS_MODEL_ID=eleven_multilingual_v2 (set it in the server ` +
+        `environment and restart, then render again).`
+    )
+  }
+  let audio: Buffer = Buffer.from(payload.audio_base64, 'base64')
+  let duration: number
+  if (config.outputFormat.startsWith('pcm_')) {
+    const rate = Number(config.outputFormat.split('_')[1]) || 22050
+    duration = audio.length / (rate * 2) // mono 16-bit
+    audio = wavBuffer(audio, rate)
+  } else {
+    const ends = alignment.character_end_times_seconds
+    duration = ends.length ? ends[ends.length - 1] : 0
+  }
+  return { audio, alignment, duration }
+}
+
+// Render the full spoken text. Pure with respect to the database and
+// disk: the controller owns status and cache files.
+export async function renderTts(
+  text: string,
+  config: TtsConfig,
+  onChunk?: (done: number, total: number) => void
+): Promise<TtsRenderResult> {
+  const chunks = chunkText(text)
+  if (!chunks.length) throw new Error('Article has no speakable text')
+  const parts: Buffer[] = []
+  const words: TtsWord[] = []
+  let timeOffset = 0
+  let charOffset = 0
+  for (let i = 0; i < chunks.length; i++) {
+    const chunk = config.mock
+      ? mockChunk(chunks[i])
+      : await liveChunk(
+          chunks[i],
+          i > 0 ? chunks[i - 1] : '',
+          i + 1 < chunks.length ? chunks[i + 1] : '',
+          config
+        )
+    parts.push(chunk.audio)
+    words.push(...wordsFromAlignment(chunk.alignment, timeOffset, charOffset))
+    timeOffset += chunk.duration
+    // Chunks join with one space in spoken-text coordinates. (The
+    // alignment's own characters are what charStart/charEnd index;
+    // when ElevenLabs normalizes further, normalized_alignment is
+    // preferred above, so offsets track the spoken form.)
+    charOffset += chunks[i].length + 1
+    onChunk?.(i + 1, chunks.length)
+  }
+  const { audio, audioFile, contentType } = stitchAudio(parts, config.outputFormat, config.mock)
+  const durationSeconds = Math.round(timeOffset * 100) / 100
+  return {
+    audio,
+    audioFile,
+    contentType,
+    alignment: { duration: durationSeconds, mock: config.mock, words },
+    chars: text.length,
+    chunks: chunks.length,
+    durationSeconds,
+    estCostUsd: config.mock
+      ? 0
+      : Math.round((text.length / 1000) * (PRICE_PER_1K[config.modelId] ?? 0.08) * 10000) / 10000,
+    mock: config.mock,
+    modelId: config.mock ? null : config.modelId,
+    voiceId: config.mock ? null : config.voiceId,
+    outputFormat: config.mock ? 'mock' : config.outputFormat,
+    cacheKey: ttsCacheKey(text, config),
+  }
+}
+
+// ------------------------------------------------------------- cache I/O
+
+export function ttsArticleDir(config: TtsConfig, articleId: string): string {
+  return path.join(config.cacheDir, articleId)
+}
+
+export function ttsAudioPath(
+  config: TtsConfig,
+  articleId: string,
+  cacheKey: string,
+  audioFile: string
+): string {
+  return path.join(ttsArticleDir(config, articleId), `${cacheKey}-${audioFile}`)
+}
+
+export function ttsAlignmentPath(
+  config: TtsConfig,
+  articleId: string,
+  cacheKey: string
+): string {
+  return path.join(ttsArticleDir(config, articleId), `${cacheKey}-alignment.json`)
+}
+
+async function writeAtomic(file: string, data: Buffer | string): Promise<void> {
+  await fs.mkdir(path.dirname(file), { recursive: true })
+  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`
+  await fs.writeFile(tmp, data)
+  await fs.rename(tmp, file)
+}
+
+export async function writeTtsCache(
+  config: TtsConfig,
+  articleId: string,
+  result: TtsRenderResult
+): Promise<void> {
+  await writeAtomic(
+    ttsAudioPath(config, articleId, result.cacheKey, result.audioFile),
+    result.audio
+  )
+  await writeAtomic(
+    ttsAlignmentPath(config, articleId, result.cacheKey),
+    JSON.stringify(result.alignment)
+  )
+}
+
+export async function ttsCacheExists(
+  config: TtsConfig,
+  articleId: string,
+  cacheKey: string,
+  audioFile: string
+): Promise<boolean> {
+  try {
+    await Promise.all([
+      fs.access(ttsAudioPath(config, articleId, cacheKey, audioFile)),
+      fs.access(ttsAlignmentPath(config, articleId, cacheKey)),
+    ])
+    return true
+  } catch {
+    return false
+  }
+}

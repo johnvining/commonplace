@@ -618,6 +618,14 @@ export interface Article {
   publishedAt?: string | null
   // Set on the save response when the URL was already in the queue.
   existed?: boolean
+  // Listening render summary (full contract: getArticleTts).
+  tts?: {
+    status: ArticleTtsStatus | string
+    mock: boolean
+    durationSeconds?: number | null
+    positionSeconds: number
+    error?: string | null
+  } | null
 }
 
 // The article endpoints may return the record bare, wrapped in the
@@ -766,4 +774,81 @@ export async function createArticleSaveToken(): Promise<ArticleSaveTokenStatus> 
 export async function deleteArticleSaveToken(): Promise<ArticleSaveTokenStatus> {
   const response = await axios.delete(url_api + 'article/save-token')
   return saveTokenFromResponse(response.data)
+}
+
+// Listening (TTS): server-rendered audio for an article, cached
+// server-side. POST starts a render (idempotent — a ready render of
+// the same text/voice/model returns at once and never re-bills);
+// poll GET until status is ready/failed. Without a server API key
+// the audio is mock placeholder tones and `mock` says so.
+export type ArticleTtsStatus = 'none' | 'queued' | 'rendering' | 'ready' | 'failed'
+
+export interface ArticleTts {
+  articleId: string
+  status: ArticleTtsStatus
+  mode: 'mock' | 'live'
+  mock: boolean
+  modelId?: string | null
+  voiceId?: string | null
+  chars?: number | null
+  chunks?: number | null
+  durationSeconds?: number | null
+  estCostUsd?: number | null
+  error?: string | null
+  positionSeconds: number
+  audioUrl?: string | null
+  alignmentUrl?: string | null
+}
+
+export interface ArticleTtsWord {
+  w: string
+  start: number
+  end: number
+  charStart: number
+  charEnd: number
+}
+
+export interface ArticleTtsAlignment {
+  duration: number
+  mock: boolean
+  words: ArticleTtsWord[]
+}
+
+function ttsFromResponse(data: any): ArticleTts {
+  const body = data?.data && typeof data.data === 'object' ? data.data : data
+  return body as ArticleTts
+}
+
+export async function getArticleTts(id: string): Promise<ArticleTts> {
+  const response = await axios.get(url_api + 'article/' + id + '/tts')
+  return ttsFromResponse(response.data)
+}
+
+export async function startArticleTts(id: string): Promise<ArticleTts> {
+  const response = await axios.post(url_api + 'article/' + id + '/tts', {})
+  return ttsFromResponse(response.data)
+}
+
+export async function getArticleTtsAlignment(
+  id: string,
+): Promise<ArticleTtsAlignment> {
+  const response = await axios.get(url_api + 'article/' + id + '/tts/alignment')
+  return response.data as ArticleTtsAlignment
+}
+
+export async function putArticleTtsPosition(
+  id: string,
+  positionSeconds: number,
+): Promise<ArticleTts> {
+  const response = await axios.put(url_api + 'article/' + id + '/tts/position', {
+    positionSeconds,
+  })
+  return ttsFromResponse(response.data)
+}
+
+// Same-origin audio URL for <audio>: the session cookie rides along
+// automatically. (iOS cannot do this with a bare AVPlayer URL — it
+// passes the cookies explicitly; see ArticleListenPlayer.swift.)
+export function articleTtsAudioUrl(id: string): string {
+  return url_api + 'article/' + id + '/tts/audio'
 }

@@ -4,6 +4,7 @@
 /server/csvin.csv
 /server/dist/
 /server/image-store/
+/server/tts-cache/
 /server/input.csv
 /server/node_modules/
 /site/.cache/
@@ -17,6 +18,7 @@ server/src/config/prodconfig.js
 site/.env.development
 site/.env.production
 server/.env
+.env.tts-trial
 
 # Parity harness generated output (U15)
 /site/test-results/
@@ -25,3 +27,4 @@ server/.env
 /parity/diff-results.json
 /parity/shots/*
 !/parity/shots/.gitkeep
+.env
