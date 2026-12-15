@@ -39,6 +39,7 @@ enum RDS {
     /// Web mark: #f6e27a light, #66591c dark.
     static let markUI = dynamicUI(light: (246 / 255, 226 / 255, 122 / 255), dark: (102 / 255, 89 / 255, 28 / 255))
     static let inkUI = dynamicUI(light: (0.106, 0.106, 0.102), dark: (0.894, 0.894, 0.878))
+    static let backgroundUI = dynamicUI(light: (0.984, 0.984, 0.980), dark: (0.067, 0.071, 0.078))
     static let mutedUI = dynamicUI(light: (0.431, 0.431, 0.420), dark: (0.608, 0.608, 0.588))
     static let accentUI = dynamicUI(light: (0.145, 0.341, 0.788), dark: (0.494, 0.643, 1.0))
     static let hairlineUI = dynamicUI(light: (0.906, 0.906, 0.890), dark: (0.149, 0.153, 0.165))

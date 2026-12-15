@@ -5,8 +5,9 @@ import SwiftUI
 /// One saved article, read in place (web /article/:id):
 /// distraction-free reader, highlights become notes on the
 /// article's Work at once on select, scroll progress is kept,
-/// archive when done. Listen is the web's v0: system speech
-/// over the plain-text paragraphs, title first.
+/// archive when done. Listening is the server-rendered audio
+/// (README-TTS.md) with the pinned mini-player and
+/// highlight-as-it-reads.
 struct ArticleReaderView: View {
     @EnvironmentObject var state: ReaderState
     @Environment(\.dismiss) private var dismiss
@@ -46,7 +47,14 @@ struct ArticleReaderView: View {
     @State private var failedKey: String?
     @FocusState private var takeFocused: Bool
 
-    @StateObject private var speech = ReaderSpeech()
+    /// Created once the article (and its author line) is known;
+    /// reset when pasted/refetched text replaces the article.
+    @State private var listenPlayer: ArticleListenPlayer?
+    /// Last spoken-word position as a fraction of the body, and
+    /// a tick bumped on foreground return so the reader can put
+    /// the highlighted passage back on screen (#467).
+    @State private var lastWordFraction: CGFloat?
+    @State private var foregroundTick = 0
 
     // Progress (web: throttled 2s, delta >= 0.01, flush on leave).
     @State private var scrollOffset: CGFloat = 0
@@ -82,7 +90,15 @@ struct ArticleReaderView: View {
                     reader(article)
                 }
             }
-            highlightBar
+            VStack(spacing: 8) {
+                highlightBar
+                if let listenPlayer {
+                    ListenMiniPlayer(player: listenPlayer)
+                        .padding(.horizontal, 12)
+                }
+            }
+            .padding(.bottom, 10)
+            .frame(maxWidth: .infinity)
         }
         .background(RDS.background)
         // Distraction-free, as the web reader: no app chrome.
@@ -93,7 +109,7 @@ struct ArticleReaderView: View {
         .task { await load() }
         .onDisappear {
             flushProgress()
-            speech.stop()
+            listenPlayer?.teardown()
             barIdleTask?.cancel()
             let pendingTake = (created?.noteId, take, savedTake)
             if let noteId = pendingTake.0, pendingTake.1.trimmingCharacters(in: .whitespaces) != pendingTake.2 {
@@ -103,7 +119,15 @@ struct ArticleReaderView: View {
             }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase != .active { flushProgress() }
+            if phase != .active {
+                flushProgress()
+                listenPlayer?.savePositionNow()
+            } else if listenPlayer?.isPlaying == true {
+                // Audio may have played on in the background:
+                // bring the highlighted passage back on screen
+                // at the current playback position (#467).
+                foregroundTick += 1
+            }
         }
         .sheet(item: $selectedMark) { item in
             NoteSheetView(noteId: item.noteId) { deleteNote in
@@ -117,6 +141,26 @@ struct ArticleReaderView: View {
         var noteId: String
         var highlightId: String
         var id: String { noteId }
+    }
+
+    private func openMark(_ mark: BodyMark) {
+        if let noteId = mark.noteId {
+            selectedMark = NoteSheetItem(noteId: noteId, highlightId: mark.highlightId)
+        }
+    }
+
+    /// Keep the spoken word on screen: when its window rect
+    /// leaves the comfortable band, scroll its fraction of the
+    /// body back into view.
+    private func followWord(_ rect: CGRect, fraction: CGFloat, proxy: ScrollViewProxy) {
+        guard viewportHeight > 0 else { return }
+        if rect.minY < 90 || rect.maxY > viewportHeight - 170 {
+            withAnimation(.easeInOut(duration: 0.35)) {
+                proxy.scrollTo(
+                    "article-body",
+                    anchor: UnitPoint(x: 0.5, y: min(max(fraction, 0), 1)))
+            }
+        }
     }
 
     private func currentProgress() -> Double {
@@ -138,25 +182,39 @@ struct ArticleReaderView: View {
                         header(article)
                         if showPaste { pasteBox(article, failed: failed, partial: partial) }
                         if let markdown = article.markdown, !markdown.isEmpty, let builtBody {
-                            ArticleBodyView(
-                                built: builtBody,
-                                clearSelectionSignal: clearSelectionSignal,
-                                onSettledSelection: { settle($0) },
-                                onTapNote: { mark in
-                                    if let noteId = mark.noteId {
-                                        selectedMark = NoteSheetItem(
-                                            noteId: noteId, highlightId: mark.highlightId)
-                                    }
+                            Group {
+                                if let listenPlayer {
+                                    ListeningBodyView(
+                                        player: listenPlayer,
+                                        built: builtBody,
+                                        bodyKey: ObjectIdentifier(builtBody.attributed).hashValue,
+                                        clearSelectionSignal: clearSelectionSignal,
+                                        scrollOffset: scrollOffset,
+                                        onSettledSelection: { settle($0) },
+                                        onTapNote: { mark in openMark(mark) },
+                                        onCurrentWordFrame: { rect, fraction in
+                                            lastWordFraction = fraction
+                                            followWord(rect, fraction: fraction, proxy: proxy)
+                                        }
+                                    )
+                                } else {
+                                    ArticleBodyView(
+                                        built: builtBody,
+                                        clearSelectionSignal: clearSelectionSignal,
+                                        onSettledSelection: { settle($0) },
+                                        onTapNote: { mark in openMark(mark) }
+                                    )
                                 }
-                            )
+                            }
                             .id("article-body")
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
+                        endOfArticle(article)
                     }
                     .frame(maxWidth: RDS.readerMaxWidth, alignment: .leading)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.horizontal, 20)
-                    .padding(.bottom, 120)
+                    .padding(.bottom, 210)
                     .background(GeometryReader { geo in
                         Color.clear.preference(
                             key: ReaderScrollKey.self,
@@ -174,6 +232,18 @@ struct ArticleReaderView: View {
                     }
                 }
                 .coordinateSpace(name: "readerScroll")
+                .onChange(of: foregroundTick) { _, _ in
+                    // Foreground return during playback (#467):
+                    // jump straight to the spoken word, even if
+                    // it sits inside followWord's comfort band
+                    // math against a stale viewport.
+                    guard let fraction = lastWordFraction else { return }
+                    withAnimation(.easeInOut(duration: 0.35)) {
+                        proxy.scrollTo(
+                            "article-body",
+                            anchor: UnitPoint(x: 0.5, y: min(max(fraction, 0), 1)))
+                    }
+                }
                 .onPreferenceChange(ReaderScrollKey.self) { metrics in
                     scrollOffset = metrics.offset
                     contentHeight = metrics.height
@@ -265,46 +335,25 @@ struct ArticleReaderView: View {
         }
     }
 
-    /// Listen v0 controls: a plain Listen button until listening
-    /// starts, then a real play/pause button (and stop) as round
-    /// transport controls. The engine behind them swaps to the
-    /// voice synthesis service later; the controls stay.
+    /// Header Listen: start listening (rendering on demand if
+    /// needed), or toggle playback. Render failure shows here
+    /// with the retry, since this is where Listen was pressed.
     @ViewBuilder
     private func listenControls(_ article: Article) -> some View {
         if let markdown = article.markdown, !markdown.isEmpty {
-            if speech.state == .off {
-                Button {
-                    speech.toggle(title: article.title, markdown: markdown)
-                } label: {
-                    Label("Listen", systemImage: "play.fill")
-                }
-                .buttonStyle(ReaderButtonStyle())
-                .accessibilityLabel("Listen to this article")
-            } else {
-                HStack(spacing: 10) {
-                    Button {
-                        speech.stop()
-                    } label: {
-                        Image(systemName: "stop.fill")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(RDS.ink)
-                            .frame(width: 32, height: 32)
-                            .background(RDS.surface, in: Circle())
-                            .overlay(Circle().strokeBorder(RDS.hairline, lineWidth: 1))
+            VStack(alignment: .trailing, spacing: 4) {
+                if let listenPlayer {
+                    ListenHeaderControl(player: listenPlayer)
+                    if case .failed(let message) = listenPlayer.phase {
+                        Text(message)
+                            .font(RDS.ui(11)).foregroundStyle(RDS.danger)
+                            .lineLimit(2)
+                    } else if let error = listenPlayer.lastStatus?.error,
+                              listenPlayer.phase == .rendering {
+                        Text(error)
+                            .font(RDS.ui(11)).foregroundStyle(RDS.danger)
+                            .lineLimit(2)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Stop listening")
-                    Button {
-                        speech.toggle(title: article.title, markdown: markdown)
-                    } label: {
-                        Image(systemName: speech.state == .playing ? "pause.fill" : "play.fill")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(RDS.background)
-                            .frame(width: 40, height: 40)
-                            .background(RDS.ink, in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(speech.state == .playing ? "Pause" : "Resume")
                 }
             }
         }
@@ -362,6 +411,24 @@ struct ArticleReaderView: View {
 
     // MARK: Data and body building
 
+    /// One player per article text. Called after every load that
+    /// can change the markdown, because the server resets the
+    /// render when the text hash changes.
+    private func resetListenPlayer(for loaded: Article) {
+        listenPlayer?.teardown()
+        let authors = (loaded.workAuthors ?? []).compactMap(\.name)
+        let player = ArticleListenPlayer(
+            client: state.client,
+            articleId: articleId,
+            title: loaded.title ?? loaded.url,
+            author: authors.isEmpty ? loaded.byline : authors.joined(separator: ", "))
+        listenPlayer = player
+        Task {
+            await player.load()
+            player.prepareForPlayback()
+        }
+    }
+
     private func load() async {
         loading = true
         loadError = ""
@@ -371,6 +438,7 @@ struct ArticleReaderView: View {
             pasteText = loaded.markdown ?? ""
             pasteTitle = loaded.title ?? ""
             rebuiltWidthToken = -1
+            resetListenPlayer(for: loaded)
             loadImages(markdown: loaded.markdown, base: loaded.url)
         } catch is CancellationError {
             // Navigating away mid-load is not a failed article.
@@ -432,6 +500,30 @@ struct ArticleReaderView: View {
     }
     @State private var builtSource = BodySource(markdown: "", highlights: [])
 
+    /// End of the article (#466): archive without scrolling
+    /// back to the header. Same action as the header button —
+    /// archiving toasts and returns to the queue; unarchiving
+    /// stays on the page.
+    private func endOfArticle(_ article: Article) -> some View {
+        VStack(spacing: 0) {
+            Divider().padding(.vertical, 28)
+            if article.isArchived {
+                Button("Unarchive", systemImage: "tray.and.arrow.up") {
+                    Task { await setArchived(false) }
+                }
+            } else {
+                Button("Archive", systemImage: "archivebox") {
+                    Task { await setArchived(true) }
+                }
+            }
+        }
+        .font(RDS.ui(13))
+        .foregroundStyle(RDS.muted)
+        .buttonStyle(ReaderButtonStyle())
+        .disabled(busy)
+        .frame(maxWidth: .infinity, alignment: .center)
+    }
+
     private func setArchived(_ archived: Bool) async {
         busy = true
         do {
@@ -456,7 +548,9 @@ struct ArticleReaderView: View {
             if (updated.markdown ?? "").isEmpty == false || updated.fetchStatus == "ok" {
                 article = updated
                 pasteText = updated.markdown ?? ""
-                loadImages(markdown: updated.markdown, base: updated.url)
+                resetListenPlayer(for: updated)
+                resetListenPlayer(for: updated)
+            loadImages(markdown: updated.markdown, base: updated.url)
                 builtSource = BodySource(markdown: "", highlights: [])
                 rebuild()
                 state.showToast(.success, "Refetched.")
@@ -479,6 +573,7 @@ struct ArticleReaderView: View {
                 id: articleId,
                 .init(markdown: pasteText, title: title.isEmpty ? nil : title))
             article = updated
+            resetListenPlayer(for: updated)
             loadImages(markdown: updated.markdown, base: updated.url)
             builtSource = BodySource(markdown: "", highlights: [])
             rebuild()
@@ -861,78 +956,6 @@ private struct ReaderScrollKey: PreferenceKey {
     static var defaultValue = ReaderScrollMetrics()
     static func reduce(value: inout ReaderScrollMetrics, nextValue: () -> ReaderScrollMetrics) {
         value = nextValue()
-    }
-}
-
-/// Listen v0 (web speechSynthesis): title first, then the
-/// plain-text paragraphs, through the system voice.
-@MainActor
-final class ReaderSpeech: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
-    enum PlayState { case off, playing, paused }
-    @Published var state: PlayState = .off
-    private let synthesizer = AVSpeechSynthesizer()
-    private var remaining = 0
-
-    override init() {
-        super.init()
-        synthesizer.delegate = self
-    }
-
-    func toggle(title: String?, markdown: String) {
-        switch state {
-        case .playing:
-            synthesizer.pauseSpeaking(at: .word)
-            state = .paused
-        case .paused:
-            synthesizer.continueSpeaking()
-            state = .playing
-        case .off:
-            let paragraphs = markdownToPlainText(cleanedArticleMarkdown(markdown)).paragraphs
-            let lines = (title.map { [$0] } ?? []) + paragraphs
-            if lines.isEmpty { return }
-            try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
-            try? AVAudioSession.sharedInstance().setActive(true)
-            synthesizer.stopSpeaking(at: .immediate)
-            remaining = lines.count
-            for line in lines {
-                let utterance = AVSpeechUtterance(string: line)
-                utterance.rate = AVSpeechUtteranceDefaultSpeechRate
-                synthesizer.speak(utterance)
-            }
-            state = .playing
-        }
-    }
-
-    func stop() {
-        synthesizer.stopSpeaking(at: .immediate)
-        remaining = 0
-        state = .off
-    }
-
-    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer,
-                                       didFinish utterance: AVSpeechUtterance) {
-        Task { @MainActor in
-            remaining -= 1
-            if remaining <= 0 { state = .off }
-        }
-    }
-
-    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer,
-                                       didPause utterance: AVSpeechUtterance) {
-        Task { @MainActor in if state == .playing { state = .paused } }
-    }
-
-    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer,
-                                       didContinue utterance: AVSpeechUtterance) {
-        Task { @MainActor in if state == .paused { state = .playing } }
-    }
-
-    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer,
-                                       didCancel utterance: AVSpeechUtterance) {
-        Task { @MainActor in
-            remaining -= 1
-            if remaining <= 0 { state = .off }
-        }
     }
 }
 

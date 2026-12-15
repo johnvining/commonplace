@@ -216,8 +216,22 @@ struct ArticleBodyView: UIViewRepresentable {
     var built: BuiltArticleBody
     /// Increment to clear the current selection (after a create).
     var clearSelectionSignal: Int
+    /// The word being read aloud right now (UTF-16 range into the
+    /// rendered text), painted over the text storage in place so
+    /// selection and layout never move.
+    var currentWordRange: NSRange? = nil
     var onSettledSelection: (HighlightAnchor?) -> Void
     var onTapNote: (BodyMark) -> Void
+    /// A tap on plain text while listening (UTF-16 offset).
+    var onTapSeek: ((Int) -> Void)? = nil
+    /// Increment after scrolling settles while audio is paused:
+    /// the body then reports its first visible character so
+    /// playback can resume from what is on screen.
+    var scrollSyncSignal: Int = 0
+    var onScrolledToCharacter: ((Int) -> Void)? = nil
+    /// Current word's rect in window coordinates plus its
+    /// fraction down the body, for the page scroll to follow.
+    var onCurrentWordFrame: ((CGRect, CGFloat) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
 
@@ -256,6 +270,8 @@ struct ArticleBodyView: UIViewRepresentable {
         let token = ObjectIdentifier(built.attributed)
         if context.coordinator.appliedToken != token {
             context.coordinator.appliedToken = token
+            context.coordinator.appliedCurrentRange = nil
+            context.coordinator.savedCurrentAttributes = []
             let selected = textView.selectedRange
             textView.attributedText = built.attributed
             // Keep the user's selection across mark re-renders.
@@ -263,6 +279,11 @@ struct ArticleBodyView: UIViewRepresentable {
                selected.location + selected.length <= (built.attributed.length) {
                 textView.selectedRange = selected
             }
+        }
+        context.coordinator.applyCurrentWord(textView)
+        if context.coordinator.appliedScrollSyncSignal != scrollSyncSignal {
+            context.coordinator.appliedScrollSyncSignal = scrollSyncSignal
+            context.coordinator.reportFirstVisibleCharacter(textView)
         }
         if context.coordinator.appliedClearSignal != clearSelectionSignal {
             context.coordinator.appliedClearSignal = clearSelectionSignal
@@ -284,6 +305,9 @@ struct ArticleBodyView: UIViewRepresentable {
         var appliedToken: ObjectIdentifier?
         var appliedClearSignal = 0
         weak var textView: UITextView?
+        var appliedScrollSyncSignal = 0
+        var appliedCurrentRange: NSRange?
+        var savedCurrentAttributes: [(NSRange, [NSAttributedString.Key: Any])] = []
         private var settleTask: Task<Void, Never>?
         private var activeTouchCount = 0
 
@@ -298,6 +322,86 @@ struct ArticleBodyView: UIViewRepresentable {
         // unchanged for the whole settle delay, and the edit
         // menu's Highlight action settles it at once whenever
         // the reader is done sooner.
+        private static let currentWordKey = NSAttributedString.Key("ReaderCurrentWord")
+
+        /// Paint (or clear) the spoken-word highlight directly on
+        /// the text storage. Attributes are saved per subrange and
+        /// restored exactly, so a saved-note mark underneath a
+        /// spoken word comes back yellow, and the user's selection
+        /// is untouched (attribute runs only, same string).
+        func applyCurrentWord(_ textView: UITextView) {
+            let storage = textView.textStorage
+            var next = parent.currentWordRange
+            if let range = next,
+               range.location == NSNotFound || range.length == 0
+                || range.location + range.length > storage.length {
+                next = nil
+            }
+            if next == appliedCurrentRange {
+                if let next { reportCurrentWordFrame(textView, range: next) }
+                return
+            }
+            storage.beginEditing()
+            if let old = appliedCurrentRange, storage.length > 0,
+               old.location + old.length <= storage.length {
+                storage.removeAttribute(.backgroundColor, range: old)
+                storage.removeAttribute(.foregroundColor, range: old)
+                storage.removeAttribute(Self.currentWordKey, range: old)
+                for (range, attributes) in savedCurrentAttributes
+                where range.location + range.length <= storage.length {
+                    storage.addAttributes(attributes, range: range)
+                }
+            }
+            savedCurrentAttributes = []
+            if let range = next {
+                storage.enumerateAttributes(in: range) { attrs, sub, _ in
+                    savedCurrentAttributes.append((sub, attrs))
+                }
+                storage.addAttributes([
+                    .backgroundColor: RDS.accentUI,
+                    .foregroundColor: RDS.backgroundUI,
+                    Self.currentWordKey: true,
+                ], range: range)
+            }
+            storage.endEditing()
+            appliedCurrentRange = next
+            if let next { reportCurrentWordFrame(textView, range: next) }
+        }
+
+        private func reportCurrentWordFrame(_ textView: UITextView, range: NSRange) {
+            guard let onCurrentWordFrame = parent.onCurrentWordFrame else { return }
+            let layout = textView.layoutManager
+            layout.ensureLayout(for: textView.textContainer)
+            let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            var rect = layout.boundingRect(forGlyphRange: glyphs, in: textView.textContainer)
+            rect.origin.x += textView.textContainerInset.left
+            rect.origin.y += textView.textContainerInset.top
+            let fraction = textView.bounds.height > 0
+                ? rect.midY / textView.bounds.height : 0
+            let windowRect = textView.convert(rect, to: nil)
+            DispatchQueue.main.async { onCurrentWordFrame(windowRect, fraction) }
+        }
+
+        /// First visible character (UTF-16) near the top of the
+        /// screen, for scroll-to-audio sync while paused.
+        func reportFirstVisibleCharacter(_ textView: UITextView) {
+            guard let onScrolledToCharacter = parent.onScrolledToCharacter,
+                  textView.textStorage.length > 0 else { return }
+            let layout = textView.layoutManager
+            layout.ensureLayout(for: textView.textContainer)
+            let frameInWindow = textView.convert(textView.bounds, to: nil)
+            let visibleTop = min(
+                max(0, -frameInWindow.minY) + 24,
+                max(0, textView.bounds.height - 1))
+            var point = CGPoint(x: textView.bounds.midX, y: visibleTop)
+            point.x -= textView.textContainerInset.left
+            point.y -= textView.textContainerInset.top
+            let index = layout.characterIndex(
+                for: point, in: textView.textContainer,
+                fractionOfDistanceBetweenInsertionPoints: nil)
+            DispatchQueue.main.async { onScrolledToCharacter(index) }
+        }
+
         func textViewDidChangeSelection(_ textView: UITextView) {
             if activeTouchCount > 0 {
                 settleTask?.cancel()
@@ -370,10 +474,20 @@ struct ArticleBodyView: UIViewRepresentable {
             location.y -= textView.textContainerInset.top
             let index = textView.layoutManager.characterIndex(
                 for: location, in: textView.textContainer, fractionOfDistanceBetweenInsertionPoints: nil)
-            guard let mark = parent.built.marks.first(where: {
+            if let mark = parent.built.marks.first(where: {
                 index >= $0.range.location && index < $0.range.location + $0.range.length
-            }), mark.noteId != nil else { return }
-            parent.onTapNote(mark)
+            }), mark.noteId != nil {
+                // Highlight-note taps keep their behaviour.
+                parent.onTapNote(mark)
+                return
+            }
+            // Otherwise a tap on a word seeks the audio there
+            // (never on a link, and the selection was empty).
+            if let onTapSeek = parent.onTapSeek,
+               index < textView.textStorage.length,
+               textView.textStorage.attribute(.link, at: index, effectiveRange: nil) == nil {
+                onTapSeek(index)
+            }
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
