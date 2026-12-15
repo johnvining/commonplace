@@ -6,8 +6,23 @@ import PileName, { splitPileName } from './PileName'
 // job.
 function PileListForItem(props: { piles?: any[]; allowTabbing?: boolean }) {
   const navigate = useNavigate()
+  const names = (props.piles ?? []).map((pile: any) => pile.name)
+  const readingStatus = names.includes('Read Later')
+    ? 'Unread'
+    : names.includes('Read Later: Archive')
+      ? 'Archived'
+      : null
   return (
     <>
+      {readingStatus ? (
+        <button
+          className="pile label reading-status"
+          onClick={() => navigate('/articles')}
+          tabIndex={!props.allowTabbing ? -1 : undefined}
+        >
+          {readingStatus}
+        </button>
+      ) : null}
       {props.piles?.map((pile: any) => {
         const keyed = !!splitPileName(pile.name).pre
         return (

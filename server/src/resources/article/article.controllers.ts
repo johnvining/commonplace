@@ -5,6 +5,7 @@ import Work from '../work/work.model.js'
 import Pile from '../pile/pile.model.js'
 import Idea from '../idea/idea.model.js'
 import Note from '../note/note.model.js'
+import { Auth as Author } from '../auth/auth.model.js'
 import { findOrCreateAuthor } from '../auth/auth.controllers.js'
 import { findOrCreatePile } from '../pile/pile.controllers.js'
 import { findOrCreateIdea } from '../idea/idea.controllers.js'
@@ -103,7 +104,7 @@ async function serialize(
   piles: QueuePiles,
   { full }: { full: boolean }
 ) {
-  const work = await Work.findById(article.work).select('name piles ideas').lean()
+  const work = await Work.findById(article.work).select('name piles ideas authors').lean()
   const workPileIds = idStrings(work?.piles)
   const { markdown, highlights, ...rest } = article
   const base = {
@@ -113,9 +114,10 @@ async function serialize(
     workName: work?.name ?? null,
   }
   if (!full) return base
-  const [workPiles, workIdeas] = await Promise.all([
+  const [workPiles, workIdeas, workAuthors] = await Promise.all([
     Pile.find({ _id: { $in: work?.piles ?? [] } }).select('name').lean(),
     Idea.find({ _id: { $in: work?.ideas ?? [] } }).select('name').lean(),
+    Author.find({ _id: { $in: work?.authors ?? [] } }).select('name').lean(),
   ])
   const order = (ids: string[], docs: Array<{ _id: Types.ObjectId; name?: string }>) => {
     const byId = new Map(docs.map((d) => [String(d._id), d]))
@@ -130,6 +132,7 @@ async function serialize(
     highlights,
     workPiles: order(workPileIds, workPiles),
     workIdeas: order(idStrings(work?.ideas), workIdeas),
+    workAuthors: order(idStrings(work?.authors), workAuthors),
   }
 }
 

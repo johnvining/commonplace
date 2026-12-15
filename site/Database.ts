@@ -612,6 +612,7 @@ export interface Article {
   // The Work's piles/ideas, when the server includes them (reader header).
   workPiles?: Array<{ _id: string; name: string }>
   workIdeas?: Array<{ _id: string; name: string }>
+  workAuthors?: Array<{ _id: string; name: string }>
   // Set on the save response when the URL was already in the queue.
   existed?: boolean
 }

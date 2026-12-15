@@ -717,8 +717,8 @@ function Article(props: any) {
   const failed = article.fetchStatus === 'failed'
   const partial = article.fetchStatus === 'partial'
   const showPaste = failed || partial || !article.markdown
-  const meta = [
-    article.byline,
+  const authors: any[] = article.workAuthors ?? []
+  const metaRest = [
     article.siteName,
     article.readingMinutes
       ? `${Math.max(1, Math.round(article.readingMinutes))} min read`
@@ -733,7 +733,20 @@ function Article(props: any) {
         <Link to="/articles">Read later</Link>
       </p>
       <h1 className="article-title">{article.title || article.url}</h1>
-      {meta ? <p className="article-meta">{meta}</p> : null}
+      {authors.length || article.byline || metaRest ? (
+        <p className="article-meta">
+          {authors.length
+            ? authors.map((a: any, i: number) => (
+                <span key={a._id}>
+                  {i > 0 ? ', ' : null}
+                  <Link to={`/auth/${a._id}`}>{a.name}</Link>
+                </span>
+              ))
+            : article.byline}
+          {(authors.length || article.byline) && metaRest ? ' · ' : null}
+          {metaRest}
+        </p>
+      ) : null}
       <div className="article-actions">
         {article.state === 'archived' ? (
           <button className="button compact" disabled={busy} onClick={() => setArchived(false)}>
