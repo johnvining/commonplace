@@ -84,6 +84,9 @@ struct PileDetailView: View {
                                     ideas: []
                                 )
                             }
+                            DSButton(title: "Timeline") {
+                                router.navigate(to: .timeline(pileId: pileId))
+                            }
                             EntityWebButton(url: state.webURL(path: "pile/\(pileId)"))
                             DSButton(title: "Delete", shortcut: "#") { confirmingDelete = true }
                         }

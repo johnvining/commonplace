@@ -799,7 +799,8 @@ final class RouteTests: XCTestCase {
         XCTAssertEqual(Route(path: "/read/w1"), .read(workId: "w1"))
         XCTAssertEqual(Route(path: "/recent/works"), .recent(type: "works"))
         XCTAssertEqual(Route(path: "/time"), .time(subject: nil))
-        XCTAssertEqual(Route(path: "/timeline"), .timeline)
+        XCTAssertEqual(Route(path: "/timeline"), .timeline(pileId: nil))
+        XCTAssertEqual(Route(path: "/timeline?pile=p9"), .timeline(pileId: "p9"))
         XCTAssertNil(Route(path: "/nope/deep/path"))
     }
 
@@ -816,7 +817,8 @@ final class RouteTests: XCTestCase {
             .authorNotes(id: "a"), .idea(id: "i"), .pile(id: "p"), .pileNotes(id: "p"), .piles,
             .find(query: "a b", category: nil), .find(query: "q", category: "idea"),
             .filter(pileIds: ["p1"], ideaIds: ["i1", "i2"]), .recent(type: "notes"),
-            .time(subject: nil), .time(subject: "title:my book"), .timeline,
+            .time(subject: nil), .time(subject: "title:my book"),
+            .timeline(pileId: nil), .timeline(pileId: "p9"),
             .flip, .files, .load, .maintenance, .starred, .search, .settings,
         ]
         for route in routes {
@@ -1807,5 +1809,99 @@ final class NotesWidgetSnapshotTests: XCTestCase {
         snapshot.removeReviewNote(id: "a")
         XCTAssertEqual(snapshot.reviewNotes.map(\.id), ["b"])
         XCTAssertEqual(snapshot.recentNotes.map(\.id), ["a"], "recents are history, not the deck")
+    }
+}
+
+/// #464: web `site/Timeline.tsx` range rules — default 1000 BC to
+/// the present year, full range on request, rows outside the
+/// visible range counted, open spans ending at the present.
+final class TimelineRangeTests: XCTestCase {
+    func testDefaultRangeClampsTo1000BCAndPresent() {
+        let full = TimelineRange(min: -10000, max: 2100)
+        let visible = timelineVisibleRange(full: full, showFull: false, currentYear: 2026)
+        XCTAssertEqual(visible.min, -1000)
+        XCTAssertEqual(visible.max, 2026)
+    }
+
+    func testShowFullReturnsFullRange() {
+        let full = TimelineRange(min: -10000, max: 2100)
+        let visible = timelineVisibleRange(full: full, showFull: true, currentYear: 2026)
+        XCTAssertEqual(visible.min, -10000)
+        XCTAssertEqual(visible.max, 2100)
+    }
+
+    func testRangeInsideDefaultIsUnchanged() {
+        let full = TimelineRange(min: 1200, max: 2000)
+        let visible = timelineVisibleRange(full: full, showFull: false, currentYear: 2026)
+        XCTAssertEqual(visible.min, 1200)
+        XCTAssertEqual(visible.max, 2000)
+    }
+
+    func testDegenerateClampFallsBackToFull() {
+        // Everything sits before 1000 BC: clamping would invert
+        // the range, so the full range wins (web rule).
+        let full = TimelineRange(min: -8000, max: -5000)
+        let visible = timelineVisibleRange(full: full, showFull: false, currentYear: 2026)
+        XCTAssertEqual(visible.min, -8000)
+        XCTAssertEqual(visible.max, -5000)
+    }
+
+    func testSpanVisibilityAndOpenEnd() {
+        let range = TimelineRange(min: -1000, max: 2026)
+        XCTAssertFalse(timelineSpanVisible(start: -9000, end: -8000, range: range))
+        XCTAssertTrue(timelineSpanVisible(start: -9000, end: -500, range: range))
+        XCTAssertTrue(timelineSpanVisible(start: 1900, end: nil, range: range),
+                      "an open span runs to the present")
+        XCTAssertFalse(timelineSpanVisible(start: 3000, end: 3100, range: range))
+    }
+
+    func testPointVisibilityIsInclusive() {
+        let range = TimelineRange(min: -1000, max: 2026)
+        XCTAssertTrue(timelinePointVisible(year: -1000, range: range))
+        XCTAssertTrue(timelinePointVisible(year: 2026, range: range))
+        XCTAssertFalse(timelinePointVisible(year: -1001, range: range))
+        XCTAssertFalse(timelinePointVisible(year: 2027, range: range))
+    }
+
+    func testTimelineDecodesPileSubset() throws {
+        let json = """
+        {"authors":[],"ideas":[],"piles":[],"works":[],"noteYears":[],
+         "derivedNoteCount":0,"range":{"min":1900,"max":2026},
+         "subset":{"type":"pile","id":"p1","name":"Essays"},"undatedWorks":3}
+        """
+        let data = try JSONDecoder().decode(TimelineData.self, from: Data(json.utf8))
+        XCTAssertEqual(data.subset?.type, "pile")
+        XCTAssertEqual(data.subset?.id, "p1")
+        XCTAssertEqual(data.subset?.name, "Essays")
+        XCTAssertEqual(data.undatedWorks, 3)
+    }
+}
+
+/// #465: web `site/RelatedNotes.tsx` `pickRelated` — nearest
+/// first, self and linked dropped, list refills to the count.
+final class RelatedPickTests: XCTestCase {
+    private func note(_ id: String) -> Note {
+        var n = Note()
+        n._id = id
+        return n
+    }
+
+    func testDropsSelfAndLinkedAndRefills() {
+        let candidates = (1...8).map { note("n\($0)") }
+        let picked = pickRelatedNotes(candidates: candidates,
+                                      excludeIds: ["self", "n2", "n4"], count: 3)
+        XCTAssertEqual(picked.map(\._id), ["n1", "n3", "n5"])
+    }
+
+    func testDedupesAndKeepsOrder() {
+        let candidates = [note("b"), note("a"), note("b"), note("c")]
+        let picked = pickRelatedNotes(candidates: candidates, excludeIds: [], count: 10)
+        XCTAssertEqual(picked.map(\._id), ["b", "a", "c"])
+    }
+
+    func testSkipsNotesWithoutId() {
+        let picked = pickRelatedNotes(candidates: [Note(), note("x")],
+                                      excludeIds: [], count: 10)
+        XCTAssertEqual(picked.map(\._id), ["x"])
     }
 }

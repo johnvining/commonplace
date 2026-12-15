@@ -313,6 +313,14 @@ public struct TimelineRange: Codable, Sendable {
     public var max: Int
 }
 
+/// A pile-scoped timeline's scope marker (web: only `pile`
+/// exists; the type stays for forward compatibility).
+public struct TimelineSubset: Codable, Sendable {
+    public var type: String
+    public var id: String
+    public var name: String
+}
+
 public struct TimelineData: Codable, Sendable {
     public var authors: [TimelineSpan]
     public var ideas: [TimelineSpan]
@@ -321,6 +329,35 @@ public struct TimelineData: Codable, Sendable {
     public var noteYears: [TimelineNoteYear]
     public var derivedNoteCount: Int
     public var range: TimelineRange?
+    /// Present on a pile-scoped timeline (`?pile=<id>`).
+    public var subset: TimelineSubset?
+    /// Works in the subset with no year, counted not plotted.
+    public var undatedWorks: Int?
+}
+
+/// Web `DEFAULT_RANGE_MIN` (site/Timeline.tsx): the whole-library
+/// axis defaults to 1000 BC–present so AI-filled idea origins
+/// (farming, alcohol, …) do not crush everything to the right.
+public let timelineDefaultRangeMin = -1000
+
+/// Web `visibleRange`: full range on request, else clamped to
+/// 1000 BC–present; a clamp that would invert the range (all
+/// dates before 1000 BC) falls back to the full range.
+public func timelineVisibleRange(full: TimelineRange, showFull: Bool, currentYear: Int) -> TimelineRange {
+    if showFull { return full }
+    let range = TimelineRange(min: max(full.min, timelineDefaultRangeMin),
+                              max: min(full.max, currentYear))
+    return range.max > range.min ? range : full
+}
+
+/// Web `spanVisible`: an open end runs to the present.
+public func timelineSpanVisible(start: Int, end: Int?, range: TimelineRange) -> Bool {
+    (end ?? .max) >= range.min && start <= range.max
+}
+
+/// Web `pointVisible`, inclusive on both ends.
+public func timelinePointVisible(year: Int, range: TimelineRange) -> Bool {
+    year >= range.min && year <= range.max
 }
 
 // MARK: - Author / Work / Idea / Pile

@@ -175,7 +175,7 @@ struct MoreView: View {
                 NavigationLink { PileListView() } label: { Text("Piles: \(groupedCount(state.counts?.piles ?? 0))") }
             }
             NavigationLink(value: Route.flip) { Text("Review (Flip)") }
-            NavigationLink(value: Route.timeline) { Text("Timeline") }
+            NavigationLink(value: Route.timeline()) { Text("Timeline") }
             NavigationLink(value: Route.files) { Text("Notes to file") }
             NavigationLink(value: Route.load) { Text("Import / Load") }
             NavigationLink(value: Route.maintenance) { Text("Maintenance") }

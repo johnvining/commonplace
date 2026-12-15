@@ -994,6 +994,13 @@ public final class APIClient: Sendable {
         try await get("link/note/\(noteId)")
     }
 
+    /// Notes nearest this note by stored-embedding cosine
+    /// similarity, best first (web `getRelatedNotes`). A note
+    /// with no embedding comes back empty — no section shown.
+    public func relatedNotes(noteId: String, limit: Int = relatedNotesLimit) async throws -> [Note] {
+        try await get("note/\(noteId)/related", query: ["limit": String(limit)])
+    }
+
     public func unlinkNotes(a: String, b: String) async throws {
         let _: EmptyResponse = try await delete("link/between/\(a)/\(b)")
     }
@@ -1079,8 +1086,11 @@ public final class APIClient: Sendable {
         return try await get("time/summary", query: q)
     }
 
-    public func timeline() async throws -> TimelineData {
-        try await get("stats/timeline")
+    public func timeline(pileId: String? = nil) async throws -> TimelineData {
+        if let pileId {
+            return try await get("stats/timeline", query: ["pile": pileId])
+        }
+        return try await get("stats/timeline")
     }
 
     public func recentSubjects(limit: Int = 20) async throws -> [RecentSubject] {

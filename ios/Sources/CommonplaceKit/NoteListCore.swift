@@ -218,3 +218,30 @@ public struct NoteResultText: Equatable, Sendable {
         ideaNames = ideas
     }
 }
+
+// MARK: - Related notes (web site/RelatedNotes.tsx)
+
+/// How many related previews the note page shows (web
+/// `RELATED_COUNT`). The fetch asks for more (`relatedLimit`)
+/// so dropping self and linked duplicates still fills the list
+/// (the fetch limit is `relatedNotesLimit`).
+public let relatedNotesCount = 10
+public let relatedNotesLimit = 40
+
+/// Web `pickRelated`: candidates (nearest first) minus the
+/// excluded ids (the note itself, anything already shown as
+/// linked), deduped, order preserved, cut to `count` — removing
+/// a duplicate pulls the next-nearest match up into the ten.
+public func pickRelatedNotes(candidates: [Note], excludeIds: Set<String>,
+                             count: Int = relatedNotesCount) -> [Note] {
+    var seen = Set<String>()
+    var picked: [Note] = []
+    for note in candidates {
+        guard let id = note._id, !id.isEmpty,
+              !excludeIds.contains(id), !seen.contains(id) else { continue }
+        seen.insert(id)
+        picked.append(note)
+        if picked.count >= count { break }
+    }
+    return picked
+}

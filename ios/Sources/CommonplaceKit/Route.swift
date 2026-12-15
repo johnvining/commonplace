@@ -36,7 +36,8 @@ public enum Route: Hashable, Sendable {
     case filter(pileIds: [String], ideaIds: [String])
     case recent(type: String)
     case time(subject: String?)
-    case timeline
+    /// The timeline; a pile id scopes it (web `/timeline?pile=`).
+    case timeline(pileId: String? = nil)
     case flip, files, load, maintenance, starred, search, settings
 
     /// The shell section whose stack shows this route.
@@ -58,7 +59,7 @@ public enum Route: Hashable, Sendable {
             default: return .notes
             }
         case .time: return .time
-        case .timeline: return .timeline
+        case .timeline(_): return .timeline
         case .flip: return .flip
         case .files: return .files
         case .load: return .importLoad
@@ -97,7 +98,10 @@ public enum Route: Hashable, Sendable {
             guard let subject else { return "/time" }
             let s = subject.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? subject
             return "/time?subject=\(s)"
-        case .timeline: return "/timeline"
+        case .timeline(let pileId):
+            guard let pileId else { return "/timeline" }
+            let p = pileId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? pileId
+            return "/timeline?pile=\(p)"
         case .flip: return "/flip"
         case .files: return "/file"
         case .load: return "/load"
@@ -169,7 +173,7 @@ public enum Route: Hashable, Sendable {
             case "settings": self = .settings
             case "filter": self = .filter(pileIds: idList("piles"), ideaIds: idList("ideas"))
             case "time": self = .time(subject: queryValue("subject"))
-            case "timeline": self = .timeline
+            case "timeline": self = .timeline(pileId: queryValue("pile"))
             case let only where isNickShape(only): self = .noteByNick(only)
             default: return nil
             }

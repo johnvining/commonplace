@@ -9,9 +9,15 @@ import CommonplaceKit
 struct LibraryTimelineView: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var router: AppRouter
+    /// A pile id scopes the timeline to that pile (#464; web
+    /// `/timeline?pile=<id>` from the pile page).
+    var pileId: String? = nil
     @State private var data: TimelineData?
     @State private var error: String?
     @State private var loading = true
+    @State private var showFullRange = false
+
+    private var currentYear: Int { Calendar.current.component(.year, from: Date()) }
 
     var body: some View {
         ScrollView {
@@ -20,8 +26,21 @@ struct LibraryTimelineView: View {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 180)
                 } else if let error {
                     Text(error).font(DS.ui(13)).foregroundStyle(DS.danger)
-                } else if let data, let range = data.range {
-                    content(data: data, range: range)
+                } else if let data, let range = data.range, !isEmpty(data) {
+                    content(data: data, fullRange: range)
+                } else if let subset = data?.subset {
+                    // Web pile-scoped empty state.
+                    VStack(alignment: .leading, spacing: DS.Space.md) {
+                        Text("Nothing dated in the pile “\(subset.name)” yet.")
+                            .font(DS.ui(DS.FontSize.md))
+                            .foregroundStyle(DS.muted)
+                        Button("Show everything") { router.navigate(to: .timeline()) }
+                            .buttonStyle(.plain)
+                            .font(DS.ui(DS.FontSize.md))
+                            .foregroundStyle(DS.accent)
+                            .dsHandCursor()
+                    }
+                    .frame(maxWidth: 560, alignment: .leading)
                 } else {
                     Text("Nothing is dated yet. Add years to authors, ideas, piles, works, or notes — or run “Fill in missing author, idea, and work years (AI)” from Maintenance — and they will appear here.")
                         .font(DS.ui(DS.FontSize.md))
@@ -36,21 +55,60 @@ struct LibraryTimelineView: View {
         .background(DS.background)
         .navigationTitle("Timeline")
         .refreshable { await load() }
-        .task { await load() }
+        .task(id: pileId) { await load() }
+    }
+
+    private func isEmpty(_ data: TimelineData) -> Bool {
+        data.authors.isEmpty && data.ideas.isEmpty && data.piles.isEmpty
+            && data.works.isEmpty && data.noteYears.isEmpty
     }
 
     @ViewBuilder
-    private func content(data: TimelineData, range: TimelineRange) -> some View {
+    private func content(data: TimelineData, fullRange: TimelineRange) -> some View {
+        // Web: default 1000 BC–present; a subset's axis fits the
+        // subset, so no toggle there. Open spans end present-side.
+        let subset = data.subset
+        let range = timelineVisibleRange(full: fullRange,
+                                         showFull: showFullRange || subset != nil,
+                                         currentYear: currentYear)
+        let openEnd = min(range.max, currentYear)
+        let canToggle = subset == nil
+            && (fullRange.min < timelineDefaultRangeMin || fullRange.max > currentYear)
+        let hidden = showFullRange ? 0
+            : (data.authors + data.ideas + data.piles)
+                .filter { !timelineSpanVisible(start: $0.start, end: $0.end, range: range) }.count
+                + data.works.filter { !timelinePointVisible(year: $0.year, range: range) }.count
+        let visibleWorks = data.works.filter { timelinePointVisible(year: $0.year, range: range) }
+        let visibleNoteYears = data.noteYears.filter { timelinePointVisible(year: $0.year, range: range) }
+
         Text("\(formatYear(range.min)) – \(formatYear(range.max))")
             .font(DS.ui(DS.FontSize.md)).foregroundStyle(DS.muted)
 
-        spanSection(title: "Authors", rows: data.authors, range: range) { .author(id: $0) }
-        spanSection(title: "Ideas", rows: data.ideas, range: range) { .idea(id: $0) }
-        spanSection(title: "Piles", rows: data.piles, range: range) { .pile(id: $0) }
+        if let subset {
+            subsetLine(data: data, subset: subset)
+        }
 
-        if !data.works.isEmpty {
+        if canToggle {
+            HStack(spacing: 8) {
+                DSButton(title: showFullRange
+                         ? "Show \(formatYear(timelineDefaultRangeMin))–present"
+                         : "Show full range") {
+                    showFullRange.toggle()
+                }
+                if hidden > 0 {
+                    Text("\(hidden) row\(hidden == 1 ? "" : "s") outside this range.")
+                        .font(DS.ui(DS.FontSize.sm)).foregroundStyle(DS.muted)
+                }
+            }
+        }
+
+        spanSection(title: "Authors", rows: data.authors, range: range, openEnd: openEnd) { .author(id: $0) }
+        spanSection(title: "Ideas", rows: data.ideas, range: range, openEnd: openEnd) { .idea(id: $0) }
+        spanSection(title: "Piles", rows: data.piles, range: range, openEnd: openEnd) { .pile(id: $0) }
+
+        if !visibleWorks.isEmpty {
             section("Works") {
-                Chart(data.works) { work in
+                Chart(visibleWorks) { work in
                     PointMark(
                         x: .value("Year", work.year),
                         y: .value("Work", work.name)
@@ -73,16 +131,16 @@ struct LibraryTimelineView: View {
                         }
                     }
                 }
-                .frame(height: CGFloat(max(60, data.works.count * 22)))
-                linkList(data.works.map { (id: $0.id, label: "\($0.name) (\($0.estimated == true ? "AI-filled " : "")\(formatYear($0.year)))") }) {
+                .frame(height: CGFloat(max(60, visibleWorks.count * 22)))
+                linkList(visibleWorks.map { (id: $0.id, label: "\($0.name) (\($0.estimated == true ? "AI-filled " : "")\(formatYear($0.year)))") }) {
                     .work(id: $0)
                 }
             }
         }
 
-        if !data.noteYears.isEmpty {
+        if !visibleNoteYears.isEmpty {
             section("Notes by year") {
-                Chart(data.noteYears, id: \.year) { entry in
+                Chart(visibleNoteYears, id: \.year) { entry in
                     BarMark(
                         x: .value("Year", entry.year),
                         y: .value("Notes", entry.count)
@@ -122,19 +180,45 @@ struct LibraryTimelineView: View {
         }
     }
 
+    /// Web subset header: the pile, a way back to everything,
+    /// and the undated-works count for the pile.
+    private func subsetLine(data: TimelineData, subset: TimelineSubset) -> some View {
+        HStack(spacing: 6) {
+            Text("Pile:")
+                .font(DS.ui(DS.FontSize.md)).foregroundStyle(DS.muted)
+            Button(subset.name) { router.navigate(to: .pile(id: subset.id)) }
+                .buttonStyle(.plain)
+                .font(DS.ui(DS.FontSize.md))
+                .foregroundStyle(DS.accent)
+                .dsHandCursor()
+            Text("·").foregroundStyle(DS.muted)
+            Button("Show everything") { router.navigate(to: .timeline()) }
+                .buttonStyle(.plain)
+                .font(DS.ui(DS.FontSize.md))
+                .foregroundStyle(DS.accent)
+                .dsHandCursor()
+            if let undated = data.undatedWorks, undated > 0 {
+                Text("· \(undated) work\(undated == 1 ? "" : "s") in this pile \(undated == 1 ? "has" : "have") no year.")
+                    .font(DS.ui(DS.FontSize.md)).foregroundStyle(DS.muted)
+            }
+        }
+    }
+
     @ViewBuilder
     private func spanSection(
         title: String,
         rows: [TimelineSpan],
         range: TimelineRange,
+        openEnd: Int,
         route: @escaping (String) -> Route
     ) -> some View {
-        if !rows.isEmpty {
+        let visible = rows.filter { timelineSpanVisible(start: $0.start, end: $0.end, range: range) }
+        if !visible.isEmpty {
             section(title) {
-                Chart(rows) { row in
+                Chart(visible) { row in
                     BarMark(
                         xStart: .value("Start", row.start),
-                        xEnd: .value("End", row.end ?? range.max),
+                        xEnd: .value("End", row.end ?? openEnd),
                         y: .value(title, row.name)
                     )
                     .cornerRadius(4)
@@ -152,8 +236,8 @@ struct LibraryTimelineView: View {
                         }
                     }
                 }
-                .frame(height: CGFloat(max(60, rows.count * 24)))
-                linkList(rows.map {
+                .frame(height: CGFloat(max(60, visible.count * 24)))
+                linkList(visible.map {
                     (id: $0.id, label: "\($0.name) · \(formatYear($0.start))\($0.end != nil ? "–\(formatYear($0.end!))" : "–")\($0.estimated == true ? " · AI-filled" : "")")
                 }, route: route)
             }
@@ -200,7 +284,7 @@ struct LibraryTimelineView: View {
     private func load() async {
         loading = data == nil
         do {
-            data = try await state.client.timeline()
+            data = try await state.client.timeline(pileId: pileId)
             error = nil
         } catch {
             self.error = "Could not load the timeline."
