@@ -5880,6 +5880,20 @@ a.grid-link > a {
   .article-body {
     font-size: 17px;
   }
+  .articles-row {
+    flex-direction: column;
+    gap: 8px;
+  }
+  .articles-row-main {
+    width: 100%;
+  }
+  .articles-row-title {
+    overflow-wrap: break-word;
+  }
+  .articles-row-actions {
+    justify-content: flex-start;
+    width: 100%;
+  }
 }
 
 .article-fetch-error {
