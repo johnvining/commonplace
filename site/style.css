@@ -6013,4 +6013,42 @@ a.grid-link > a {
   bottom: calc(100% + 4px);
 }
 
+.main-reader {
+  max-width: none;
+}
+
+.app-shell-reader {
+  margin-top: 0;
+}
+
+.article-highlighted-label {
+  font-weight: 600;
+}
+
+.articles-bookmarklet-compact {
+  font-size: var(--font-size-sm);
+  color: var(--muted);
+  margin: 4px 0 16px;
+}
+
+.articles-manage-link {
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  font: inherit;
+  color: var(--accent);
+}
+.articles-manage-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.read-article-link {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  text-decoration: none;
+}
+
 /*# sourceMappingURL=style.css.map */

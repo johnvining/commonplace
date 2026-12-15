@@ -13,6 +13,7 @@ import {
 } from './TopLevelStandardButton'
 import { TopLevelTitle, TopLevelTitleContainer } from './TopLevelHeadings'
 import { useEntityKeyboardShortcuts } from './useEntityKeyboardShortcuts'
+import ReadArticleLink from './ReadArticleLink'
 
 function Read(props: any) {
   const { id = '' } = useParams()
@@ -122,6 +123,7 @@ function Read(props: any) {
         </TopLevelTitle>
       </TopLevelTitleContainer>
       <TopLevelStandardButtonContainer nick={nick}>
+        <ReadArticleLink workId={id} />
         <TopLevelStandardButton name="Add Note" shortcut="Ctrl+N" onClick={createNoteForWork} />
         <ImageUploader
           onImagesUpload={createNotesWithImagesForWork}

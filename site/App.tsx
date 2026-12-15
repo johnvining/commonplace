@@ -6,7 +6,7 @@ import ThemeToggle from './ThemeToggle'
 import RefreshButton from './RefreshButton'
 import PullToRefresh from './PullToRefresh'
 import InstantTooltip from './InstantTooltip'
-import { Routes, Route, Link, BrowserRouter, useNavigate } from 'react-router'
+import { Routes, Route, Link, BrowserRouter, useLocation, useNavigate } from 'react-router'
 import plus from 'url:./icons/plus.svg'
 import React, { Suspense } from 'react'
 import search from 'url:./icons/search.svg'
@@ -162,11 +162,16 @@ class App extends React.Component<any, any> {
     }
 
     let environment = process.env.NODE_ENV
+    // The article reader is distraction-free: no sidebar, no top bar.
+    // Keyboard shortcuts live in AppWithKeyboard and keep working;
+    // sidebarOpen is left untouched so other routes restore as-was.
+    const reader = /^\/article\/[^/]+$/.test(this.props.pathname || '')
     return (
       <ErrorBoundary>
       <InstantTooltip />
       <PullToRefresh />
-      <div className="main">
+      <div className={'main' + (reader ? ' main-reader' : '')}>
+        {reader ? null : (
         <div className="top-bar">
           <div className="title-bar">
             <Link to="/" className="title-link">
@@ -237,6 +242,7 @@ class App extends React.Component<any, any> {
             </div>
           </div>
         </div>
+        )}
         {this.state.barOpen ? (
           <div
             className="search-overlay"
@@ -256,11 +262,13 @@ class App extends React.Component<any, any> {
           </div>
         ) : null}
 
-        <div className="app-shell">
-          {this.state.sidebarOpen ? (
+        <div className={'app-shell' + (reader ? ' app-shell-reader' : '')}>
+          {!reader && this.state.sidebarOpen ? (
             <div className="sidebar-backdrop" onClick={() => this.setState({ sidebarOpen: false })} />
           ) : null}
-          <Sidebar open={this.state.sidebarOpen} onClose={() => this.setState({ sidebarOpen: false })} />
+          {reader ? null : (
+            <Sidebar open={this.state.sidebarOpen} onClose={() => this.setState({ sidebarOpen: false })} />
+          )}
           <div className="app-content">
             <ErrorBoundary>
             <Suspense fallback={null}>
@@ -478,6 +486,7 @@ function AppWithKeyboard() {
   const [helpOpen, setHelpOpen] = React.useState(false)
   const activeScopes = useKeyboardScopes()
   const navigate = useNavigate()
+  const location = useLocation()
 
   // Global shortcuts (Section 1 in docs)
   useKeyboardShortcuts(
@@ -590,7 +599,7 @@ function AppWithKeyboard() {
 
   return (
     <>
-      <App ref={appRef} navigate={navigate} />
+      <App ref={appRef} navigate={navigate} pathname={location.pathname} />
       <HelpOverlay
         isVisible={helpOpen}
         onClose={() => setHelpOpen(false)}

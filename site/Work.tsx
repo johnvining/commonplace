@@ -34,6 +34,7 @@ import {
   TopLevelPostButtonContent,
 } from './TopLevelHeadings'
 import { TopLevelStarButton } from './PinButton'
+import ReadArticleLink from './ReadArticleLink'
 import { togglePinned } from './pinned'
 
 function Work(props: any) {
@@ -601,12 +602,13 @@ function Work(props: any) {
                   </TopLevelStandardButtonContainer>
                   <TopLevelStandardButtonContainer className="top-level-toolbar">
                     <TopLevelStandardButton
-                      name="Read"
+                      name="Read notes"
                       shortcut="r"
                       onClick={() => {
                         navigate('/read/' + id)
                       }}
                     />
+                    <ReadArticleLink workId={id} />
                     <TopLevelStandardButton
                       name="Add Note"
                       shortcut="Ctrl+N"

@@ -27,6 +27,8 @@ import {
   verifySaveToken,
   SAVE_TOKEN_HEADER,
 } from '../../utils/saveToken.js'
+import { highlightNoteToDelete } from '../../utils/highlightUndo.js'
+import { deleteEntity } from '../../utils/deleteEntity.js'
 
 // Queue state lives on the Work's piles, never on the Article (see
 // article.model.ts). Found-or-created by exact name, like every pile.
@@ -251,7 +253,9 @@ async function saveArticle(body: Record<string, unknown>): Promise<SaveResult> {
         if (title) workUpdates.name = title
         if (extracted.canonicalUrl) workUpdates.url = extracted.canonicalUrl
         if (extracted.publishedYear) workUpdates.year = extracted.publishedYear
-        if (extracted.excerpt) workUpdates.summary = extracted.excerpt
+        // Never Work.summary: that field is John's own notes. The
+        // excerpt stays on the Article record only, and an existing
+        // summary he wrote is left alone.
         const authorIds = await authorIdsForByline(extracted.byline)
         if (authorIds.length) workUpdates.authors = authorIds
         if (Object.keys(workUpdates).length) {
@@ -280,12 +284,13 @@ async function saveArticle(body: Record<string, unknown>): Promise<SaveResult> {
     (typeof body.title === 'string' ? body.title.trim() || null : null) ??
     hostname
   const piles = await queuePiles(true)
+  // No summary: Work.summary is John's own field, never generated.
+  // The extracted excerpt lives on the Article record only.
   const work = await Work.create({
     name: title,
     url: extracted.canonicalUrl ?? normalized,
     year: extracted.publishedYear ?? undefined,
     authors: await authorIdsForByline(extracted.byline),
-    summary: extracted.excerpt ?? undefined,
     piles: piles.unreadId ? [piles.unreadId] : [],
   })
   let article
@@ -409,6 +414,25 @@ export const reqListArticles = async (req: Request) => {
   return Promise.all(
     articles.map((a) => serialize(a as LeanArticle, piles, { full: false }))
   )
+}
+
+// GET /article/by-work/:workId — the article for a work, if any, so
+// the Work page can link straight to the reader. Summary only (no
+// markdown). No article is 200 {data:null}, not 404: most works have
+// no article, and a 404 would toast on every Work page.
+export const reqGetArticleByWork = async (req: Request) => {
+  if (!isValidObjectId(req.params.workId)) return null
+  const article = await Article.findOne({ work: req.params.workId }).lean()
+  if (!article) return null
+  const summary = await serialize(article as LeanArticle, await queuePiles(false), {
+    full: false,
+  })
+  const { _id, title, url, state, wordCount, readingMinutes, fetchStatus, fetchError, progress, highlightCount } =
+    summary as Record<string, unknown>
+  return {
+    _id, title, url, state, wordCount, readingMinutes,
+    fetchStatus, fetchError, progress, highlightCount,
+  }
 }
 
 // GET /article/:id — full text, derived state, the work's piles/ideas.
@@ -573,16 +597,34 @@ export const reqCreateHighlight = async (req: Request, res: Response) => {
 }
 
 // DELETE /article/:id/highlight/:highlightId — removes the highlight
-// anchor only; the note it created is kept.
+// anchor only; the note it created is kept. With ?deleteNote=1 (undo
+// of a just-made, accidental highlight) that note is deleted too, via
+// the shared entity delete so its nick/links/star cascade. The note
+// deleted is always the highlight's own, never one named in the
+// request. Note first, anchor second: if either step fails, a retry
+// finishes the job (deleteEntity on a gone note is a no-op).
 export const reqDeleteHighlight = async (req: Request) => {
   const article = await getArticleOr404(req.params.id)
   const highlight = article.highlights.find(
     (h) => String(h._id) === String(req.params.highlightId)
   )
   if (!highlight) throw httpError(404, 'Highlight not found')
+  const noteToDelete = highlightNoteToDelete(
+    req.query as Record<string, unknown>,
+    highlight
+  )
+  let noteDeleted = false
+  if (noteToDelete) {
+    noteDeleted = await deleteEntity('note', noteToDelete)
+  }
   await Article.updateOne(
     { _id: article._id },
     { $pull: { highlights: { _id: highlight._id } } }
   )
-  return { deleted: true, highlightId: highlight._id, note: highlight.note }
+  return {
+    deleted: true,
+    highlightId: highlight._id,
+    note: highlight.note,
+    noteDeleted,
+  }
 }

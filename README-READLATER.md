@@ -94,7 +94,9 @@ port, trailing slash stripped; params sorted). Re-saving returns
 - `POST /api/article` `{url}` | `{url, html}` | `{url, text, title}` →
   201 article, or 200 with `existed: true`. Creates Work (title or
   hostname, canonical URL, year if found, author find-or-create from
-  byline with leading "By" stripped, excerpt as summary) + Article.
+  byline with leading "By" stripped) + Article. Work.summary is
+  John's own field and is never generated or filled from the excerpt
+  (excerpt stays on the Article); an existing summary is left alone.
 - `GET /api/article?state=unread|archived|all` — pile-filtered list, no
   markdown, `highlightCount`, derived `state`, newest `savedAt` first.
 - `GET /api/article/:id` — full, plus `workPiles`/`workIdeas`.
@@ -109,6 +111,9 @@ port, trailing slash stripped; params sorted). Re-saving returns
   with find-or-create for new names). Exact-text duplicate returns the
   existing highlight, applies nothing.
 - `DELETE /api/article/:id/highlight/:highlightId` — mark only.
+  `?deleteNote=1` (undo) also deletes that highlight's own note.
+- `GET /api/article/by-work/:workId` — article summary for a work, or
+  200 `{data:null}` when none (Work/read-notes pages link to reader).
 - `POST /api/article/save-token` — create/rotate the scoped bookmarklet
   token; plaintext (`cpsave_…`) returned once, prior token deleted.
   `GET` returns status only (exists/createdAt/lastUsedAt), `DELETE`
@@ -123,6 +128,23 @@ port, trailing slash stripped; params sorted). Re-saving returns
   body and reports `keptExisting: true`.
 
 Plain REST/JSON throughout, so a future iOS reading app needs no new API.
+
+## Reader refinements (Dec 14, 2026)
+
+- `/article/:id` is distraction-free: no sidebar, no top toolbar;
+  minimal reader header only. Other routes unchanged.
+- Highlight on select: a settled selection creates the note at once.
+  The bar after offers Undo (mark + note deleted, Cmd/Ctrl+Z too),
+  take, ideas, and piles on the new note; it idle-dismisses if
+  untouched. Failed highlights keep the selection with a Retry.
+- Bookmarklet block collapses to one line ("Bookmarklet ready ·
+  created … · last used … · Manage") once a token exists; the big
+  create/drag block shows only with no token, right after creation,
+  or under Manage.
+- Work page and read-notes page show "Read article" (vs "Read
+  notes") when the work has an article; failed shells say
+  "(no text yet)", partial text says so.
+- Work.summary is never written by article save (see API above).
 
 ## Voice synthesis (eventual)
 

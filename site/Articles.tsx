@@ -3,6 +3,10 @@ import { Link, useSearchParams } from 'react-router'
 import * as db from './Database'
 import type { Article, ArticleSaveTokenStatus } from './Database'
 import { buildSaveBookmarklet } from './articleBookmarklet'
+import {
+  bookmarkletSectionMode,
+  bookmarkletStatusLine,
+} from './articlesBookmarkletSection'
 import { showToast } from './Toast'
 
 type Tab = 'unread' | 'archived' | 'all'
@@ -60,6 +64,7 @@ function Articles(props: any) {
   // fetched back, so the bookmarklet can only be copied then.
   const [newSaveToken, setNewSaveToken] = useState('')
   const [saveTokenBusy, setSaveTokenBusy] = useState(false)
+  const [managingBookmarklet, setManagingBookmarklet] = useState(false)
 
   props.setPageTitle('Read later')
 
@@ -89,7 +94,7 @@ function Articles(props: any) {
     const target = `${window.location.origin}/articles?save=`
     link.href =
       `javascript:void(window.open('${target}'+encodeURIComponent(location.href),'_blank'))`
-  }, [])
+  }, [saveTokenStatus, newSaveToken, managingBookmarklet])
 
   useEffect(() => {
     db.getArticleSaveTokenStatus()
@@ -137,6 +142,7 @@ function Articles(props: any) {
     try {
       setSaveTokenStatus(await db.deleteArticleSaveToken())
       setNewSaveToken('')
+      setManagingBookmarklet(false)
       showToast({ kind: 'success', message: 'Save token revoked.' })
     } catch {
       // Toasted by the Database interceptor.
@@ -248,103 +254,142 @@ function Articles(props: any) {
           {saving ? 'Saving…' : 'Save'}
         </button>
       </form>
-      <p className="articles-bookmarklet">
-        Drag{' '}
-        <a
-          ref={bookmarkletRef}
-          href="/articles"
-          onClick={event => {
-            event.preventDefault()
-            showToast({
-              kind: 'info',
-              message: 'Drag this link to your bookmarks bar, then click it on a page to save that page.',
-            })
-          }}
-        >
-          Save link to Commonplace
-        </a>{' '}
-        to your bookmarks bar to save pages from anywhere.
-      </p>
-
-      <section className="articles-save-token" aria-label="Save from logged-in sites">
-        <h2 className="articles-save-token-title">Save from logged-in sites</h2>
-        <p>
-          For WSJ and other login walls: this bookmarklet runs on the article
-          page, where you are signed in, and sends the page text here.
-        </p>
-        {saveTokenStatus?.exists ? (
-          <p className="articles-save-token-meta">
-            Save token active
-            {saveTokenStatus.createdAt
-              ? `, created ${new Date(saveTokenStatus.createdAt).toLocaleDateString()}`
-              : ''}
-            {saveTokenStatus.lastUsedAt
-              ? `, last used ${new Date(saveTokenStatus.lastUsedAt).toLocaleString()}`
-              : ', not used yet'}
-            .
-          </p>
-        ) : null}
-        <div className="articles-save-token-actions">
-          <button
-            className="button compact"
-            onClick={createSaveToken}
-            disabled={saveTokenBusy}
-          >
-            {saveTokenStatus?.exists ? 'Rotate token' : 'Create save token'}
-          </button>
-          {saveTokenStatus?.exists ? (
-            <button
-              className="button compact articles-delete"
-              onClick={revokeSaveToken}
-              disabled={saveTokenBusy}
-            >
-              Revoke
-            </button>
-          ) : null}
-        </div>
-        {newSaveToken ? (
-          <>
+      {(() => {
+        const mode = bookmarkletSectionMode({
+          statusLoaded: saveTokenStatus !== null,
+          tokenExists: !!saveTokenStatus?.exists,
+          newToken: newSaveToken,
+          managing: managingBookmarklet,
+        })
+        if (mode === 'loading') return null
+        if (mode === 'compact') {
+          return (
+            <p className="articles-bookmarklet-compact">
+              {bookmarkletStatusLine(saveTokenStatus || {})}
+              {' · '}
+              <button
+                type="button"
+                className="articles-manage-link"
+                onClick={() => setManagingBookmarklet(true)}
+              >
+                Manage
+              </button>
+            </p>
+          )
+        }
+        return (
+          <section className="articles-save-token" aria-label="Save from logged-in sites">
+            <h2 className="articles-save-token-title">Save from logged-in sites</h2>
             <p>
-              Drag{' '}
+              For WSJ and other login walls: this bookmarklet runs on the
+              article page, where you are signed in, and sends the page text
+              here.
+            </p>
+            {saveTokenStatus?.exists ? (
+              <p className="articles-save-token-meta">
+                {bookmarkletStatusLine(saveTokenStatus)}.
+              </p>
+            ) : null}
+            <div className="articles-save-token-actions">
+              <button
+                className="button compact"
+                onClick={createSaveToken}
+                disabled={saveTokenBusy}
+              >
+                {saveTokenStatus?.exists ? 'Rotate token' : 'Create save token'}
+              </button>
+              {saveTokenStatus?.exists ? (
+                <button
+                  className="button compact articles-delete"
+                  onClick={revokeSaveToken}
+                  disabled={saveTokenBusy}
+                >
+                  Revoke
+                </button>
+              ) : null}
+              {saveTokenStatus?.exists && !newSaveToken ? (
+                <button
+                  className="button compact"
+                  onClick={() => setManagingBookmarklet(false)}
+                >
+                  Hide
+                </button>
+              ) : null}
+            </div>
+            {newSaveToken ? (
+              <>
+                <p>
+                  Drag{' '}
+                  <a
+                    ref={saveBookmarkletRef}
+                    href="/articles"
+                    onClick={event => {
+                      event.preventDefault()
+                      showToast({
+                        kind: 'info',
+                        message:
+                          'Drag this link to your bookmarks bar, then click it on a logged-in article page.',
+                      })
+                    }}
+                  >
+                    Save to Commonplace
+                  </a>{' '}
+                  to your bookmarks bar. It is shown once; copy it now if you
+                  need it elsewhere:
+                </p>
+                <textarea
+                  className="articles-save-token-text"
+                  readOnly
+                  rows={3}
+                  value={buildSaveBookmarklet(window.location.origin, newSaveToken)}
+                  onFocus={event => event.target.select()}
+                  aria-label="Bookmarklet code"
+                />
+                <div className="articles-save-token-actions">
+                  <button
+                    className="button compact"
+                    onClick={() => {
+                      setNewSaveToken('')
+                      setManagingBookmarklet(false)
+                    }}
+                  >
+                    Done
+                  </button>
+                </div>
+              </>
+            ) : saveTokenStatus?.exists ? (
+              <p>
+                The bookmarklet itself is only shown when the token is
+                created. Rotate to get a fresh one.
+              </p>
+            ) : null}
+            <p className="articles-bookmarklet">
+              Or drag{' '}
               <a
-                ref={saveBookmarkletRef}
+                ref={bookmarkletRef}
                 href="/articles"
                 onClick={event => {
                   event.preventDefault()
                   showToast({
                     kind: 'info',
                     message:
-                      'Drag this link to your bookmarks bar, then click it on a logged-in article page.',
+                      'Drag this link to your bookmarks bar, then click it on a page to save that page.',
                   })
                 }}
               >
-                Save to Commonplace
+                Save link to Commonplace
               </a>{' '}
-              to your bookmarks bar. It is shown once; copy it now if you need
-              it elsewhere:
+              to save a page by URL only (no login-wall text).
             </p>
-            <textarea
-              className="articles-save-token-text"
-              readOnly
-              rows={3}
-              value={buildSaveBookmarklet(window.location.origin, newSaveToken)}
-              onFocus={event => event.target.select()}
-              aria-label="Bookmarklet code"
-            />
-          </>
-        ) : saveTokenStatus?.exists ? (
-          <p>
-            The bookmarklet itself is only shown when the token is created.
-            Rotate to get a fresh one.
-          </p>
-        ) : null}
-        <p className="articles-save-token-meta">
-          Anyone holding the bookmarklet can save articles to your queue —
-          nothing else; it cannot read your notes. Rotating or revoking
-          kills every old copy. On iOS, Safari makes bookmarklets awkward to
-          install; a Shortcut/share extension is later work.
-        </p>
-      </section>
+            <p className="articles-save-token-meta">
+              Anyone holding the bookmarklet can save articles to your queue —
+              nothing else; it cannot read your notes. Rotating or revoking
+              kills every old copy. On iOS, Safari makes bookmarklets awkward
+              to install; a Shortcut/share extension is later work.
+            </p>
+          </section>
+        )
+      })()}
 
       <div className="articles-tabs" role="tablist" aria-label="Queue">
         {TABS.map(({ key, label }) => (

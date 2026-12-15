@@ -7,6 +7,7 @@ import {
   reqDeleteHighlight,
   reqDeleteSaveToken,
   reqGetArticle,
+  reqGetArticleByWork,
   reqGetSaveToken,
   reqListArticles,
   reqRefetchArticle,
@@ -30,6 +31,9 @@ router
   .get(asyncWrapper(reqGetSaveToken, 200))
   .post(asyncWrapper(reqCreateSaveToken, 201))
   .delete(asyncWrapper(reqDeleteSaveToken, 200))
+
+// Before /:id, or "by-work" would be read as an article id.
+router.route('/by-work/:workId').get(asyncWrapper(reqGetArticleByWork, 200))
 
 router.route('/:id/refetch').post(asyncWrapper(reqRefetchArticle, 200))
 router.route('/:id/highlight').post(asyncWrapper(reqCreateHighlight, 201))

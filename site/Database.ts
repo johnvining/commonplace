@@ -677,6 +677,13 @@ export async function getArticle(id: string) {
   return axios.get(url_api + 'article/' + id)
 }
 
+// The article for a work, or null. The endpoint answers 200
+// {data:null} when there is none, so checking never toasts.
+export async function getArticleByWork(workId: string): Promise<Article | null> {
+  const response = await axios.get(url_api + 'article/by-work/' + workId)
+  return articleFromResponse(response.data)
+}
+
 export async function updateArticle(
   id: string,
   fields: {
@@ -713,8 +720,16 @@ export async function createArticleHighlight(
   return axios.post(url_api + 'article/' + id + '/highlight', highlight)
 }
 
-export async function deleteArticleHighlight(id: string, highlightId: string) {
-  return axios.delete(url_api + 'article/' + id + '/highlight/' + highlightId)
+// Default removes the mark only, keeping the note. deleteNote is the
+// undo path for a just-made highlight: mark and note both go.
+export async function deleteArticleHighlight(
+  id: string,
+  highlightId: string,
+  { deleteNote = false }: { deleteNote?: boolean } = {},
+) {
+  return axios.delete(url_api + 'article/' + id + '/highlight/' + highlightId, {
+    params: deleteNote ? { deleteNote: 1 } : undefined,
+  })
 }
 
 // Scoped bookmarklet save token: can save articles via

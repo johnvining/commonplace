@@ -4,61 +4,29 @@ import * as db from './Database'
 import type { Article as ArticleRecord, ArticleHighlight } from './Database'
 import { renderMarkdown } from './safeMarkdown'
 import { findHighlightRange } from './articleHighlights'
+import { anchorKey, decideSelection } from './articleSelection'
+import type { SelectionAnchor } from './articleSelection'
 import { markdownToPlainText } from './articleText'
 import IdeasPillList from './IdeasPillList'
 import PilesPillList from './PilesPillList'
 import { showToast } from './Toast'
 
-interface PendingSelection {
-  text: string
-  prefix: string
-  suffix: string
-}
+type PendingSelection = SelectionAnchor
 
 const CONTEXT_CHARS = 80
+// How long the post-highlight bar stays up untouched. Any interaction
+// with it (typing a take, adding pills) cancels the idle dismiss.
+const BAR_IDLE_MS = 15000
 
-// An idea/pile staged in the selection bar for the highlight note:
-// either an existing record or a new name to create on save. New names
-// carry a temporary `new:` id because the pill lists only report
-// removals for items with an _id.
-interface StagedPill {
+interface NotePill {
   _id: string
   name: string
 }
 
-function stagePill(
-  current: StagedPill[],
-  item: { _id?: string; name?: string | null },
-): StagedPill[] {
-  if (
-    !item._id ||
-    current.some(
-      p =>
-        p._id === item._id ||
-        (item.name && p.name.toLowerCase() === item.name.toLowerCase()),
-    )
-  ) {
-    return current
-  }
-  return [...current, { _id: item._id, name: item.name || '' }]
-}
-
-function stageNewPill(current: StagedPill[], name: string): StagedPill[] {
-  const trimmed = name.trim()
-  if (
-    !trimmed ||
-    current.some(p => p.name.toLowerCase() === trimmed.toLowerCase())
-  ) {
-    return current
-  }
-  return [...current, { _id: `new:${trimmed}`, name: trimmed }]
-}
-
-function splitStaged(pills: StagedPill[]): { ids: string[]; newNames: string[] } {
-  return {
-    ids: pills.filter(p => !p._id.startsWith('new:')).map(p => p._id),
-    newNames: pills.filter(p => p._id.startsWith('new:')).map(p => p.name),
-  }
+interface CreatedHighlight {
+  highlight: ArticleHighlight
+  noteId: string | null
+  anchor: PendingSelection
 }
 
 // The article body's text nodes in document order, with each node's
@@ -169,11 +137,31 @@ function selectionAnchor(root: HTMLElement): PendingSelection | null {
   while (start < end && /\s/.test(full[start])) start++
   while (end > start && /\s/.test(full[end - 1])) end--
   if (end <= start) return null
+  const overlapsMark = segments.some(
+    s =>
+      s.end > start &&
+      s.start < end &&
+      s.node.parentElement?.closest('mark[data-highlight-id]'),
+  )
   return {
     text: full.slice(start, end),
     prefix: full.slice(Math.max(0, start - CONTEXT_CHARS), start),
     suffix: full.slice(end, end + CONTEXT_CHARS),
+    overlapsMark: !!overlapsMark,
   }
+}
+
+// Undo: unwrap a highlight's marks, leaving the text in place.
+function unwrapHighlight(root: HTMLElement, highlightId: string) {
+  root
+    .querySelectorAll(`mark[data-highlight-id="${CSS.escape(highlightId)}"]`)
+    .forEach(mark => {
+      const parent = mark.parentNode
+      if (!parent) return
+      while (mark.firstChild) parent.insertBefore(mark.firstChild, mark)
+      parent.removeChild(mark)
+      parent.normalize()
+    })
 }
 
 function scrollProgress(): number {
@@ -190,16 +178,32 @@ function Article(props: any) {
   const [article, setArticle] = useState<ArticleRecord | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
-  const [pending, setPending] = useState<PendingSelection | null>(null)
+  // Highlight-on-select: selecting text creates the note at once;
+  // the bar afterwards is for undo / take / ideas / piles.
+  const [created, setCreated] = useState<CreatedHighlight | null>(null)
+  const [highlightStatus, setHighlightStatus] =
+    useState<'idle' | 'saving' | 'failed'>('idle')
+  const [failedAnchor, setFailedAnchor] = useState<PendingSelection | null>(null)
   const [take, setTake] = useState('')
-  const [stagedIdeas, setStagedIdeas] = useState<StagedPill[]>([])
-  const [stagedPiles, setStagedPiles] = useState<StagedPill[]>([])
+  const [noteIdeas, setNoteIdeas] = useState<NotePill[]>([])
+  const [notePiles, setNotePiles] = useState<NotePill[]>([])
   const [speaking, setSpeaking] = useState<'off' | 'playing' | 'paused'>('off')
-  const [savingHighlight, setSavingHighlight] = useState(false)
   const [pasteText, setPasteText] = useState('')
   const [pasteTitle, setPasteTitle] = useState('')
   const [busy, setBusy] = useState(false)
   const bodyRef = useRef<HTMLDivElement | null>(null)
+  const articleRef = useRef<ArticleRecord | null>(null)
+  articleRef.current = article
+  const createdRef = useRef<CreatedHighlight | null>(null)
+  createdRef.current = created
+  const takeRef = useRef('')
+  takeRef.current = take
+  const savedTakeRef = useRef('')
+  const barTouchedRef = useRef(false)
+  const savingKeyRef = useRef<string | null>(null)
+  const handledKeyRef = useRef<string | null>(null)
+  const failedKeyRef = useRef<string | null>(null)
+  const settleTimerRef = useRef<number | null>(null)
   const restoredRef = useRef<string | null>(null)
   const progressRef = useRef<{ lastSent: number; lastAt: number; timer: number | null }>({
     lastSent: -1,
@@ -318,53 +322,60 @@ function Article(props: any) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, !!article])
 
-  // Selection in the body offers highlighting. selectionchange covers
-  // touch selection handles; mouseup/touchend settle it promptly.
-  useEffect(() => {
-    let timer: number | null = null
-    const update = () => {
-      if (!bodyRef.current) return
-      // Don't yank the bar away while the take field has focus: typing
-      // there collapses the body selection.
-      const active = document.activeElement
-      if (active && active.closest('.article-selection-bar')) return
-      setPending(selectionAnchor(bodyRef.current))
-    }
-    const onSelectionChange = () => {
-      if (timer != null) window.clearTimeout(timer)
-      timer = window.setTimeout(update, 250)
-    }
-    document.addEventListener('selectionchange', onSelectionChange)
-    return () => {
-      document.removeEventListener('selectionchange', onSelectionChange)
-      if (timer != null) window.clearTimeout(timer)
+  // Highlight on select: a settled selection in the body becomes a
+  // note immediately, no button press. selectionchange (debounced)
+  // covers keyboard and touch-handle selection; mouseup/touchend are
+  // the fast path. Guards live in articleSelection.decideSelection.
+  const flushTake = useCallback(async () => {
+    const current = createdRef.current
+    if (!current?.noteId) return
+    const value = takeRef.current.trim()
+    if (value === savedTakeRef.current) return
+    savedTakeRef.current = value
+    try {
+      await db.updateRecord(db.types.note, current.noteId, { take: value })
+    } catch {
+      // Toasted by the Database interceptor.
     }
   }, [])
 
-  const onBodyPointerUp = () => {
-    window.setTimeout(() => {
-      if (bodyRef.current) setPending(selectionAnchor(bodyRef.current))
-    }, 0)
-  }
+  const dismissBar = useCallback(() => {
+    void flushTake()
+    setCreated(null)
+    setTake('')
+    savedTakeRef.current = ''
+    setNoteIdeas([])
+    setNotePiles([])
+    barTouchedRef.current = false
+  }, [flushTake])
 
-  const saveHighlight = async (withTake: boolean) => {
-    if (!pending || savingHighlight) return
-    setSavingHighlight(true)
-    try {
-      const ideas = splitStaged(stagedIdeas)
-      const piles = splitStaged(stagedPiles)
-      const response = await db.createArticleHighlight(id, {
-        text: pending.text,
-        prefix: pending.prefix,
-        suffix: pending.suffix,
-        ...(withTake && take.trim() ? { take: take.trim() } : {}),
-        ...(ideas.ids.length ? { ideaIds: ideas.ids } : {}),
-        ...(ideas.newNames.length ? { newIdeaNames: ideas.newNames } : {}),
-        ...(piles.ids.length ? { pileIds: piles.ids } : {}),
-        ...(piles.newNames.length ? { newPileNames: piles.newNames } : {}),
-      })
-      const { highlight, existed } = db.highlightFromResponse(response.data)
-      if (highlight) {
+  const createHighlight = useCallback(
+    async (anchor: PendingSelection, retry = false) => {
+      const key = anchorKey(anchor)
+      if (savingKeyRef.current === key) return
+      if (!retry && failedKeyRef.current === key) return
+      // A new selection replaces the bar; keep any typed take first.
+      if (createdRef.current && anchorKey(createdRef.current.anchor) !== key) {
+        await flushTake()
+      }
+      savingKeyRef.current = key
+      setHighlightStatus('saving')
+      setFailedAnchor(null)
+      try {
+        const response = await db.createArticleHighlight(id, {
+          text: anchor.text,
+          prefix: anchor.prefix,
+          suffix: anchor.suffix,
+        })
+        const { highlight, existed } = db.highlightFromResponse(response.data)
+        handledKeyRef.current = key
+        failedKeyRef.current = null
+        setHighlightStatus('idle')
+        window.getSelection()?.removeAllRanges()
+        if (!highlight || existed) {
+          // Already a highlight: not a new note, no bar, no fuss.
+          return
+        }
         setArticle(prev =>
           prev
             ? {
@@ -373,93 +384,213 @@ function Article(props: any) {
                   ...(prev.highlights || []).filter(h => h._id !== highlight._id),
                   highlight,
                 ],
-                highlightCount: (prev.highlightCount || prev.highlights?.length || 0) +
-                  (existed ? 0 : 1),
+                highlightCount:
+                  (prev.highlightCount || prev.highlights?.length || 0) + 1,
               }
             : prev,
         )
+        setTake('')
+        savedTakeRef.current = ''
+        setNoteIdeas([])
+        setNotePiles([])
+        barTouchedRef.current = false
+        setCreated({
+          highlight,
+          noteId: db.highlightNoteId(highlight),
+          anchor,
+        })
+      } catch {
+        // Toasted by the Database interceptor. Keep the selection so
+        // Retry (or a fresh selection) can work; never loop-retry.
+        failedKeyRef.current = key
+        setFailedAnchor(anchor)
+        setHighlightStatus('failed')
+      } finally {
+        if (savingKeyRef.current === key) savingKeyRef.current = null
       }
-      showToast({
-        kind: 'success',
-        message: existed ? 'Already highlighted.' : 'Highlight saved as a note.',
-      })
-      setPending(null)
-      setTake('')
-      setStagedIdeas([])
-      setStagedPiles([])
-      window.getSelection()?.removeAllRanges()
-    } catch {
-      // Toasted by the Database interceptor; keep the selection bar up.
-    } finally {
-      setSavingHighlight(false)
+    },
+    [id, flushTake],
+  )
+
+  const settleSelection = useCallback(() => {
+    if (!bodyRef.current) return
+    // Typing in the bar collapses the body selection; that is not a
+    // new selection and must not dismiss or re-create anything.
+    const active = document.activeElement
+    if (active && active.closest('.article-selection-bar')) return
+    const anchor = selectionAnchor(bodyRef.current)
+    const decision = decideSelection(anchor, {
+      savingKey: savingKeyRef.current,
+      handledKey: handledKeyRef.current,
+      failedKey: failedKeyRef.current,
+      existingTexts: (articleRef.current?.highlights || []).map(h => h.text),
+    })
+    if (decision === 'create' && anchor) void createHighlight(anchor)
+  }, [createHighlight])
+
+  const scheduleSettle = useCallback(
+    (delay: number) => {
+      if (settleTimerRef.current != null) {
+        window.clearTimeout(settleTimerRef.current)
+      }
+      settleTimerRef.current = window.setTimeout(() => {
+        settleTimerRef.current = null
+        settleSelection()
+      }, delay)
+    },
+    [settleSelection],
+  )
+
+  useEffect(() => {
+    const onSelectionChange = () => scheduleSettle(500)
+    document.addEventListener('selectionchange', onSelectionChange)
+    return () => {
+      document.removeEventListener('selectionchange', onSelectionChange)
+      if (settleTimerRef.current != null) {
+        window.clearTimeout(settleTimerRef.current)
+        settleTimerRef.current = null
+      }
     }
-  }
+  }, [scheduleSettle])
 
+  const onBodyMouseUp = () => scheduleSettle(50)
+  const onBodyTouchEnd = () => scheduleSettle(300)
 
-  // The Work's piles/ideas in the header, edited in place with the same
-  // pill lists and link endpoints as the Work page. Only shown when the
-  // server includes workPiles/workIdeas on the article.
-  const refreshWorkPills = useCallback(async () => {
+  const undoHighlight = useCallback(async () => {
+    const current = createdRef.current
+    if (!current) return
     try {
-      const response = await db.getArticle(id)
-      const loaded = db.articleFromResponse(response.data)
-      if (loaded) {
-        setArticle(prev =>
-          prev
-            ? {
-                ...prev,
-                workPiles: loaded.workPiles,
-                workIdeas: loaded.workIdeas,
-                state: loaded.state,
-              }
-            : prev,
-        )
-      }
+      await db.deleteArticleHighlight(id, current.highlight._id, {
+        deleteNote: true,
+      })
     } catch {
-      // Header pills keep their optimistic state; the interceptor toasted.
+      // Toasted by the Database interceptor; bar stays for retry.
+      return
     }
+    if (bodyRef.current) unwrapHighlight(bodyRef.current, current.highlight._id)
+    setArticle(prev =>
+      prev
+        ? {
+            ...prev,
+            highlights: (prev.highlights || []).filter(
+              h => h._id !== current.highlight._id,
+            ),
+            highlightCount: Math.max(
+              0,
+              (prev.highlightCount || prev.highlights?.length || 1) - 1,
+            ),
+          }
+        : prev,
+    )
+    if (handledKeyRef.current === anchorKey(current.anchor)) {
+      handledKeyRef.current = null
+    }
+    setCreated(null)
+    setTake('')
+    savedTakeRef.current = ''
+    setNoteIdeas([])
+    setNotePiles([])
+    barTouchedRef.current = false
+    showToast({ kind: 'success', message: 'Highlight undone.' })
   }, [id])
 
-  const workPillOps = (kind: 'pile' | 'idea') => {
-    const workId = db.articleWorkId(article)
-    const key = kind === 'pile' ? 'workPiles' : 'workIdeas'
+  // Cmd/Ctrl+Z undoes while the bar is up (not while typing, where it
+  // is the text field's own undo); Escape dismisses.
+  useEffect(() => {
+    if (!created && highlightStatus !== 'failed') return
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null
+      const typing =
+        !!target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      if (
+        created &&
+        !typing &&
+        (event.metaKey || event.ctrlKey) &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === 'z'
+      ) {
+        event.preventDefault()
+        void undoHighlight()
+      } else if (event.key === 'Escape' && !typing) {
+        if (created) dismissBar()
+        else {
+          setHighlightStatus('idle')
+          setFailedAnchor(null)
+        }
+      }
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [created, highlightStatus, undoHighlight, dismissBar])
+
+  // Idle dismiss, only while the bar is untouched.
+  useEffect(() => {
+    if (!created) return
+    const timer = window.setTimeout(() => {
+      if (!barTouchedRef.current) dismissBar()
+    }, BAR_IDLE_MS)
+    return () => window.clearTimeout(timer)
+  }, [created, dismissBar])
+
+  // Ideas/piles on the just-created note, edited in place with the
+  // same pill lists and link endpoints as elsewhere. Optimistic;
+  // reverted if the server refuses.
+  const notePillOps = (kind: 'pile' | 'idea') => {
+    const noteId = created?.noteId
+    const value = kind === 'pile' ? notePiles : noteIdeas
+    const setValue = kind === 'pile' ? setNotePiles : setNoteIdeas
     return {
       addExisting: (item: { _id?: string; name?: string | null }) => {
-        if (!workId || !item._id) return
-        setArticle(prev =>
-          prev
-            ? {
-                ...prev,
-                [key]: [
-                  ...(prev[key] || []),
-                  { _id: item._id as string, name: item.name || '' },
-                ],
-              }
-            : prev,
-        )
-        db.addLinkToRecord(kind, item._id, db.types.work, workId)
-          .then(() => refreshWorkPills())
-          .catch(() => refreshWorkPills())
+        if (!noteId || !item._id) return
+        barTouchedRef.current = true
+        const pill = { _id: item._id, name: item.name || '' }
+        if (value.some(p => p._id === pill._id)) return
+        setValue(prev => [...prev, pill])
+        db.addLinkToRecord(kind, pill._id, db.types.note, noteId)?.catch(() => {
+          setValue(prev => prev.filter(p => p._id !== pill._id))
+        })
       },
       createNew: (name: string) => {
-        if (!workId) return
-        db.createAndLinkToRecord(kind, name, db.types.work, workId)
-          .then(() => refreshWorkPills())
-          .catch(() => refreshWorkPills())
+        if (!noteId) return
+        barTouchedRef.current = true
+        db.createAndLinkToRecord(kind, name, db.types.note, noteId)
+          .then(response => {
+            // Returns the updated note; find the new pill by name.
+            const note = response?.data?.data ?? response?.data ?? {}
+            const list = kind === 'pile' ? note.piles : note.ideas
+            const found = Array.isArray(list)
+              ? list.find(
+                  (x: any) =>
+                    x &&
+                    typeof x === 'object' &&
+                    String(x.name || '').toLowerCase() === name.toLowerCase(),
+                )
+              : null
+            if (found?._id) {
+              setValue(prev =>
+                prev.some(p => p._id === found._id)
+                  ? prev
+                  : [...prev, { _id: found._id, name: found.name || name }],
+              )
+            }
+          })
+          .catch(() => {})
       },
       remove: (itemId: string) => {
-        if (!workId) return
-        setArticle(prev =>
-          prev
-            ? { ...prev, [key]: (prev[key] || []).filter(x => x._id !== itemId) }
-            : prev,
-        )
-        db.removeFromRecord(kind, itemId, db.types.work, workId)
-          .then(() => refreshWorkPills())
-          .catch(() => refreshWorkPills())
+        if (!noteId) return
+        barTouchedRef.current = true
+        const removed = value.find(p => p._id === itemId)
+        setValue(prev => prev.filter(p => p._id !== itemId))
+        db.removeFromRecord(kind, itemId, db.types.note, noteId).catch(() => {
+          if (removed) setValue(prev => [...prev, removed])
+        })
       },
     }
   }
+
 
   // Text-to-speech v0: speak the plain-text paragraphs in order.
   const toggleSpeech = () => {
@@ -633,38 +764,6 @@ function Article(props: any) {
         ) : null}
       </div>
 
-      {workId && (article.workPiles || article.workIdeas) ? (
-        <div className="article-work-pills">
-          {article.workPiles ? (
-            <div className="article-work-pill-row">
-              <span className="article-work-pill-label">Piles</span>
-              <PilesPillList
-                value={article.workPiles}
-                onAddExisting={workPillOps('pile').addExisting}
-                onCreateNew={workPillOps('pile').createNew}
-                onRemove={workPillOps('pile').remove}
-                inputId="article-work-pile"
-                dontAutofocus
-                compact
-              />
-            </div>
-          ) : null}
-          {article.workIdeas ? (
-            <div className="article-work-pill-row">
-              <span className="article-work-pill-label">Ideas</span>
-              <IdeasPillList
-                value={article.workIdeas}
-                onAddExisting={workPillOps('idea').addExisting}
-                onCreateNew={workPillOps('idea').createNew}
-                onRemove={workPillOps('idea').remove}
-                inputId="article-work-idea"
-                dontAutofocus
-              />
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-
       {showPaste ? (
         <div className="article-fetch-error">
           <p>
@@ -710,8 +809,8 @@ function Article(props: any) {
         <div
           ref={bodyRef}
           className="article-body"
-          onMouseUp={onBodyPointerUp}
-          onTouchEnd={onBodyPointerUp}
+          onMouseUp={onBodyMouseUp}
+          onTouchEnd={onBodyTouchEnd}
           onClick={event => {
             const mark = (event.target as Element).closest?.('mark[data-note-id]')
             const noteId = mark?.getAttribute('data-note-id')
@@ -723,12 +822,55 @@ function Article(props: any) {
         />
       ) : null}
 
-      {pending ? (
-        <div className="article-selection-bar" role="toolbar" aria-label="Highlight selection">
+      {highlightStatus === 'saving' ? (
+        <div className="article-selection-bar" role="status">
+          <span>Highlighting…</span>
+        </div>
+      ) : highlightStatus === 'failed' && failedAnchor ? (
+        <div className="article-selection-bar" role="toolbar" aria-label="Highlight failed">
+          <span>Highlight failed.</span>
           <span className="article-selection-text">
-            {pending.text.length > 90
-              ? pending.text.slice(0, 90) + '…'
-              : pending.text}
+            {failedAnchor.text.length > 90
+              ? failedAnchor.text.slice(0, 90) + '…'
+              : failedAnchor.text}
+          </span>
+          <button
+            className="button compact"
+            onClick={() => void createHighlight(failedAnchor, true)}
+          >
+            Retry
+          </button>
+          <button
+            className="button compact"
+            onClick={() => {
+              setHighlightStatus('idle')
+              setFailedAnchor(null)
+              failedKeyRef.current = null
+            }}
+          >
+            Dismiss
+          </button>
+        </div>
+      ) : created ? (
+        <div
+          className="article-selection-bar"
+          role="toolbar"
+          aria-label="Highlighted"
+          onFocus={() => {
+            barTouchedRef.current = true
+          }}
+        >
+          <span className="article-highlighted-label">Highlighted</span>
+          <button className="button compact" onClick={() => void undoHighlight()}>
+            Undo
+          </button>
+          {created.noteId ? (
+            <Link to={`/note/${created.noteId}`}>Note</Link>
+          ) : null}
+          <span className="article-selection-text">
+            {created.anchor.text.length > 90
+              ? created.anchor.text.slice(0, 90) + '…'
+              : created.anchor.text}
           </span>
           <input
             type="text"
@@ -736,20 +878,25 @@ function Article(props: any) {
             placeholder="Add a take…"
             aria-label="Take"
             value={take}
-            onChange={event => setTake(event.target.value)}
+            onChange={event => {
+              barTouchedRef.current = true
+              setTake(event.target.value)
+            }}
+            onBlur={() => void flushTake()}
             onKeyDown={event => {
-              if (event.key === 'Enter') saveHighlight(true)
+              if (event.key === 'Enter') {
+                void flushTake()
+                dismissBar()
+              }
             }}
           />
           <div className="article-selection-pills">
             <span className="article-work-pill-label">Ideas</span>
             <IdeasPillList
-              value={stagedIdeas}
-              onAddExisting={item => setStagedIdeas(prev => stagePill(prev, item))}
-              onCreateNew={name => setStagedIdeas(prev => stageNewPill(prev, name))}
-              onRemove={ideaId =>
-                setStagedIdeas(prev => prev.filter(p => p._id !== ideaId))
-              }
+              value={noteIdeas}
+              onAddExisting={notePillOps('idea').addExisting}
+              onCreateNew={notePillOps('idea').createNew}
+              onRemove={notePillOps('idea').remove}
               inputId="article-highlight-idea"
               dontAutofocus
             />
@@ -757,42 +904,17 @@ function Article(props: any) {
           <div className="article-selection-pills">
             <span className="article-work-pill-label">Piles</span>
             <PilesPillList
-              value={stagedPiles}
-              onAddExisting={item => setStagedPiles(prev => stagePill(prev, item))}
-              onCreateNew={name => setStagedPiles(prev => stageNewPill(prev, name))}
-              onRemove={pileId =>
-                setStagedPiles(prev => prev.filter(p => p._id !== pileId))
-              }
+              value={notePiles}
+              onAddExisting={notePillOps('pile').addExisting}
+              onCreateNew={notePillOps('pile').createNew}
+              onRemove={notePillOps('pile').remove}
               inputId="article-highlight-pile"
               dontAutofocus
               compact
             />
           </div>
-          <button
-            className="button compact"
-            disabled={savingHighlight}
-            onClick={() => saveHighlight(false)}
-          >
-            Highlight
-          </button>
-          <button
-            className="button compact"
-            disabled={savingHighlight}
-            onClick={() => saveHighlight(true)}
-          >
-            Save with take
-          </button>
-          <button
-            className="button compact"
-            aria-label="Dismiss"
-            onClick={() => {
-              setPending(null)
-              setTake('')
-              setStagedIdeas([])
-              setStagedPiles([])
-            }}
-          >
-            Close
+          <button className="button compact" onClick={dismissBar}>
+            Done
           </button>
         </div>
       ) : null}
