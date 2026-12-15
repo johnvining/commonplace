@@ -115,10 +115,22 @@ struct WorksListView: View {
             ScrollView {
                 WorkBrowseList(works: works) { router.push(.work(id: $0)) }
             }
+            .refreshable { await reload() }
         }
         .navigationTitle("Works")
         .keyboardTextInput(searchFocused)
-        .task { do { works = try await state.client.recentWorks() } catch { self.error = "Load failed: \(describe(error))" } }
+        .task { await reload() }
+    }
+
+    /// Pull-to-refresh and first load (#449): re-run the active
+    /// query, or the recent list when the field is empty.
+    private func reload() async {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        do {
+            works = q.isEmpty ? try await state.client.recentWorks()
+                              : try await state.client.autocompleteWorks(q)
+            error = nil
+        } catch { self.error = "Load failed: \(describe(error))" }
     }
 
     private func scheduleSearch() {
@@ -167,10 +179,22 @@ struct AuthorsListView: View {
             ScrollView {
                 AuthorBrowseList(authors: authors) { router.push(.author(id: $0)) }
             }
+            .refreshable { await reload() }
         }
         .navigationTitle("Authors")
         .keyboardTextInput(searchFocused)
-        .task { do { authors = try await state.client.recentAuthors() } catch { self.error = "Load failed: \(describe(error))" } }
+        .task { await reload() }
+    }
+
+    /// Pull-to-refresh and first load (#449): re-run the active
+    /// query, or the recent list when the field is empty.
+    private func reload() async {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        do {
+            authors = q.isEmpty ? try await state.client.recentAuthors()
+                                : try await state.client.autocompleteAuthors(q)
+            error = nil
+        } catch { self.error = "Load failed: \(describe(error))" }
     }
 
     private func scheduleSearch() {
@@ -219,10 +243,22 @@ struct IdeasListView: View {
             ScrollView {
                 IdeaBrowseList(ideas: ideas) { router.push(.idea(id: $0)) }
             }
+            .refreshable { await reload() }
         }
         .navigationTitle("Ideas")
         .keyboardTextInput(searchFocused)
-        .task { do { ideas = try await state.client.recentIdeas() } catch { self.error = "Load failed: \(describe(error))" } }
+        .task { await reload() }
+    }
+
+    /// Pull-to-refresh and first load (#449): re-run the active
+    /// query, or the recent list when the field is empty.
+    private func reload() async {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        do {
+            ideas = q.isEmpty ? try await state.client.recentIdeas()
+                              : try await state.client.autocompleteIdeas(q)
+            error = nil
+        } catch { self.error = "Load failed: \(describe(error))" }
     }
 
     private func scheduleSearch() {
@@ -595,6 +631,8 @@ struct WorkDetailView: View {
             return !providers.isEmpty
         }
         .navigationTitle(work.map { titleWithNick($0.name ?? "Work", nick: nick) } ?? "Work")
+        // Pull-to-refresh (#449); never over a staged edit.
+        .refreshable { if mode != .editing { await load() } }
         .task {
             await load()
             if startScanOnAppear && work != nil { startScanCapture() }
@@ -1391,6 +1429,8 @@ struct AuthorDetailView: View {
         }
         .keyboardTextInput(focusedField != nil)
         .navigationTitle(author.map { titleWithNick($0.name ?? "Author", nick: nick) } ?? "Author")
+        // Pull-to-refresh (#449); never over a staged edit.
+        .refreshable { if !editor.editing { await load() } }
         .task { await load() }
         .onChange(of: editor.editing) { if editor.editing { focusedField = .name } }
     }
@@ -1637,6 +1677,8 @@ struct IdeaDetailView: View {
         }
         .keyboardTextInput(focusedField != nil)
         .navigationTitle(idea.map { titleWithNick($0.name ?? "Idea", nick: nick) } ?? "Idea")
+        // Pull-to-refresh (#449); never over a staged edit.
+        .refreshable { if !editor.editing { await load() } }
         .task { await load() }
         .onChange(of: editor.editing) { if editor.editing { focusedField = .name } }
     }

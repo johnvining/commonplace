@@ -191,6 +191,8 @@ struct PileDetailView: View {
         }
         .keyboardTextInput(focusedField != nil)
         .navigationTitle(pile.map { titleWithNick($0.name ?? "Pile", nick: nick) } ?? "Pile")
+        // Pull-to-refresh (#449); never over a staged edit.
+        .refreshable { if !editor.editing { load() } }
         .task {
             if startNotesOnly { notesOnly = true }
             load()

@@ -104,6 +104,8 @@ struct TimeView: View {
                 .frame(maxWidth: .infinity, alignment: .center)
             }
             .background(DS.background)
+            // Pull-to-refresh (#449): re-run the day load.
+            .refreshable { reload(); await reloadTask?.value }
             .onChange(of: scrollTarget) { _, target in
                 guard let target else { return }
                 withAnimation { proxy.scrollTo(target, anchor: .top) }

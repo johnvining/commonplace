@@ -552,6 +552,8 @@ struct NoteDetailView: View {
                 }
             }
         }
+        // Pull-to-refresh (#449); never over unsaved edits.
+        .refreshable { if !dirty && !mode.isEditing { load() } }
         .task { load() }
     }
 
