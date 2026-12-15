@@ -32,12 +32,15 @@ function savedDate(article: Article): string {
 function metaLine(article: Article): string {
   const parts: string[] = []
   if (article.byline) parts.push(article.byline)
-  if (article.siteName) parts.push(article.siteName)
+  const outlet = article.workOutlet || article.siteName
+  if (outlet) parts.push(outlet)
   if (article.readingMinutes) {
     parts.push(`${Math.max(1, Math.round(article.readingMinutes))} min`)
   }
   const date = savedDate(article)
-  if (date) parts.push(date)
+  if (date) parts.push(`saved ${date}`)
+  if (article.publishedAt) parts.push(`published ${savedDate({savedAt: article.publishedAt} as Article)}`)
+  else if (article.workYear) parts.push(`published ${article.workYear}`)
   const highlights = article.highlightCount ?? article.highlights?.length ?? 0
   if (highlights) {
     parts.push(`${highlights} highlight${highlights === 1 ? '' : 's'}`)

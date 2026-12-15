@@ -718,8 +718,14 @@ function Article(props: any) {
   const partial = article.fetchStatus === 'partial'
   const showPaste = failed || partial || !article.markdown
   const authors: any[] = article.workAuthors ?? []
+  const saved = article.savedAt || article.createdAt
+  const savedLabel = saved
+    ? `saved ${new Date(saved).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}`
+    : null
   const metaRest = [
-    article.siteName,
+    article.workOutlet || article.siteName,
+    article.publishedAt ? `published ${new Date(article.publishedAt).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}` : article.workYear ? `published ${article.workYear}` : null,
+    savedLabel,
     article.readingMinutes
       ? `${Math.max(1, Math.round(article.readingMinutes))} min read`
       : null,

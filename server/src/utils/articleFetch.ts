@@ -272,7 +272,19 @@ const cleanText = (v: unknown): string | null => {
 export function cleanByline(raw: string | null | undefined): string | null {
   const t = cleanText(raw)
   if (!t) return null
-  return t.replace(/^by\s+/i, '').trim() || null
+  let name = t
+    .replace(/^by\s+/i, '')
+    // Substack-style bylines glue a relative timestamp on: "Jason
+    // Furman3 hours ago".
+    .replace(/\s*\d+\s*(minutes?|mins?|hours?|days?|weeks?|months?|years?)\s*ago\s*$/i, '')
+    .replace(/\s+photo illustration by\s+.*$/i, '')
+    .replace(/\s+photograph by\s+.*$/i, '')
+    .trim()
+  // All-caps bylines ("JASON FURMAN") title-case; keep short acronyms.
+  if (name && name === name.toUpperCase() && /[A-Z]{4,}/.test(name)) {
+    name = name.toLowerCase().replace(/(^|[\s'-])([a-z])/g, (_, p, c) => p + c.toUpperCase())
+  }
+  return name || null
 }
 
 function yearOf(raw: unknown): number | null {

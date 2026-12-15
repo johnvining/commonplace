@@ -11,6 +11,7 @@ export interface WorkDoc {
   editors: Types.ObjectId[]
   translators: Types.ObjectId[]
   url?: string
+  outlet?: string
   year?: number
   yearsCheckedAt?: Date
   yearsSource?: string
@@ -36,6 +37,7 @@ const workSchema = new Schema<WorkDoc>(
     editors: [{ type: Schema.Types.ObjectId, ref: 'author' }],
     translators: [{ type: Schema.Types.ObjectId, ref: 'author' }],
     url: String,
+    outlet: { type: String, trim: true },
     year: Number,
     yearsCheckedAt: Date,
     yearsSource: String,

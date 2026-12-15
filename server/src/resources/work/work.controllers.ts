@@ -16,7 +16,7 @@ import type { Request, Response } from 'express'
 
 const WORK_WRITABLE = [
   'name', 'original_name', 'authors', 'editors', 'translators', 'url', 'year',
-  'citation_information', 'summary',
+  'citation_information', 'summary', 'outlet',
   'piles', 'ideas',
 ] as const
 

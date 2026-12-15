@@ -30,6 +30,7 @@ import {
 } from '../../utils/saveToken.js'
 import { highlightNoteToDelete } from '../../utils/highlightUndo.js'
 import { deleteEntity } from '../../utils/deleteEntity.js'
+import { outletForUrl } from '../../utils/outlet.js'
 
 // Queue state lives on the Work's piles, never on the Article (see
 // article.model.ts). Found-or-created by exact name, like every pile.
@@ -104,7 +105,7 @@ async function serialize(
   piles: QueuePiles,
   { full }: { full: boolean }
 ) {
-  const work = await Work.findById(article.work).select('name piles ideas authors').lean()
+  const work = await Work.findById(article.work).select('name piles ideas authors year outlet').lean()
   const workPileIds = idStrings(work?.piles)
   const { markdown, highlights, ...rest } = article
   const base = {
@@ -112,6 +113,8 @@ async function serialize(
     state: derivedState(workPileIds, piles),
     highlightCount: highlights?.length ?? 0,
     workName: work?.name ?? null,
+    workYear: work?.year ?? null,
+    workOutlet: work?.outlet ?? outletForUrl(article.url, article.siteName),
   }
   if (!full) return base
   const [workPiles, workIdeas, workAuthors] = await Promise.all([
@@ -255,7 +258,12 @@ function importOptions(body: Record<string, unknown>) {
     }
     progress = Math.min(1, Math.max(0, body.progress))
   }
-  return { workId: workId || null, state: state as ArticleState, savedAt, progress }
+  let publishedAt: Date | undefined
+  if (body.publishedAt !== undefined && body.publishedAt !== null) {
+    publishedAt = new Date(body.publishedAt as string)
+    if (Number.isNaN(publishedAt.getTime())) throw httpError(400, 'publishedAt is not a valid date')
+  }
+  return { workId: workId || null, state: state as ArticleState, savedAt, progress, publishedAt }
 }
 
 async function saveArticle(body: Record<string, unknown>): Promise<SaveResult> {
@@ -331,6 +339,7 @@ async function saveArticle(body: Record<string, unknown>): Promise<SaveResult> {
     const backfill: Record<string, unknown> = {}
     if (!work.url) backfill.url = extracted.canonicalUrl ?? normalized
     if (!work.year && extracted.publishedYear) backfill.year = extracted.publishedYear
+    if (!work.outlet) { const o = outletForUrl(normalized, extracted.siteName); if (o) backfill.outlet = o }
     if (!work.authors?.length) {
       const authorIds = await authorIdsForByline(extracted.byline)
       if (authorIds.length) backfill.authors = authorIds
@@ -342,6 +351,7 @@ async function saveArticle(body: Record<string, unknown>): Promise<SaveResult> {
       url: extracted.canonicalUrl ?? normalized,
       year: extracted.publishedYear ?? undefined,
       authors: await authorIdsForByline(extracted.byline),
+      outlet: outletForUrl(normalized, extracted.siteName) ?? undefined,
       piles: [],
     })
     createdWork = true
@@ -351,6 +361,7 @@ async function saveArticle(body: Record<string, unknown>): Promise<SaveResult> {
     article = await Article.create({
       work: work._id,
       savedAt: opts.savedAt,
+      publishedAt: opts.publishedAt,
       progress: opts.progress,
       ...articleFields({ ...extracted, title }, normalized),
     })
@@ -375,7 +386,7 @@ export const reqCreateArticle = async (req: Request, res: Response) => {
     'title',
     'workId',
     'state',
-    'savedAt',
+    'savedAt', 'publishedAt',
     'progress',
   ])
   const { article, existed, keptExisting } = await saveArticle(body)

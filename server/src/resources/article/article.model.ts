@@ -34,6 +34,7 @@ export interface ArticleDoc {
   readingMinutes: number
   progress: number
   savedAt: Date
+  publishedAt?: Date
   fetchedAt?: Date
   fetchStatus: FetchStatus
   fetchError?: string
@@ -74,6 +75,7 @@ const articleSchema = new Schema<ArticleDoc>(
     readingMinutes: { type: Number, default: 0 },
     progress: { type: Number, default: 0, min: 0, max: 1 },
     savedAt: { type: Date, default: Date.now },
+    publishedAt: Date,
     fetchedAt: Date,
     // ok = full text, partial = summary/short extraction only,
     // failed = shell with no text (refetch or paste markdown to fix).

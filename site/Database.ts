@@ -613,6 +613,9 @@ export interface Article {
   workPiles?: Array<{ _id: string; name: string }>
   workIdeas?: Array<{ _id: string; name: string }>
   workAuthors?: Array<{ _id: string; name: string }>
+  workYear?: number | null
+  workOutlet?: string | null
+  publishedAt?: string | null
   // Set on the save response when the URL was already in the queue.
   existed?: boolean
 }
