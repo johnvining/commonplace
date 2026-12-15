@@ -1,0 +1,297 @@
+import XCTest
+@testable import CommonplaceKit
+
+/// Mirrors site/test/articleHighlights, articleText,
+/// articleSelection, articleBookmarklet and
+/// articlesBookmarkletSection tests case by case, plus the wire
+/// shapes from server article controllers.
+final class ArticleHighlightRangeTests: XCTestCase {
+    private func slice(_ string: String, _ range: HighlightRange) -> String {
+        String(Array(string)[range.start..<range.end])
+    }
+
+    func testFindsUniqueOccurrence() {
+        let full = "The cat sat. The dog ran."
+        XCTAssertEqual(findHighlightIndex(in: full, anchor: HighlightAnchor(text: "dog")), 17)
+    }
+
+    func testAbsentOrEmpty() {
+        XCTAssertEqual(findHighlightIndex(in: "hello world", anchor: HighlightAnchor(text: "goodbye")), -1)
+        XCTAssertEqual(findHighlightIndex(in: "hello world", anchor: HighlightAnchor(text: "")), -1)
+        XCTAssertEqual(findHighlightIndex(in: "", anchor: HighlightAnchor(text: "hello")), -1)
+    }
+
+    func testDisambiguatesByPrefix() {
+        let full = "alpha beta gamma. delta beta epsilon."
+        let anchors = [HighlightAnchor(text: "beta", prefix: "delta ", suffix: ""),
+                       HighlightAnchor(text: "beta", prefix: "alpha ", suffix: "")]
+        XCTAssertEqual(findHighlightIndex(in: full, anchor: anchors[0]), 24)
+        XCTAssertEqual(findHighlightIndex(in: full, anchor: anchors[1]), 6)
+    }
+
+    func testDisambiguatesBySuffix() {
+        let full = "the bank of the river, the bank of England"
+        XCTAssertEqual(findHighlightIndex(in: full, anchor: HighlightAnchor(text: "bank", suffix: " of England")), 27)
+        XCTAssertEqual(findHighlightIndex(in: full, anchor: HighlightAnchor(text: "bank", suffix: " of the river")), 4)
+    }
+
+    func testPrefixAndSuffixTogether() {
+        let full = "x marks the spot. y marks the spot. x marks the end."
+        XCTAssertEqual(findHighlightIndex(in: full, anchor: HighlightAnchor(text: "marks", prefix: "x ", suffix: " the spot")), 2)
+        XCTAssertEqual(findHighlightIndex(in: full, anchor: HighlightAnchor(text: "marks", prefix: "x ", suffix: " the end")), 38)
+    }
+
+    func testFallsBackToFirstWithNoContext() {
+        let full = "one fish two fish"
+        XCTAssertEqual(findHighlightIndex(in: full, anchor: HighlightAnchor(text: "fish")), 4)
+        XCTAssertEqual(findHighlightIndex(in: full, anchor: HighlightAnchor(text: "fish", prefix: "no match ", suffix: " none")), 4)
+    }
+
+    func testMatchesAcrossWhitespaceAndMapsBack() {
+        let full = "First line\n\n  second   part here."
+        let range = findHighlightRange(in: full, anchor: HighlightAnchor(text: "line second part"))
+        XCTAssertNotNil(range)
+        XCTAssertEqual(slice(full, range!), "line\n\n  second   part")
+    }
+
+    func testFoldsCurlyQuotes() {
+        let full = "He said \"hello\" and left."
+        XCTAssertEqual(findHighlightIndex(in: full, anchor: HighlightAnchor(text: "\u{201C}hello\u{201D}")), 8)
+    }
+
+    func testRangeCoversExactlyTheHighlight() {
+        let full = "aaa bbb ccc bbb ddd"
+        let range = findHighlightRange(in: full, anchor: HighlightAnchor(text: "bbb", prefix: "ccc ", suffix: " ddd"))
+        XCTAssertEqual(range, HighlightRange(start: 12, end: 15))
+        XCTAssertEqual(slice(full, range!), "bbb")
+    }
+}
+
+final class ArticlePlainTextTests: XCTestCase {
+    func testEmptyForMissing() {
+        XCTAssertEqual(markdownToPlainText(nil), ArticlePlainText(text: "", paragraphs: []))
+        XCTAssertEqual(markdownToPlainText(""), ArticlePlainText(text: "", paragraphs: []))
+    }
+
+    func testSplitsParagraphs() {
+        let result = markdownToPlainText("One para.\n\nSecond para\nspanning lines.")
+        XCTAssertEqual(result.paragraphs, ["One para.", "Second para spanning lines."])
+        XCTAssertEqual(result.text, "One para.\n\nSecond para spanning lines.")
+    }
+
+    func testStripsInlineMarkup() {
+        let md = "# The Title\n\nA **bold** and *italic* [link](https://example.com) with `code` and ![alt](img.png) gone."
+        XCTAssertEqual(markdownToPlainText(md).paragraphs,
+                       ["The Title", "A bold and italic link with code and gone."])
+    }
+
+    func testStripsQuoteAndListMarkers() {
+        XCTAssertEqual(markdownToPlainText("> quoted words\n\n- first\n- second\n\n1. numbered").paragraphs,
+                       ["quoted words", "first second", "numbered"])
+    }
+
+    func testDropsRulesAndTableSeparators() {
+        XCTAssertEqual(markdownToPlainText("| Name | Value |\n| --- | --- |\n| a | b |\n\n---\n\nAfter.").paragraphs,
+                       ["Name, Value a, b", "After."])
+    }
+
+    func testImageURLsInOrder() {
+        let md = "Text ![a](https://e.com/1.jpg) more ![](https://e.com/2.png \"T\") end [x](https://e.com/page)"
+        XCTAssertEqual(markdownImageURLs(md), ["https://e.com/1.jpg", "https://e.com/2.png"])
+        XCTAssertEqual(markdownImageURLs(nil), [])
+    }
+
+    func testCleanedArticleMarkdownStripsNewsletterCrap() {
+        let md = """
+        Hello world.
+
+        [![a chart](https://substackcdn.com/img.png)](https://open.substack.com/pub/x/p/y)
+
+        [Subscribe](https://x.substack.com/subscribe)
+
+        Real paragraph with a [real link](https://example.com).
+
+        [Share](https://x.substack.com/action/share)
+
+        ![](https://x.substack.com/open?token=abc)
+
+        The end.
+        """
+        let cleaned = cleanedArticleMarkdown(md)
+        XCTAssertTrue(cleaned.contains("Hello world."))
+        XCTAssertTrue(cleaned.contains("![a chart](https://substackcdn.com/img.png)"))
+        XCTAssertFalse(cleaned.contains("open.substack.com"))
+        XCTAssertFalse(cleaned.contains("[Subscribe]"))
+        XCTAssertFalse(cleaned.contains("[Share]"))
+        XCTAssertFalse(cleaned.contains("token=abc"))
+        XCTAssertTrue(cleaned.contains("[real link](https://example.com)"))
+        XCTAssertTrue(cleaned.contains("The end."))
+        XCTAssertEqual(markdownImageURLs(cleaned), ["https://substackcdn.com/img.png"])
+        XCTAssertEqual(cleanedArticleMarkdown("Keep [Subscribe](https://example.com) inline in a sentence."),
+                       "Keep [Subscribe](https://example.com) inline in a sentence.")
+    }
+
+    func testKeepsFencedCode() {
+        XCTAssertEqual(markdownToPlainText("Before.\n\n```js\nconst x = 1\n```\n\nAfter.").paragraphs,
+                       ["Before.", "const x = 1", "After."])
+    }
+}
+
+final class ArticleSelectionTests: XCTestCase {
+    private func anchor(text: String = "a highlighted passage", prefix: String = "before ",
+                        suffix: String = " after", overlaps: Bool = false) -> HighlightAnchor {
+        HighlightAnchor(text: text, prefix: prefix, suffix: suffix, overlapsMark: overlaps)
+    }
+
+    func testCreatesForSettledSelection() {
+        XCTAssertEqual(decideSelection(anchor(), state: SelectionState()), .create)
+    }
+
+    func testIgnoresNoneAndTooShort() {
+        XCTAssertEqual(decideSelection(nil, state: SelectionState()), .ignore)
+        XCTAssertEqual(decideSelection(anchor(text: "x"), state: SelectionState()), .ignore)
+        XCTAssertEqual(decideSelection(anchor(text: "  "), state: SelectionState()), .ignore)
+        XCTAssertEqual(decideSelection(anchor(text: "ab"), state: SelectionState()), .create)
+    }
+
+    func testAlreadyHighlighted() {
+        XCTAssertEqual(decideSelection(anchor(), state: SelectionState(existingTexts: ["a highlighted passage"])),
+                       .alreadyHighlighted)
+        XCTAssertEqual(decideSelection(anchor(overlaps: true), state: SelectionState()), .alreadyHighlighted)
+    }
+
+    func testInFlightAndHandled() {
+        let key = anchorKey(anchor())
+        XCTAssertEqual(decideSelection(anchor(), state: SelectionState(savingKey: key)), .inFlight)
+        XCTAssertEqual(decideSelection(anchor(), state: SelectionState(handledKey: key)), .handled)
+    }
+
+    func testFailedDoesNotAutoRetry() {
+        let key = anchorKey(anchor())
+        XCTAssertEqual(decideSelection(anchor(), state: SelectionState(failedKey: key)), .failed)
+        XCTAssertEqual(decideSelection(anchor(text: "another passage"), state: SelectionState(failedKey: key)), .create)
+    }
+
+    func testSameTextDifferentPlaceBlockedByExisting() {
+        let key = anchorKey(anchor())
+        XCTAssertEqual(decideSelection(anchor(prefix: "elsewhere ", suffix: " later"),
+                                       state: SelectionState(handledKey: key, existingTexts: ["a highlighted passage"])),
+                       .alreadyHighlighted)
+        XCTAssertEqual(decideSelection(anchor(text: "other words", prefix: "elsewhere "),
+                                       state: SelectionState(handledKey: key)), .create)
+    }
+
+    // A highlight is created only once the selection is done:
+    // no finger down, and the selection unchanged through the
+    // settle delay, so dragging a handle never fires early.
+    func testSettleGateNeedsTouchUpAndStableSelection() {
+        XCTAssertFalse(selectionIsReadyToSettle(activeTouches: 1, selectionLength: 20, stableFor: 60))
+        XCTAssertFalse(selectionIsReadyToSettle(activeTouches: 0, selectionLength: 20, stableFor: 0.5))
+        XCTAssertFalse(selectionIsReadyToSettle(activeTouches: 0, selectionLength: 0, stableFor: 60))
+        XCTAssertTrue(selectionIsReadyToSettle(activeTouches: 0, selectionLength: 20, stableFor: selectionSettleDelay))
+        XCTAssertTrue(selectionIsReadyToSettle(activeTouches: 0, selectionLength: 2, stableFor: selectionSettleDelay + 1))
+    }
+
+    func testMakeSelectionAnchorTrimsAndContexts() {
+        let full = "hello brave new world today"
+        let anchor = makeSelectionAnchor(fullText: full,
+                                         range: HighlightRange(start: 5, end: 16),
+                                         overlapsMark: false)
+        XCTAssertEqual(anchor?.text, "brave new")
+        XCTAssertEqual(anchor?.prefix, "hello ")
+        XCTAssertEqual(anchor?.suffix, " world today")
+    }
+}
+
+final class ArticleBookmarkletTests: XCTestCase {
+    func testSectionMode() {
+        XCTAssertEqual(bookmarkletSectionMode(statusLoaded: true, tokenExists: true, newToken: "", managing: false), .compact)
+        XCTAssertEqual(bookmarkletSectionMode(statusLoaded: true, tokenExists: false, newToken: "", managing: false), .expanded)
+        XCTAssertEqual(bookmarkletSectionMode(statusLoaded: true, tokenExists: true, newToken: "cpsave_x", managing: false), .expanded)
+        XCTAssertEqual(bookmarkletSectionMode(statusLoaded: true, tokenExists: true, newToken: "", managing: true), .expanded)
+        XCTAssertEqual(bookmarkletSectionMode(statusLoaded: false, tokenExists: true, newToken: "", managing: false), .loading)
+    }
+
+    func testStatusLineNotUsedYet() {
+        XCTAssertEqual(bookmarkletStatusLine(ArticleSaveTokenStatus()),
+                       "Bookmarklet ready · not used yet")
+    }
+
+    func testBookmarkletShape() {
+        let origin = "https://johnnyserv.example.ts.net:8446"
+        let token = "cpsave_" + String(repeating: "a", count: 43)
+        let href = buildSaveBookmarklet(origin: origin, token: token)
+        XCTAssertTrue(href.hasPrefix("javascript:"))
+        XCTAssertTrue(href.contains("\"\(origin)\""))
+        XCTAssertTrue(href.contains("/api/article/save"))
+        XCTAssertTrue(href.contains("X-Commonplace-Save-Token"))
+        XCTAssertTrue(href.contains("\"\(token)\""))
+        XCTAssertTrue(href.contains("location.href"))
+        XCTAssertTrue(href.contains("readerPath"))
+        for tag in ["script", "style", "link", "iframe", "noscript", "svg",
+                    "form", "button", "input", "select", "textarea"] {
+            XCTAssertTrue(href.contains(tag), tag)
+        }
+        XCTAssertTrue(href.contains("createTreeWalker"))
+        XCTAssertTrue(href.contains("head meta"))
+        XCTAssertTrue(href.contains("3500000"))
+        XCTAssertTrue(href.contains("article,main,[role=main]"))
+        XCTAssertFalse(href.lowercased().contains("</script"))
+        let tricky = buildSaveBookmarklet(origin: "https://x.example/\"q\"", token: "cpsave_a\"b\\c")
+        XCTAssertTrue(tricky.contains("\"https://x.example/\\\"q\\\"\""))
+    }
+}
+
+final class ArticleDecodingTests: XCTestCase {
+    func testListShapeAndMetaLine() throws {
+        let json = """
+        {"data":[{"_id":"a1","work":"w1","url":"https://example.com/x",
+        "title":"Do Doomers Yearn For Mass Casualty Events?","byline":"SE Gyges",
+        "siteName":"example.com","workOutlet":"Very Sane AI Newsletter",
+        "readingMinutes":8,"wordCount":1600,"progress":0.25,
+        "savedAt":"2026-12-15T12:00:00.000Z","fetchStatus":"ok",
+        "highlightCount":2,"state":"unread","workName":"T","workYear":2026,
+        "createdAt":"2026-12-15T12:00:00.000Z","updatedAt":"2026-12-15T12:00:00.000Z"}]}
+        """
+        let articles = try APIClient.makeDecoder().decode(
+            APIEnvelope<[Article]>.self, from: Data(json.utf8)).data
+        XCTAssertEqual(articles.count, 1)
+        let a = articles[0]
+        XCTAssertEqual(a.workId, "w1")
+        XCTAssertEqual(articleMetaLine(a),
+                       "SE Gyges · Very Sane AI Newsletter · 8 min · saved Dec 15, 2026 · published 2026 · 2 highlights")
+        XCTAssertEqual(articleQueueMetaLine(a),
+                       "SE Gyges · Very Sane AI Newsletter · 8 min · 2 highlights")
+    }
+
+    func testFullShapeWithPopulatedWorkAndHighlight() throws {
+        let json = """
+        {"data":{"_id":"a1","work":{"_id":"w1","name":"T"},"url":"https://e.com",
+        "markdown":"# Hi","highlights":[{"_id":"h1","note":"n1","text":"Hi",
+        "createdAt":"2026-12-15T12:00:00.000Z"}],
+        "workAuthors":[{"_id":"au1","name":"Jane"}],"state":null}}
+        """
+        let a = try APIClient.makeDecoder().decode(
+            APIEnvelope<Article>.self, from: Data(json.utf8)).data
+        XCTAssertEqual(a.workId, "w1")
+        XCTAssertEqual(a.highlights?.first?.noteId, "n1")
+        XCTAssertEqual(a.workAuthors?.first?.name, "Jane")
+        XCTAssertNil(a.state)
+        XCTAssertFalse(a.isArchived)
+    }
+
+    func testHighlightResultAndPublicSave() throws {
+        let json = "{\"data\":{\"highlight\":{\"_id\":\"h1\",\"note\":\"n1\",\"text\":\"x\"},\"existed\":true}}"
+        let result = try APIClient.makeDecoder().decode(
+            APIEnvelope<ArticleHighlightResult>.self, from: Data(json.utf8)).data
+        XCTAssertEqual(result.existed, true)
+        XCTAssertEqual(result.highlight?.noteId, "n1")
+
+        let save = "{\"ok\":true,\"title\":\"T\",\"existed\":false,\"articleId\":\"a9\",\"readerPath\":\"/article/a9\"}"
+        let pub = try APIClient.makeDecoder().decode(
+            ArticlePublicSaveResult.self, from: Data(save.utf8))
+        XCTAssertEqual(pub.ok, true)
+        XCTAssertEqual(pub.articleId, "a9")
+    }
+}
+

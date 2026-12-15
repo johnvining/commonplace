@@ -341,6 +341,8 @@ public struct Work: Codable, Sendable {
     public var _id: String?
     public var name: String?
     public var url: String?
+    /// Publication/outlet name for saved articles (server outlet).
+    public var outlet: String?
     public var year: Int?
     public var authors: [PopulatedRef]?
     public var editors: [PopulatedRef]?

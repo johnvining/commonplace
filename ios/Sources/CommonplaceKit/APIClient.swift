@@ -736,6 +736,141 @@ public final class APIClient: Sendable {
         try await post("work/\(id)/opened", body: EmptyBody(), quiet: true)
     }
 
+    // MARK: - Read later articles (`/api/article`)
+    //
+    // Web site/Database.ts article section. Queue state is derived
+    // server-side from the Work's "Read Later" piles; PUT {state}
+    // moves the work between them. Save answers the full article
+    // with `existed`/`keptExisting` flags in the envelope payload.
+
+    private struct ArticleCreateBody: Encodable {
+        var url: String
+        var html: String?
+        var text: String?
+        var title: String?
+    }
+
+    /// Save a URL (optionally with supplied page HTML or text).
+    /// Re-saving a known URL resurrects it to the queue; the
+    /// response then carries `existed: true`.
+    public func createArticle(url: String, html: String? = nil,
+                              text: String? = nil, title: String? = nil) async throws -> Article {
+        try await post("article", body: ArticleCreateBody(url: url, html: html, text: text, title: title))
+    }
+
+    /// Queue list: no markdown, newest saved first.
+    public func articles(state: String = "unread") async throws -> [Article] {
+        try await get("article", query: ["state": state])
+    }
+
+    /// Full article with markdown, highlights and work piles/ideas/authors.
+    public func article(id: String) async throws -> Article {
+        try await get("article/\(id)")
+    }
+
+    /// The article for a work, or nil (the endpoint answers
+    /// `{data: null}` when there is none, never 404).
+    public func articleByWork(_ workId: String) async throws -> Article? {
+        let result: Article? = try await get("article/by-work/\(workId)")
+        return result
+    }
+
+    public struct ArticleUpdateBody: Encodable, Sendable {
+        public var state: String?
+        public var progress: Double?
+        public var markdown: String?
+        public var title: String?
+        public var publishedAt: String?
+
+        public init(state: String? = nil, progress: Double? = nil,
+                    markdown: String? = nil, title: String? = nil,
+                    publishedAt: Date? = nil) {
+            self.state = state
+            self.progress = progress
+            self.markdown = markdown
+            self.title = title
+            self.publishedAt = publishedAt.map { ISO8601DateFormatter().string(from: $0) }
+        }
+    }
+
+    public func updateArticle(id: String, _ body: ArticleUpdateBody) async throws -> Article {
+        try await put("article/\(id)", body: body)
+    }
+
+    public func refetchArticle(id: String) async throws -> Article {
+        try await post("article/\(id)/refetch", body: EmptyBody())
+    }
+
+    /// The article only; work, notes and pile memberships stay.
+    public func deleteArticle(id: String) async throws {
+        let _: EmptyResponse = try await delete("article/\(id)")
+    }
+
+    public struct ArticleHighlightBody: Encodable, Sendable {
+        public var text: String
+        public var prefix: String?
+        public var suffix: String?
+        public var take: String?
+        public var ideaIds: [String]?
+        public var newIdeaNames: [String]?
+        public var pileIds: [String]?
+        public var newPileNames: [String]?
+
+        public init(text: String, prefix: String? = nil, suffix: String? = nil,
+                    take: String? = nil, ideaIds: [String]? = nil,
+                    newIdeaNames: [String]? = nil, pileIds: [String]? = nil,
+                    newPileNames: [String]? = nil) {
+            self.text = text
+            self.prefix = prefix
+            self.suffix = suffix
+            self.take = take
+            self.ideaIds = ideaIds
+            self.newIdeaNames = newIdeaNames
+            self.pileIds = pileIds
+            self.newPileNames = newPileNames
+        }
+    }
+
+    /// A highlight is a Note on the work. Re-highlighting exact
+    /// text returns the existing highlight with `existed: true`.
+    public func createArticleHighlight(id: String, _ body: ArticleHighlightBody) async throws -> ArticleHighlightResult {
+        try await post("article/\(id)/highlight", body: body)
+    }
+
+    /// Removes the mark only; `deleteNote: true` (the undo path)
+    /// also deletes the highlight's own note.
+    public func deleteArticleHighlight(id: String, highlightId: String,
+                                       deleteNote: Bool = false) async throws -> ArticleHighlightDeleteResult {
+        let query: [String: String] = deleteNote ? ["deleteNote": "1"] : [:]
+        return try await perform(try request(
+            path: "article/\(id)/highlight/\(highlightId)", method: "DELETE", query: query))
+    }
+
+    public func articleSaveTokenStatus() async throws -> ArticleSaveTokenStatus {
+        try await get("article/save-token")
+    }
+
+    /// Create or rotate. Plaintext comes back only here.
+    public func createArticleSaveToken() async throws -> ArticleSaveTokenStatus {
+        try await post("article/save-token", body: EmptyBody())
+    }
+
+    public func deleteArticleSaveToken() async throws -> ArticleSaveTokenStatus {
+        try await delete("article/save-token")
+    }
+
+    /// The public bookmarklet save (`POST /article/save`): the
+    /// scoped token header is the only credential, and the
+    /// response is bare `{ ok, … }` JSON. The share extension's
+    /// save path when a token exists.
+    public func saveArticlePublic(token: String, url: String, html: String? = nil,
+                                  text: String? = nil, title: String? = nil) async throws -> ArticlePublicSaveResult {
+        var req = try request(path: "article/save", method: "POST",
+                              body: ArticleCreateBody(url: url, html: html, text: text, title: title))
+        req.setValue(token, forHTTPHeaderField: "X-Commonplace-Save-Token")
+        return try await performRaw(req)
+    }
+
     // MARK: - Ideas (`/api/idea`)
 
     public func createIdea(name: String) async throws -> Idea {

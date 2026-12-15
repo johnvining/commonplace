@@ -1,0 +1,701 @@
+import Foundation
+
+// MARK: - Read later articles (web /articles, /article/:id)
+//
+// Ports of site/Database.ts Article types, site/articleHighlights.ts,
+// site/articleSelection.ts, site/articleText.ts,
+// site/articlesBookmarkletSection.ts and site/articleBookmarklet.ts.
+// The server model is server/src/resources/article/article.model.ts:
+// the Article holds extracted markdown and reading state, queue state
+// is derived server-side from the Work's "Read Later" /
+// "Read Later: Archive" piles, and highlights anchor to real Notes.
+
+/// One saved highlight: an anchor to the Note it created.
+public struct ArticleHighlight: Codable, Sendable, Equatable, Identifiable {
+    public var _id: String?
+    /// An id, or a populated `{ _id, name }` object.
+    public var note: PopulatedRef?
+    public var text: String
+    public var prefix: String?
+    public var suffix: String?
+    public var createdAt: Date?
+
+    public var id: String { _id ?? "" }
+    public var noteId: String? { note?.id }
+
+    public init(_id: String? = nil, note: PopulatedRef? = nil, text: String,
+                prefix: String? = nil, suffix: String? = nil, createdAt: Date? = nil) {
+        self._id = _id
+        self.note = note
+        self.text = text
+        self.prefix = prefix
+        self.suffix = suffix
+        self.createdAt = createdAt
+    }
+}
+
+public struct Article: Codable, Sendable, Equatable, Identifiable {
+    public var _id: String?
+    /// The article's Work: an id, or a populated work object.
+    public var work: PopulatedRef?
+    public var url: String
+    public var canonicalUrl: String?
+    public var title: String?
+    public var byline: String?
+    public var siteName: String?
+    public var excerpt: String?
+    /// Full text; present only on the single-article response.
+    public var markdown: String?
+    public var wordCount: Int?
+    /// Server sends whole minutes; the web rounds again at display.
+    public var readingMinutes: Double?
+    public var progress: Double?
+    public var savedAt: Date?
+    public var publishedAt: Date?
+    public var fetchedAt: Date?
+    /// ok | partial | failed
+    public var fetchStatus: String?
+    public var fetchError: String?
+    public var highlights: [ArticleHighlight]?
+    public var createdAt: Date?
+    public var updatedAt: Date?
+    /// Derived server-side from the Work's piles: unread | archived | null.
+    public var state: String?
+    public var highlightCount: Int?
+    public var workName: String?
+    public var workYear: Int?
+    public var workOutlet: String?
+    /// Full responses only: the Work's piles, ideas and authors.
+    public var workPiles: [PopulatedRef]?
+    public var workIdeas: [PopulatedRef]?
+    public var workAuthors: [PopulatedRef]?
+    /// Save responses only: the URL was already in the queue.
+    public var existed: Bool?
+    public var keptExisting: Bool?
+
+    public var id: String { _id ?? url }
+    public var workId: String? { work?.id }
+    public var isArchived: Bool { state == "archived" }
+    /// Web: state null (in neither pile) renders as not-archived.
+    public var displayHighlightCount: Int { highlightCount ?? highlights?.count ?? 0 }
+
+    public init(url: String = "") {
+        self.url = url
+    }
+}
+
+/// Highlight creation answers `{ highlight, existed }` in the envelope.
+public struct ArticleHighlightResult: Codable, Sendable {
+    public var highlight: ArticleHighlight?
+    public var existed: Bool?
+}
+
+/// Highlight deletion answers `{ deleted, highlightId, note, noteDeleted }`.
+public struct ArticleHighlightDeleteResult: Codable, Sendable {
+    public var deleted: Bool?
+    public var highlightId: String?
+    public var note: PopulatedRef?
+    public var noteDeleted: Bool?
+}
+
+/// Scoped bookmarklet save token status. Plaintext (`token`) comes
+/// back only on create/rotate; status never includes it.
+public struct ArticleSaveTokenStatus: Codable, Sendable, Equatable {
+    public var exists: Bool?
+    public var label: String?
+    public var createdAt: Date?
+    public var lastUsedAt: Date?
+    public var token: String?
+
+    public init(exists: Bool? = nil, label: String? = nil, createdAt: Date? = nil,
+                lastUsedAt: Date? = nil, token: String? = nil) {
+        self.exists = exists
+        self.label = label
+        self.createdAt = createdAt
+        self.lastUsedAt = lastUsedAt
+        self.token = token
+    }
+}
+
+/// The public bookmarklet save endpoint answers bare `{ ok, … }`
+/// JSON (no `{ data }` envelope), which the share extension reads.
+public struct ArticlePublicSaveResult: Codable, Sendable {
+    public var ok: Bool?
+    public var title: String?
+    public var state: String?
+    public var existed: Bool?
+    public var keptExisting: Bool?
+    public var articleId: String?
+    public var readerPath: String?
+    public var message: String?
+}
+
+// MARK: - Queue row text (web Articles.tsx savedDate / metaLine)
+
+/// The web's `toLocaleDateString({year, short month, day})` form.
+public func articleDateString(_ date: Date) -> String {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.dateFormat = "MMM d, yyyy"
+    return formatter.string(from: date)
+}
+
+public func articleSavedDateString(_ article: Article) -> String {
+    guard let raw = article.savedAt ?? article.createdAt else { return "" }
+    return articleDateString(raw)
+}
+
+/// `byline · outlet · N min · saved … · published … · K highlights · archived`
+public func articleMetaLine(_ article: Article) -> String {
+    var parts: [String] = []
+    if let byline = article.byline, !byline.isEmpty { parts.append(byline) }
+    let outlet = article.workOutlet ?? article.siteName
+    if let outlet, !outlet.isEmpty { parts.append(outlet) }
+    if let minutes = article.readingMinutes, minutes != 0 {
+        parts.append("\(max(1, Int(minutes.rounded()))) min")
+    }
+    let date = articleSavedDateString(article)
+    if !date.isEmpty { parts.append("saved \(date)") }
+    if let publishedAt = article.publishedAt {
+        parts.append("published \(articleDateString(publishedAt))")
+    } else if let year = article.workYear {
+        parts.append("published \(year)")
+    }
+    let highlights = article.displayHighlightCount
+    if highlights != 0 {
+        parts.append("\(highlights) highlight\(highlights == 1 ? "" : "s")")
+    }
+    if article.state == "archived" { parts.append("archived") }
+    return parts.joined(separator: " · ")
+}
+
+/// The condensed queue line for the narrow app list: the same
+/// facts as the web row minus the saved and published dates, so
+/// a phone row stays to one or two short lines.
+public func articleQueueMetaLine(_ article: Article) -> String {
+    var parts: [String] = []
+    if let byline = article.byline, !byline.isEmpty { parts.append(byline) }
+    let outlet = article.workOutlet ?? article.siteName
+    if let outlet, !outlet.isEmpty { parts.append(outlet) }
+    if let minutes = article.readingMinutes, minutes != 0 {
+        parts.append("\(max(1, Int(minutes.rounded()))) min")
+    }
+    let highlights = article.displayHighlightCount
+    if highlights != 0 {
+        parts.append("\(highlights) highlight\(highlights == 1 ? "" : "s")")
+    }
+    if article.state == "archived" { parts.append("archived") }
+    return parts.joined(separator: " · ")
+}
+
+// MARK: - Highlight anchoring (web articleHighlights.ts)
+//
+// Character-offset ranges in the rendered plain text. Matching is
+// whitespace-insensitive and folds curly quotes and dashes, because
+// saved text may have passed through markdown rendering.
+
+public struct HighlightAnchor: Equatable, Sendable {
+    public var text: String
+    public var prefix: String?
+    public var suffix: String?
+    /// The selection touches an existing highlight mark.
+    public var overlapsMark: Bool
+
+    public init(text: String, prefix: String? = nil, suffix: String? = nil,
+                overlapsMark: Bool = false) {
+        self.text = text
+        self.prefix = prefix
+        self.suffix = suffix
+        self.overlapsMark = overlapsMark
+    }
+}
+
+public struct HighlightRange: Equatable, Sendable {
+    /// Character offsets into the full text (start..<end).
+    public var start: Int
+    public var end: Int
+    public init(start: Int, end: Int) { self.start = start; self.end = end }
+}
+
+private func foldArticleChar(_ ch: Character) -> Character {
+    switch ch {
+    case "\u{2018}", "\u{2019}": return "'"
+    case "\u{201C}", "\u{201D}": return "\""
+    case "\u{2013}", "\u{2014}": return "-"
+    case "\u{00A0}": return " "
+    default: return ch
+    }
+}
+
+private func normalizeArticleWithMap(_ input: [Character]) -> (text: [Character], map: [Int]) {
+    var text: [Character] = []
+    var map: [Int] = []
+    var pendingSpaceAt = -1
+    for (i, ch) in input.enumerated() {
+        if ch.isWhitespace {
+            if !text.isEmpty, pendingSpaceAt < 0 { pendingSpaceAt = i }
+            continue
+        }
+        if pendingSpaceAt >= 0 {
+            text.append(" ")
+            map.append(pendingSpaceAt)
+            pendingSpaceAt = -1
+        }
+        text.append(foldArticleChar(ch))
+        map.append(i)
+    }
+    return (text, map)
+}
+
+private func normalizeArticle(_ input: String) -> [Character] {
+    normalizeArticleWithMap(Array(input)).text
+}
+
+private func articleContextScore(full: [Character], start: Int, end: Int,
+                                 prefix: [Character], suffix: [Character]) -> Int {
+    var score = 0
+    var i = start - 1
+    var j = prefix.count - 1
+    if i >= 0, full[i] == " " { i -= 1 }
+    if j >= 0, prefix[j] == " " { j -= 1 }
+    while i >= 0, j >= 0, full[i] == prefix[j] { score += 1; i -= 1; j -= 1 }
+    i = end
+    j = 0
+    if i < full.count, full[i] == " " { i += 1 }
+    if j < suffix.count, suffix[j] == " " { j += 1 }
+    while i < full.count, j < suffix.count, full[i] == suffix[j] { score += 1; i += 1; j += 1 }
+    return score
+}
+
+/// The highlight's range in `fullText`, or nil. Repeated text is
+/// disambiguated by prefix/suffix context; ties take the earliest.
+public func findHighlightRange(in fullText: String, anchor: HighlightAnchor) -> HighlightRange? {
+    if fullText.isEmpty || anchor.text.isEmpty { return nil }
+    let needle = normalizeArticle(anchor.text)
+    if needle.isEmpty { return nil }
+    let (full, map) = normalizeArticleWithMap(Array(fullText))
+    let prefix = normalizeArticle(anchor.prefix ?? "")
+    let suffix = normalizeArticle(anchor.suffix ?? "")
+    var bestStart = -1
+    var bestScore = -1
+    var from = 0
+    while from + needle.count <= full.count {
+        var at = -1
+        var k = from
+        while k + needle.count <= full.count {
+            if Array(full[k..<(k + needle.count)]) == needle { at = k; break }
+            k += 1
+        }
+        if at < 0 { break }
+        let score = articleContextScore(full: full, start: at, end: at + needle.count,
+                                        prefix: prefix, suffix: suffix)
+        if score > bestScore { bestScore = score; bestStart = at }
+        from = at + 1
+    }
+    if bestStart < 0 { return nil }
+    return HighlightRange(start: map[bestStart], end: map[bestStart + needle.count - 1] + 1)
+}
+
+public func findHighlightRange(in fullText: String, highlight: ArticleHighlight) -> HighlightRange? {
+    findHighlightRange(in: fullText, anchor: HighlightAnchor(
+        text: highlight.text, prefix: highlight.prefix, suffix: highlight.suffix))
+}
+
+/// Start character offset of the highlight, or -1 (web findHighlightIndex).
+public func findHighlightIndex(in fullText: String, anchor: HighlightAnchor) -> Int {
+    findHighlightRange(in: fullText, anchor: anchor)?.start ?? -1
+}
+
+// MARK: - Highlight-on-select (web articleSelection.ts + Article.tsx)
+
+public let minHighlightChars = 2
+/// Web Article.tsx CONTEXT_CHARS.
+public let highlightContextChars = 80
+
+/// How long a touch selection must sit unchanged, with every
+/// finger up, before it becomes a highlight. The web settles on
+/// mouseup/touchend; iOS selection handles invite a second drag
+/// after the first lift, so native waits out this grace period
+/// (any new touch or selection change restarts it) rather than
+/// saving the first word a long press happened to land on.
+public let selectionSettleDelay: TimeInterval = 2.0
+
+/// The settle gate: no active touches, a non-empty selection,
+/// and the full delay elapsed with the selection unchanged.
+public func selectionIsReadyToSettle(activeTouches: Int, selectionLength: Int,
+                                     stableFor: TimeInterval) -> Bool {
+    activeTouches == 0 && selectionLength > 0 && stableFor >= selectionSettleDelay
+}
+
+public func anchorKey(_ anchor: HighlightAnchor) -> String {
+    [anchor.text, anchor.prefix ?? "", anchor.suffix ?? ""].joined(separator: "\u{0}")
+}
+
+public enum SelectionDecision: Equatable, Sendable {
+    case create
+    case ignore
+    case alreadyHighlighted
+    case inFlight
+    case handled
+    case failed
+}
+
+public struct SelectionState: Equatable, Sendable {
+    public var savingKey: String?
+    public var handledKey: String?
+    public var failedKey: String?
+    public var existingTexts: [String]
+
+    public init(savingKey: String? = nil, handledKey: String? = nil,
+                failedKey: String? = nil, existingTexts: [String] = []) {
+        self.savingKey = savingKey
+        self.handledKey = handledKey
+        self.failedKey = failedKey
+        self.existingTexts = existingTexts
+    }
+}
+
+public func decideSelection(_ anchor: HighlightAnchor?, state: SelectionState) -> SelectionDecision {
+    guard let anchor else { return .ignore }
+    let text = anchor.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    if text.count < minHighlightChars { return .ignore }
+    if anchor.overlapsMark { return .alreadyHighlighted }
+    let existing = Set(state.existingTexts)
+    if existing.contains(anchor.text) || existing.contains(text) {
+        return .alreadyHighlighted
+    }
+    let key = anchorKey(anchor)
+    if state.savingKey == key { return .inFlight }
+    if state.handledKey == key { return .handled }
+    if state.failedKey == key { return .failed }
+    return .create
+}
+
+/// An anchor from a selection in the rendered plain text (web
+/// selectionAnchor): selected range trimmed of edge whitespace,
+/// with 80 chars of context on each side.
+public func makeSelectionAnchor(fullText: String, range: HighlightRange,
+                                overlapsMark: Bool) -> HighlightAnchor? {
+    let chars = Array(fullText)
+    var start = min(max(0, range.start), chars.count)
+    var end = min(max(start, range.end), chars.count)
+    while start < end, chars[start].isWhitespace { start += 1 }
+    while end > start, chars[end - 1].isWhitespace { end -= 1 }
+    if end <= start { return nil }
+    return HighlightAnchor(
+        text: String(chars[start..<end]),
+        prefix: String(chars[max(0, start - highlightContextChars)..<start]),
+        suffix: String(chars[end..<min(chars.count, end + highlightContextChars)]),
+        overlapsMark: overlapsMark
+    )
+}
+
+// MARK: - Plain text (web articleText.ts)
+
+public struct ArticlePlainText: Equatable, Sendable {
+    public var text: String
+    public var paragraphs: [String]
+}
+
+private func articleRegex(_ pattern: String) -> NSRegularExpression {
+    try! NSRegularExpression(pattern: pattern)
+}
+
+private func replaceAll(_ pattern: String, in string: String,
+                        template: String, options: NSRegularExpression.Options = []) -> String {
+    let re = try! NSRegularExpression(pattern: pattern, options: options)
+    return re.stringByReplacingMatches(
+        in: string, range: NSRange(string.startIndex..., in: string), withTemplate: template)
+}
+
+private func stripArticleInline(_ line: String) -> String {
+    var s = line
+    s = replaceAll(#"!\[[^\]]*\]\([^)]*\)"#, in: s, template: "")
+    s = replaceAll(#"\[([^\]]+)\]\([^)]*\)"#, in: s, template: "$1")
+    s = replaceAll(#"\[([^\]]+)\]\[[^\]]*\]"#, in: s, template: "$1")
+    s = replaceAll(#"\[\^[^\]]+\]"#, in: s, template: "")
+    s = replaceAll(#"`([^`]*)`"#, in: s, template: "$1")
+    s = replaceAll(#"(\*\*|__)(.*?)\1"#, in: s, template: "$2")
+    s = replaceAll(#"(\*|_)(.*?)\1"#, in: s, template: "$2")
+    s = replaceAll(#"~~(.*?)~~"#, in: s, template: "$1")
+    s = replaceAll(#"<[^>]+>"#, in: s, template: "")
+    s = replaceAll(#"\\([\\`*_{}\[\]()#+\-.!|])"#, in: s, template: "$1")
+    s = replaceAll(#"\s+"#, in: s, template: " ")
+    return s.trimmingCharacters(in: .whitespaces)
+}
+
+/// Reading-view cleanup for extracted markdown. The saved copy
+/// is never changed; this only shapes what the reader shows:
+/// linked images (`[![alt](img)](page)`, Substack's figure form,
+/// which the inline parser would otherwise drop to a text link)
+/// become plain images, newsletter boilerplate that is a whole
+/// paragraph of button ("Subscribe", "Share", "Leave a
+/// comment", tracking pixels) goes away, and a link whose only
+/// text is its own long Substack action URL goes with it.
+public func cleanedArticleMarkdown(_ markdown: String?) -> String {
+    guard let markdown, !markdown.isEmpty else { return "" }
+    var text = markdown
+    text = replaceAll(
+        #"\[!\[([^\]]*)\]\(([^)]+)\)\]\((?:[^()]|\([^()]*\))+\)"#,
+        in: text, template: "![$1]($2)")
+    // Tracking and spacer pixels are images in name only.
+    text = replaceAll(
+        #"!\[[^\]]*\]\((?:[^)]*(?:pixel|spacer|tracking|/open\?|open\.substack)[^)]*)\)"#,
+        in: text, template: "")
+    let buttonLabels: Set<String> = [
+        "subscribe", "subscribe now", "share", "share this post",
+        "leave a comment", "view comments", "like", "restack",
+        "sign in", "join now", "get the app",
+    ]
+    func isBoilerplate(_ raw: String) -> Bool {
+        var line = raw.trimmingCharacters(in: .whitespaces)
+        if line.hasPrefix("**"), line.hasSuffix("**"), line.count > 4 {
+            line = String(line.dropFirst(2).dropLast(2))
+        }
+        let linkOnly = articleRegex(#"^\[([^\]]+)\]\(([^)]+)\)$"#)
+        guard let m = linkOnly.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
+              let labelRange = Range(m.range(at: 1), in: line),
+              let urlRange = Range(m.range(at: 2), in: line)
+        else { return false }
+        let label = String(line[labelRange]).trimmingCharacters(in: .whitespaces).lowercased()
+        let url = String(line[urlRange]).lowercased()
+        if buttonLabels.contains(label) { return true }
+        // A "link" that is just its own Substack action URL as text.
+        return label.hasPrefix("http") && url.contains("substack")
+            && (url.contains("subscribe") || url.contains("action=share")
+                || url.contains("/share") || url.contains("comments"))
+    }
+    let kept = text.components(separatedBy: "\n").filter { !isBoilerplate($0) }
+    var cleaned = kept.joined(separator: "\n")
+    cleaned = replaceAll(#"\n{3,}"#, in: cleaned, template: "\n\n")
+    return cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
+/// Image targets in article markdown, in document order, so a
+/// reader can fetch and inline them (the web renders the images
+/// in the body; the plain text form drops them).
+public func markdownImageURLs(_ markdown: String?) -> [String] {
+    guard let markdown, !markdown.isEmpty else { return [] }
+    let pattern = articleRegex(#"!\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)"#)
+    let range = NSRange(markdown.startIndex..., in: markdown)
+    return pattern.matches(in: markdown, range: range).compactMap { match in
+        guard let r = Range(match.range(at: 1), in: markdown) else { return nil }
+        return String(markdown[r])
+    }
+}
+
+public func markdownToPlainText(_ markdown: String?) -> ArticlePlainText {
+    guard let markdown, !markdown.isEmpty else { return ArticlePlainText(text: "", paragraphs: []) }
+    var paragraphs: [String] = []
+    var current: [String] = []
+    var inFence = false
+    func flush() {
+        if current.isEmpty { return }
+        let paragraph = stripArticleInline(current.joined(separator: " "))
+        if !paragraph.isEmpty { paragraphs.append(paragraph) }
+        current = []
+    }
+    for rawLine in markdown.components(separatedBy: "\n") {
+        let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+        if articleRegex(#"^(```|~~~)"#).firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil {
+            flush()
+            inFence.toggle()
+            continue
+        }
+        if inFence {
+            if !line.isEmpty { current.append(line) }
+            continue
+        }
+        if line.isEmpty { flush(); continue }
+        if articleRegex(#"^(-{3,}|\*{3,}|_{3,})$"#).firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil {
+            flush()
+            continue
+        }
+        if articleRegex(#"^\|?[\s:|-]+\|?$"#).firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil,
+           line.contains("-") {
+            continue
+        }
+        if let match = articleRegex(#"^#{1,6}\s+(.*)$"#).firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
+           let range = Range(match.range(at: 1), in: line) {
+            flush()
+            let heading = replaceAll(#"\s+#+\s*$"#, in: String(line[range]), template: "")
+            let text = stripArticleInline(heading)
+            if !text.isEmpty { paragraphs.append(text) }
+            continue
+        }
+        var cleaned = line
+        cleaned = replaceAll(#"^>\s?"#, in: cleaned, template: "")
+        cleaned = replaceAll(#"^[-*+]\s+"#, in: cleaned, template: "")
+        cleaned = replaceAll(#"^\d+[.)]\s+"#, in: cleaned, template: "")
+        cleaned = replaceAll(#"^\||\|$"#, in: cleaned, template: "")
+        cleaned = replaceAll(#"\s*\|\s*"#, in: cleaned, template: ", ")
+        current.append(cleaned)
+    }
+    flush()
+    return ArticlePlainText(text: paragraphs.joined(separator: "\n\n"), paragraphs: paragraphs)
+}
+
+// MARK: - Bookmarklet section (web articlesBookmarkletSection.ts)
+
+public enum BookmarkletSectionMode: Equatable, Sendable {
+    case loading, compact, expanded
+}
+
+public func bookmarkletSectionMode(statusLoaded: Bool, tokenExists: Bool,
+                                   newToken: String, managing: Bool) -> BookmarkletSectionMode {
+    if !statusLoaded { return .loading }
+    if !tokenExists { return .expanded }
+    if !newToken.isEmpty || managing { return .expanded }
+    return .compact
+}
+
+/// Web: `Bookmarklet ready · created M/D/YYYY · last used M/D/YYYY`,
+/// with `not used yet` when there is no last use.
+public func bookmarkletStatusLine(_ status: ArticleSaveTokenStatus) -> String {
+    let day: (Date?) -> String? = { raw in
+        guard let raw else { return nil }
+        let calendar = Calendar.current
+        return "\(calendar.component(.month, from: raw))/\(calendar.component(.day, from: raw))/\(calendar.component(.year, from: raw))"
+    }
+    var parts = ["Bookmarklet ready"]
+    if let created = day(status.createdAt) { parts.append("created \(created)") }
+    if let used = day(status.lastUsedAt) { parts.append("last used \(used)") }
+    else { parts.append("not used yet") }
+    return parts.joined(separator: " · ")
+}
+
+// MARK: - Save bookmarklet (web articleBookmarklet.ts)
+
+private func jsStringLiteral(_ value: String) -> String {
+    guard let data = try? JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed]),
+          let string = String(data: data, encoding: .utf8) else {
+        return "\"\(value.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\""))\""
+    }
+    // JSON.stringify does not escape forward slashes.
+    return string.replacingOccurrences(of: "\\/", with: "/")
+}
+
+/// Builds the "Save to Commonplace" bookmarklet exactly as the web
+/// does: a plain string with origin and token embedded as JSON
+/// string literals, posting the stripped page HTML to the
+/// scoped-token save endpoint.
+public func buildSaveBookmarklet(origin: String, token: String) -> String {
+    let script = [
+        "(function(){",
+        "var ORIGIN=" + jsStringLiteral(origin) + ";",
+        "var TOKEN=" + jsStringLiteral(token) + ";",
+        "var old=document.getElementById(\"commonplace-save-overlay\");",
+        "if(old)old.remove();",
+        "var box=document.createElement(\"div\");",
+        "box.id=\"commonplace-save-overlay\";",
+        "box.style.cssText=\"position:fixed;top:16px;right:16px;z-index:2147483647;max-width:340px;padding:12px 14px;background:#1c1c1e;color:#f5f5f5;font:14px/1.45 -apple-system,Helvetica,Arial,sans-serif;border-radius:8px;box-shadow:0 4px 24px rgba(0,0,0,.35);cursor:pointer\";",
+        "box.textContent=\"Saving to Commonplace...\";",
+        "box.onclick=function(){box.remove()};",
+        "document.body.appendChild(box);",
+        "function show(msg,path){box.textContent=\"\";var s=document.createElement(\"span\");s.textContent=msg;box.appendChild(s);",
+        "if(path){var a=document.createElement(\"a\");a.href=ORIGIN+path;a.target=\"_blank\";a.rel=\"noreferrer\";a.textContent=\" Open\";a.style.color=\"#8ab4ff\";a.onclick=function(e){e.stopPropagation()};box.appendChild(a);}}",
+        "try{",
+        "var clone=document.documentElement.cloneNode(true);",
+        "var strip=clone.querySelectorAll(\"script,style,link,iframe,noscript,svg,form,button,input,select,textarea\");",
+        "for(var i=0;i<strip.length;i++)strip[i].remove();",
+        "var walker=document.createTreeWalker(clone,128);var comments=[];",
+        "while(walker.nextNode())comments.push(walker.currentNode);",
+        "for(var j=0;j<comments.length;j++)comments[j].remove();",
+        "var html=\"<!doctype html>\\n\"+clone.outerHTML;",
+        "if(html.length>3500000){",
+        "var cands=document.querySelectorAll(\"article,main,[role=main]\");var best=null;",
+        "for(var k=0;k<cands.length;k++){if(!best||(cands[k].textContent||\"\").length>(best.textContent||\"\").length)best=cands[k];}",
+        "var metas=\"\";var metaEls=document.querySelectorAll(\"head meta\");",
+        "for(var m=0;m<metaEls.length;m++)metas+=metaEls[m].outerHTML;",
+        "var title=(document.title||\"\").replace(/&/g,\"&amp;\").replace(/</g,\"&lt;\");",
+        "html=\"<!doctype html><html><head><meta charset=\\\"utf-8\\\"><title>\"+title+\"</title>\"+metas+\"</head><body>\"+(best?best.outerHTML:document.body.innerHTML)+\"</body></html>\";}",
+        "}catch(e){show(\"Could not read this page: \"+e.message);return;}",
+        "fetch(ORIGIN+\"/api/article/save\",{method:\"POST\",headers:{\"Content-Type\":\"application/json\",\"X-Commonplace-Save-Token\":TOKEN},body:JSON.stringify({url:location.href,html:html})})",
+        ".then(function(r){return r.json().catch(function(){return{ok:false,message:\"HTTP \"+r.status}}).then(function(d){return{status:r.status,data:d}});})",
+        ".then(function(res){var d=res.data;",
+        "if(d&&d.ok){show((d.existed?\"Already saved: \":\"Saved: \")+(d.title||\"article\"),d.readerPath);}",
+        "else{show(\"Save failed: \"+((d&&d.message)||(\"HTTP \"+res.status)));}})",
+        ".catch(function(e){show(\"Save failed: \"+e.message);});",
+        "})();",
+    ].joined()
+    return "javascript:" + script
+}
+
+// MARK: - Reader app / share extension handoff
+//
+// The separate Read Later app and its share extension share one
+// App Group snapshot (the same pattern as WidgetSharing): the app
+// writes the server URL, the session cookie and, when created in
+// the app, the scoped save-token plaintext; the extension only
+// reads. The save token can save articles and nothing else, and
+// the cookie is for the reader's own server on their own device.
+
+public enum ReaderSharing {
+    public static let appGroup = "group.com.commonplacejv.reader"
+    public static let snapshotKey = "reader_share_snapshot_v1"
+
+    public static var defaults: UserDefaults? {
+        UserDefaults(suiteName: appGroup)
+    }
+}
+
+/// One queued article as the home-screen widget shows it:
+/// display strings flattened by the app, like WidgetPileWork.
+public struct ReaderQueueItem: Codable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var title: String
+    public var detail: String?
+
+    public init(id: String, title: String, detail: String? = nil) {
+        self.id = id
+        self.title = title
+        self.detail = detail
+    }
+}
+
+public struct ReaderShareSnapshot: Codable, Sendable, Equatable {
+    public var serverURL: String
+    public var jwt: String?
+    public var saveToken: String?
+    /// Next unread articles for the widget, written by the app
+    /// after a queue load. Optional so older snapshots decode.
+    public var queueItems: [ReaderQueueItem]?
+    public var queueCount: Int?
+
+    public init(serverURL: String, jwt: String? = nil, saveToken: String? = nil,
+                queueItems: [ReaderQueueItem]? = nil, queueCount: Int? = nil) {
+        self.serverURL = serverURL
+        self.jwt = jwt
+        self.saveToken = saveToken
+        self.queueItems = queueItems
+        self.queueCount = queueCount
+    }
+
+    public static func load() -> ReaderShareSnapshot? {
+        guard let data = ReaderSharing.defaults?.data(forKey: ReaderSharing.snapshotKey)
+        else { return nil }
+        return try? JSONDecoder().decode(ReaderShareSnapshot.self, from: data)
+    }
+
+    public func save() {
+        guard let data = try? JSONEncoder().encode(self) else { return }
+        ReaderSharing.defaults?.set(data, forKey: ReaderSharing.snapshotKey)
+    }
+
+    /// The API base the extension should call (the app's
+    /// serverURL config already ends in /api).
+    public var apiBaseURL: URL? { URL(string: serverURL) }
+
+    /// The web origin for bookmarklet building and web links:
+    /// the API base minus its /api suffix.
+    public var webOrigin: String {
+        var s = serverURL
+        if s.hasSuffix("/api") { s = String(s.dropLast(4)) }
+        if s.hasSuffix("/") { s = String(s.dropLast()) }
+        return s
+    }
+}
+
+
+
+
