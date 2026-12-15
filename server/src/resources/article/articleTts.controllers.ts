@@ -3,14 +3,22 @@ import type { Request, Response } from 'express'
 import Article from './article.model.js'
 import { getArticleOr404, httpError } from './article.controllers.js'
 import {
+  chunkTextForSpeech,
+  deleteTtsChunkCache,
+  readTtsChunkAlignment,
+  readTtsChunkCache,
   renderTts,
   spokenTextForArticle,
   ttsAlignmentPath,
   ttsAudioPath,
   ttsCacheExists,
   ttsCacheKey,
+  ttsChunkAudioFile,
+  ttsChunkAudioPath,
   ttsConfig,
   writeTtsCache,
+  writeTtsChunkCache,
+  type TtsChunkInfo,
   type TtsConfig,
 } from '../../utils/tts.js'
 
@@ -22,9 +30,25 @@ import {
 //
 //   GET  /api/article/:id/tts            status (poll while rendering)
 //   POST /api/article/:id/tts            start render (idempotent)
-//   GET  /api/article/:id/tts/alignment  word timings JSON
-//   GET  /api/article/:id/tts/audio      audio, HTTP Range supported
+//   GET  /api/article/:id/tts/alignment  word timings JSON (partial
+//                                        while rendering: words for
+//                                        the chunks ready so far)
+//   GET  /api/article/:id/tts/audio      full audio when ready, Range
+//   GET  /api/article/:id/tts/chunks/:i/audio
+//                                        one chunk's audio, Range;
+//                                        playable as soon as that
+//                                        chunk is ready, while later
+//                                        chunks still render
 //   PUT  /api/article/:id/tts/position   save resume position
+//
+// Progressive playback: the first chunk is small (~1,500 chars), so
+// clients can start playing seconds after Listen while the rest
+// renders. Status carries chunkList (ready chunks with global
+// startSeconds/durationSeconds + audioUrl), chunksReady/chunksTotal,
+// renderedSeconds (the playable frontier) and estDurationSeconds.
+// Legacy ready renders (pre-progressive, stitched file only) have an
+// empty chunkList and keep playing via /audio + /alignment; they are
+// never re-rendered for chunking's sake.
 //
 // The audio URL is not public: web <audio> sends the cookie
 // same-origin, iOS AVPlayer must be given the session cookies (see
@@ -35,6 +59,22 @@ type LeanArticle = Awaited<ReturnType<typeof getArticleOr404>>
 function statusPayload(article: LeanArticle, config: TtsConfig) {
   const tts = article.tts
   const ready = tts?.status === 'ready'
+  const chunkList = [...(tts?.chunkList ?? [])].sort((a, b) => a.index - b.index)
+  const renderedSeconds = chunkList.length
+    ? Math.round(
+        (chunkList[chunkList.length - 1].startSeconds +
+          chunkList[chunkList.length - 1].durationSeconds) *
+          100
+      ) / 100
+    : ready
+      ? (tts?.durationSeconds ?? null)
+      : null
+  const renderedChars = chunkList.reduce((sum, c) => sum + (c.chars ?? 0), 0)
+  const estDurationSeconds = ready
+    ? (tts?.durationSeconds ?? null)
+    : renderedSeconds && renderedChars > 0 && tts?.chars
+      ? Math.round(renderedSeconds * (tts.chars / renderedChars) * 100) / 100
+      : null
   return {
     articleId: String(article._id),
     status: tts?.status ?? 'none',
@@ -46,6 +86,18 @@ function statusPayload(article: LeanArticle, config: TtsConfig) {
     voiceId: tts?.voiceId ?? (config.mock ? null : config.voiceId),
     chars: tts?.chars ?? null,
     chunks: tts?.chunks ?? null,
+    chunksTotal: tts?.chunks ?? null,
+    chunksReady: chunkList.length,
+    chunkList: chunkList.map((c) => ({
+      index: c.index,
+      chars: c.chars,
+      charStart: c.charStart,
+      startSeconds: c.startSeconds,
+      durationSeconds: c.durationSeconds,
+      audioUrl: `/api/article/${article._id}/tts/chunks/${c.index}/audio`,
+    })),
+    renderedSeconds,
+    estDurationSeconds,
     durationSeconds: tts?.durationSeconds ?? null,
     estCostUsd: tts?.estCostUsd ?? null,
     error: tts?.error ?? null,
@@ -53,7 +105,10 @@ function statusPayload(article: LeanArticle, config: TtsConfig) {
     renderedAt: tts?.renderedAt ?? null,
     positionSeconds: tts?.positionSeconds ?? 0,
     audioUrl: ready ? `/api/article/${article._id}/tts/audio` : null,
-    alignmentUrl: ready ? `/api/article/${article._id}/tts/alignment` : null,
+    alignmentUrl:
+      ready || chunkList.length
+        ? `/api/article/${article._id}/tts/alignment`
+        : null,
   }
 }
 
@@ -69,19 +124,75 @@ export const reqGetArticleTts = async (req: Request) => {
 // when no in-flight entry exists.
 const rendering = new Set<string>()
 
-async function runRender(articleId: string): Promise<void> {
+async function runRender(articleId: string, force = false): Promise<void> {
   if (rendering.has(articleId)) return
   rendering.add(articleId)
   const config = ttsConfig()
   try {
     const article = await Article.findById(articleId)
     if (!article) return
+    const text = spokenTextForArticle(article)
+    const chunks = chunkTextForSpeech(text)
+    const cacheKey = ttsCacheKey(text, config)
+    if (force) {
+      await deleteTtsChunkCache(config, articleId, cacheKey, chunks.length)
+    }
+    // Publish render shape upfront so clients polling status know
+    // the chunk total and can fetch chunk audio as chunks land.
+    // A retry of the same cacheKey keeps the previous chunkList
+    // (those chunks are reused, never re-billed); a different key
+    // (text/voice/model/mock changed) starts the list over.
+    const sameKey = !force && article.tts?.cacheKey === cacheKey
     await Article.updateOne(
       { _id: articleId },
-      { $set: { 'tts.status': 'rendering', 'tts.error': null } }
+      {
+        $set: {
+          'tts.status': 'rendering',
+          'tts.error': null,
+          'tts.mock': config.mock,
+          'tts.modelId': config.mock ? null : config.modelId,
+          'tts.voiceId': config.mock ? null : config.voiceId,
+          'tts.outputFormat': config.mock ? 'mock' : config.outputFormat,
+          'tts.chars': text.length,
+          'tts.chunks': chunks.length,
+          'tts.cacheKey': cacheKey,
+          'tts.audioFile':
+            config.mock || config.outputFormat.startsWith('pcm_')
+              ? 'audio.wav'
+              : 'audio.mp3',
+          'tts.contentType':
+            config.mock || config.outputFormat.startsWith('pcm_')
+              ? 'audio/wav'
+              : 'audio/mpeg',
+          ...(sameKey ? {} : { 'tts.chunkList': [] }),
+        },
+      }
     )
-    const text = spokenTextForArticle(article)
-    const result = await renderTts(text, config)
+    const readyChunks: TtsChunkInfo[] = []
+    const result = await renderTts(text, config, {
+      reuseChunk: force
+        ? undefined
+        : (index, chunkText) =>
+            readTtsChunkCache(config, articleId, cacheKey, index, chunkText),
+      onChunk: async (chunk) => {
+        if (!chunk.reused) {
+          await writeTtsChunkCache(
+            config,
+            articleId,
+            cacheKey,
+            chunk,
+            chunks[chunk.info.index]
+          )
+        }
+        readyChunks.push(chunk.info)
+        // Publish before the next chunk starts synthesizing: this
+        // is the moment the chunk becomes playable.
+        await Article.updateOne(
+          { _id: articleId },
+          { $set: { 'tts.chunkList': [...readyChunks] } }
+        )
+      },
+    })
     await writeTtsCache(config, articleId, result)
     await Article.updateOne(
       { _id: articleId },
@@ -94,6 +205,7 @@ async function runRender(articleId: string): Promise<void> {
           'tts.outputFormat': result.outputFormat,
           'tts.chars': result.chars,
           'tts.chunks': result.chunks,
+          'tts.chunkList': readyChunks,
           'tts.durationSeconds': result.durationSeconds,
           'tts.estCostUsd': result.estCostUsd,
           'tts.cacheKey': result.cacheKey,
@@ -105,6 +217,8 @@ async function runRender(articleId: string): Promise<void> {
       }
     )
   } catch (e) {
+    // Failed mid-render: chunkList already published stays, so the
+    // rendered prefix remains playable and a retry reuses it.
     await Article.updateOne(
       { _id: articleId },
       {
@@ -159,7 +273,7 @@ export const reqStartArticleTts = async (req: Request) => {
   )
   // Fire and forget: clients poll GET .../tts. Errors land in
   // tts.status/tts.error, never as an unhandled rejection.
-  void runRender(String(article._id))
+  void runRender(String(article._id), force)
   const fresh = await getArticleOr404(req.params.id)
   return statusPayload(fresh, config)
 }
@@ -175,37 +289,87 @@ async function readyCacheOr404(article: LeanArticle) {
 
 export const reqGetArticleTtsAlignment = async (req: Request, res: Response) => {
   const article = await getArticleOr404(req.params.id)
-  const { config, tts } = await readyCacheOr404(article)
-  const file = ttsAlignmentPath(config, String(article._id), tts.cacheKey as string)
-  let raw: string
-  try {
-    raw = await fs.readFile(file, 'utf8')
-  } catch {
-    throw httpError(404, 'Alignment cache file is missing; render again')
+  const config = ttsConfig()
+  const tts = article.tts
+  if (!tts?.cacheKey) {
+    throw httpError(404, 'No rendered audio for this article yet')
   }
   res.setHeader('Content-Type', 'application/json')
   res.setHeader('Cache-Control', 'private, no-transform')
-  res.send(raw)
+  if (tts.status === 'ready') {
+    const file = ttsAlignmentPath(config, String(article._id), tts.cacheKey)
+    let raw: string
+    try {
+      raw = await fs.readFile(file, 'utf8')
+    } catch {
+      throw httpError(404, 'Alignment cache file is missing; render again')
+    }
+    // Full alignment, plus progressive bookkeeping fields.
+    const alignment = JSON.parse(raw)
+    res.send(
+      JSON.stringify({
+        ...alignment,
+        complete: true,
+        chunksReady: tts.chunkList?.length ?? tts.chunks ?? null,
+        chunksTotal: tts.chunks ?? null,
+      })
+    )
+    return
+  }
+  // Rendering/failed with some chunks ready: accumulated alignment
+  // for the playable prefix. Words are global (chunk start added).
+  const chunkList = [...(tts.chunkList ?? [])].sort((a, b) => a.index - b.index)
+  if (!chunkList.length) {
+    throw httpError(404, 'No rendered audio for this article yet')
+  }
+  const words = []
+  for (const chunk of chunkList) {
+    const alignment = await readTtsChunkAlignment(
+      config,
+      String(article._id),
+      tts.cacheKey,
+      chunk.index
+    )
+    if (!alignment) continue
+    for (const w of alignment.words) {
+      words.push({
+        ...w,
+        start: Math.round((w.start + chunk.startSeconds) * 1000) / 1000,
+        end: Math.round((w.end + chunk.startSeconds) * 1000) / 1000,
+        charStart: w.charStart + chunk.charStart,
+        charEnd: w.charEnd + chunk.charStart,
+      })
+    }
+  }
+  const last = chunkList[chunkList.length - 1]
+  res.send(
+    JSON.stringify({
+      duration:
+        Math.round((last.startSeconds + last.durationSeconds) * 100) / 100,
+      mock: tts.mock ?? config.mock,
+      words,
+      complete: false,
+      chunksReady: chunkList.length,
+      chunksTotal: tts.chunks ?? null,
+    })
+  )
 }
 
 // Audio with HTTP Range support — AVPlayer requires 206 responses to
 // seek/stream, and web <audio> uses them too.
-export const reqGetArticleTtsAudio = async (req: Request, res: Response) => {
-  const article = await getArticleOr404(req.params.id)
-  const { config, tts } = await readyCacheOr404(article)
-  const file = ttsAudioPath(
-    config,
-    String(article._id),
-    tts.cacheKey as string,
-    tts.audioFile as string
-  )
+async function serveAudioFile(
+  req: Request,
+  res: Response,
+  file: string,
+  contentType: string
+) {
   let size: number
   try {
     size = (await fs.stat(file)).size
   } catch {
     throw httpError(404, 'Audio cache file is missing; render again')
   }
-  res.setHeader('Content-Type', tts.contentType ?? 'audio/wav')
+  res.setHeader('Content-Type', contentType)
   res.setHeader('Accept-Ranges', 'bytes')
   // no-transform keeps the compression middleware off the audio, which
   // would otherwise break Range byte offsets.
@@ -267,13 +431,66 @@ export const reqGetArticleTtsAudio = async (req: Request, res: Response) => {
   createReadStream(file).pipe(res)
 }
 
+export const reqGetArticleTtsAudio = async (req: Request, res: Response) => {
+  const article = await getArticleOr404(req.params.id)
+  const { config, tts } = await readyCacheOr404(article)
+  const file = ttsAudioPath(
+    config,
+    String(article._id),
+    tts.cacheKey as string,
+    tts.audioFile as string
+  )
+  await serveAudioFile(req, res, file, tts.contentType ?? 'audio/wav')
+}
+
+// One chunk's audio, playable while later chunks still render (and
+// after a mid-render failure, for the rendered prefix). Only chunks
+// published in chunkList are served.
+export const reqGetArticleTtsChunkAudio = async (req: Request, res: Response) => {
+  const article = await getArticleOr404(req.params.id)
+  const config = ttsConfig()
+  const tts = article.tts
+  const index = Number(req.params.index)
+  if (
+    !tts?.cacheKey ||
+    !Number.isInteger(index) ||
+    index < 0 ||
+    !(tts.chunkList ?? []).some((c) => c.index === index)
+  ) {
+    throw httpError(404, 'That audio chunk is not ready yet')
+  }
+  // Chunk file extension follows the render's own format, not the
+  // current env, so a format change cannot orphan ready chunks.
+  const renderConfig = {
+    ...config,
+    mock: tts.mock ?? config.mock,
+    outputFormat: tts.outputFormat ?? config.outputFormat,
+  }
+  const file = ttsChunkAudioPath(
+    renderConfig,
+    String(article._id),
+    tts.cacheKey,
+    index
+  )
+  const contentType =
+    ttsChunkAudioFile(renderConfig) === 'chunk.mp3'
+      ? 'audio/mpeg'
+      : 'audio/wav'
+  await serveAudioFile(req, res, file, contentType)
+}
+
 export const reqPutArticleTtsPosition = async (req: Request) => {
   const article = await getArticleOr404(req.params.id)
   const position = req.body?.positionSeconds
   if (typeof position !== 'number' || Number.isNaN(position) || position < 0) {
     throw httpError(400, 'positionSeconds must be a non-negative number')
   }
-  const duration = article.tts?.durationSeconds
+  const chunkList = article.tts?.chunkList ?? []
+  const rendered = chunkList.length
+    ? chunkList[chunkList.length - 1].startSeconds +
+      chunkList[chunkList.length - 1].durationSeconds
+    : null
+  const duration = article.tts?.durationSeconds ?? rendered
   const clamped = duration ? Math.min(position, duration) : position
   await Article.updateOne(
     { _id: article._id },

@@ -3007,6 +3007,28 @@ mark.search-highlight {
 }
 .article-tts-mock, .article-tts-status, .article-tts-cost { color: var(--muted); }
 .article-tts-error { color: var(--danger, #b3261e); flex-basis: 100%; }
+
+// While playing (or paused mid-article) the player bar pins to the
+// bottom of the viewport: highlight auto-scroll moves down the
+// article and the header controls scroll off-screen, which left no
+// way to pause. Fixed, centered on the reading measure, above the
+// text; the article gets bottom padding so the bar never covers
+// the last lines. Selection/highlight bars sit higher (z-index).
+.article-tts-player-sticky {
+  position: fixed; left: 50%; transform: translateX(-50%);
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  width: min(720px, calc(100vw - 24px)); z-index: 60;
+  background: var(--surface); color: var(--ink);
+  border: 1px solid var(--hairline); border-radius: 10px;
+  padding: 10px 14px; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+}
+.article:has(.article-tts-player-sticky) { padding-bottom: 120px; }
+@media (max-width: 640px) {
+  .article-tts-player-sticky { gap: 8px; padding: 8px 10px; }
+  .article-tts-player-sticky .article-tts-seek {
+    flex-basis: 100%; order: 10; min-width: 0;
+  }
+}
 // Current spoken word. Distinct from saved-highlight marks.
 .article-body mark.tts-current {
   background: var(--accent); color: var(--background-color);

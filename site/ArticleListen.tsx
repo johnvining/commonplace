@@ -4,7 +4,8 @@ import type { ArticleTts, ArticleTtsWord } from './Database'
 
 // Listen to a saved article: server-rendered TTS audio (ElevenLabs,
 // cached on the server; mock placeholder tones until a key is set —
-// labelled as such). Replaces the speechSynthesis v0. The player
+// labelled as such). Progressive: chunks play as they render, small
+// first chunk, so listening starts seconds after Listen. The player
 // highlights the current word in the article body and a click on a
 // word seeks there; highlight-note marks keep their own click
 // behaviour, and text selection is untouched.
@@ -181,6 +182,21 @@ function clickOffset(root: HTMLElement, event: MouseEvent): number | null {
 }
 
 // --- Player ------------------------------------------------------------
+// Progressive playback: audio arrives in chunks (small first chunk),
+// each playable as soon as it renders. Two <audio> elements alternate
+// so the next chunk is preloaded and transitions have no gap; global
+// time is chunk.startSeconds + element time. Legacy ready renders
+// (no chunkList) play as a single full-audio "chunk". While playing
+// or paused mid-article the player bar is fixed to the bottom of the
+// viewport, so pause stays reachable as highlight auto-scroll moves
+// down the article (the header controls scroll off-screen).
+
+interface PlayableChunk {
+  index: number // -1 = legacy full audio
+  startSeconds: number
+  durationSeconds: number
+  url: string
+}
 
 export default function ArticleListen({
   articleId,
@@ -192,23 +208,55 @@ export default function ArticleListen({
   const [tts, setTts] = useState<ArticleTts | null>(null)
   const [starting, setStarting] = useState(false)
   const [playing, setPlaying] = useState(false)
+  const [waiting, setWaiting] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
-  const [duration, setDuration] = useState(0)
   const [speed, setSpeed] = useState(() => {
     const saved = Number(localStorage.getItem('article-tts-speed'))
     return SPEEDS.includes(saved) ? saved : 1
   })
-  const audioRef = useRef<HTMLAudioElement | null>(null)
+  const audioRefs = useRef<Array<HTMLAudioElement | null>>([null, null])
+  const activeSlotRef = useRef(0)
+  const slotChunkRef = useRef<Array<number | null>>([null, null])
+  const currentChunkRef = useRef<number | null>(null)
+  const ttsRef = useRef<ArticleTts | null>(null)
   const wordsRef = useRef<ArticleTtsWord[]>([])
   const mappingRef = useRef<Array<{ start: number; end: number } | null>>([])
   const currentWordRef = useRef(-1)
-  const resumedRef = useRef(false)
+  const alignmentForRef = useRef(-1)
   const lastSavedRef = useRef(0)
   const pollRef = useRef<number | null>(null)
-  const wantPlayRef = useRef(false)
+  const wantPlayAtRef = useRef<number | null>(null)
+  const playingRef = useRef(false)
+  const speedRef = useRef(speed)
+  speedRef.current = speed
 
   const ready = tts?.status === 'ready'
-  const rendering = tts?.status === 'queued' || tts?.status === 'rendering' || starting
+  const rendering =
+    tts?.status === 'queued' || tts?.status === 'rendering' || starting
+  const chunks: PlayableChunk[] = (tts?.chunkList ?? []).map(c => ({
+    index: c.index,
+    startSeconds: c.startSeconds,
+    durationSeconds: c.durationSeconds,
+    url: db.articleTtsChunkAudioUrl(articleId, c.index),
+  }))
+  if (!chunks.length && ready) {
+    chunks.push({
+      index: -1,
+      startSeconds: 0,
+      durationSeconds: tts?.durationSeconds ?? 0,
+      url: db.articleTtsAudioUrl(articleId),
+    })
+  }
+  const chunksRef = useRef<PlayableChunk[]>([])
+  chunksRef.current = chunks
+  const playable = chunks.length > 0
+  const renderedSeconds = chunks.length
+    ? chunks[chunks.length - 1].startSeconds +
+      chunks[chunks.length - 1].durationSeconds
+    : 0
+  const totalSeconds =
+    tts?.durationSeconds ?? tts?.estDurationSeconds ?? renderedSeconds
+  const barActive = playing || waiting || currentTime > 0
 
   const savePosition = useCallback(
     (seconds: number) => {
@@ -218,65 +266,178 @@ export default function ArticleListen({
     [articleId],
   )
 
-  // Initial status (no render started): if audio is already cached,
-  // the player is ready to resume where listening left off.
+  const fetchAlignment = useCallback(
+    (chunksReady: number) => {
+      if (alignmentForRef.current === chunksReady) return
+      alignmentForRef.current = chunksReady
+      db.getArticleTtsAlignment(articleId)
+        .then(alignment => {
+          wordsRef.current = alignment.words
+          if (bodyRef.current) {
+            mappingRef.current = mapWordsToBody(bodyRef.current, alignment.words)
+          }
+          currentWordRef.current = -1
+        })
+        .catch(() => {
+          alignmentForRef.current = -1
+        })
+    },
+    [articleId, bodyRef],
+  )
+
+  const loadIntoSlot = useCallback(
+    (slot: number, chunk: PlayableChunk, offset: number) => {
+      const audio = audioRefs.current[slot]
+      if (!audio) return
+      if (slotChunkRef.current[slot] !== chunk.index) {
+        slotChunkRef.current[slot] = chunk.index
+        audio.src = chunk.url
+        audio.load()
+      }
+      audio.playbackRate = speedRef.current
+      const seek = () => {
+        try {
+          audio.currentTime = Math.max(0, offset)
+        } catch {
+          // Metadata not ready; the loadedmetadata handler retries
+          // via pendingSeekRef.
+        }
+      }
+      if (audio.readyState >= 1) seek()
+      else {
+        audio.addEventListener('loadedmetadata', seek, { once: true })
+      }
+    },
+    [],
+  )
+
+  const preloadNext = useCallback(() => {
+    const list = chunksRef.current
+    const current = currentChunkRef.current
+    if (current == null) return
+    const position = list.findIndex(c => c.index === current)
+    const next = position >= 0 ? list[position + 1] : undefined
+    if (!next) return
+    const inactive = 1 - activeSlotRef.current
+    if (slotChunkRef.current[inactive] !== next.index) {
+      loadIntoSlot(inactive, next, 0)
+    }
+  }, [loadIntoSlot])
+
+  const playAt = useCallback(
+    (globalSeconds: number) => {
+      const list = chunksRef.current
+      if (!list.length) return
+      const frontier =
+        list[list.length - 1].startSeconds +
+        list[list.length - 1].durationSeconds
+      const target = Math.min(Math.max(0, globalSeconds), Math.max(0, frontier - 0.05))
+      const chunk =
+        list.find(
+          c =>
+            target >= c.startSeconds &&
+            target < c.startSeconds + c.durationSeconds,
+        ) ?? list[list.length - 1]
+      const slot = activeSlotRef.current
+      const audio = audioRefs.current[slot]
+      if (!audio) return
+      // Pause the other element if it was the one playing.
+      audioRefs.current[1 - slot]?.pause()
+      currentChunkRef.current = chunk.index
+      loadIntoSlot(slot, chunk, target - chunk.startSeconds)
+      audio.playbackRate = speedRef.current
+      audio.play().catch(() => {})
+      setCurrentTime(target)
+      setWaiting(false)
+      preloadNext()
+    },
+    [loadIntoSlot, preloadNext],
+  )
+
+  const applyStatus = useCallback(
+    (status: ArticleTts) => {
+      ttsRef.current = status
+      setTts(status)
+      const readyCount = status.chunkList?.length ?? 0
+      if (readyCount > 0 || status.status === 'ready') {
+        fetchAlignment(status.status === 'ready' ? Number.MAX_SAFE_INTEGER : readyCount)
+      }
+      // A queued play request (Listen pressed before chunk 1, or
+      // playback caught up to the render frontier) starts as soon
+      // as the frontier passes the wanted position.
+      if (wantPlayAtRef.current != null) {
+        const list = status.chunkList ?? []
+        const frontier = list.length
+          ? list[list.length - 1].startSeconds +
+            list[list.length - 1].durationSeconds
+          : status.status === 'ready'
+            ? (status.durationSeconds ?? 0)
+            : 0
+        if (frontier > wantPlayAtRef.current) {
+          const at = wantPlayAtRef.current
+          wantPlayAtRef.current = null
+          // chunksRef updates on render; play on the next tick.
+          window.setTimeout(() => playAt(at), 50)
+        } else if (status.status === 'failed') {
+          wantPlayAtRef.current = null
+          setWaiting(false)
+        }
+      }
+    },
+    [fetchAlignment, playAt],
+  )
+
+  const poll = useCallback(() => {
+    if (pollRef.current != null) return
+    pollRef.current = window.setInterval(() => {
+      db.getArticleTts(articleId)
+        .then(status => {
+          applyStatus(status)
+          if (status.status === 'ready' || status.status === 'failed') {
+            if (pollRef.current != null) window.clearInterval(pollRef.current)
+            pollRef.current = null
+          }
+        })
+        .catch(() => {})
+    }, POLL_MS)
+  }, [articleId, applyStatus])
+
+  // Initial status (no render started): if audio is already cached
+  // (fully or partially), the player can resume where listening
+  // left off. A render already in flight keeps polling.
   useEffect(() => {
     let cancelled = false
     db.getArticleTts(articleId)
       .then(status => {
-        if (!cancelled) setTts(status)
-      })
-      .catch(() => {})
-    return () => {
-      cancelled = true
-    }
-  }, [articleId])
-
-  // Load alignment + build the DOM mapping once audio is ready.
-  useEffect(() => {
-    if (!ready) return
-    let cancelled = false
-    db.getArticleTtsAlignment(articleId)
-      .then(alignment => {
         if (cancelled) return
-        wordsRef.current = alignment.words
-        if (bodyRef.current) {
-          mappingRef.current = mapWordsToBody(bodyRef.current, alignment.words)
+        applyStatus(status)
+        if (status.positionSeconds > 0) {
+          setCurrentTime(status.positionSeconds)
+        }
+        if (status.status === 'queued' || status.status === 'rendering') {
+          poll()
         }
       })
       .catch(() => {})
     return () => {
       cancelled = true
     }
-  }, [ready, articleId, bodyRef])
-
-  const pollUntilDone = useCallback(() => {
-    if (pollRef.current != null) window.clearInterval(pollRef.current)
-    pollRef.current = window.setInterval(() => {
-      db.getArticleTts(articleId)
-        .then(status => {
-          setTts(status)
-          if (status.status === 'ready' || status.status === 'failed') {
-            if (pollRef.current != null) window.clearInterval(pollRef.current)
-            pollRef.current = null
-            if (status.status === 'ready' && wantPlayRef.current) {
-              wantPlayRef.current = false
-              // Audio element mounts with the ready state; play on
-              // the next tick once its src is set.
-              window.setTimeout(() => audioRef.current?.play().catch(() => {}), 50)
-            }
-          }
-        })
-        .catch(() => {})
-    }, POLL_MS)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [articleId])
 
   useEffect(
     () => () => {
       if (pollRef.current != null) window.clearInterval(pollRef.current)
-      const audio = audioRef.current
-      if (audio && audio.currentTime > 0) {
-        db.putArticleTtsPosition(articleId, audio.currentTime).catch(() => {})
+      const slot = activeSlotRef.current
+      const audio = audioRefs.current[slot]
+      const chunk = chunksRef.current.find(
+        c => c.index === currentChunkRef.current,
+      )
+      if (audio && chunk && audio.currentTime > 0) {
+        db.putArticleTtsPosition(
+          articleId,
+          chunk.startSeconds + audio.currentTime,
+        ).catch(() => {})
       }
       if (bodyRef.current) unwrapCurrent(bodyRef.current)
     },
@@ -284,29 +445,66 @@ export default function ArticleListen({
   )
 
   const startListening = async () => {
-    if (ready) {
-      const audio = audioRef.current
-      if (!audio) return
-      if (audio.paused) audio.play().catch(() => {})
-      else audio.pause()
+    if (playable) {
+      togglePlayPause()
       return
     }
-    if (rendering) return
+    if (rendering) {
+      // Render already running (e.g. Prepare pressed on the list):
+      // play as soon as the frontier passes the resume point.
+      wantPlayAtRef.current = Math.min(
+        tts?.positionSeconds ?? 0,
+        renderedSeconds > 0 ? renderedSeconds : (tts?.positionSeconds ?? 0),
+      )
+      if (renderedSeconds > wantPlayAtRef.current) {
+        const at = wantPlayAtRef.current
+        wantPlayAtRef.current = null
+        playAt(at)
+      } else {
+        setWaiting(true)
+        poll()
+      }
+      return
+    }
     setStarting(true)
-    wantPlayRef.current = true
+    wantPlayAtRef.current =
+      tts && tts.positionSeconds > 5 ? tts.positionSeconds : 0
+    setWaiting(true)
     try {
       const status = await db.startArticleTts(articleId)
-      setTts(status)
-      if (status.status === 'ready') {
-        window.setTimeout(() => audioRef.current?.play().catch(() => {}), 50)
-      } else if (status.status !== 'failed') {
-        pollUntilDone()
+      applyStatus(status)
+      if (status.status !== 'ready' && status.status !== 'failed') {
+        poll()
       }
     } catch {
+      setWaiting(false)
+      wantPlayAtRef.current = null
       // Toasted by the Database interceptor.
     } finally {
       setStarting(false)
     }
+  }
+
+  const togglePlayPause = () => {
+    if (waiting) {
+      // Cancel the auto-resume; stay at the frontier, paused.
+      wantPlayAtRef.current = null
+      setWaiting(false)
+      return
+    }
+    const slot = activeSlotRef.current
+    const audio = audioRefs.current[slot]
+    if (playingRef.current) {
+      audio?.pause()
+      return
+    }
+    if (audio && currentChunkRef.current != null && audio.src) {
+      audio.playbackRate = speedRef.current
+      audio.play().catch(() => {})
+      setWaiting(false)
+      return
+    }
+    playAt(currentTime > 0 ? currentTime : (tts?.positionSeconds ?? 0))
   }
 
   const highlightAt = useCallback(
@@ -314,7 +512,6 @@ export default function ArticleListen({
       const words = wordsRef.current
       const root = bodyRef.current
       if (!words.length || !root) return
-      // Binary search: last word that has started.
       let lo = 0
       let hi = words.length - 1
       let index = -1
@@ -337,7 +534,8 @@ export default function ArticleListen({
       const mark = wrapCurrent(root, span.start, span.end)
       if (mark) {
         const rect = mark.getBoundingClientRect()
-        if (rect.top < 80 || rect.bottom > window.innerHeight - 80) {
+        // Keep the current word clear of the fixed player bar.
+        if (rect.top < 80 || rect.bottom > window.innerHeight - 140) {
           mark.scrollIntoView({ block: 'center', behavior: 'smooth' })
         }
       }
@@ -345,11 +543,11 @@ export default function ArticleListen({
     [bodyRef],
   )
 
-  // Click a word to seek (only once audio exists; selection and
-  // highlight-note clicks keep their existing behaviour).
+  // Click a word to seek within the rendered portion; selection and
+  // highlight-note clicks keep their existing behaviour.
   useEffect(() => {
     const root = bodyRef.current
-    if (!root || !ready) return
+    if (!root || !playable) return
     const onClick = (event: MouseEvent) => {
       const selection = window.getSelection()
       if (selection && !selection.isCollapsed) return
@@ -373,120 +571,214 @@ export default function ArticleListen({
         }
       }
       if (best < 0 || bestDistance > 40) return
-      const audio = audioRef.current
-      if (!audio) return
-      audio.currentTime = wordsRef.current[best].start
-      audio.play().catch(() => {})
+      const start = wordsRef.current[best].start
+      const list = chunksRef.current
+      const frontier = list.length
+        ? list[list.length - 1].startSeconds +
+          list[list.length - 1].durationSeconds
+        : 0
+      if (start >= frontier) return // not rendered yet
+      playAt(start)
     }
     root.addEventListener('click', onClick)
     return () => root.removeEventListener('click', onClick)
-  }, [ready, bodyRef])
+  }, [playable, bodyRef, playAt])
 
-  const seekBy = (delta: number) => {
-    const audio = audioRef.current
-    if (!audio) return
-    audio.currentTime = Math.min(
-      Math.max(0, audio.currentTime + delta),
-      Number.isFinite(audio.duration) ? audio.duration : audio.currentTime + delta,
+  const seekTo = (globalSeconds: number) => {
+    const target = Math.min(Math.max(0, globalSeconds), renderedSeconds)
+    setCurrentTime(target)
+    highlightAt(target)
+    if (!playable) return
+    if (playingRef.current) {
+      playAt(target)
+      return
+    }
+    // Paused seek: load the chunk at the offset without playing.
+    const list = chunksRef.current
+    const chunk =
+      list.find(
+        c =>
+          target >= c.startSeconds &&
+          target < c.startSeconds + c.durationSeconds,
+      ) ?? list[list.length - 1]
+    if (!chunk) return
+    currentChunkRef.current = chunk.index
+    loadIntoSlot(
+      activeSlotRef.current,
+      chunk,
+      Math.max(0, target - chunk.startSeconds),
     )
+    savePosition(target)
   }
+
+  const onEnded = (slot: number) => {
+    if (slot !== activeSlotRef.current) return
+    const list = chunksRef.current
+    const position = list.findIndex(c => c.index === currentChunkRef.current)
+    const next = position >= 0 ? list[position + 1] : undefined
+    if (next) {
+      // Swap to the preloaded element: no gap, speed preserved.
+      const inactive = 1 - slot
+      activeSlotRef.current = inactive
+      currentChunkRef.current = next.index
+      const audio = audioRefs.current[inactive]
+      if (audio) {
+        if (slotChunkRef.current[inactive] !== next.index) {
+          loadIntoSlot(inactive, next, 0)
+        }
+        audio.playbackRate = speedRef.current
+        audio.play().catch(() => {})
+      }
+      setCurrentTime(next.startSeconds)
+      preloadNext()
+      return
+    }
+    // End of the rendered frontier.
+    const status = ttsRef.current?.status
+    if (status === 'queued' || status === 'rendering') {
+      // Caught up with the render: wait, then auto-resume.
+      playingRef.current = false
+      setPlaying(false)
+      setWaiting(true)
+      wantPlayAtRef.current = renderedSeconds
+      savePosition(renderedSeconds)
+      poll()
+      return
+    }
+    playingRef.current = false
+    setPlaying(false)
+    if (status === 'ready') {
+      setCurrentTime(0)
+      currentChunkRef.current = null
+      slotChunkRef.current = [null, null]
+      savePosition(0)
+    }
+  }
+
+  const onTimeUpdate = (slot: number) => {
+    if (slot !== activeSlotRef.current) return
+    const audio = audioRefs.current[slot]
+    const chunk = chunksRef.current.find(
+      c => c.index === currentChunkRef.current,
+    )
+    if (!audio || !chunk) return
+    const global = chunk.startSeconds + audio.currentTime
+    setCurrentTime(global)
+    highlightAt(global)
+    if (chunk.durationSeconds - audio.currentTime < 30) preloadNext()
+    if (Date.now() - lastSavedRef.current > POSITION_SAVE_MS) {
+      savePosition(global)
+    }
+  }
+
+  const renderedPercent =
+    totalSeconds > 0
+      ? Math.min(100, (renderedSeconds / totalSeconds) * 100)
+      : 100
 
   return (
     <>
-      <button className="button compact" onClick={startListening} disabled={rendering}>
-        {rendering
-          ? tts?.mode === 'mock'
-            ? 'Preparing mock audio…'
-            : 'Preparing audio…'
-          : ready
-            ? playing
-              ? 'Pause'
-              : tts && tts.positionSeconds > 5 && currentTime === 0
-                ? 'Resume listening'
-                : 'Listen'
+      <button
+        className="button compact"
+        onClick={startListening}
+        disabled={starting || (rendering && !playable && waiting)}
+      >
+        {playable
+          ? playing
+            ? 'Pause'
+            : tts && tts.positionSeconds > 5 && currentTime === 0
+              ? 'Resume listening'
+              : 'Listen'
+          : rendering
+            ? tts?.mode === 'mock'
+              ? 'Preparing mock audio…'
+              : 'Preparing audio…'
             : tts?.status === 'failed'
               ? 'Retry listen'
               : 'Listen'}
       </button>
-      {tts?.status === 'failed' && tts.error ? (
+      {tts?.status === 'failed' && tts.error && !playable ? (
         <span className="article-tts-error" role="status">
           {tts.error}
         </span>
       ) : null}
-      {ready ? (
-        <div className="article-tts-player" role="region" aria-label="Listen">
-          <audio
-            ref={audioRef}
-            src={db.articleTtsAudioUrl(articleId)}
-            preload="metadata"
-            onLoadedMetadata={event => {
-              const audio = event.currentTarget
-              audio.playbackRate = speed
-              setDuration(audio.duration || tts.durationSeconds || 0)
-              if (
-                !resumedRef.current &&
-                tts.positionSeconds > 5 &&
-                audio.duration &&
-                tts.positionSeconds < audio.duration - 5
-              ) {
-                audio.currentTime = tts.positionSeconds
-                setCurrentTime(tts.positionSeconds)
-              }
-              resumedRef.current = true
-            }}
-            onPlay={() => setPlaying(true)}
-            onPause={event => {
-              setPlaying(false)
-              savePosition(event.currentTarget.currentTime)
-            }}
-            onEnded={() => {
-              setPlaying(false)
-              savePosition(0)
-            }}
-            onTimeUpdate={event => {
-              const time = event.currentTarget.currentTime
-              setCurrentTime(time)
-              highlightAt(time)
-              if (Date.now() - lastSavedRef.current > POSITION_SAVE_MS) {
-                savePosition(time)
-              }
-            }}
-          />
-          <button
-            className="button compact"
-            onClick={() => {
-              const audio = audioRef.current
-              if (!audio) return
-              if (audio.paused) audio.play().catch(() => {})
-              else audio.pause()
-            }}
-          >
+      {playable || waiting ? (
+        <div
+          className={
+            'article-tts-player' +
+            (barActive ? ' article-tts-player-sticky' : '')
+          }
+          role="region"
+          aria-label="Listen"
+        >
+          {[0, 1].map(slot => (
+            <audio
+              key={slot}
+              ref={el => {
+                audioRefs.current[slot] = el
+              }}
+              preload="auto"
+              onPlay={() => {
+                if (slot === activeSlotRef.current) {
+                  playingRef.current = true
+                  setPlaying(true)
+                  setWaiting(false)
+                }
+              }}
+              onPause={() => {
+                if (slot === activeSlotRef.current && playingRef.current) {
+                  playingRef.current = false
+                  setPlaying(false)
+                  const chunk = chunksRef.current.find(
+                    c => c.index === currentChunkRef.current,
+                  )
+                  const audio = audioRefs.current[slot]
+                  if (chunk && audio) {
+                    savePosition(chunk.startSeconds + audio.currentTime)
+                  }
+                }
+              }}
+              onEnded={() => onEnded(slot)}
+              onTimeUpdate={() => onTimeUpdate(slot)}
+            />
+          ))}
+          <button className="button compact" onClick={togglePlayPause}>
             {playing ? 'Pause' : 'Play'}
           </button>
-          <button className="button compact" onClick={() => seekBy(-15)} aria-label="Back 15 seconds">
+          <button
+            className="button compact"
+            onClick={() => seekTo(currentTime - 15)}
+            aria-label="Back 15 seconds"
+          >
             −15s
           </button>
-          <button className="button compact" onClick={() => seekBy(15)} aria-label="Forward 15 seconds">
+          <button
+            className="button compact"
+            onClick={() => seekTo(currentTime + 15)}
+            aria-label="Forward 15 seconds"
+          >
             +15s
           </button>
           <span className="article-tts-time">
-            {formatTime(currentTime)} / {formatTime(duration || tts.durationSeconds || 0)}
+            {formatTime(currentTime)} / {ready ? '' : '~'}
+            {formatTime(totalSeconds)}
           </span>
           <input
             type="range"
             className="article-tts-seek"
             aria-label="Seek"
             min={0}
-            max={duration || tts.durationSeconds || 0}
+            max={totalSeconds || renderedSeconds || 0}
             step={0.1}
-            value={currentTime}
-            onChange={event => {
-              const audio = audioRef.current
-              if (!audio) return
-              audio.currentTime = Number(event.target.value)
-              setCurrentTime(audio.currentTime)
-              highlightAt(audio.currentTime)
-            }}
+            value={Math.min(currentTime, totalSeconds || currentTime)}
+            style={
+              ready
+                ? undefined
+                : {
+                    background: `linear-gradient(to right, var(--accent) ${renderedPercent}%, var(--hairline) ${renderedPercent}%)`,
+                  }
+            }
+            onChange={event => seekTo(Number(event.target.value))}
           />
           <select
             className="article-tts-speed"
@@ -496,7 +788,9 @@ export default function ArticleListen({
               const value = Number(event.target.value)
               setSpeed(value)
               localStorage.setItem('article-tts-speed', String(value))
-              if (audioRef.current) audioRef.current.playbackRate = value
+              audioRefs.current.forEach(audio => {
+                if (audio) audio.playbackRate = value
+              })
             }}
           >
             {SPEEDS.map(value => (
@@ -505,9 +799,47 @@ export default function ArticleListen({
               </option>
             ))}
           </select>
-          {tts.mock ? (
-            <span className="article-tts-mock">Mock audio — no API key on server</span>
-          ) : tts.estCostUsd != null ? (
+          {waiting ? (
+            <span className="article-tts-status" role="status">
+              Preparing audio…
+            </span>
+          ) : rendering ? (
+            <span className="article-tts-status" role="status">
+              Preparing audio… {tts?.chunksReady ?? chunks.length}/
+              {tts?.chunksTotal ?? tts?.chunks ?? '?'}
+            </span>
+          ) : tts?.status === 'failed' ? (
+            <>
+              <span className="article-tts-error" role="status">
+                Render failed — playing the part that finished.
+              </span>
+              <button
+                className="button compact"
+                onClick={async () => {
+                  // Retry reuses finished chunks server-side; only
+                  // the missing tail re-renders (and re-bills).
+                  wantPlayAtRef.current = renderedSeconds
+                  setWaiting(true)
+                  try {
+                    const status = await db.startArticleTts(articleId)
+                    applyStatus(status)
+                    if (status.status !== 'ready' && status.status !== 'failed') {
+                      poll()
+                    }
+                  } catch {
+                    setWaiting(false)
+                    wantPlayAtRef.current = null
+                  }
+                }}
+              >
+                Retry render
+              </button>
+            </>
+          ) : tts?.mock ? (
+            <span className="article-tts-mock">
+              Mock audio — no API key on server
+            </span>
+          ) : tts?.estCostUsd != null ? (
             <span className="article-tts-cost">
               {tts.modelId} · ${tts.estCostUsd.toFixed(2)}
             </span>

@@ -21,6 +21,10 @@ export const DEFAULT_VOICE_ID = '21m00Tcm4TlvDq8ikWAM' // Rachel, premade placeh
 export const DEFAULT_MODEL_ID = 'eleven_v4_turbo'
 export const DEFAULT_OUTPUT_FORMAT = 'pcm_22050'
 export const CHUNK_CHARS = 9000
+// First chunk is small so progressive playback can start after
+// ~1,500 chars render (~10-15s live, estimated) instead of waiting
+// for a full 9k chunk. Later chunks stay at CHUNK_CHARS.
+export const FIRST_CHUNK_CHARS = 1500
 
 // $ per 1k chars, list prices from the Dec 15 2026 research report.
 const PRICE_PER_1K: Record<string, number> = {
@@ -87,6 +91,28 @@ export interface TtsRenderResult {
   voiceId: string | null
   outputFormat: string
   cacheKey: string
+}
+
+// One rendered chunk, playable on its own while later chunks are
+// still rendering (progressive playback). startSeconds is its offset
+// in the full article audio; words in the per-chunk alignment file
+// are relative to the chunk start (time and char offsets), so they
+// can be re-globalized if an earlier chunk is re-rendered.
+export interface TtsChunkInfo {
+  index: number
+  chars: number
+  charStart: number
+  startSeconds: number
+  durationSeconds: number
+}
+
+export interface TtsChunkRender {
+  info: TtsChunkInfo
+  audio: Buffer
+  // Word timings relative to this chunk (start/end seconds from the
+  // chunk start, charStart/charEnd from the chunk text start).
+  words: TtsWord[]
+  reused: boolean
 }
 
 // ---------------------------------------------------------------- text
@@ -267,7 +293,12 @@ export function spokenTextForArticle(article: {
 // Split on sentence boundaries into chunks of at most `limit` chars.
 // Smaller chunks limit long-form drift and let previous/next context
 // smooth the joins. Paragraph breaks become sentence breaks.
-export function chunkText(text: string, limit: number = CHUNK_CHARS): string[] {
+export function chunkText(
+  text: string,
+  limit: number = CHUNK_CHARS,
+  firstLimit: number = limit
+): string[] {
+  const limitFor = (index: number) => (index === 0 ? firstLimit : limit)
   const sentences = text
     .replace(/\n+/g, ' ')
     .split(/(?<=[.!?])\s+/)
@@ -280,17 +311,20 @@ export function chunkText(text: string, limit: number = CHUNK_CHARS): string[] {
   for (let sentence of sentences) {
     sentence = sentence.trim()
     if (!sentence) continue
-    if (sentence.length > limit) {
+    // The chunk under construction is chunks.length (0-based); a
+    // hard-split piece also counts, so later pieces use full limit.
+    if (sentence.length > limitFor(chunks.length)) {
       // Pathological sentence: hard-split on words.
       flush()
-      while (sentence.length > limit) {
-        const cut = sentence.lastIndexOf(' ', limit)
-        const at = cut > 0 ? cut : limit
+      while (sentence.length > limitFor(chunks.length)) {
+        const lim = limitFor(chunks.length)
+        const cut = sentence.lastIndexOf(' ', lim)
+        const at = cut > 0 ? cut : lim
         chunks.push(sentence.slice(0, at))
         sentence = sentence.slice(at + 1)
       }
     }
-    if (cur && cur.length + 1 + sentence.length > limit) {
+    if (cur && cur.length + 1 + sentence.length > limitFor(chunks.length)) {
       flush()
       cur = sentence
     } else {
@@ -299,6 +333,12 @@ export function chunkText(text: string, limit: number = CHUNK_CHARS): string[] {
   }
   flush()
   return chunks
+}
+
+// The chunking renders actually use: small first chunk for
+// progressive start, full-size chunks after.
+export function chunkTextForSpeech(text: string): string[] {
+  return chunkText(text, CHUNK_CHARS, FIRST_CHUNK_CHARS)
 }
 
 // ------------------------------------------------------------- alignment
@@ -534,37 +574,78 @@ async function liveChunk(
   return { audio, alignment, duration }
 }
 
-// Render the full spoken text. Pure with respect to the database and
-// disk: the controller owns status and cache files.
+// Render the full spoken text. Pure with respect to the database:
+// the controller owns status and cache files. Progressive: onChunk
+// is awaited after each chunk synthesizes (or is reused), so the
+// controller can publish that chunk for playback while later chunks
+// render. reuseChunk lets a retry skip chunks already synthesized
+// for this exact text/voice/model — completed chunks never re-bill.
 export async function renderTts(
   text: string,
   config: TtsConfig,
-  onChunk?: (done: number, total: number) => void
+  opts: {
+    onChunk?: (chunk: TtsChunkRender, total: number) => Promise<void> | void
+    reuseChunk?: (
+      index: number,
+      chunkText: string
+    ) => Promise<{ audio: Buffer; durationSeconds: number; words: TtsWord[] } | null>
+  } = {}
 ): Promise<TtsRenderResult> {
-  const chunks = chunkText(text)
+  const chunks = chunkTextForSpeech(text)
   if (!chunks.length) throw new Error('Article has no speakable text')
   const parts: Buffer[] = []
   const words: TtsWord[] = []
   let timeOffset = 0
   let charOffset = 0
   for (let i = 0; i < chunks.length; i++) {
-    const chunk = config.mock
-      ? mockChunk(chunks[i])
-      : await liveChunk(
-          chunks[i],
-          i > 0 ? chunks[i - 1] : '',
-          i + 1 < chunks.length ? chunks[i + 1] : '',
-          config
-        )
-    parts.push(chunk.audio)
-    words.push(...wordsFromAlignment(chunk.alignment, timeOffset, charOffset))
-    timeOffset += chunk.duration
+    const reused = opts.reuseChunk ? await opts.reuseChunk(i, chunks[i]) : null
+    let audio: Buffer
+    let duration: number
+    let relativeWords: TtsWord[]
+    if (reused) {
+      audio = reused.audio
+      duration = reused.durationSeconds
+      relativeWords = reused.words
+    } else {
+      const chunk = config.mock
+        ? mockChunk(chunks[i])
+        : await liveChunk(
+            chunks[i],
+            i > 0 ? chunks[i - 1] : '',
+            i + 1 < chunks.length ? chunks[i + 1] : '',
+            config
+          )
+      audio = chunk.audio
+      duration = chunk.duration
+      relativeWords = wordsFromAlignment(chunk.alignment, 0, 0)
+    }
+    parts.push(audio)
+    words.push(
+      ...relativeWords.map((w) => ({
+        ...w,
+        start: round3(w.start + timeOffset),
+        end: round3(w.end + timeOffset),
+        charStart: w.charStart + charOffset,
+        charEnd: w.charEnd + charOffset,
+      }))
+    )
+    const info: TtsChunkInfo = {
+      index: i,
+      chars: chunks[i].length,
+      charStart: charOffset,
+      startSeconds: round3(timeOffset),
+      durationSeconds: round3(duration),
+    }
+    timeOffset += duration
     // Chunks join with one space in spoken-text coordinates. (The
     // alignment's own characters are what charStart/charEnd index;
     // when ElevenLabs normalizes further, normalized_alignment is
     // preferred above, so offsets track the spoken form.)
     charOffset += chunks[i].length + 1
-    onChunk?.(i + 1, chunks.length)
+    await opts.onChunk?.(
+      { info, audio, words: relativeWords, reused: !!reused },
+      chunks.length
+    )
   }
   const { audio, audioFile, contentType } = stitchAudio(parts, config.outputFormat, config.mock)
   const durationSeconds = Math.round(timeOffset * 100) / 100
@@ -647,4 +728,157 @@ export async function ttsCacheExists(
   } catch {
     return false
   }
+}
+
+// ------------------------------------------------------- chunk cache
+// Per-chunk files next to the stitched audio, same cacheKey prefix:
+// <cacheKey>-chunk-<i>.wav|mp3 + <cacheKey>-chunk-<i>-alignment.json
+// (relative word timings + validation hash). Legacy ready renders
+// (pre-progressive) have only the stitched file + full alignment and
+// no chunk files; they keep playing via the full endpoints and are
+// never re-rendered for chunking's sake. The cacheKey itself did not
+// change, so existing ready renders stay idempotent.
+
+export function ttsChunkAudioFile(config: TtsConfig): string {
+  return config.mock || config.outputFormat.startsWith('pcm_')
+    ? 'chunk.wav'
+    : 'chunk.mp3'
+}
+
+export function ttsChunkAudioPath(
+  config: TtsConfig,
+  articleId: string,
+  cacheKey: string,
+  index: number
+): string {
+  const ext = ttsChunkAudioFile(config).split('.')[1]
+  return path.join(
+    ttsArticleDir(config, articleId),
+    `${cacheKey}-chunk-${index}.${ext}`
+  )
+}
+
+export function ttsChunkAlignmentPath(
+  config: TtsConfig,
+  articleId: string,
+  cacheKey: string,
+  index: number
+): string {
+  return path.join(
+    ttsArticleDir(config, articleId),
+    `${cacheKey}-chunk-${index}-alignment.json`
+  )
+}
+
+// Binds a cached chunk to the exact chunk text + voice/model/format
+// (or mock), so reuse can never serve audio for different text.
+export function ttsChunkHash(chunkText: string, config: TtsConfig): string {
+  const source = config.mock
+    ? `mock\n${chunkText}`
+    : `${config.modelId}\n${config.voiceId}\n${config.outputFormat}\n${chunkText}`
+  return createHash('sha256').update(source).digest('hex').slice(0, 16)
+}
+
+export interface TtsChunkAlignmentFile {
+  index: number
+  chars: number
+  charStart: number
+  durationSeconds: number
+  mock: boolean
+  chunkHash: string
+  words: TtsWord[] // relative to chunk start
+}
+
+export async function writeTtsChunkCache(
+  config: TtsConfig,
+  articleId: string,
+  cacheKey: string,
+  chunk: TtsChunkRender,
+  chunkText: string
+): Promise<void> {
+  await writeAtomic(
+    ttsChunkAudioPath(config, articleId, cacheKey, chunk.info.index),
+    chunk.audio
+  )
+  const alignment: TtsChunkAlignmentFile = {
+    index: chunk.info.index,
+    chars: chunk.info.chars,
+    charStart: chunk.info.charStart,
+    durationSeconds: chunk.info.durationSeconds,
+    mock: config.mock,
+    chunkHash: ttsChunkHash(chunkText, config),
+    words: chunk.words,
+  }
+  await writeAtomic(
+    ttsChunkAlignmentPath(config, articleId, cacheKey, chunk.info.index),
+    JSON.stringify(alignment)
+  )
+}
+
+// A previously synthesized chunk for reuse, or null. Validates the
+// hash and mock flag; anything mismatched is re-synthesized.
+export async function readTtsChunkCache(
+  config: TtsConfig,
+  articleId: string,
+  cacheKey: string,
+  index: number,
+  chunkText: string
+): Promise<{ audio: Buffer; durationSeconds: number; words: TtsWord[] } | null> {
+  try {
+    const raw = await fs.readFile(
+      ttsChunkAlignmentPath(config, articleId, cacheKey, index),
+      'utf8'
+    )
+    const alignment = JSON.parse(raw) as TtsChunkAlignmentFile
+    if (
+      alignment.chunkHash !== ttsChunkHash(chunkText, config) ||
+      alignment.mock !== config.mock ||
+      !Array.isArray(alignment.words)
+    ) {
+      return null
+    }
+    const audio = await fs.readFile(
+      ttsChunkAudioPath(config, articleId, cacheKey, index)
+    )
+    if (!audio.length) return null
+    return {
+      audio,
+      durationSeconds: alignment.durationSeconds,
+      words: alignment.words,
+    }
+  } catch {
+    return null
+  }
+}
+
+export async function readTtsChunkAlignment(
+  config: TtsConfig,
+  articleId: string,
+  cacheKey: string,
+  index: number
+): Promise<TtsChunkAlignmentFile | null> {
+  try {
+    const raw = await fs.readFile(
+      ttsChunkAlignmentPath(config, articleId, cacheKey, index),
+      'utf8'
+    )
+    return JSON.parse(raw) as TtsChunkAlignmentFile
+  } catch {
+    return null
+  }
+}
+
+// Force re-render: drop chunk files for this key so nothing is reused.
+export async function deleteTtsChunkCache(
+  config: TtsConfig,
+  articleId: string,
+  cacheKey: string,
+  totalChunks: number
+): Promise<void> {
+  const files: string[] = []
+  for (let i = 0; i < totalChunks; i++) {
+    files.push(ttsChunkAudioPath(config, articleId, cacheKey, i))
+    files.push(ttsChunkAlignmentPath(config, articleId, cacheKey, i))
+  }
+  await Promise.all(files.map((f) => fs.rm(f, { force: true }).catch(() => {})))
 }

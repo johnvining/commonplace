@@ -10,6 +10,15 @@ into Commonplace proper.
 **On demand only:** audio is generated only when Listen is pressed
 (`POST /api/article/:id/tts`). Saving/fetching an article never
 renders. The render is then cached, so replays are instant and free.
+
+**Progressive playback** (Dec 15, 2026): the first chunk is small
+(~1,500 chars), later chunks ≤9,000. Each chunk is playable as soon
+as it renders, while the rest render behind playback — listening
+starts seconds after Listen instead of after the full render
+(measured before: ~3 min for a 25.7k-char article; first chunk
+estimated ~10–15 s live). The web player bar pins to the bottom of
+the viewport while playing/paused mid-article, so pause stays
+reachable as highlight auto-scroll moves down the page.
 Without an API key, renders are **mock** (placeholder tone blips
 timed to reading speed, labelled "Mock audio" in web and iOS UI);
 setting the key env var (below) flips new renders live.
@@ -23,8 +32,10 @@ setting the key env var (below) flips new renders live.
   then normalization: numbers/currency/percent/dates/years expanded to
   words, abbreviations expanded (Dr., e.g., U.S., …), bare URLs and
   emails dropped.
-- Chunking on sentence boundaries, ≤9,000 chars, previous/next
-  context sent to ElevenLabs per chunk.
+- Chunking on sentence boundaries: first chunk ≤1,500 chars
+  (`FIRST_CHUNK_CHARS`, for progressive start), later chunks
+  ≤9,000 chars, previous/next context sent to ElevenLabs per chunk
+  (prosody across joins unchanged).
 - Synthesis: `POST api.elevenlabs.io/v1/text-to-speech/{voice}/with-timestamps`,
   `apply_text_normalization: auto`, character alignment collapsed to
   word timings `{w, start, end, charStart, charEnd}` (char offsets
@@ -38,10 +49,18 @@ setting the key env var (below) flips new renders live.
   (default `<server cwd>/tts-cache`; compose mounts the `tts-cache`
   named volume at `/usr/src/app/tts-cache`, so renders survive
   container rebuilds). Files are `<cacheKey>-audio.wav|mp3` +
-  `<cacheKey>-alignment.json` per article directory; cacheKey hashes
-  spoken text + model + voice + format (or mock + text), so changing
-  text/voice/model — or adding the key — re-renders, and an unchanged
-  ready render is served from cache and **never re-billed**.
+  `<cacheKey>-alignment.json` per article directory, plus per-chunk
+  `<cacheKey>-chunk-<i>.wav|mp3` + `<cacheKey>-chunk-<i>-alignment.json`
+  (relative word timings + a hash binding the chunk to its exact
+  text/voice/model). cacheKey hashes spoken text + model + voice +
+  format (or mock + text) — unchanged by progressive playback, so
+  changing text/voice/model — or adding the key — re-renders, and an
+  unchanged ready render is served from cache and **never
+  re-billed**. Legacy ready renders (stitched file only, empty
+  chunkList) keep playing via the full endpoints and are never
+  re-rendered for chunking's sake. A retry after a mid-render
+  failure reuses finished chunks (hash-validated) and only renders
+  the missing tail; `{force: true}` deletes chunk files first.
 - Render state on the Article doc (`tts` subdoc): status
   `none|queued|rendering|ready|failed`, mock flag, model/voice,
   chars, chunks, duration, estimated cost, error, timestamps, and
@@ -60,26 +79,47 @@ already send it).
 - `GET /api/article/:id/tts` — status payload: status, `mode`
   (mock/live: what a new render would be), `mock` (what the cached
   audio is), modelId, voiceId, chars, chunks, durationSeconds,
-  estCostUsd, error, positionSeconds, audioUrl/alignmentUrl when ready.
+  estCostUsd, error, positionSeconds, audioUrl/alignmentUrl when
+  ready. Progressive fields: `chunksTotal`, `chunksReady`,
+  `chunkList: [{index, chars, charStart, startSeconds,
+  durationSeconds, audioUrl}]` (ready chunks only, in order),
+  `renderedSeconds` (playable frontier), `estDurationSeconds`
+  (estimated full duration while rendering). Global position maps
+  to chunk + offset via chunkList startSeconds. Poll while
+  queued/rendering; a chunk is playable the moment it appears in
+  chunkList.
 - `POST /api/article/:id/tts` — start render, 202 + status. Poll GET.
   Idempotent. Body `{force: true}` re-renders even if ready (re-bills
-  when live; no UI exposes it yet).
+  when live; deletes chunk cache; no UI exposes it yet).
 - `GET /api/article/:id/tts/alignment` — bare JSON
-  `{duration, mock, words: [{w, start, end, charStart, charEnd}]}`.
-- `GET /api/article/:id/tts/audio` — audio with HTTP Range
-  (206/Content-Range/Accept-Ranges, suffix ranges, 416 when
+  `{duration, mock, words: [{w, start, end, charStart, charEnd}],
+  complete, chunksReady, chunksTotal}`. While rendering (or after a
+  mid-render failure with chunks ready) `complete: false` and words
+  cover only the ready chunks, in global time/char offsets.
+- `GET /api/article/:id/tts/audio` — full audio when ready, HTTP
+  Range (206/Content-Range/Accept-Ranges, suffix ranges, 416 when
   unsatisfiable), correct content type, `Cache-Control: private,
   no-transform`. **Not public**: web `<audio>` sends the cookie
   same-origin; iOS must pass cookies explicitly (below).
+- `GET /api/article/:id/tts/chunks/:index/audio` — one chunk's
+  audio, same Range/auth rules; 404 until that chunk is in
+  chunkList. This is the progressive playback source.
 - `PUT /api/article/:id/tts/position` `{positionSeconds}` — save
   resume point (clamped to duration).
 
 ### Web (`site/ArticleListen.tsx`)
 
-Reader Listen button replaces the speechSynthesis v0: render-or-play
-with "Preparing audio…" state, poll, then player bar (play/pause,
-−15s/+15s, seek slider, time, 0.75–2× speed persisted in
-localStorage, mock label / model+cost). Highlight-as-it-reads wraps
+Reader Listen button replaces the speechSynthesis v0: playback
+starts on chunk 1 while later chunks render (two alternating
+`<audio>` elements, next chunk preloaded, no gap or speed reset at
+joins; seek within the rendered portion, seek bar shows rendered
+vs estimated total; catching up to the render frontier pauses with
+a "Preparing audio…" state and auto-resumes). Player bar
+(play/pause, −15s/+15s, seek slider, time, 0.75–2× speed persisted
+in localStorage, mock label / model+cost) pins to the bottom of the
+viewport while playing or paused mid-article. Queue rows show
+Prepare audio / Preparing audio… n/m / Audio ready · N min (ready
+only when fully rendered). Highlight-as-it-reads wraps
 the current word in `mark.tts-current` and scrolls it into view;
 click-a-word seeks. Word→DOM mapping is sequential token matching
 anchored on a 3-word run (spoken title/expanded numbers don't latch
@@ -96,7 +136,10 @@ There is **no Read Later article screen in the iOS tree yet**
 self-contained start-playing path to drop into the future reader:
 `ArticleListenPlayer` (ObservableObject) + `ArticleListenView`,
 constructed with the shared `APIClient`, article id, and title.
-It loads status, starts/polls renders, streams via AVPlayer with
+It loads status, starts/polls renders, queues chunk items in an
+AVQueuePlayer as they land (legacy ready renders play as one
+full-audio item; seek rebuilds the queue from the target chunk;
+catching up to the frontier waits and auto-resumes), streams with
 `AVURLAssetHTTPCookiesKey` carrying the session cookies (the app
 authenticates by httpOnly `jwt` cookie in shared HTTPCookieStorage —
 a bare AVPlayer URL would 401), sets the `.playback`/`.spokenAudio`
@@ -104,7 +147,9 @@ audio session, installs lock-screen remote commands (play/pause/
 toggle/±15s/scrub) and Now Playing info, saves resume position, and
 publishes `words` + `currentWordIndex` for highlight-as-it-reads.
 `APIClient` gained `articleTts/startArticleTts/articleTtsAlignment/
-putArticleTtsPosition/articleTtsAudioURL/articleTtsAudioCookies`.
+putArticleTtsPosition/articleTtsAudioURL/articleTtsAudioCookies`
+plus chunk types/URLs (`ArticleTtsChunk`,
+`articleTtsChunkAudioURL/Cookies`).
 `audio` added to `UIBackgroundModes` in `Commonplace-Info.plist`;
 new file added to `project.pbxproj` (both app targets) and picked up
 automatically by SwiftPM.

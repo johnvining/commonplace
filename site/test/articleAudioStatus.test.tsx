@@ -35,6 +35,20 @@ describe('articleAudioView', () => {
     expect(articleAudioView({ status: 'ready' }).label).toBe('Audio ready')
   })
 
+  it('preparing shows chunk progress, never ready until fully ready', () => {
+    expect(
+      articleAudioView({
+        status: 'rendering',
+        chunksReady: 1,
+        chunksTotal: 4,
+      }),
+    ).toEqual({ kind: 'preparing', label: 'Preparing audio… 1/4' })
+    expect(
+      articleAudioView({ status: 'rendering', chunksReady: 0, chunksTotal: 1 })
+        .label,
+    ).toBe('Preparing audio…')
+  })
+
   it('offers retry after failure, keeping the error', () => {
     expect(articleAudioView({ status: 'failed', error: 'boom' })).toEqual({
       kind: 'failed',

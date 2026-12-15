@@ -17,6 +17,7 @@ import {
   reqGetArticleTts,
   reqGetArticleTtsAlignment,
   reqGetArticleTtsAudio,
+  reqGetArticleTtsChunkAudio,
   reqPutArticleTtsPosition,
   reqStartArticleTts,
 } from './articleTts.controllers.js'
@@ -52,6 +53,9 @@ router
   .post(asyncWrapper(reqStartArticleTts, 202))
 router.route('/:id/tts/alignment').get(asyncWrapper(reqGetArticleTtsAlignment, 200))
 router.route('/:id/tts/audio').get(asyncWrapper(reqGetArticleTtsAudio, 200))
+router
+  .route('/:id/tts/chunks/:index/audio')
+  .get(asyncWrapper(reqGetArticleTtsChunkAudio, 200))
 router.route('/:id/tts/position').put(asyncWrapper(reqPutArticleTtsPosition, 200))
 router.route('/:id/highlight').post(asyncWrapper(reqCreateHighlight, 201))
 router

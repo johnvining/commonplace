@@ -5807,7 +5807,6 @@ a.grid-link > a {
     width: 100%;
   }
 }
-
 .article-body {
   font-family: "Iowan Old Style", Charter, "Source Serif Pro", Georgia, serif;
   font-size: 18px;
@@ -6114,6 +6113,36 @@ a.grid-link > a {
   flex-basis: 100%;
 }
 
+.article-tts-player-sticky {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  width: min(720px, 100vw - 24px);
+  z-index: 60;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  padding: 10px 14px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+}
+
+.article:has(.article-tts-player-sticky) {
+  padding-bottom: 120px;
+}
+
+@media (max-width: 640px) {
+  .article-tts-player-sticky {
+    gap: 8px;
+    padding: 8px 10px;
+  }
+  .article-tts-player-sticky .article-tts-seek {
+    flex-basis: 100%;
+    order: 10;
+    min-width: 0;
+  }
+}
 .article-body mark.tts-current {
   background: var(--accent);
   color: var(--background-color);

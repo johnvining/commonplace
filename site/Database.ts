@@ -625,6 +625,8 @@ export interface Article {
     durationSeconds?: number | null
     positionSeconds: number
     error?: string | null
+    chunksReady?: number
+    chunksTotal?: number | null
   } | null
 }
 
@@ -783,6 +785,15 @@ export async function deleteArticleSaveToken(): Promise<ArticleSaveTokenStatus> 
 // the audio is mock placeholder tones and `mock` says so.
 export type ArticleTtsStatus = 'none' | 'queued' | 'rendering' | 'ready' | 'failed'
 
+export interface ArticleTtsChunk {
+  index: number
+  chars: number
+  charStart: number
+  startSeconds: number
+  durationSeconds: number
+  audioUrl: string
+}
+
 export interface ArticleTts {
   articleId: string
   status: ArticleTtsStatus
@@ -792,6 +803,14 @@ export interface ArticleTts {
   voiceId?: string | null
   chars?: number | null
   chunks?: number | null
+  // Progressive playback: chunks synthesized so far (empty on legacy
+  // ready renders, which play via audioUrl), the playable frontier,
+  // and the estimated full duration while rendering.
+  chunksTotal?: number | null
+  chunksReady?: number
+  chunkList?: ArticleTtsChunk[]
+  renderedSeconds?: number | null
+  estDurationSeconds?: number | null
   durationSeconds?: number | null
   estCostUsd?: number | null
   error?: string | null
@@ -812,6 +831,10 @@ export interface ArticleTtsAlignment {
   duration: number
   mock: boolean
   words: ArticleTtsWord[]
+  // False while rendering: words cover only the chunks ready so far.
+  complete?: boolean
+  chunksReady?: number | null
+  chunksTotal?: number | null
 }
 
 function ttsFromResponse(data: any): ArticleTts {
@@ -851,4 +874,8 @@ export async function putArticleTtsPosition(
 // passes the cookies explicitly; see ArticleListenPlayer.swift.)
 export function articleTtsAudioUrl(id: string): string {
   return url_api + 'article/' + id + '/tts/audio'
+}
+
+export function articleTtsChunkAudioUrl(id: string, index: number): string {
+  return url_api + 'article/' + id + '/tts/chunks/' + index + '/audio'
 }

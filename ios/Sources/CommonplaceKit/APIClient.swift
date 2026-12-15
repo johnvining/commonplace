@@ -962,6 +962,17 @@ public final class APIClient: Sendable {
     /// Render state for an article's listening audio. `mock` audio is
     /// placeholder tones (server has no ElevenLabs key yet) and must
     /// be labelled as such in UI.
+    /// One synthesized chunk, playable while later chunks render.
+    /// `startSeconds` is its offset in the full article audio.
+    public struct ArticleTtsChunk: Codable, Sendable {
+        public var index: Int
+        public var chars: Int
+        public var charStart: Int
+        public var startSeconds: Double
+        public var durationSeconds: Double
+        public var audioUrl: String
+    }
+
     public struct ArticleTts: Codable, Sendable {
         public var articleId: String
         public var status: String // none | queued | rendering | ready | failed
@@ -971,6 +982,14 @@ public final class APIClient: Sendable {
         public var voiceId: String?
         public var chars: Int?
         public var chunks: Int?
+        // Progressive playback: chunks ready so far (empty on legacy
+        // ready renders, which play via the full audio URL), the
+        // playable frontier, and estimated full duration.
+        public var chunksTotal: Int?
+        public var chunksReady: Int?
+        public var chunkList: [ArticleTtsChunk]?
+        public var renderedSeconds: Double?
+        public var estDurationSeconds: Double?
         public var durationSeconds: Double?
         public var estCostUsd: Double?
         public var error: String?
@@ -991,6 +1010,10 @@ public final class APIClient: Sendable {
         public var duration: Double
         public var mock: Bool
         public var words: [ArticleTtsWord]
+        /// False while rendering: words cover only ready chunks.
+        public var complete: Bool?
+        public var chunksReady: Int?
+        public var chunksTotal: Int?
     }
 
     public func articleTts(id: String) async throws -> ArticleTts {
@@ -1029,6 +1052,17 @@ public final class APIClient: Sendable {
     /// Session cookies for the audio URL, for AVURLAssetHTTPCookiesKey.
     public func articleTtsAudioCookies(id: String) -> [HTTPCookie] {
         HTTPCookieStorage.shared.cookies(for: articleTtsAudioURL(id: id)) ?? []
+    }
+
+    /// Absolute URL for one chunk's audio (progressive playback).
+    /// Same cookie requirement as the full audio URL.
+    public func articleTtsChunkAudioURL(id: String, index: Int) -> URL {
+        baseURL.appendingPathComponent("article/\(id)/tts/chunks/\(index)/audio")
+    }
+
+    public func articleTtsChunkAudioCookies(id: String, index: Int) -> [HTTPCookie] {
+        HTTPCookieStorage.shared.cookies(
+            for: articleTtsChunkAudioURL(id: id, index: index)) ?? []
     }
 
     // MARK: - Maintenance (`/api/maintenance`)

@@ -2,8 +2,16 @@
 // Mock renders only — the live ElevenLabs path needs a key and is
 // verified manually on first use (see README-TTS.md).
 import { describe, expect, it } from 'vitest'
+import { createHash } from 'crypto'
+import { mkdtemp, rm } from 'fs/promises'
+import { tmpdir } from 'os'
+import path from 'path'
 import {
   chunkText,
+  chunkTextForSpeech,
+  FIRST_CHUNK_CHARS,
+  readTtsChunkCache,
+  writeTtsChunkCache,
   mockChunk,
   normalizeForSpeech,
   numberToWords,
@@ -184,5 +192,148 @@ describe('ttsConfig / cache key', () => {
     expect(ttsCacheKey('hello!', live)).not.toBe(key)
     expect(ttsCacheKey('hello', mock)).not.toBe(key)
     expect(ttsCacheKey('hello', otherVoice)).not.toBe(key)
+  })
+})
+
+
+describe('progressive chunking', () => {
+  const sentence =
+    'This sentence is long enough to matter for chunking purposes here. '
+  const longText = sentence.repeat(400).trim() // ~27k chars
+
+  it('first chunk is small, later chunks full-size', () => {
+    const chunks = chunkTextForSpeech(longText)
+    expect(chunks.length).toBeGreaterThan(2)
+    expect(chunks[0].length).toBeLessThanOrEqual(FIRST_CHUNK_CHARS)
+    expect(FIRST_CHUNK_CHARS).toBe(1500)
+    for (const chunk of chunks.slice(1)) {
+      expect(chunk.length).toBeLessThanOrEqual(9000)
+    }
+    expect(chunks.join(' ')).toBe(longText)
+  })
+
+  it('short text stays one chunk', () => {
+    expect(chunkTextForSpeech('Hello world. Short.')).toEqual([
+      'Hello world. Short.',
+    ])
+  })
+
+  it('onChunk fires per chunk in order with global offsets', async () => {
+    const config = ttsConfig({})
+    const seen = []
+    const result = await renderTts(longText, config, {
+      onChunk: async (chunk, total) => {
+        seen.push({ ...chunk.info, total, reused: chunk.reused })
+      },
+    })
+    expect(seen.length).toBe(result.chunks)
+    expect(seen[0].index).toBe(0)
+    expect(seen[0].startSeconds).toBe(0)
+    expect(seen[0].chars).toBeLessThanOrEqual(FIRST_CHUNK_CHARS)
+    for (let i = 1; i < seen.length; i++) {
+      expect(seen[i].index).toBe(i)
+      // Chunk starts where the previous ended: offset math clients
+      // use to map global position to chunk + offset.
+      expect(seen[i].startSeconds).toBeCloseTo(
+        seen[i - 1].startSeconds + seen[i - 1].durationSeconds,
+        2
+      )
+      expect(seen[i].charStart).toBeGreaterThan(seen[i - 1].charStart)
+    }
+    const last = seen[seen.length - 1]
+    expect(last.startSeconds + last.durationSeconds).toBeCloseTo(
+      result.durationSeconds,
+      1
+    )
+    // Alignment accumulated across chunks stays monotonic.
+    const words = result.alignment.words
+    for (let i = 1; i < words.length; i++) {
+      expect(words[i].start).toBeGreaterThanOrEqual(words[i - 1].start)
+    }
+  })
+
+  it('reused chunks are not re-synthesized and keep global timing', async () => {
+    const config = ttsConfig({})
+    const first = await renderTts(longText, config)
+    const chunks = chunkTextForSpeech(longText)
+    // Simulate a retry after chunk 0 finished: reuse returns its
+    // audio; onChunk must flag it reused, timing unchanged.
+    const seen = []
+    const second = await renderTts(longText, config, {
+      reuseChunk: async (index, text) =>
+        index === 0
+          ? {
+              audio: mockChunk(text).audio,
+              durationSeconds: mockChunk(text).duration,
+              words: [],
+            }
+          : null,
+      onChunk: async (chunk) => seen.push(chunk),
+    })
+    expect(seen[0].reused).toBe(true)
+    expect(seen[1].reused).toBe(false)
+    expect(second.durationSeconds).toBeCloseTo(first.durationSeconds, 1)
+    expect(chunks.length).toBe(second.chunks)
+  })
+
+  it('chunk cache round-trips and rejects mismatched text/mock', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'tts-chunk-'))
+    try {
+      const config = { ...ttsConfig({}), cacheDir: dir }
+      const text = 'Hello chunk cache. This is chunk zero.'
+      const chunk = mockChunk(text)
+      await writeTtsChunkCache(
+        config,
+        'article1',
+        'key123',
+        {
+          info: {
+            index: 0,
+            chars: text.length,
+            charStart: 0,
+            startSeconds: 0,
+            durationSeconds: chunk.duration,
+          },
+          audio: chunk.audio,
+          words: [],
+          reused: false,
+        },
+        text
+      )
+      const hit = await readTtsChunkCache(config, 'article1', 'key123', 0, text)
+      expect(hit).not.toBeNull()
+      expect(hit.audio.equals(chunk.audio)).toBe(true)
+      // Different text under the same key: no reuse.
+      expect(
+        await readTtsChunkCache(config, 'article1', 'key123', 0, 'Other text.')
+      ).toBeNull()
+      // Live config must not reuse mock chunks.
+      const live = {
+        ...ttsConfig({ ELEVENLABS_API_KEY: 'test-key' }),
+        cacheDir: dir,
+      }
+      expect(
+        await readTtsChunkCache(live, 'article1', 'key123', 0, text)
+      ).toBeNull()
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('legacy cache key is unchanged, so ready renders never re-bill', () => {
+    // Pre-progressive formula: hash of model/voice/format/text (or
+    // mock/text). If this changes, every ready render re-renders.
+    const live = ttsConfig({ ELEVENLABS_API_KEY: 'test-key' })
+    const expected = createHash('sha256')
+      .update(`${live.modelId}\n${live.voiceId}\n${live.outputFormat}\nhello`)
+      .digest('hex')
+      .slice(0, 16)
+    expect(ttsCacheKey('hello', live)).toBe(expected)
+    const mock = ttsConfig({})
+    const expectedMock = createHash('sha256')
+      .update('mock\nhello')
+      .digest('hex')
+      .slice(0, 16)
+    expect(ttsCacheKey('hello', mock)).toBe(expectedMock)
   })
 })

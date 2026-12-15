@@ -28,8 +28,19 @@ export interface ArticleHighlight {
 // `progress` so listening never fights reading position.
 export type ArticleTtsStatus = 'none' | 'queued' | 'rendering' | 'ready' | 'failed'
 
+export interface ArticleTtsChunk {
+  index: number
+  chars: number
+  charStart: number
+  startSeconds: number
+  durationSeconds: number
+}
+
 export interface ArticleTts {
   status: ArticleTtsStatus
+  // Progressive playback: chunks synthesized so far, in order.
+  // Empty/absent on legacy ready renders (stitched file only).
+  chunkList?: ArticleTtsChunk[]
   // True when the cached audio is placeholder tones (no API key).
   mock?: boolean
   modelId?: string
@@ -85,8 +96,20 @@ const highlightSchema = new Schema<ArticleHighlight>(
   { _id: true }
 )
 
+const ttsChunkSchema = new Schema<ArticleTtsChunk>(
+  {
+    index: { type: Number, required: true },
+    chars: Number,
+    charStart: Number,
+    startSeconds: Number,
+    durationSeconds: Number,
+  },
+  { _id: false }
+)
+
 const ttsSchema = new Schema<ArticleTts>(
   {
+    chunkList: { type: [ttsChunkSchema], default: [] },
     status: {
       type: String,
       enum: ['none', 'queued', 'rendering', 'ready', 'failed'],

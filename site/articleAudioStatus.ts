@@ -8,6 +8,8 @@ export interface ArticleAudioSummary {
   mock?: boolean | null
   durationSeconds?: number | null
   error?: string | null
+  chunksReady?: number | null
+  chunksTotal?: number | null
 }
 
 export type ArticleAudioView =
@@ -30,11 +32,16 @@ export function articleAudioView(
 ): ArticleAudioView {
   switch (tts?.status) {
     case 'queued':
-    case 'rendering':
-      return {
-        kind: 'preparing',
-        label: tts.mock ? 'Preparing mock audio…' : 'Preparing audio…',
-      }
+    case 'rendering': {
+      // Still preparing until fully ready, even though early chunks
+      // are already playable in the reader (progressive playback).
+      const base = tts.mock ? 'Preparing mock audio…' : 'Preparing audio…'
+      const progress =
+        tts.chunksTotal && tts.chunksTotal > 1
+          ? ` ${tts.chunksReady ?? 0}/${tts.chunksTotal}`
+          : ''
+      return { kind: 'preparing', label: base + progress }
+    }
     case 'ready': {
       const duration = audioDurationLabel(tts.durationSeconds)
       const base = tts.mock ? 'Mock audio ready' : 'Audio ready'

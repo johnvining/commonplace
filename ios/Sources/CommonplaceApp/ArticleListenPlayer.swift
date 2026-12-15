@@ -5,16 +5,23 @@ import SwiftUI
 
 /// Listening player for a saved article (read-later TTS).
 ///
+/// Progressive playback: the server renders audio in chunks (small
+/// first chunk), each playable as soon as it lands. This player
+/// queues chunk items in an AVQueuePlayer as status polls report
+/// them ready, so listening starts seconds after Listen while the
+/// rest renders behind playback. Legacy ready renders (no chunk
+/// list) play as one full-audio item. Global time is the current
+/// chunk's startSeconds plus the item time; seek rebuilds the queue
+/// from the target chunk.
+///
 /// The iOS tree has no Read Later article screen yet (ReadView is the
 /// work-notes page), so this is the self-contained start-playing
 /// path: drop `ArticleListenView` into the future article reader,
 /// constructed with the shared APIClient, the article id, and a
-/// title. It fetches render status, starts a render if needed
-/// (idempotent server-side), polls until ready, then streams the
-/// cached audio with AVPlayer.
+/// title.
 ///
-/// Auth: the audio endpoint requires the session `jwt` cookie. A
-/// bare AVPlayerItem sends no cookies, so the asset is built with
+/// Auth: the audio endpoints require the session `jwt` cookie. A
+/// bare AVPlayerItem sends no cookies, so assets are built with
 /// AVURLAssetHTTPCookiesKey carrying the shared cookie storage's
 /// cookies for the audio URL — no public/unauthenticated URL. The
 /// server supports HTTP Range, which AVPlayer requires.
@@ -37,21 +44,32 @@ final class ArticleListenPlayer: ObservableObject {
 
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var isPlaying = false
+    /// Playback caught up to the render frontier; auto-resumes when
+    /// the next chunk lands.
+    @Published private(set) var isWaiting = false
     @Published private(set) var currentTime: Double = 0
     @Published private(set) var duration: Double = 0
     @Published private(set) var rate: Float = 1
     @Published private(set) var mock = false
     /// Word timings for highlight-as-it-reads in the future reader.
+    /// While rendering these cover only the chunks ready so far.
     @Published private(set) var words: [APIClient.ArticleTtsWord] = []
     @Published private(set) var currentWordIndex: Int?
 
     private let client: APIClient
     private let articleId: String
     private let title: String
-    private var player: AVPlayer?
+    private var player: AVQueuePlayer?
     private var timeObserver: Any?
     private var pollTask: Task<Void, Never>?
+    private var chunks: [APIClient.ArticleTtsChunk] = []
+    private var queuedChunkIndices: Set<Int> = []
+    private var itemChunks: [AVPlayerItem: APIClient.ArticleTtsChunk] = [:]
+    private var legacyReady = false
+    private var status = "none"
     private var resumePosition: Double = 0
+    private var wantPlayAt: Double?
+    private var alignmentForChunksReady = -1
     private var lastPositionSave = Date.distantPast
     private var remoteCommandsInstalled = false
 
@@ -68,18 +86,30 @@ final class ArticleListenPlayer: ObservableObject {
         }
     }
 
+    private var renderedSeconds: Double {
+        guard let last = chunks.last else {
+            return legacyReady ? duration : 0
+        }
+        return last.startSeconds + last.durationSeconds
+    }
+
     /// Fetch status without starting a render (call on appear). If
-    /// audio is already cached, the player is ready to resume.
+    /// audio is already cached (fully or partially), the player is
+    /// ready to resume; a render in flight keeps polling.
     func load() async {
         guard phase == .idle else { return }
         do {
             let status = try await client.articleTts(id: articleId)
             apply(status)
-            if status.status == "ready" {
-                await prepare(status)
-            } else if status.status == "queued" || status.status == "rendering" {
-                phase = .rendering
+            if status.status == "ready" || !chunks.isEmpty {
+                phase = .ready
+                await refreshAlignment(status)
+            }
+            if status.status == "queued" || status.status == "rendering" {
+                if chunks.isEmpty { phase = .rendering }
                 poll()
+            } else if status.status == "failed", chunks.isEmpty {
+                phase = .failed(status.error ?? "Render failed.")
             }
         } catch {
             phase = .failed("Could not load listening status.")
@@ -87,32 +117,64 @@ final class ArticleListenPlayer: ObservableObject {
     }
 
     /// The Listen button: start (or resume) playback, rendering first
-    /// if there is no cached audio yet.
+    /// if there is no cached audio yet. Playback begins as soon as
+    /// the first chunk lands.
     func listen() async {
-        if phase == .ready {
+        if isPlaying || isWaiting {
             togglePlayPause()
             return
         }
-        if phase == .rendering { return }
+        if phase == .ready, player != nil {
+            play()
+            return
+        }
+        if status == "queued" || status == "rendering" {
+            wantPlayAt = min(resumePosition, renderedSeconds)
+            if renderedSeconds > (wantPlayAt ?? 0) {
+                let at = wantPlayAt ?? 0
+                wantPlayAt = nil
+                seek(to: at)
+                play()
+            } else {
+                isWaiting = true
+                poll()
+            }
+            return
+        }
         phase = .rendering
+        wantPlayAt = resumePosition > 5 ? resumePosition : 0
+        isWaiting = true
         do {
             let status = try await client.startArticleTts(id: articleId)
             apply(status)
-            if status.status == "ready" {
-                await prepare(status)
-                play()
-            } else if status.status == "failed" {
+            if status.status == "failed", chunks.isEmpty {
                 phase = .failed(status.error ?? "Render failed.")
+                isWaiting = false
+                wantPlayAt = nil
             } else {
-                poll(playWhenReady: true)
+                if !chunks.isEmpty || status.status == "ready" {
+                    phase = .ready
+                }
+                poll()
+                maybeStartWantedPlayback()
             }
         } catch {
             phase = .failed("Could not start the render.")
+            isWaiting = false
+            wantPlayAt = nil
         }
     }
 
     func togglePlayPause() {
-        guard let player else { return }
+        if isWaiting {
+            wantPlayAt = nil
+            isWaiting = false
+            return
+        }
+        guard let player else {
+            Task { await listen() }
+            return
+        }
         if isPlaying {
             player.pause()
             isPlaying = false
@@ -123,11 +185,38 @@ final class ArticleListenPlayer: ObservableObject {
         }
     }
 
+    /// Seek in global article seconds, within the rendered portion.
     func seek(to seconds: Double) {
-        guard let player else { return }
-        let target = min(max(0, seconds), duration > 0 ? duration : seconds)
-        player.seek(to: CMTime(seconds: target, preferredTimescale: 600))
+        let target = min(max(0, seconds), max(0, renderedSeconds - 0.05))
         currentTime = target
+        guard !chunks.isEmpty else {
+            player?.seek(to: CMTime(seconds: target, preferredTimescale: 600))
+            updateNowPlaying()
+            return
+        }
+        let chunk = chunks.first {
+            target >= $0.startSeconds
+                && target < $0.startSeconds + $0.durationSeconds
+        } ?? chunks[chunks.count - 1]
+        // Rebuild the queue from the target chunk onward; later
+        // chunks re-queue behind it, unrendered ones append as they
+        // land via poll/apply.
+        let wasPlaying = isPlaying
+        let queue = ensurePlayer()
+        queue.pause()
+        queue.removeAllItems()
+        queuedChunkIndices = []
+        itemChunks = [:]
+        for later in chunks where later.index >= chunk.index {
+            enqueue(later)
+        }
+        queue.seek(
+            to: CMTime(
+                seconds: target - chunk.startSeconds,
+                preferredTimescale: 600))
+        if wasPlaying {
+            play()
+        }
         updateNowPlaying()
     }
 
@@ -146,96 +235,206 @@ final class ArticleListenPlayer: ObservableObject {
     // MARK: - Internals
 
     private func apply(_ status: APIClient.ArticleTts) {
+        self.status = status.status
         mock = status.mock
-        if let seconds = status.durationSeconds, seconds > 0 {
+        if let seconds = status.durationSeconds ?? status.estDurationSeconds,
+           seconds > 0 {
             duration = seconds
         }
         resumePosition = status.positionSeconds
+        legacyReady = status.status == "ready"
+            && (status.chunkList ?? []).isEmpty
+        let newChunks = (status.chunkList ?? []).sorted { $0.index < $1.index }
+        if !newChunks.isEmpty {
+            chunks = newChunks
+            // Append newly rendered chunks to a live queue.
+            if player != nil {
+                for chunk in chunks where !queuedChunkIndices.contains(chunk.index) {
+                    enqueue(chunk)
+                }
+            }
+        }
     }
 
-    private func poll(playWhenReady: Bool = false) {
+    private func maybeStartWantedPlayback() {
+        guard let at = wantPlayAt else { return }
+        if renderedSeconds > at {
+            wantPlayAt = nil
+            isWaiting = false
+            phase = .ready
+            seek(to: at)
+            play()
+        }
+    }
+
+    private func poll() {
         pollTask?.cancel()
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
                 guard let self, !Task.isCancelled else { return }
-                guard let status = try? await self.client.articleTts(id: self.articleId)
+                guard let status = try? await self.client.articleTts(
+                    id: self.articleId)
                 else { continue }
                 self.apply(status)
+                if !self.chunks.isEmpty || status.status == "ready" {
+                    self.phase = .ready
+                    await self.refreshAlignment(status)
+                }
+                self.maybeStartWantedPlayback()
                 if status.status == "ready" {
-                    await self.prepare(status)
-                    if playWhenReady { self.play() }
                     return
                 }
                 if status.status == "failed" {
-                    self.phase = .failed(status.error ?? "Render failed.")
+                    self.isWaiting = false
+                    self.wantPlayAt = nil
+                    if self.chunks.isEmpty {
+                        self.phase = .failed(status.error ?? "Render failed.")
+                    }
                     return
                 }
             }
         }
     }
 
-    private func prepare(_ status: APIClient.ArticleTts) async {
-        if player == nil {
-            let url = client.articleTtsAudioURL(id: articleId)
-            let asset = AVURLAsset(
-                url: url,
-                options: [AVURLAssetHTTPCookiesKey: client.articleTtsAudioCookies(id: articleId)]
-            )
-            let item = AVPlayerItem(asset: asset)
-            let avPlayer = AVPlayer(playerItem: item)
-            avPlayer.automaticallyWaitsToMinimizeStalling = true
-            player = avPlayer
-            installTimeObserver(avPlayer)
-            installRemoteCommands()
-            NotificationCenter.default.addObserver(
-                forName: .AVPlayerItemDidPlayToEndTime,
-                object: item,
-                queue: .main
-            ) { [weak self] _ in
-                Task { @MainActor in
-                    self?.isPlaying = false
-                    self?.savePosition(0)
-                    self?.updateNowPlaying()
-                }
-            }
-            if resumePosition > 5, duration == 0 || resumePosition < duration - 5 {
-                avPlayer.seek(to: CMTime(seconds: resumePosition, preferredTimescale: 600))
-                currentTime = resumePosition
-            }
-        }
+    private func refreshAlignment(_ status: APIClient.ArticleTts) async {
+        let readyCount = status.status == "ready"
+            ? Int.max
+            : (status.chunksReady ?? chunks.count)
+        guard readyCount != alignmentForChunksReady else { return }
+        alignmentForChunksReady = readyCount
         if let alignment = try? await client.articleTtsAlignment(id: articleId) {
             words = alignment.words
             if duration == 0 { duration = alignment.duration }
+        } else {
+            alignmentForChunksReady = -1
         }
-        phase = .ready
+    }
+
+    private func ensurePlayer() -> AVQueuePlayer {
+        if let player { return player }
+        let queue = AVQueuePlayer()
+        queue.automaticallyWaitsToMinimizeStalling = true
+        player = queue
+        installTimeObserver(queue)
+        installRemoteCommands()
+        return queue
+    }
+
+    private func makeItem(url: URL, cookies: [HTTPCookie]) -> AVPlayerItem {
+        let asset = AVURLAsset(
+            url: url,
+            options: [AVURLAssetHTTPCookiesKey: cookies])
+        let item = AVPlayerItem(asset: asset)
+        NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemDidPlayToEndTime,
+            object: item,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.itemDidFinish(item)
+            }
+        }
+        return item
+    }
+
+    private func enqueue(_ chunk: APIClient.ArticleTtsChunk) {
+        let queue = ensurePlayer()
+        let item = makeItem(
+            url: client.articleTtsChunkAudioURL(
+                id: articleId, index: chunk.index),
+            cookies: client.articleTtsChunkAudioCookies(
+                id: articleId, index: chunk.index))
+        itemChunks[item] = chunk
+        queuedChunkIndices.insert(chunk.index)
+        queue.insert(item, after: nil)
+    }
+
+    private func enqueueLegacyFullAudio() {
+        let queue = ensurePlayer()
+        guard queue.items().isEmpty else { return }
+        let item = makeItem(
+            url: client.articleTtsAudioURL(id: articleId),
+            cookies: client.articleTtsAudioCookies(id: articleId))
+        queue.insert(item, after: nil)
+    }
+
+    private func itemDidFinish(_ item: AVPlayerItem) {
+        guard let queue = player else { return }
+        let finishedChunk = itemChunks[item]
+        itemChunks[item] = nil
+        if let finishedChunk {
+            queuedChunkIndices.remove(finishedChunk.index)
+        }
+        // AVQueuePlayer advances on its own when a next item exists.
+        if !queue.items().isEmpty {
+            return
+        }
+        if status == "queued" || status == "rendering" {
+            // Caught up to the render frontier: wait for the next
+            // chunk, then auto-resume from the frontier.
+            isPlaying = false
+            isWaiting = true
+            wantPlayAt = renderedSeconds
+            savePosition()
+            poll()
+            return
+        }
+        isPlaying = false
+        if status == "ready" {
+            currentTime = 0
+            savePosition(0)
+        }
+        updateNowPlaying()
     }
 
     private func play() {
-        guard let player else { return }
+        let queue = ensurePlayer()
+        if queue.items().isEmpty {
+            if legacyReady {
+                enqueueLegacyFullAudio()
+                if resumePosition > 5,
+                   duration == 0 || resumePosition < duration - 5 {
+                    queue.seek(
+                        to: CMTime(
+                            seconds: resumePosition,
+                            preferredTimescale: 600))
+                    currentTime = resumePosition
+                }
+            } else if !chunks.isEmpty {
+                // Queue from the resume chunk onward.
+                seek(to: currentTime > 0 ? currentTime : resumePosition)
+                return play()
+            } else {
+                return
+            }
+        }
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: .spokenAudio)
         try? session.setActive(true)
         #endif
-        player.playImmediately(atRate: rate)
+        queue.playImmediately(atRate: rate)
         isPlaying = true
+        isWaiting = false
         updateNowPlaying()
     }
 
-    private func installTimeObserver(_ avPlayer: AVPlayer) {
+    private func installTimeObserver(_ queue: AVQueuePlayer) {
         let interval = CMTime(seconds: 0.25, preferredTimescale: 600)
-        timeObserver = avPlayer.addPeriodicTimeObserver(forInterval: interval, queue: .main) {
-            [weak self] time in
+        timeObserver = queue.addPeriodicTimeObserver(
+            forInterval: interval, queue: .main
+        ) { [weak self] time in
             Task { @MainActor in
                 guard let self else { return }
-                self.currentTime = time.seconds
-                if self.duration == 0,
-                   let itemDuration = self.player?.currentItem?.duration.seconds,
-                   itemDuration.isFinite, itemDuration > 0 {
-                    self.duration = itemDuration
+                let item = self.player?.currentItem
+                let chunkStart = item.flatMap { self.itemChunks[$0] }?
+                    .startSeconds ?? 0
+                let global = chunkStart + time.seconds
+                if global.isFinite {
+                    self.currentTime = global
+                    self.currentWordIndex = self.wordIndex(at: global)
                 }
-                self.currentWordIndex = self.wordIndex(at: time.seconds)
                 if self.isPlaying,
                    Date().timeIntervalSince(self.lastPositionSave) > 10 {
                     self.savePosition()
@@ -337,7 +536,7 @@ struct ArticleListenView: View {
                 } label: {
                     Text(listenLabel)
                 }
-                .disabled(player.phase == .rendering)
+                .disabled(player.phase == .rendering && !player.isWaiting)
 
                 if player.phase == .ready {
                     Button("-15s") { player.skip(by: -15) }
@@ -371,6 +570,11 @@ struct ArticleListenView: View {
                     }
                 )
             }
+            if player.isWaiting {
+                Text("Preparing audio…")
+                    .font(DS.ui(DS.FontSize.sm))
+                    .foregroundStyle(DS.muted)
+            }
             if player.mock, player.phase == .ready || player.phase == .rendering {
                 Text("Mock audio — no API key on server")
                     .font(DS.ui(DS.FontSize.sm))
@@ -386,6 +590,7 @@ struct ArticleListenView: View {
     }
 
     private var listenLabel: String {
+        if player.isWaiting { return "Preparing audio…" }
         switch player.phase {
         case .idle: return "Listen"
         case .rendering: return "Preparing audio…"
