@@ -2819,6 +2819,24 @@ mark.search-highlight {
   font-size: var(--font-size-sm); color: var(--muted); margin: 4px 0 16px;
   a { color: var(--accent); cursor: grab; }
 }
+.articles-save-token {
+  border: 1px solid var(--hairline); border-radius: 6px;
+  padding: 12px 14px; margin: 0 0 18px;
+  font-size: var(--font-size-md); color: var(--ink);
+  p { margin: 6px 0; }
+  a { color: var(--accent); cursor: grab; }
+}
+.articles-save-token-title {
+  font-family: $reading_font; font-size: 19px; margin: 0 0 4px;
+}
+.articles-save-token-meta { font-size: var(--font-size-sm); color: var(--muted); }
+.articles-save-token-actions { display: flex; gap: 8px; margin: 8px 0; }
+.articles-save-token-text {
+  width: 100%; box-sizing: border-box; font-family: $monospace;
+  font-size: var(--font-size-sm); background: var(--input-background);
+  border: 1px solid var(--hairline); border-radius: 4px;
+  padding: 7px 10px; color: var(--ink);
+}
 .articles-tabs {
   display: flex; gap: 4px; border-bottom: 1px solid var(--hairline);
   margin-bottom: 6px;

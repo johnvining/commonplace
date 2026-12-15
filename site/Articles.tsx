@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import * as db from './Database'
-import type { Article } from './Database'
+import type { Article, ArticleSaveTokenStatus } from './Database'
+import { buildSaveBookmarklet } from './articleBookmarklet'
 import { showToast } from './Toast'
 
 type Tab = 'unread' | 'archived' | 'all'
@@ -51,7 +52,14 @@ function Articles(props: any) {
   const [saving, setSaving] = useState(false)
   const [searchParams, setSearchParams] = useSearchParams()
   const bookmarkletRef = useRef<HTMLAnchorElement | null>(null)
+  const saveBookmarkletRef = useRef<HTMLAnchorElement | null>(null)
   const autoSavedRef = useRef<string | null>(null)
+  const [saveTokenStatus, setSaveTokenStatus] =
+    useState<ArticleSaveTokenStatus | null>(null)
+  // Plaintext exists only right after create/rotate; it is never
+  // fetched back, so the bookmarklet can only be copied then.
+  const [newSaveToken, setNewSaveToken] = useState('')
+  const [saveTokenBusy, setSaveTokenBusy] = useState(false)
 
   props.setPageTitle('Read later')
 
@@ -82,6 +90,60 @@ function Articles(props: any) {
     link.href =
       `javascript:void(window.open('${target}'+encodeURIComponent(location.href),'_blank'))`
   }, [])
+
+  useEffect(() => {
+    db.getArticleSaveTokenStatus()
+      .then(setSaveTokenStatus)
+      .catch(() => setSaveTokenStatus({ exists: false }))
+  }, [])
+
+  // Same javascript: href workaround as the URL bookmarklet above.
+  useEffect(() => {
+    const link = saveBookmarkletRef.current
+    if (!link || !newSaveToken) return
+    link.href = buildSaveBookmarklet(window.location.origin, newSaveToken)
+  }, [newSaveToken])
+
+  const createSaveToken = async () => {
+    if (
+      saveTokenStatus?.exists &&
+      !window.confirm(
+        'Rotate the save token? Every existing copy of the bookmarklet stops working.',
+      )
+    ) {
+      return
+    }
+    setSaveTokenBusy(true)
+    try {
+      const status = await db.createArticleSaveToken()
+      setNewSaveToken(status.token || '')
+      setSaveTokenStatus({ ...status, exists: true, token: undefined })
+      showToast({
+        kind: 'success',
+        message: 'Save token created. Drag the bookmarklet to your bookmarks bar now.',
+      })
+    } catch {
+      // Toasted by the Database interceptor.
+    } finally {
+      setSaveTokenBusy(false)
+    }
+  }
+
+  const revokeSaveToken = async () => {
+    if (!window.confirm('Revoke the save token? The bookmarklet stops working.')) {
+      return
+    }
+    setSaveTokenBusy(true)
+    try {
+      setSaveTokenStatus(await db.deleteArticleSaveToken())
+      setNewSaveToken('')
+      showToast({ kind: 'success', message: 'Save token revoked.' })
+    } catch {
+      // Toasted by the Database interceptor.
+    } finally {
+      setSaveTokenBusy(false)
+    }
+  }
 
   const save = useCallback(
     async (rawUrl: string) => {
@@ -199,10 +261,90 @@ function Articles(props: any) {
             })
           }}
         >
-          Save to Commonplace
+          Save link to Commonplace
         </a>{' '}
         to your bookmarks bar to save pages from anywhere.
       </p>
+
+      <section className="articles-save-token" aria-label="Save from logged-in sites">
+        <h2 className="articles-save-token-title">Save from logged-in sites</h2>
+        <p>
+          For WSJ and other login walls: this bookmarklet runs on the article
+          page, where you are signed in, and sends the page text here.
+        </p>
+        {saveTokenStatus?.exists ? (
+          <p className="articles-save-token-meta">
+            Save token active
+            {saveTokenStatus.createdAt
+              ? `, created ${new Date(saveTokenStatus.createdAt).toLocaleDateString()}`
+              : ''}
+            {saveTokenStatus.lastUsedAt
+              ? `, last used ${new Date(saveTokenStatus.lastUsedAt).toLocaleString()}`
+              : ', not used yet'}
+            .
+          </p>
+        ) : null}
+        <div className="articles-save-token-actions">
+          <button
+            className="button compact"
+            onClick={createSaveToken}
+            disabled={saveTokenBusy}
+          >
+            {saveTokenStatus?.exists ? 'Rotate token' : 'Create save token'}
+          </button>
+          {saveTokenStatus?.exists ? (
+            <button
+              className="button compact articles-delete"
+              onClick={revokeSaveToken}
+              disabled={saveTokenBusy}
+            >
+              Revoke
+            </button>
+          ) : null}
+        </div>
+        {newSaveToken ? (
+          <>
+            <p>
+              Drag{' '}
+              <a
+                ref={saveBookmarkletRef}
+                href="/articles"
+                onClick={event => {
+                  event.preventDefault()
+                  showToast({
+                    kind: 'info',
+                    message:
+                      'Drag this link to your bookmarks bar, then click it on a logged-in article page.',
+                  })
+                }}
+              >
+                Save to Commonplace
+              </a>{' '}
+              to your bookmarks bar. It is shown once; copy it now if you need
+              it elsewhere:
+            </p>
+            <textarea
+              className="articles-save-token-text"
+              readOnly
+              rows={3}
+              value={buildSaveBookmarklet(window.location.origin, newSaveToken)}
+              onFocus={event => event.target.select()}
+              aria-label="Bookmarklet code"
+            />
+          </>
+        ) : saveTokenStatus?.exists ? (
+          <p>
+            The bookmarklet itself is only shown when the token is created.
+            Rotate to get a fresh one.
+          </p>
+        ) : null}
+        <p className="articles-save-token-meta">
+          Anyone holding the bookmarklet can save articles to your queue —
+          nothing else; it cannot read your notes. Rotating or revoking
+          kills every old copy. On iOS, Safari makes bookmarklets awkward to
+          install; a Shortcut/share extension is later work.
+        </p>
+      </section>
 
       <div className="articles-tabs" role="tablist" aria-label="Queue">
         {TABS.map(({ key, label }) => (

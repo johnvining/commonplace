@@ -15,10 +15,18 @@ import {
   countWords,
   extractFromHtml,
   fetchArticle,
+  isBetterExtraction,
   markdownToPlainText,
   normalizeUrl,
   type ExtractedArticle,
 } from '../../utils/articleFetch.js'
+import ArticleSaveToken from './saveToken.model.js'
+import {
+  generateSaveToken,
+  hashSaveToken,
+  verifySaveToken,
+  SAVE_TOKEN_HEADER,
+} from '../../utils/saveToken.js'
 
 // Queue state lives on the Work's piles, never on the Article (see
 // article.model.ts). Found-or-created by exact name, like every pile.
@@ -166,41 +174,20 @@ function articleFields(extracted: ExtractedArticle, url: string) {
   }
 }
 
-// POST /article {url} | {url, html} | {url, text, title?}
-// Re-saving a known URL resurrects it: back to the queue pile, savedAt
-// bumped, 200 with existed:true. A fetch failure still saves a shell
-// (fetchStatus 'failed') so the link is not lost; a non-public URL is
-// a 400 and saves nothing.
-export const reqCreateArticle = async (req: Request, res: Response) => {
-  const body = pickAllowed(req.body, ['url', 'html', 'text', 'title'])
-  const rawUrl = typeof body.url === 'string' ? body.url.trim() : ''
-  const normalized = normalizeUrl(rawUrl)
-  if (!normalized) throw httpError(400, 'Give an http(s) url to save')
-
-  const existing = await Article.findOne({
-    $or: [{ url: normalized }, { canonicalUrl: normalized }],
-  }).lean()
-  if (existing) {
-    await moveWorkToState(existing.work, 'unread')
-    const updated = await Article.findByIdAndUpdate(
-      existing._id,
-      { savedAt: new Date() },
-      { new: true }
-    ).lean()
-    const data = await serialize(updated as LeanArticle, await queuePiles(false), {
-      full: true,
-    })
-    // 200, not the router's 201: nothing was created.
-    res.status(200).json({ data: { ...data, existed: true } })
-    return
-  }
-
-  let extracted: ExtractedArticle
+// Extraction from a save body: supplied html (bookmarklet on a
+// logged-in page) or text wins; a bare url is fetched server-side,
+// which is the path login walls reject. Only the fetch needs the
+// SSRF check — supplied content is never dialed.
+async function extractFromBody(
+  body: Record<string, unknown>,
+  normalized: string
+): Promise<ExtractedArticle> {
   if (typeof body.html === 'string' && body.html.trim()) {
-    extracted = extractFromHtml(body.html, normalized)
-  } else if (typeof body.text === 'string' && body.text.trim()) {
+    return extractFromHtml(body.html, normalized)
+  }
+  if (typeof body.text === 'string' && body.text.trim()) {
     const markdown = body.text.trim()
-    extracted = {
+    return {
       title: typeof body.title === 'string' ? body.title.trim() || null : null,
       byline: null,
       siteName: new URL(normalized).hostname,
@@ -212,12 +199,81 @@ export const reqCreateArticle = async (req: Request, res: Response) => {
       status: 'ok',
       error: null,
     }
-  } else {
-    // Reject private/metadata URLs outright instead of shelling them.
-    await assertPublicUrl(normalized)
-    extracted = await fetchArticle(normalized)
+  }
+  // Reject private/metadata URLs outright instead of shelling them.
+  await assertPublicUrl(normalized)
+  return fetchArticle(normalized)
+}
+
+const hasSuppliedContent = (body: Record<string, unknown>) =>
+  (typeof body.html === 'string' && !!body.html.trim()) ||
+  (typeof body.text === 'string' && !!body.text.trim())
+
+interface SaveResult {
+  article: Record<string, unknown>
+  existed: boolean
+  // True when supplied content extracted worse than what was stored,
+  // so the stored body was kept (the save still resurrects the queue
+  // entry).
+  keptExisting: boolean
+}
+
+// Shared save for the authenticated POST /article and the bookmarklet
+// POST /article/save. Re-saving a known URL resurrects it: back to
+// the queue pile, savedAt bumped. If the re-save carries html/text
+// (e.g. the bookmarklet retrying a failed WSJ shell from a logged-in
+// page) and it extracts better than the stored body, the article and
+// its Work are upgraded in place; a worse extraction never clobbers a
+// good body. A fetch failure still saves a shell (fetchStatus
+// 'failed') so the link is not lost; a non-public URL is a 400 and
+// saves nothing.
+async function saveArticle(body: Record<string, unknown>): Promise<SaveResult> {
+  const rawUrl = typeof body.url === 'string' ? body.url.trim() : ''
+  const normalized = normalizeUrl(rawUrl)
+  if (!normalized) throw httpError(400, 'Give an http(s) url to save')
+
+  const existing = await Article.findOne({
+    $or: [{ url: normalized }, { canonicalUrl: normalized }],
+  }).lean()
+  if (existing) {
+    let keptExisting = false
+    if (hasSuppliedContent(body)) {
+      const extracted = await extractFromBody(body, normalized)
+      const title =
+        extracted.title ??
+        (typeof body.title === 'string' ? body.title.trim() || null : null)
+      if (isBetterExtraction(existing, extracted)) {
+        await Article.updateOne(
+          { _id: existing._id },
+          articleFields({ ...extracted, title: title ?? existing.title ?? null }, existing.url)
+        )
+        const workUpdates: Record<string, unknown> = {}
+        if (title) workUpdates.name = title
+        if (extracted.canonicalUrl) workUpdates.url = extracted.canonicalUrl
+        if (extracted.publishedYear) workUpdates.year = extracted.publishedYear
+        if (extracted.excerpt) workUpdates.summary = extracted.excerpt
+        const authorIds = await authorIdsForByline(extracted.byline)
+        if (authorIds.length) workUpdates.authors = authorIds
+        if (Object.keys(workUpdates).length) {
+          await Work.updateOne({ _id: existing.work }, workUpdates)
+        }
+      } else {
+        keptExisting = true
+      }
+    }
+    await moveWorkToState(existing.work, 'unread')
+    const updated = await Article.findByIdAndUpdate(
+      existing._id,
+      { savedAt: new Date() },
+      { new: true }
+    ).lean()
+    const article = await serialize(updated as LeanArticle, await queuePiles(false), {
+      full: true,
+    })
+    return { article, existed: true, keptExisting }
   }
 
+  const extracted = await extractFromBody(body, normalized)
   const hostname = new URL(normalized).hostname
   const title =
     extracted.title ??
@@ -244,8 +300,94 @@ export const reqCreateArticle = async (req: Request, res: Response) => {
     await Work.deleteOne({ _id: work._id }).catch(() => {})
     throw e
   }
-  const data = await serialize(article.toObject() as LeanArticle, piles, { full: true })
-  return { ...data, existed: false }
+  const serialized = await serialize(article.toObject() as LeanArticle, piles, {
+    full: true,
+  })
+  return { article: serialized, existed: false, keptExisting: false }
+}
+
+// POST /article {url} | {url, html} | {url, text, title?}
+export const reqCreateArticle = async (req: Request, res: Response) => {
+  const body = pickAllowed(req.body, ['url', 'html', 'text', 'title'])
+  const { article, existed, keptExisting } = await saveArticle(body)
+  if (existed) {
+    // 200, not the router's 201: nothing was created.
+    res.status(200).json({ data: { ...article, existed, keptExisting } })
+    return
+  }
+  return { ...article, existed, keptExisting }
+}
+
+// --- Bookmarklet save token (scoped: save only, see utils/saveToken) ---
+
+// POST /article/save-token — create or rotate. Plaintext returned
+// once; rotation deletes the prior token, killing old bookmarklets.
+export const reqCreateSaveToken = async () => {
+  const plain = generateSaveToken()
+  await ArticleSaveToken.deleteMany({})
+  const doc = await ArticleSaveToken.create({
+    tokenHash: hashSaveToken(plain),
+    label: 'Bookmarklet',
+  })
+  return { token: plain, label: doc.label, createdAt: doc.createdAt }
+}
+
+// GET /article/save-token — status only, never hash or plaintext.
+export const reqGetSaveToken = async () => {
+  const doc = await ArticleSaveToken.findOne().lean()
+  if (!doc) return { exists: false }
+  return {
+    exists: true,
+    label: doc.label,
+    createdAt: doc.createdAt,
+    lastUsedAt: doc.lastUsedAt ?? null,
+  }
+}
+
+// DELETE /article/save-token — revoke; every bookmarklet copy dies.
+export const reqDeleteSaveToken = async () => {
+  await ArticleSaveToken.deleteMany({})
+  return { exists: false }
+}
+
+// POST /article/save — the public bookmarklet endpoint, mounted in
+// server.ts before auth/requireXhr with its own CORS + rate limit.
+// The scoped token header is the only credential; it can save an
+// article and do nothing else. Responses are {ok, ...} JSON the
+// bookmarklet reads cross-origin.
+export const reqPublicSaveArticle = async (req: Request, res: Response) => {
+  try {
+    const doc = await ArticleSaveToken.findOne().lean()
+    if (!verifySaveToken(req.get(SAVE_TOKEN_HEADER), doc?.tokenHash)) {
+      res.status(401).json({ ok: false, message: 'Invalid save token' })
+      return
+    }
+    const body = pickAllowed(req.body, ['url', 'html', 'text', 'title'])
+    const { article, existed, keptExisting } = await saveArticle(body)
+    await ArticleSaveToken.updateOne(
+      { _id: doc!._id },
+      { lastUsedAt: new Date() }
+    ).catch(() => {})
+    res.status(existed ? 200 : 201).json({
+      ok: true,
+      title: article.title ?? article.workName ?? null,
+      state: article.state ?? 'unread',
+      existed,
+      keptExisting,
+      articleId: String(article._id),
+      readerPath: `/article/${article._id}`,
+    })
+  } catch (e) {
+    const status =
+      e && typeof e === 'object' && typeof (e as { status?: unknown }).status === 'number'
+        ? (e as { status: number }).status
+        : 500
+    if (!process.env.VITEST) console.error('[POST /api/article/save]', e)
+    res.status(status).json({
+      ok: false,
+      message: status === 500 ? 'Could not save the article' : (e as Error).message,
+    })
+  }
 }
 
 // GET /article?state=unread|archived|all (default unread)

@@ -716,3 +716,35 @@ export async function createArticleHighlight(
 export async function deleteArticleHighlight(id: string, highlightId: string) {
   return axios.delete(url_api + 'article/' + id + '/highlight/' + highlightId)
 }
+
+// Scoped bookmarklet save token: can save articles via
+// POST /api/article/save and nothing else. Plaintext comes back once,
+// on create/rotate; status never includes it.
+export interface ArticleSaveTokenStatus {
+  exists: boolean
+  label?: string
+  createdAt?: string | null
+  lastUsedAt?: string | null
+  // Only on the create/rotate response.
+  token?: string
+}
+
+function saveTokenFromResponse(data: any): ArticleSaveTokenStatus {
+  const body = data?.data && typeof data.data === 'object' ? data.data : data
+  return body && typeof body === 'object' ? body : { exists: false }
+}
+
+export async function getArticleSaveTokenStatus(): Promise<ArticleSaveTokenStatus> {
+  const response = await axios.get(url_api + 'article/save-token')
+  return saveTokenFromResponse(response.data)
+}
+
+export async function createArticleSaveToken(): Promise<ArticleSaveTokenStatus> {
+  const response = await axios.post(url_api + 'article/save-token')
+  return saveTokenFromResponse(response.data)
+}
+
+export async function deleteArticleSaveToken(): Promise<ArticleSaveTokenStatus> {
+  const response = await axios.delete(url_api + 'article/save-token')
+  return saveTokenFromResponse(response.data)
+}

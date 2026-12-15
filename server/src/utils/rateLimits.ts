@@ -16,3 +16,17 @@ export const authRateLimiter: RequestHandler = isTest
       legacyHeaders: false,
       message: { message: 'Too many auth attempts. Try again later.' },
     })
+
+// The bookmarklet save endpoint is reachable cross-origin with only a
+// scoped token, so cap it per IP: 30 saves/hour is far above honest
+// reading, far below abuse. Message shape matches the endpoint's
+// {ok:false, message} errors so the bookmarklet can show it.
+export const articleSaveRateLimiter: RequestHandler = isTest
+  ? noopLimiter
+  : rateLimit({
+      windowMs: 60 * 60 * 1000,
+      max: 30,
+      standardHeaders: true,
+      legacyHeaders: false,
+      message: { ok: false, message: 'Too many saves. Try again later.' },
+    })

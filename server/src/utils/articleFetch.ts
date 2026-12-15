@@ -214,6 +214,22 @@ export function countWords(text: string): number {
   return text.trim() ? words.length : 0
 }
 
+// Should a fresh extraction replace the stored one? Status rank first
+// (ok > partial > failed), then word count within a rank. A failed or
+// partial re-save never clobbers a good body; an equal extraction is
+// not better, so re-saving the same page is a no-op for the text.
+const STATUS_RANK: Record<FetchStatus, number> = { failed: 0, partial: 1, ok: 2 }
+
+export function isBetterExtraction(
+  existing: { fetchStatus: FetchStatus; wordCount: number },
+  extracted: { status: FetchStatus; wordCount: number }
+): boolean {
+  const rankDiff = STATUS_RANK[extracted.status] - STATUS_RANK[existing.fetchStatus]
+  if (rankDiff !== 0) return rankDiff > 0
+  if (extracted.status === 'failed') return false
+  return extracted.wordCount > existing.wordCount
+}
+
 // Markdown -> speakable plain text for a future TTS reader: links keep
 // their text, images drop out, headings/list items/blockquotes become
 // their own paragraphs, code fences keep their code.

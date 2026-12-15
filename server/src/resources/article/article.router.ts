@@ -2,9 +2,12 @@ import { Router } from 'express'
 import {
   reqCreateArticle,
   reqCreateHighlight,
+  reqCreateSaveToken,
   reqDeleteArticle,
   reqDeleteHighlight,
+  reqDeleteSaveToken,
   reqGetArticle,
+  reqGetSaveToken,
   reqListArticles,
   reqRefetchArticle,
   reqUpdateArticle,
@@ -17,6 +20,16 @@ router
   .route('/')
   .get(asyncWrapper(reqListArticles, 200))
   .post(asyncWrapper(reqCreateArticle, 201))
+
+// Bookmarklet save-token management (authenticated, like the rest of
+// this router). The public POST /save itself is mounted in server.ts,
+// before auth — it must not be added here, or it would sit behind
+// reqAuthenticate and the bookmarklet could never reach it.
+router
+  .route('/save-token')
+  .get(asyncWrapper(reqGetSaveToken, 200))
+  .post(asyncWrapper(reqCreateSaveToken, 201))
+  .delete(asyncWrapper(reqDeleteSaveToken, 200))
 
 router.route('/:id/refetch').post(asyncWrapper(reqRefetchArticle, 200))
 router.route('/:id/highlight').post(asyncWrapper(reqCreateHighlight, 201))

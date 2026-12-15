@@ -15,6 +15,14 @@ export function requireXhr(req: Request, res: Response, next: NextFunction) {
   // dedicated csrf test.
   if (process.env.VITEST) return next()
   if (!STATE_CHANGING.has(req.method)) return next()
+  // The one exemption: POST /api/article/save, the bookmarklet endpoint.
+  // It is mounted before this middleware (see server.ts) and requires
+  // the scoped X-Commonplace-Save-Token header instead — a cross-origin
+  // form cannot set that header either, so the CSRF defence holds.
+  // Exact path + method only; everything else still needs the header.
+  if (req.method === 'POST' && req.originalUrl.split('?')[0] === '/api/article/save') {
+    return next()
+  }
   const header = req.get('X-Requested-With')
   if (header !== 'XMLHttpRequest') {
     return res.status(403).json({ message: 'Missing X-Requested-With header' })

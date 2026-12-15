@@ -22,6 +22,8 @@ import statsRouter from './resources/stats/stats.router'
 import timeRouter from './resources/time/time.router'
 import scanRouter from './resources/scan/scan.router'
 import articleRouter from './resources/article/article.router'
+import { reqPublicSaveArticle } from './resources/article/article.controllers.js'
+import { articleSaveRateLimiter } from './utils/rateLimits.js'
 import { reqAuthenticate } from './resources/user/user.controllers.js'
 import cookieParser from 'cookie-parser'
 import fileUpload from 'express-fileupload'
@@ -62,6 +64,22 @@ app.use(
   })
 )
 
+// The one cross-origin endpoint: POST /api/article/save, used by the
+// read-later bookmarklet running on a logged-in third-party page. It
+// reflects any Origin (no credentials — the scoped save-token header
+// is the credential, and a cross-origin form cannot set it, which is
+// also why this route is exempt from requireXhr). Every other route
+// keeps the same-origin CORS/CSRF/auth behaviour below. The OPTIONS
+// handler must register before the global cors middleware, which
+// would otherwise answer the preflight without these headers.
+const articleSaveCors = cors({
+  origin: true,
+  credentials: false,
+  methods: ['POST', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'X-Commonplace-Save-Token'],
+})
+app.options('/api/article/save', articleSaveCors)
+
 app.use(cors({
   origin: config.isDev ? true : false, // reflect request origin in dev; same-origin in prod via nginx
   credentials: true,
@@ -72,6 +90,14 @@ app.use(urlencoded({ extended: true, limit: '5mb' }))
 if (!process.env.VITEST) app.use(morgan('dev'))
 
 app.use(cookieParser())
+// Public bookmarklet save: before requireXhr and reqAuthenticate, by
+// design. Token check + rate limit live in the handler/limiter.
+app.post(
+  '/api/article/save',
+  articleSaveCors,
+  articleSaveRateLimiter,
+  reqPublicSaveArticle
+)
 app.use('/api', requireXhr)
 
 app.use('/api/user', userRouter)

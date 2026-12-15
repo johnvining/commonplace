@@ -50,11 +50,10 @@ still saves a shell (`fetchStatus: 'failed'`) so paste/refetch can fix it.
 `{url, text, title}` — the same extraction path, for future
 bookmarklet-with-content / share extension / email-in.
 
-Limits: paywalls, JS-rendered pages, and bot walls (403/429 seen live)
-will fail or come back partial. Mitigations in place: paste box,
-bookmarklet (URL only for now), refetch. Future: bookmarklet that posts
-the rendered DOM (`{url, html}` already supported server-side), iOS share
-extension, email-in.
+Limits: paywalls, JS-rendered pages, and bot walls (403/429 seen live,
+WSJ 401) will fail or come back partial on server fetch. Mitigations in
+place: paste box, refetch, and the logged-in bookmarklet below, which
+posts the rendered DOM from a browser where the reader is signed in.
 
 ### SSRF
 
@@ -90,7 +89,7 @@ Dedupe: normalized URL (utm/tracking params, fragment, `www.`, default
 port, trailing slash stripped; params sorted). Re-saving returns
 `existed: true`, moves the work back to `Read Later`, bumps `savedAt`.
 
-## API (all behind existing auth + requireXhr)
+## API (behind existing auth + requireXhr, except the bookmarklet save)
 
 - `POST /api/article` `{url}` | `{url, html}` | `{url, text, title}` →
   201 article, or 200 with `existed: true`. Creates Work (title or
@@ -110,6 +109,18 @@ port, trailing slash stripped; params sorted). Re-saving returns
   with find-or-create for new names). Exact-text duplicate returns the
   existing highlight, applies nothing.
 - `DELETE /api/article/:id/highlight/:highlightId` — mark only.
+- `POST /api/article/save-token` — create/rotate the scoped bookmarklet
+  token; plaintext (`cpsave_…`) returned once, prior token deleted.
+  `GET` returns status only (exists/createdAt/lastUsedAt), `DELETE`
+  revokes.
+- `POST /api/article/save` — **public** bookmarklet endpoint (own CORS,
+  30/hour/IP rate limit, `X-Commonplace-Save-Token` header required).
+  `{url, html}` | `{url}` | `{url, text, title}` →
+  `{ok, title, state, existed, keptExisting, articleId, readerPath}`;
+  errors `{ok:false, message}`. Re-saving with html/text upgrades a
+  failed/partial shell in place when the new extraction is better
+  (status rank, then word count); a worse extraction keeps the stored
+  body and reports `keptExisting: true`.
 
 Plain REST/JSON throughout, so a future iOS reading app needs no new API.
 
@@ -132,6 +143,13 @@ Added: `server/src/utils/articleFetch.ts` (590),
 `site/Article.tsx` (803), `site/articleHighlights.ts` (147),
 `site/articleText.ts` (89), `site/test/articleHighlights.test.tsx` (79),
 `site/test/articleText.test.tsx` (53), this file.
+Bookmarklet save added: `server/src/utils/saveToken.ts`,
+`server/src/resources/article/saveToken.model.ts`,
+`server/test/articleSaveToken.test.js`, `site/articleBookmarklet.ts`,
+`site/test/articleBookmarklet.test.tsx`; changed article
+controllers/router, `server.ts`, `requireXhr.ts`, `rateLimits.ts`,
+`articleFetch.ts` (isBetterExtraction), `Articles.tsx`, `Database.ts`,
+styles.
 
 Changed: `server/src/server.ts` (+2: import + route),
 `server/package.json`/`package-lock.json` (deps below),
@@ -155,6 +173,14 @@ Readability+linkedom worked; no jsdom fallback needed.
   `vitest.config.js` has no setupFiles). Full suite never run.
 - Site pure tests: **15/15 passed** (highlight occurrence finding 9,
   plain-text 6).
+- Bookmarklet save (added later): server `test/articleSaveToken.test.js`
+  **6/6** (token format/hash/verify incl. cpat_ rejection,
+  better-extraction rules), site `test/articleBookmarklet.test.tsx`
+  **4/4** (endpoint/header/strip list/size fallback/escaping/parse).
+  Bookmarklet also run once in a jsdom simulation: strips
+  script/button/comments, keeps meta + text, posts with token header,
+  overlay shows Saved + Open. Server typecheck still 16 baseline, site
+  typecheck clean, site build exit 0 (Articles chunk 11.42 kB).
 - Server typecheck: 16 errors before, 16 after, same sites, none new.
 - Site typecheck: clean. Site build: exit 0 (Articles chunk 5.81 kB,
   Article 15.12 kB; `dist/` removed after).
@@ -189,32 +215,47 @@ cd ../site && npm install --ignore-scripts && npm run dev
 Then open `/articles`, save a URL, read, highlight. First save creates
 the `Read Later` pile. (Not run here — no local DB was started.)
 
-## Login / paywall sites (design, not built)
+## Login / paywall sites
 
-Server fetch has no session, so login-walled and bot-walled sites fail
-or return a teaser (403/429 seen live). Options, in order of preference:
+Server fetch has no session, so login-walled sites fail (WSJ: HTTP 401)
+or return a teaser. Built now: **send the page from a logged-in
+browser.** The queue page's "Save from logged-in sites" section creates
+a scoped save token and shows a draggable "Save to Commonplace"
+bookmarklet (shown once; rotate for a fresh copy). On the article page
+it clones the DOM, strips script/style/link/iframe/noscript/svg/form
+controls and comments (meta kept; over ~3.5MB it falls back to the
+largest article/main element), and POSTs `{url, html}` to
+`/api/article/save`. An overlay reports Saved / Already saved with an
+Open link, or the error. Re-saving a failed shell this way upgrades it
+in place (see API above). Uses the reader's own session; Commonplace
+stores no site credentials. Extraction still goes to Markdown, so
+script/event payloads in a posted page do not survive into the reader.
 
-1. **Send the page from a logged-in browser.** Bookmarklet, iOS share
-   extension, or Shortcut posts the rendered DOM (`{url, html}` save
-   already accepts it; extraction runs server-side as usual). Uses the
-   reader's own session; Commonplace stores no site credentials. Blocker
-   today: cross-origin POST hits `requireXhr` + cookie policy. Fix with a
-   scoped, revocable, write-only save token (hashed at rest, rate-limited,
-   save endpoint only) sent as a header, or a `postMessage` handshake with
-   a Commonplace tab. Token is simpler and also serves share sheet/email-in.
-2. **Email-in.** Unique address per user; forward a newsletter/article
-   email, parse the HTML body through the same extractor. Best for
-   Substack/newsletters, where the email is the full text.
-3. **Paste text/HTML** (built). Manual fallback, always works.
-4. **Headless browser with a persistent profile on the mini**, logged in
-   once by hand. Handles JS-heavy and login sites server-side, but the
-   profile is a credential store, bot detection still applies, and it is
-   real maintenance. Only if 1-2 prove insufficient.
-5. **Stored site cookies / passwords.** Rejected: fragile (expiry, 2FA),
-   high-value target, likely against site terms.
+Token/CORS/CSRF reasoning:
 
-Extraction from supplied HTML still goes to Markdown, so script/event
-payloads in a posted page do not survive into the reader.
+- The token (`cpsave_` + 32 random bytes, SHA-256 hash at rest,
+  timing-safe compare) can save articles and **nothing else** — it is
+  not a `cpat_` full-account token and must never be confused with one.
+  Anyone holding the bookmarklet can add to the queue; rotating or
+  revoking kills every old copy. One active token; create = rotate.
+- `/api/article/save` is the only cross-origin endpoint: CORS reflects
+  any Origin with `credentials: false`, POST/OPTIONS only, headers
+  Content-Type + the token header. It is mounted before `requireXhr`
+  and `reqAuthenticate` (with a matching exact-path exemption noted in
+  `requireXhr.ts`): a cross-origin form cannot set the token header,
+  so the CSRF defence holds without cookies. All other routes keep
+  same-origin CORS, CSRF header, and auth unchanged.
+- Rate limit 30 saves/hour/IP. Token `lastUsedAt` updates on success.
+- iOS Safari makes bookmarklets awkward to install (edit-a-bookmark
+  dance); a Shortcut/share extension using the same endpoint + token
+  is later work.
+
+Remaining options, in order: **email-in** (unique address, parse the
+HTML body — best for Substack/newsletters), **paste text** (built,
+manual fallback), **headless browser with a persistent profile**
+(credential store + maintenance; only if the above fall short).
+**Stored site cookies/passwords: rejected** — fragile, high-value
+target, likely against site terms.
 
 ## Open questions
 
@@ -225,6 +266,6 @@ payloads in a posted page do not survive into the reader.
 3. iOS: share-sheet save + reading app once web looks good. API is ready;
    `{url, html}` save supports a share extension sending rendered DOM.
 4. Offline reading (cache markdown in the client / service worker)?
-5. Bookmarklet posting page HTML to beat paywalls/bot walls — worth it?
-6. Rename-proof pile lookup (store pile ids in a config doc) vs by-name?
-7. TTS: browser v0 enough, or server voices later?
+5. Rename-proof pile lookup (store pile ids in a config doc) vs by-name?
+6. TTS: browser v0 enough, or server voices later?
+7. iOS Shortcut/share extension on the save endpoint + token?
