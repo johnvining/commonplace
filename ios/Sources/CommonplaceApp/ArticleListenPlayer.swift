@@ -2,6 +2,9 @@ import AVFoundation
 import CommonplaceKit
 import MediaPlayer
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 /// Listening player for a saved article (read-later TTS).
 ///
@@ -30,9 +33,9 @@ import SwiftUI
 /// (added to Commonplace-Info.plist) plus the .playback audio
 /// session category set in `play()`.
 ///
-/// NOT COMPILED in the environment where this was written (no Xcode
-/// on the mini): syntax/API-reviewed only. First build may need
-/// small fixes.
+/// The same source compiles into the Commonplace apps and the
+/// separate Read Later app (Reader target): one playback source
+/// of truth for the mini-player, lock screen, and word sync.
 @MainActor
 final class ArticleListenPlayer: ObservableObject {
     enum Phase: Equatable {
@@ -50,18 +53,38 @@ final class ArticleListenPlayer: ObservableObject {
     @Published private(set) var currentTime: Double = 0
     @Published private(set) var duration: Double = 0
     @Published private(set) var rate: Float = 1
+    /// Network stall: wants to play but is waiting on data.
+    @Published private(set) var isBuffering = false
+    @Published private(set) var playbackError: String?
     @Published private(set) var mock = false
+    /// Last status payload (mode, chunks, error detail for the UI).
+    @Published private(set) var lastStatus: APIClient.ArticleTts?
     /// Word timings for highlight-as-it-reads in the future reader.
     /// While rendering these cover only the chunks ready so far.
     @Published private(set) var words: [APIClient.ArticleTtsWord] = []
     @Published private(set) var currentWordIndex: Int?
 
+    static let speeds: [Float] = [0.75, 1, 1.25, 1.5, 1.75, 2]
+    private static let speedDefaultsKey = "article-tts-speed"
+
+    /// A player exists with playable audio (show the mini-player).
+    var isLoaded: Bool { player != nil && phase == .ready }
+    var isRendering: Bool { status == "queued" || status == "rendering" }
+
     private let client: APIClient
     private let articleId: String
     private let title: String
+    private let author: String?
     private var player: AVQueuePlayer?
     private var timeObserver: Any?
+    private var observations: [NSKeyValueObservation] = []
+    private var notificationTokens: [NSObjectProtocol] = []
     private var pollTask: Task<Void, Never>?
+    private var wasInterrupted = false
+    private var tornDown = false
+    #if os(iOS)
+    private var remoteTargets: [(MPRemoteCommand, Any)] = []
+    #endif
     private var chunks: [APIClient.ArticleTtsChunk] = []
     private var queuedChunkIndices: Set<Int> = []
     private var itemChunks: [AVPlayerItem: APIClient.ArticleTtsChunk] = [:]
@@ -73,10 +96,13 @@ final class ArticleListenPlayer: ObservableObject {
     private var lastPositionSave = Date.distantPast
     private var remoteCommandsInstalled = false
 
-    init(client: APIClient, articleId: String, title: String) {
+    init(client: APIClient, articleId: String, title: String, author: String? = nil) {
         self.client = client
         self.articleId = articleId
         self.title = title
+        self.author = author
+        let saved = Float(UserDefaults.standard.double(forKey: Self.speedDefaultsKey))
+        if Self.speeds.contains(saved) { rate = saved }
     }
 
     deinit {
@@ -86,7 +112,8 @@ final class ArticleListenPlayer: ObservableObject {
         }
     }
 
-    private var renderedSeconds: Double {
+    /// Playable frontier in global seconds (seek clamp).
+    var renderedSeconds: Double {
         guard let last = chunks.last else {
             return legacyReady ? duration : 0
         }
@@ -111,6 +138,8 @@ final class ArticleListenPlayer: ObservableObject {
             } else if status.status == "failed", chunks.isEmpty {
                 phase = .failed(status.error ?? "Render failed.")
             }
+        } catch is CancellationError {
+            // Leaving the screen mid-load is not a failure.
         } catch {
             phase = .failed("Could not load listening status.")
         }
@@ -176,19 +205,77 @@ final class ArticleListenPlayer: ObservableObject {
             return
         }
         if isPlaying {
-            player.pause()
-            isPlaying = false
-            savePosition()
-            updateNowPlaying()
+            pause()
         } else {
             play()
         }
+    }
+
+    func pause() {
+        guard let player else { return }
+        player.pause()
+        isPlaying = false
+        isBuffering = false
+        savePosition()
+        updateNowPlaying()
+    }
+
+    /// Build the queue paused at the resume point, so a ready
+    /// article shows its mini-player before the first play press.
+    func prepareForPlayback() {
+        guard phase == .ready, player == nil else { return }
+        if legacyReady {
+            enqueueLegacyFullAudio()
+            if resumePosition > 5, duration == 0 || resumePosition < duration - 5 {
+                player?.seek(to: CMTime(seconds: resumePosition, preferredTimescale: 600))
+                currentTime = resumePosition
+                currentWordIndex = wordIndex(at: resumePosition)
+            }
+        } else if !chunks.isEmpty {
+            seek(to: min(resumePosition, max(0, renderedSeconds - 0.05)))
+        }
+        updateNowPlaying()
+    }
+
+    /// Save the resume point right now (pause, background, leave).
+    func savePositionNow() {
+        if phase == .ready { savePosition() }
+    }
+
+    /// Leaving the reader for good: pause, save, release every
+    /// observer and remote-command target, and clear Now Playing.
+    /// Backgrounding the app does not call this.
+    func teardown() {
+        if tornDown { return }
+        tornDown = true
+        pollTask?.cancel()
+        if isPlaying || currentTime > 0 { savePosition() }
+        player?.pause()
+        isPlaying = false
+        if let timeObserver, let player {
+            player.removeTimeObserver(timeObserver)
+        }
+        timeObserver = nil
+        observations.removeAll()
+        for token in notificationTokens {
+            NotificationCenter.default.removeObserver(token)
+        }
+        notificationTokens.removeAll()
+        #if os(iOS)
+        for (command, target) in remoteTargets {
+            command.removeTarget(target)
+        }
+        remoteTargets.removeAll()
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        #endif
+        player = nil
     }
 
     /// Seek in global article seconds, within the rendered portion.
     func seek(to seconds: Double) {
         let target = min(max(0, seconds), max(0, renderedSeconds - 0.05))
         currentTime = target
+        currentWordIndex = wordIndex(at: target)
         guard !chunks.isEmpty else {
             player?.seek(to: CMTime(seconds: target, preferredTimescale: 600))
             updateNowPlaying()
@@ -226,6 +313,7 @@ final class ArticleListenPlayer: ObservableObject {
 
     func setRate(_ newRate: Float) {
         rate = newRate
+        UserDefaults.standard.set(Double(newRate), forKey: Self.speedDefaultsKey)
         if isPlaying {
             player?.rate = newRate
         }
@@ -235,6 +323,7 @@ final class ArticleListenPlayer: ObservableObject {
     // MARK: - Internals
 
     private func apply(_ status: APIClient.ArticleTts) {
+        lastStatus = status
         self.status = status.status
         mock = status.mock
         if let seconds = status.durationSeconds ?? status.estDurationSeconds,
@@ -317,6 +406,7 @@ final class ArticleListenPlayer: ObservableObject {
         queue.automaticallyWaitsToMinimizeStalling = true
         player = queue
         installTimeObserver(queue)
+        installPlayerObservers(queue)
         installRemoteCommands()
         return queue
     }
@@ -326,7 +416,16 @@ final class ArticleListenPlayer: ObservableObject {
             url: url,
             options: [AVURLAssetHTTPCookiesKey: cookies])
         let item = AVPlayerItem(asset: asset)
-        NotificationCenter.default.addObserver(
+        observations.append(item.observe(\.status, options: [.new]) { [weak self] item, _ in
+            Task { @MainActor in
+                guard let self, !self.tornDown, item.status == .failed else { return }
+                self.isPlaying = false
+                self.isBuffering = false
+                self.playbackError = "Playback failed. Check your connection and try again."
+                self.updateNowPlaying()
+            }
+        })
+        notificationTokens.append(NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime,
             object: item,
             queue: .main
@@ -334,7 +433,7 @@ final class ArticleListenPlayer: ObservableObject {
             Task { @MainActor in
                 self?.itemDidFinish(item)
             }
-        }
+        })
         return item
     }
 
@@ -382,7 +481,12 @@ final class ArticleListenPlayer: ObservableObject {
         }
         isPlaying = false
         if status == "ready" {
+            // Finished articles restart from the top (web parity:
+            // the saved position resets to 0 on ended).
             currentTime = 0
+            resumePosition = 0
+            currentWordIndex = nil
+            isWaiting = false
             savePosition(0)
         }
         updateNowPlaying()
@@ -390,6 +494,15 @@ final class ArticleListenPlayer: ObservableObject {
 
     private func play() {
         let queue = ensurePlayer()
+        if queue.currentItem?.status == .failed {
+            // A failed item never recovers in place (network loss
+            // mid-playback): rebuild the queue at the same time.
+            resumePosition = currentTime
+            queue.removeAllItems()
+            queuedChunkIndices = []
+            itemChunks = [:]
+            playbackError = nil
+        }
         if queue.items().isEmpty {
             if legacyReady {
                 enqueueLegacyFullAudio()
@@ -418,6 +531,85 @@ final class ArticleListenPlayer: ObservableObject {
         isPlaying = true
         isWaiting = false
         updateNowPlaying()
+    }
+
+    private func installPlayerObservers(_ queue: AVQueuePlayer) {
+        observations.append(queue.observe(\.timeControlStatus, options: [.new]) {
+            [weak self] player, _ in
+            Task { @MainActor in
+                guard let self, !self.tornDown else { return }
+                switch player.timeControlStatus {
+                case .playing:
+                    self.isPlaying = true
+                    self.isBuffering = false
+                case .waitingToPlayAtSpecifiedRate:
+                    self.isBuffering = true
+                case .paused:
+                    self.isPlaying = false
+                    self.isBuffering = false
+                @unknown default:
+                    break
+                }
+                self.updateNowPlaying()
+            }
+        })
+        let center = NotificationCenter.default
+        #if os(iOS)
+        notificationTokens.append(center.addObserver(
+            forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            Task { @MainActor in self?.handleInterruption(note) }
+        })
+        notificationTokens.append(center.addObserver(
+            forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            Task { @MainActor in self?.handleRouteChange(note) }
+        })
+        notificationTokens.append(center.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.savePositionNow() }
+        })
+        #endif
+    }
+
+    private func handleInterruption(_ note: Notification) {
+        #if os(iOS)
+        guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+              let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+        switch type {
+        case .began:
+            if isPlaying {
+                wasInterrupted = true
+                player?.pause()
+                isPlaying = false
+                isBuffering = false
+                savePosition()
+                updateNowPlaying()
+            }
+        case .ended:
+            let optionsRaw = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+            let shouldResume = AVAudioSession.InterruptionOptions(rawValue: optionsRaw)
+                .contains(.shouldResume)
+            if wasInterrupted && shouldResume {
+                wasInterrupted = false
+                play()
+            } else {
+                wasInterrupted = false
+            }
+        @unknown default:
+            break
+        }
+        #endif
+    }
+
+    private func handleRouteChange(_ note: Notification) {
+        #if os(iOS)
+        guard let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+              AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable,
+              isPlaying else { return }
+        pause()
+        #endif
     }
 
     private func installTimeObserver(_ queue: AVQueuePlayer) {
@@ -474,54 +666,83 @@ final class ArticleListenPlayer: ObservableObject {
     // MARK: - Lock screen / Control Center
 
     private func installRemoteCommands() {
-        guard !remoteCommandsInstalled else { return }
-        remoteCommandsInstalled = true
+        #if os(iOS)
+        guard remoteTargets.isEmpty else { return }
         let center = MPRemoteCommandCenter.shared()
-        center.playCommand.addTarget { [weak self] _ in
-            Task { @MainActor in self?.play() }
-            return .success
-        }
-        center.pauseCommand.addTarget { [weak self] _ in
-            Task { @MainActor in
-                if self?.isPlaying == true { self?.togglePlayPause() }
+        func add(_ command: MPRemoteCommand,
+                 _ handler: @escaping @MainActor (ArticleListenPlayer) -> Void) {
+            let target = command.addTarget { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, !self.tornDown else {
+                        return MPRemoteCommandHandlerStatus.commandFailed
+                    }
+                    handler(self)
+                    return .success
+                }
             }
-            return .success
+            remoteTargets.append((command, target))
         }
-        center.togglePlayPauseCommand.addTarget { [weak self] _ in
-            Task { @MainActor in self?.togglePlayPause() }
-            return .success
-        }
+        add(center.playCommand) { $0.play() }
+        add(center.pauseCommand) { $0.pause() }
+        add(center.togglePlayPauseCommand) { $0.togglePlayPause() }
         center.skipForwardCommand.preferredIntervals = [15]
-        center.skipForwardCommand.addTarget { [weak self] _ in
-            Task { @MainActor in self?.skip(by: 15) }
-            return .success
-        }
+        add(center.skipForwardCommand) { $0.skip(by: 15) }
         center.skipBackwardCommand.preferredIntervals = [15]
-        center.skipBackwardCommand.addTarget { [weak self] _ in
-            Task { @MainActor in self?.skip(by: -15) }
-            return .success
-        }
-        center.changePlaybackPositionCommand.addTarget { [weak self] event in
+        add(center.skipBackwardCommand) { $0.skip(by: -15) }
+        let positionTarget = center.changePlaybackPositionCommand.addTarget {
+            [weak self] event in
             guard let event = event as? MPChangePlaybackPositionCommandEvent
             else { return .commandFailed }
-            Task { @MainActor in self?.seek(to: event.positionTime) }
-            return .success
+            return MainActor.assumeIsolated {
+                guard let self, !self.tornDown else {
+                    return MPRemoteCommandHandlerStatus.commandFailed
+                }
+                self.seek(to: event.positionTime)
+                return .success
+            }
         }
+        remoteTargets.append((center.changePlaybackPositionCommand, positionTarget))
+        center.changePlaybackRateCommand.supportedPlaybackRates =
+            Self.speeds.map { NSNumber(value: Double($0)) }
+        let rateTarget = center.changePlaybackRateCommand.addTarget { [weak self] event in
+            guard let event = event as? MPChangePlaybackRateCommandEvent
+            else { return .commandFailed }
+            return MainActor.assumeIsolated {
+                guard let self, !self.tornDown else {
+                    return MPRemoteCommandHandlerStatus.commandFailed
+                }
+                self.setRate(event.playbackRate)
+                return .success
+            }
+        }
+        remoteTargets.append((center.changePlaybackRateCommand, rateTarget))
+        center.nextTrackCommand.isEnabled = false
+        center.previousTrackCommand.isEnabled = false
+        #endif
     }
 
     private func updateNowPlaying() {
+        #if os(iOS)
+        guard !tornDown else { return }
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: title,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: currentTime,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? Double(rate) : 0,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: Double(rate),
+            MPNowPlayingInfoPropertyIsLiveStream: false,
         ]
+        if let author, !author.isEmpty {
+            info[MPMediaItemPropertyArtist] = author
+        }
         if duration > 0 {
             info[MPMediaItemPropertyPlaybackDuration] = duration
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        #endif
     }
 }
 
+#if !READER_TARGET
 /// Minimal player bar for the future article reader. Uses the app
 /// design tokens; restyle freely when the reader screen lands.
 struct ArticleListenView: View {
@@ -610,3 +831,4 @@ struct ArticleListenView: View {
             : String(format: "%d:%02d", m, s)
     }
 }
+#endif
