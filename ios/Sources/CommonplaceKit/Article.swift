@@ -56,6 +56,9 @@ public struct Article: Codable, Sendable, Equatable, Identifiable {
     /// ok | partial | failed
     public var fetchStatus: String?
     public var fetchError: String?
+    /// Listening summary the list payload carries (full contract
+    /// is GET /article/:id/tts).
+    public var tts: ArticleTtsSummary?
     public var highlights: [ArticleHighlight]?
     public var createdAt: Date?
     public var updatedAt: Date?
@@ -81,6 +84,80 @@ public struct Article: Codable, Sendable, Equatable, Identifiable {
 
     public init(url: String = "") {
         self.url = url
+    }
+}
+
+/// The `tts` summary on article payloads (server serializer):
+/// enough for a queue row to show audio state with no extra fetch.
+public struct ArticleTtsSummary: Codable, Sendable, Equatable {
+    public var status: String?
+    public var mock: Bool?
+    public var durationSeconds: Double?
+    public var positionSeconds: Double?
+    public var error: String?
+    public var chunksReady: Int?
+    public var chunksTotal: Int?
+
+    public init(status: String? = nil, mock: Bool? = nil,
+                durationSeconds: Double? = nil, positionSeconds: Double? = nil,
+                error: String? = nil, chunksReady: Int? = nil, chunksTotal: Int? = nil) {
+        self.status = status
+        self.mock = mock
+        self.durationSeconds = durationSeconds
+        self.positionSeconds = positionSeconds
+        self.error = error
+        self.chunksReady = chunksReady
+        self.chunksTotal = chunksTotal
+    }
+
+    public var isPreparing: Bool { status == "queued" || status == "rendering" }
+}
+
+// MARK: - Queue audio row (web articleAudioStatus.ts)
+
+public enum ArticleAudioView: Equatable, Sendable {
+    case prepare
+    case preparing(label: String)
+    case ready(label: String)
+    case failed(label: String, error: String?)
+
+    public var label: String {
+        switch self {
+        case .prepare: return "Prepare audio"
+        case .preparing(let label), .ready(let label), .failed(let label, _): return label
+        }
+    }
+}
+
+public func audioDurationLabel(seconds: Double?) -> String? {
+    guard let seconds, seconds.isFinite, seconds > 0 else { return nil }
+    let minutes = max(1, Int((seconds / 60).rounded()))
+    if minutes < 60 { return "\(minutes) min" }
+    let hours = minutes / 60
+    let rest = minutes % 60
+    return rest != 0 ? "\(hours) hr \(rest) min" : "\(hours) hr"
+}
+
+public func articleAudioView(_ tts: ArticleTtsSummary?) -> ArticleAudioView {
+    switch tts?.status {
+    case "queued", "rendering":
+        // Still preparing until fully ready, even though early
+        // chunks are playable in the reader.
+        let base = tts?.mock == true ? "Preparing mock audio…" : "Preparing audio…"
+        if let total = tts?.chunksTotal, total > 1 {
+            return .preparing(label: "\(base) \(tts?.chunksReady ?? 0)/\(total)")
+        }
+        return .preparing(label: base)
+    case "ready":
+        let base = tts?.mock == true ? "Mock audio ready" : "Audio ready"
+        if let duration = audioDurationLabel(seconds: tts?.durationSeconds) {
+            return .ready(label: "\(base) · \(duration)")
+        }
+        return .ready(label: base)
+    case "failed":
+        return .failed(label: "Retry audio", error: tts?.error)
+    default:
+        return .prepare
     }
 }
 
@@ -388,6 +465,96 @@ public func makeSelectionAnchor(fullText: String, range: HighlightRange,
         suffix: String(chars[end..<min(chars.count, end + highlightContextChars)]),
         overlapsMark: overlapsMark
     )
+}
+
+// MARK: - Highlight-as-it-reads mapping (web ArticleListen.tsx)
+//
+// Alignment words index the normalized spoken text (title first,
+// numbers expanded), not the rendered body. Map each word to a
+// span of the body's text by sequential token matching, anchored
+// on the first run of three consecutive matches so the spoken
+// title does not latch onto early body words. Unmapped words
+// (expanded numbers, dates) simply do not highlight.
+
+private func ttsNormToken(_ token: String) -> String {
+    let allowed = Set<Character>("abcdefghijklmnopqrstuvwxyz0123456789'")
+    var chars = Array(token.lowercased())
+    while let first = chars.first, !allowed.contains(first) { chars.removeFirst() }
+    while let last = chars.last, !allowed.contains(last) { chars.removeLast() }
+    return String(chars)
+}
+
+public func mapTtsWordsToBody(words: [APIClient.ArticleTtsWord],
+                              bodyText: String) -> [HighlightRange?] {
+    let chars = Array(bodyText)
+    var tokens: [(norm: String, range: HighlightRange)] = []
+    var index = 0
+    while index < chars.count {
+        if chars[index].isWhitespace { index += 1; continue }
+        let start = index
+        while index < chars.count, !chars[index].isWhitespace { index += 1 }
+        let norm = ttsNormToken(String(chars[start..<index]))
+        if !norm.isEmpty {
+            tokens.append((norm, HighlightRange(start: start, end: index)))
+        }
+    }
+    let spoken = words.map { ttsNormToken($0.w) }
+    var mapping: [HighlightRange?] = Array(repeating: nil, count: words.count)
+    var anchorI = -1
+    var anchorJ = -1
+    outer: for i in 0..<spoken.count where i + 2 < spoken.count {
+        if spoken[i].isEmpty { continue }
+        for j in 0..<tokens.count where j + 2 < tokens.count {
+            if tokens[j].norm == spoken[i],
+               tokens[j + 1].norm == spoken[i + 1],
+               tokens[j + 2].norm == spoken[i + 2] {
+                anchorI = i
+                anchorJ = j
+                break outer
+            }
+        }
+    }
+    if anchorI < 0 { return mapping }
+    var j = anchorJ
+    for i in anchorI..<spoken.count where !spoken[i].isEmpty {
+        for look in 0...5 where j + look < tokens.count {
+            if tokens[j + look].norm == spoken[i] {
+                mapping[i] = tokens[j + look].range
+                j = j + look + 1
+                break
+            }
+        }
+    }
+    return mapping
+}
+
+/// The first spoken word at or after a body character offset:
+/// where playback should resume when the reader scrolls while
+/// paused and presses play again.
+public func ttsWordIndexForBodyOffset(_ mapping: [HighlightRange?],
+                                      charOffset: Int) -> Int? {
+    for (index, range) in mapping.enumerated() {
+        if let range, range.end > charOffset { return index }
+    }
+    return nil
+}
+
+/// Index of the word being spoken at `seconds` (last started).
+public func ttsWordIndex(words: [APIClient.ArticleTtsWord], at seconds: Double) -> Int? {
+    guard !words.isEmpty else { return nil }
+    var lo = 0
+    var hi = words.count - 1
+    var found: Int?
+    while lo <= hi {
+        let mid = (lo + hi) >> 1
+        if words[mid].start <= seconds {
+            found = mid
+            lo = mid + 1
+        } else {
+            hi = mid - 1
+        }
+    }
+    return found
 }
 
 // MARK: - Plain text (web articleText.ts)

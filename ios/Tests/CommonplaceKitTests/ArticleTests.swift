@@ -242,6 +242,50 @@ final class ArticleBookmarkletTests: XCTestCase {
     }
 }
 
+final class ArticleAudioStatusTests: XCTestCase {
+    func testViews() {
+        XCTAssertEqual(articleAudioView(nil), .prepare)
+        XCTAssertEqual(articleAudioView(ArticleTtsSummary(status: "none")), .prepare)
+        XCTAssertEqual(articleAudioView(ArticleTtsSummary(status: "queued", mock: false)),
+                       .preparing(label: "Preparing audio…"))
+        XCTAssertEqual(articleAudioView(ArticleTtsSummary(status: "rendering", mock: true)),
+                       .preparing(label: "Preparing mock audio…"))
+        XCTAssertEqual(articleAudioView(ArticleTtsSummary(status: "ready", mock: false, durationSeconds: 1920)),
+                       .ready(label: "Audio ready · 32 min"))
+        XCTAssertEqual(articleAudioView(ArticleTtsSummary(status: "ready", mock: true, durationSeconds: 3900)),
+                       .ready(label: "Mock audio ready · 1 hr 5 min"))
+        XCTAssertEqual(articleAudioView(ArticleTtsSummary(status: "failed", error: "no key")),
+                       .failed(label: "Retry audio", error: "no key"))
+        XCTAssertTrue(ArticleTtsSummary(status: "rendering").isPreparing)
+        XCTAssertFalse(ArticleTtsSummary(status: "ready").isPreparing)
+    }
+
+    func testWordMappingAndIndex() {
+        func word(_ w: String, _ start: Double) -> APIClient.ArticleTtsWord {
+            APIClient.ArticleTtsWord(w: w, start: start, end: start + 0.4, charStart: 0, charEnd: 0)
+        }
+        // Spoken text opens with the title; the body opens with
+        // body words. The three-word anchor keeps title words off
+        // the body's first words.
+        let words = [word("My", 0), word("Title", 0.5), word("Hello,", 1),
+                     word("wide", 1.5), word("world", 2), word("twenty", 2.5), word("friends.", 3)]
+        let body = "Hello, wide world — 20 friends."
+        let map = mapTtsWordsToBody(words: words, bodyText: body)
+        XCTAssertNil(map[0])
+        XCTAssertNil(map[1])
+        XCTAssertEqual(map[2], HighlightRange(start: 0, end: 6))
+        XCTAssertEqual(map[4], HighlightRange(start: 12, end: 17))
+        // Expanded number has no body token; next word still lands.
+        XCTAssertNil(map[5])
+        XCTAssertNotNil(map[6])
+        XCTAssertEqual(ttsWordIndexForBodyOffset(map, charOffset: 0), 2)
+        XCTAssertEqual(ttsWordIndexForBodyOffset(map, charOffset: 13), 4)
+        XCTAssertEqual(ttsWordIndex(words: words, at: 1.2), 2)
+        XCTAssertEqual(ttsWordIndex(words: words, at: 2.6), 5)
+        XCTAssertNil(ttsWordIndex(words: [], at: 1))
+    }
+}
+
 final class ArticleDecodingTests: XCTestCase {
     func testListShapeAndMetaLine() throws {
         let json = """
