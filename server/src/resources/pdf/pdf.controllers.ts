@@ -1,0 +1,422 @@
+import { createReadStream } from 'fs'
+import fs from 'fs/promises'
+import path from 'path'
+import { isValidObjectId, Types } from 'mongoose'
+import type { Request, Response } from 'express'
+import type { UploadedFile } from 'express-fileupload'
+import PdfFile, { type PdfFileDoc } from './pdf.model.js'
+import Work from '../work/work.model.js'
+import Note from '../note/note.model.js'
+import config from '../../config/index.js'
+import { httpError } from '../article/article.controllers.js'
+import { findOrCreateIdea } from '../idea/idea.controllers.js'
+import { findOrCreatePile } from '../pile/pile.controllers.js'
+import { deleteEntity } from '../../utils/deleteEntity.js'
+import { pickAllowed } from '../../utils/pickAllowed.js'
+import {
+  PDF_MAX_BYTES,
+  countPdfPages,
+  hasPdfMagic,
+  isSameHighlight,
+  parseByteRange,
+  pdfPathForHash,
+  sha256OfFile,
+  validateHighlightInput,
+} from '../../utils/pdfStorage.js'
+
+// PDFs attached to Works (see pdf.model.ts). Bytes on disk under
+// config.pdfStorePath, content-addressed; highlights in Mongo as
+// Note anchors, drawn by clients as an overlay. Auth is the global
+// reqAuthenticate, like every other /api router.
+
+function currentUserId(res: Response): Types.ObjectId | undefined {
+  const user = (res.locals as any)?.session?.user
+  const id = user?._id ?? user?.id
+  return id && isValidObjectId(id) ? new Types.ObjectId(String(id)) : undefined
+}
+
+type LeanPdf = PdfFileDoc & { _id: Types.ObjectId }
+
+function serialize(pdf: LeanPdf, { highlights = false } = {}) {
+  const { highlights: anchors, ...rest } = pdf
+  return {
+    ...rest,
+    highlightCount: anchors?.length ?? 0,
+    ...(highlights ? { highlights: anchors } : {}),
+  }
+}
+
+async function getPdfOr404(id: string): Promise<LeanPdf> {
+  if (!isValidObjectId(id)) throw httpError(404, 'PDF not found')
+  const pdf = await PdfFile.findById(id).lean()
+  if (!pdf) throw httpError(404, 'PDF not found')
+  return pdf as LeanPdf
+}
+
+function uploadedPdf(req: Request): UploadedFile | null {
+  const field = req.files?.pdf ?? req.files?.file
+  const file = Array.isArray(field) ? field[0] : field
+  return file ?? null
+}
+
+// POST /pdf — multipart: pdf=<file>, workId=<work id>.
+// Same bytes again (same user) returns the existing record with
+// existed:true and links the Work if it was not linked yet.
+export const reqUploadPdf = async (req: Request, res: Response) => {
+  const file = uploadedPdf(req)
+  if (!file) throw httpError(400, 'No PDF file uploaded (field: pdf)')
+  const workId = typeof req.body?.workId === 'string' ? req.body.workId : ''
+  if (!isValidObjectId(workId)) throw httpError(400, 'workId is required')
+  const work = await Work.findById(workId).select('_id').lean()
+  if (!work) throw httpError(404, 'Work not found')
+  if (file.size <= 0) throw httpError(400, 'PDF file is empty')
+  if (file.size > PDF_MAX_BYTES) {
+    throw httpError(413, `PDF is larger than ${PDF_MAX_BYTES / (1024 * 1024)} MB`)
+  }
+  if (!file.tempFilePath) throw httpError(500, 'Upload was not stored to disk')
+
+  const tempPath = file.tempFilePath
+  try {
+    const head = Buffer.alloc(8)
+    const handle = await fs.open(tempPath, 'r')
+    try {
+      await handle.read(head, 0, head.length, 0)
+    } finally {
+      await handle.close()
+    }
+    if (!hasPdfMagic(head)) throw httpError(400, 'File is not a PDF')
+
+    const sha256 = await sha256OfFile(tempPath)
+    const user = currentUserId(res)
+    const filename = path.basename(file.name || 'document.pdf').slice(0, 255)
+
+    const existing = await PdfFile.findOne({ sha256, user }).lean()
+    if (existing) {
+      const linked = (existing.works ?? []).some((w) => String(w) === workId)
+      if (!linked) {
+        await PdfFile.updateOne(
+          { _id: existing._id },
+          { $addToSet: { works: new Types.ObjectId(workId) } }
+        )
+        existing.works = [...(existing.works ?? []), new Types.ObjectId(workId)]
+      }
+      res.status(200).json({
+        data: { pdf: serialize(existing as LeanPdf), existed: true },
+      })
+      return
+    }
+
+    // Move bytes into the content-addressed store. If a record for
+    // another user already stored these bytes, the file is there and
+    // the temp copy is simply dropped.
+    const dest = pdfPathForHash(config.pdfStorePath, sha256)
+    await fs.mkdir(path.dirname(dest), { recursive: true })
+    const alreadyStored = await fs
+      .access(dest)
+      .then(() => true)
+      .catch(() => false)
+    if (!alreadyStored) {
+      try {
+        await fs.rename(tempPath, dest)
+      } catch {
+        // Cross-device temp dir: copy, then the finally-block unlink
+        // removes the temp file.
+        await fs.copyFile(tempPath, dest)
+      }
+    }
+
+    // Cheap page count only for modest files; the viewer reports the
+    // true count on open for the rest (PUT /pdf/:id {pageCount}).
+    let pageCount: number | null = null
+    if (file.size <= 32 * 1024 * 1024) {
+      pageCount = countPdfPages(await fs.readFile(dest))
+    }
+
+    try {
+      const created = await PdfFile.create({
+        sha256,
+        filename,
+        size: file.size,
+        pageCount,
+        works: [new Types.ObjectId(workId)],
+        user,
+        highlights: [],
+      })
+      return { pdf: serialize(created.toObject() as LeanPdf), existed: false }
+    } catch (e: any) {
+      // Lost a race with a concurrent upload of the same bytes: the
+      // unique {sha256,user} index fired. Return the winner.
+      if (e?.code === 11000) {
+        const winner = await PdfFile.findOne({ sha256, user }).lean()
+        if (winner) {
+          await PdfFile.updateOne(
+            { _id: winner._id },
+            { $addToSet: { works: new Types.ObjectId(workId) } }
+          )
+          res.status(200).json({
+            data: { pdf: serialize(winner as LeanPdf), existed: true },
+          })
+          return
+        }
+      }
+      throw e
+    }
+  } finally {
+    await fs.unlink(tempPath).catch(() => {})
+  }
+}
+
+// GET /pdf/by-work/:workId — PDFs attached to a Work, newest first.
+export const reqListPdfsForWork = async (req: Request) => {
+  if (!isValidObjectId(req.params.workId)) return []
+  const pdfs = await PdfFile.find({ works: req.params.workId })
+    .sort({ createdAt: -1 })
+    .lean()
+  return pdfs.map((pdf) => serialize(pdf as LeanPdf))
+}
+
+// GET /pdf/:id — metadata, with linked Work names for the viewer.
+export const reqGetPdf = async (req: Request) => {
+  const pdf = await getPdfOr404(req.params.id)
+  const works = await Work.find({ _id: { $in: pdf.works ?? [] } })
+    .select('name')
+    .lean()
+  return { ...serialize(pdf), workRecords: works }
+}
+
+// PUT /pdf/:id {pageCount} — the viewer reports the true page count
+// after opening (upload-time counting is best-effort).
+export const reqUpdatePdf = async (req: Request) => {
+  const pdf = await getPdfOr404(req.params.id)
+  const body = pickAllowed(req.body, ['pageCount'])
+  const pageCount = body.pageCount
+  if (
+    typeof pageCount !== 'number' ||
+    !Number.isInteger(pageCount) ||
+    pageCount < 1 ||
+    pageCount > 100000
+  ) {
+    throw httpError(400, 'pageCount must be a positive integer')
+  }
+  await PdfFile.updateOne({ _id: pdf._id }, { $set: { pageCount } })
+  return { ...serialize(pdf), pageCount }
+}
+
+// GET /pdf/:id/file — the bytes, with Range + ETag. PDF.js fetches
+// page ranges as needed; the ETag is the content hash, so a cached
+// copy is valid forever.
+export const reqGetPdfFile = async (req: Request, res: Response) => {
+  const pdf = await getPdfOr404(req.params.id)
+  const filePath = pdfPathForHash(config.pdfStorePath, pdf.sha256)
+  let size: number
+  try {
+    size = (await fs.stat(filePath)).size
+  } catch {
+    throw httpError(404, 'PDF file is missing from storage')
+  }
+  const etag = `"${pdf.sha256}"`
+  res.setHeader('Content-Type', 'application/pdf')
+  res.setHeader('Accept-Ranges', 'bytes')
+  res.setHeader('ETag', etag)
+  // no-transform keeps the compression middleware off the bytes,
+  // which would otherwise break Range offsets.
+  res.setHeader('Cache-Control', 'private, no-transform')
+  const safeName = pdf.filename.replace(/["\r\n]/g, '_')
+  res.setHeader('Content-Disposition', `inline; filename="${safeName}"`)
+
+  if (req.headers['if-none-match'] === etag && !req.headers.range) {
+    res.status(304).end()
+    return
+  }
+
+  const range = parseByteRange(req.headers.range, size)
+  if (range === 'invalid') {
+    res.setHeader('Content-Range', `bytes */${size}`)
+    res.status(416).json({ message: 'Range not satisfiable' })
+    return
+  }
+  if (range) {
+    res.status(206)
+    res.setHeader('Content-Range', `bytes ${range.start}-${range.end}/${size}`)
+    res.setHeader('Content-Length', String(range.end - range.start + 1))
+    if (req.method === 'HEAD') {
+      res.end()
+      return
+    }
+    res.flushHeaders()
+    createReadStream(filePath, range).pipe(res)
+    return
+  }
+  res.status(200)
+  res.setHeader('Content-Length', String(size))
+  if (req.method === 'HEAD') {
+    res.end()
+    return
+  }
+  res.flushHeaders()
+  createReadStream(filePath).pipe(res)
+}
+
+// DELETE /pdf/:id — removes the record and its highlight anchors.
+// Notes the highlights created are kept (they are Notes first; only
+// the geometry goes). Bytes are unlinked only when no other record
+// references the same hash.
+export const reqDeletePdf = async (req: Request) => {
+  const pdf = await getPdfOr404(req.params.id)
+  await PdfFile.deleteOne({ _id: pdf._id })
+  const stillReferenced = await PdfFile.exists({ sha256: pdf.sha256 })
+  let fileDeleted = false
+  if (!stillReferenced) {
+    fileDeleted = await fs
+      .unlink(pdfPathForHash(config.pdfStorePath, pdf.sha256))
+      .then(() => true)
+      .catch(() => false)
+  }
+  return { deleted: true, id: pdf._id, fileDeleted }
+}
+
+// --- Highlights --------------------------------------------------------
+
+function idArray(value: unknown, field: string): string[] {
+  if (value == null) return []
+  if (!Array.isArray(value) || value.some((v) => !isValidObjectId(v))) {
+    throw httpError(400, `${field} must be an array of ids`)
+  }
+  return value.map(String)
+}
+
+function stringArray(value: unknown, field: string): string[] {
+  if (value == null) return []
+  if (!Array.isArray(value) || value.some((v) => typeof v !== 'string')) {
+    throw httpError(400, `${field} must be an array of strings`)
+  }
+  return value
+}
+
+// GET /pdf/:id/highlights — anchors in page order, with the Note's
+// take/ideas/piles so the reader bar can edit in place. Anchors
+// whose Note was deleted elsewhere are filtered out (not deleted:
+// cleanup stays a deliberate act).
+export const reqListPdfHighlights = async (req: Request) => {
+  const pdf = await getPdfOr404(req.params.id)
+  const anchors = [...(pdf.highlights ?? [])].sort(
+    (a, b) => a.page - b.page || String(a._id).localeCompare(String(b._id))
+  )
+  if (anchors.length === 0) return []
+  const notes = await Note.find({ _id: { $in: anchors.map((a) => a.note) } })
+    .select('take ideas piles')
+    .populate('ideas', 'name')
+    .populate('piles', 'name')
+    .lean()
+  const byId = new Map(notes.map((n) => [String(n._id), n]))
+  return anchors
+    .filter((anchor) => byId.has(String(anchor.note)))
+    .map((anchor) => {
+      const note: any = byId.get(String(anchor.note))
+      return {
+        ...anchor,
+        note: anchor.note,
+        take: note?.take ?? '',
+        ideas: note?.ideas ?? [],
+        piles: note?.piles ?? [],
+      }
+    })
+}
+
+// POST /pdf/:id/highlight {page, rects, quote, color?, workId?,
+// take?, ideaIds?, newIdeaNames?, pileIds?, newPileNames?}
+// Creates the Note (quote as text, filed under the Work, page kept
+// in Note.page) and the anchor, like read-later highlight creation.
+// Selecting the same passage again returns the existing highlight.
+export const reqCreatePdfHighlight = async (req: Request, res: Response) => {
+  const pdf = await getPdfOr404(req.params.id)
+  const input = validateHighlightInput(req.body)
+  if (typeof input === 'string') throw httpError(400, input)
+
+  const existing = (pdf.highlights ?? []).find((h) =>
+    isSameHighlight(h, input)
+  )
+  if (existing) {
+    res.status(200).json({ data: { highlight: existing, existed: true } })
+    return
+  }
+
+  const body = pickAllowed(req.body, [
+    'workId', 'take', 'ideaIds', 'newIdeaNames', 'pileIds', 'newPileNames',
+  ])
+  const linkedWorkIds = (pdf.works ?? []).map(String)
+  const workId =
+    typeof body.workId === 'string' && linkedWorkIds.includes(body.workId)
+      ? body.workId
+      : linkedWorkIds[0]
+  if (!workId) throw httpError(400, 'PDF is not attached to a Work')
+
+  const ideaIds = new Set(idArray(body.ideaIds, 'ideaIds'))
+  for (const name of stringArray(body.newIdeaNames, 'newIdeaNames')) {
+    const idea = await findOrCreateIdea(name.trim())
+    if (idea) ideaIds.add(String(idea._id))
+  }
+  const pileIds = new Set(idArray(body.pileIds, 'pileIds'))
+  for (const name of stringArray(body.newPileNames, 'newPileNames')) {
+    const pile = await findOrCreatePile(name.trim())
+    if (pile) pileIds.add(String(pile._id))
+  }
+
+  const work = await Work.findById(workId).select('authors year').lean()
+  const note = await Note.create({
+    text: input.quote,
+    work: new Types.ObjectId(workId),
+    authors: work?.authors ?? [],
+    year: work?.year,
+    page: String(input.page),
+    take:
+      typeof body.take === 'string' && body.take.trim()
+        ? body.take.trim()
+        : undefined,
+    ideas: [...ideaIds],
+    piles: [...pileIds],
+  })
+  const highlight = {
+    _id: new Types.ObjectId(),
+    note: note._id,
+    work: new Types.ObjectId(workId),
+    page: input.page,
+    rects: input.rects,
+    quote: input.quote,
+    color: input.color,
+    createdAt: new Date(),
+  }
+  await PdfFile.updateOne(
+    { _id: pdf._id },
+    { $push: { highlights: highlight } }
+  )
+  return { highlight, note: { _id: note._id }, existed: false }
+}
+
+// DELETE /pdf/:id/highlight/:highlightId — removes the anchor and,
+// by default, the Note it created (undo and delete are the same act
+// here). ?deleteNote=0 keeps the Note, removing only the mark. The
+// Note deleted is always the anchor's own.
+export const reqDeletePdfHighlight = async (req: Request) => {
+  const pdf = await getPdfOr404(req.params.id)
+  const highlight = (pdf.highlights ?? []).find(
+    (h) => String(h._id) === String(req.params.highlightId)
+  )
+  if (!highlight) throw httpError(404, 'Highlight not found')
+  const keepNote =
+    req.query.deleteNote === '0' || req.query.deleteNote === 'false'
+  let noteDeleted = false
+  if (!keepNote) {
+    noteDeleted = await deleteEntity('note', String(highlight.note))
+  }
+  await PdfFile.updateOne(
+    { _id: pdf._id },
+    { $pull: { highlights: { _id: highlight._id } } }
+  )
+  return {
+    deleted: true,
+    highlightId: highlight._id,
+    note: highlight.note,
+    noteDeleted,
+  }
+}

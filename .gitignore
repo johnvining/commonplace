@@ -5,6 +5,7 @@
 /server/dist/
 /server/image-store/
 /server/tts-cache/
+/server/data/
 /server/input.csv
 /server/node_modules/
 /site/.cache/
