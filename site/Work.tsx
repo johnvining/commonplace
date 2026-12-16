@@ -542,19 +542,20 @@ function Work(props: any) {
                     <WorkCitationSpan authors={pending.translators} />
                   </span>
                 )}
-                {(pending.year || pending.url) && (
+                {pending.year && (
                   <span className="work-meta-item">
-                    {pending.year ? (
-                      pending.url ? (
-                        <a href={pending.url}>
-                          <YearSpan year={pending.year} />
-                        </a>
-                      ) : (
-                        <YearSpan year={pending.year} />
-                      )
-                    ) : (
-                      <a href={pending.url}>link</a>
-                    )}
+                    <YearSpan year={pending.year} />
+                  </span>
+                )}
+                {pending.url && (
+                  <span className="work-meta-item">
+                    <a
+                      className="work-meta-link"
+                      href={pending.url}
+                      title={pending.url}
+                    >
+                      link
+                    </a>
                   </span>
                 )}
                 {outlet && <span className="work-meta-item">{outlet}</span>}
