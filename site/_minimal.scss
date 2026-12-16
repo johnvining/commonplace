@@ -4,6 +4,8 @@
 // - Hairlines instead of boxes; notes are rows in a list, not cards.
 // - One accent colour, used for focus, selection and links to ideas.
 // - Controls are small and quiet until hovered, focused or selected.
+// - Selected status is a straight line: rows carrying the accent
+//   bar are square-cornered, never rounded (radius bends the bar).
 
 :root {
   --font-size-xs: 11px;
@@ -1715,7 +1717,9 @@ a.grid-link {
     width: 100%;
     background: transparent;
     border: none;
-    border-radius: 6px;
+    // Square corners: the focused row accent bar is a straight
+    // line; a rounded row bends it at the ends.
+    border-radius: 0;
     color: var(--ink);
     font-family: $main_font;
     font-size: var(--font-size-lg);
