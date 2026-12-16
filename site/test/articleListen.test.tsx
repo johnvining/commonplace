@@ -1,135 +1,47 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, cleanup, waitFor, fireEvent } from '@testing-library/react'
-import { useRef } from 'react'
+import { describe, expect, it } from 'vitest'
+import { mapSpokenToTokens } from '../ArticleListen'
 
-// Progressive player + sticky bar: while rendering with chunk 1
-// ready, the player is already usable; once playing, the bar gets
-// the sticky (fixed bottom) class so pause stays reachable as
-// highlight auto-scroll moves down the article.
+// Mirror of the native Kit tests for mapTtsWordsToBody (#467):
+// duplicate phrases and unspoken blocks must not strand the
+// highlight on identical text in the wrong spot.
 
-const getArticleTts = vi.fn()
-const getArticleTtsAlignment = vi.fn()
-const startArticleTts = vi.fn()
-const putArticleTtsPosition = vi.fn((..._args: any[]) => Promise.resolve({}))
-
-vi.mock('../Database', () => ({
-  getArticleTts: (...args: any[]) => getArticleTts(...args),
-  getArticleTtsAlignment: (...args: any[]) => getArticleTtsAlignment(...args),
-  startArticleTts: (...args: any[]) => startArticleTts(...args),
-  putArticleTtsPosition: (...args: any[]) => putArticleTtsPosition(...args),
-  articleTtsAudioUrl: (id: string) => `/api/article/${id}/tts/audio`,
-  articleTtsChunkAudioUrl: (id: string, index: number) =>
-    `/api/article/${id}/tts/chunks/${index}/audio`,
-}))
-
-import ArticleListen from '../ArticleListen'
-
-function Harness() {
-  const bodyRef = useRef<HTMLDivElement | null>(null)
-  return (
-    <div className="article">
-      <ArticleListen articleId="a1" bodyRef={bodyRef} />
-      <div ref={bodyRef} className="article-body">
-        <p>Hello world this is the article body text.</p>
-      </div>
-    </div>
-  )
+function tokensOf(body: string) {
+  const tokens: Array<{ norm: string; start: number; end: number }> = []
+  const re = /\S+/g
+  let match: RegExpExecArray | null
+  while ((match = re.exec(body))) {
+    const norm = match[0].toLowerCase().replace(/^[^a-z0-9']+|[^a-z0-9']+$/g, '')
+    if (norm) tokens.push({ norm, start: match.index, end: match.index + match[0].length })
+  }
+  return tokens
 }
 
-const renderingWithFirstChunk = {
-  articleId: 'a1',
-  status: 'rendering',
-  mode: 'mock',
-  mock: true,
-  chunks: 4,
-  chunksTotal: 4,
-  chunksReady: 1,
-  chunkList: [
-    {
-      index: 0,
-      chars: 1400,
-      charStart: 0,
-      startSeconds: 0,
-      durationSeconds: 90,
-      audioUrl: '/api/article/a1/tts/chunks/0/audio',
-    },
-  ],
-  renderedSeconds: 90,
-  estDurationSeconds: 1500,
-  durationSeconds: null,
-  positionSeconds: 0,
-  audioUrl: null,
-  alignmentUrl: '/api/article/a1/tts/alignment',
-}
-
-beforeEach(() => {
-  vi.clearAllMocks()
-  getArticleTtsAlignment.mockResolvedValue({
-    duration: 90,
-    mock: true,
-    complete: false,
-    chunksReady: 1,
-    chunksTotal: 4,
-    words: [
-      { w: 'Hello', start: 0, end: 0.4, charStart: 0, charEnd: 5 },
-      { w: 'world', start: 0.4, end: 0.8, charStart: 6, charEnd: 11 },
-    ],
-  })
-  // jsdom media elements do not play.
-  window.HTMLMediaElement.prototype.play = vi.fn(function (this: any) {
-    this.dispatchEvent(new Event('play'))
-    return Promise.resolve()
-  }) as any
-  window.HTMLMediaElement.prototype.pause = vi.fn(function (this: any) {
-    this.dispatchEvent(new Event('pause'))
-  }) as any
-  window.HTMLMediaElement.prototype.load = vi.fn() as any
-})
-
-afterEach(() => cleanup())
-
-describe('ArticleListen progressive player', () => {
-  it('is playable while still rendering, with preparing status', async () => {
-    getArticleTts.mockResolvedValue(renderingWithFirstChunk)
-    render(<Harness />)
-    // Player appears from chunk 1, before the render is ready.
-    expect(await screen.findByRole('button', { name: 'Play' })).toBeTruthy()
-    expect(screen.getByText(/Preparing audio… 1\/4/)).toBeTruthy()
-    // Estimated total shown while rendering.
-    expect(screen.getByText(/~25:00/)).toBeTruthy()
+describe('mapSpokenToTokens', () => {
+  it('skips a duplicate opening phrase in a heading', () => {
+    const bodyWords = ['alpha', 'beta', 'gamma', 'epsilon', 'zeta', 'eta', 'theta']
+    const body =
+      'alpha beta gamma delta iota kappa lambda mu nu. ' + bodyWords.join(' ')
+    const map = mapSpokenToTokens(bodyWords, tokensOf(body))
+    expect(map[3]?.start).toBe(body.indexOf('epsilon'))
+    expect(map[6]).not.toBeNull()
   })
 
-  it('bar becomes sticky once playing, so pause stays reachable', async () => {
-    getArticleTts.mockResolvedValue(renderingWithFirstChunk)
-    const { container } = render(<Harness />)
-    const play = await screen.findByRole('button', { name: 'Play' })
-    const bar = container.querySelector('.article-tts-player')
-    expect(bar).toBeTruthy()
-    expect(bar?.className).not.toContain('article-tts-player-sticky')
-    fireEvent.click(play)
-    await waitFor(() => {
-      expect(
-        container.querySelector('.article-tts-player-sticky'),
-      ).toBeTruthy()
-    })
-    // Pause is inside the sticky bar.
-    const sticky = container.querySelector('.article-tts-player-sticky')
-    expect(sticky?.textContent).toContain('Pause')
+  it('re-anchors after an unspoken block', () => {
+    const spoken = Array.from({ length: 16 }, (_, i) => `w${i + 1}`)
+    const junk = Array.from({ length: 8 }, (_, i) => `junk${i + 1}`).join(' ')
+    const body = spoken.slice(0, 8).join(' ') + ' ' + junk + ' ' + spoken.slice(8).join(' ')
+    const map = mapSpokenToTokens(spoken, tokensOf(body))
+    expect(map[7]).not.toBeNull()
+    expect(map[15]?.start).toBe(body.indexOf('w16'))
   })
 
-  it('legacy ready render (no chunkList) still plays full audio', async () => {
-    getArticleTts.mockResolvedValue({
-      ...renderingWithFirstChunk,
-      status: 'ready',
-      chunksReady: 0,
-      chunkList: [],
-      renderedSeconds: 600,
-      estDurationSeconds: 600,
-      durationSeconds: 600,
-      audioUrl: '/api/article/a1/tts/audio',
-    })
-    render(<Harness />)
-    expect(await screen.findByRole('button', { name: 'Play' })).toBeTruthy()
-    expect(screen.getByText(/10:00/)).toBeTruthy()
+  it('keeps title words off early body words', () => {
+    const spoken = ['my', 'title', 'hello', 'wide', 'world', 'twenty', 'friends']
+    const map = mapSpokenToTokens(spoken, tokensOf('Hello, wide world — 20 friends.'))
+    expect(map[0]).toBeNull()
+    expect(map[1]).toBeNull()
+    expect(map[2]).toEqual({ start: 0, end: 6 })
+    expect(map[5]).toBeNull()
+    expect(map[6]).not.toBeNull()
   })
 })

@@ -28,10 +28,19 @@ function formatTime(seconds: number): string {
 // Alignment words index the normalized spoken text (title first,
 // numbers expanded), not the rendered body. Map each word to a span
 // of the body's concatenated text by sequential token matching,
-// anchored on the first run of three consecutive matches so the
-// spoken title does not latch onto early body words. Words with no
-// match (expanded numbers, dates) stay unmapped and simply do not
+// anchored on a run of three consecutive matches so the spoken
+// title does not latch onto early body words. Words with no match
+// (expanded numbers, dates) stay unmapped and simply do not
 // highlight.
+//
+// A heading or pull quote can repeat a body phrase, so a bare
+// first triple match can lock onto the wrong copy and paint
+// identical text in the wrong spot for the rest of the article
+// (#467). Two guards: the anchor picks the body copy whose
+// following words keep matching longest, and after a run of
+// missed words (an unspoken block past the lookahead) the walk
+// locks on again at the next matching phrase. Native mirrors
+// this in CommonplaceKit `mapTtsWordsToBody`; keep them in step.
 
 interface DomToken {
   norm: string
@@ -71,37 +80,98 @@ function mapWordsToBody(
     if (norm) tokens.push({ norm, start: match.index, end: match.index + match[0].length })
   }
   const spoken = words.map(w => normToken(w.w))
-  const mapping: Array<{ start: number; end: number } | null> = words.map(() => null)
+  return mapSpokenToTokens(spoken, tokens)
+}
 
-  // Anchor: first i (spoken) / j (body) with three consecutive matches.
-  let anchorI = -1
-  let anchorJ = -1
-  outer: for (let i = 0; i + 2 < spoken.length; i++) {
-    if (!spoken[i]) continue
-    for (let j = 0; j + 2 < tokens.length; j++) {
+// Pure core of the mapping (exported for tests): normalized
+// spoken words against normalized body tokens with offsets.
+export function mapSpokenToTokens(
+  spoken: string[],
+  tokens: DomToken[],
+): Array<{ start: number; end: number } | null> {
+  const mapping: Array<{ start: number; end: number } | null> = spoken.map(() => null)
+
+  // How far spoken[i...] and tokens[j...] agree word for word
+  // (capped; only used to tell duplicate copies apart).
+  const forwardRun = (i: number, j: number) => {
+    let run = 0
+    while (
+      run < 16 &&
+      i + run < spoken.length &&
+      j + run < tokens.length &&
+      spoken[i + run] &&
+      tokens[j + run].norm === spoken[i + run]
+    ) {
+      run++
+    }
+    return run
+  }
+
+  // Best body position at or after `from` where the spoken
+  // triple at i matches, judged by the run that follows it —
+  // a repeated heading diverges fast, the real copy does not.
+  const bestAnchor = (i: number, from: number, limit: number): number => {
+    if (i + 2 >= spoken.length || !spoken[i]) return -1
+    let bestJ = -1
+    let bestRun = -1
+    const end = Math.min(tokens.length - 2, from + limit)
+    for (let j = from; j < end; j++) {
       if (
         tokens[j].norm === spoken[i] &&
         tokens[j + 1].norm === spoken[i + 1] &&
         tokens[j + 2].norm === spoken[i + 2]
       ) {
-        anchorI = i
-        anchorJ = j
-        break outer
+        const run = forwardRun(i, j)
+        if (run > bestRun) {
+          bestJ = j
+          bestRun = run
+        }
       }
+    }
+    return bestJ
+  }
+
+  let anchorI = -1
+  let anchorJ = -1
+  for (let i = 0; i + 2 < spoken.length; i++) {
+    const j = bestAnchor(i, 0, tokens.length)
+    if (j >= 0) {
+      anchorI = i
+      anchorJ = j
+      break
     }
   }
   if (anchorI < 0) return mapping
 
   let j = anchorJ
+  let misses = 0
   for (let i = anchorI; i < spoken.length; i++) {
     if (!spoken[i]) continue
     // Look ahead a few body tokens: punctuation-only or image-caption
     // tokens in the body have no spoken counterpart, and vice versa.
+    let matched = false
     for (let look = 0; look <= 5 && j + look < tokens.length; look++) {
       if (tokens[j + look].norm === spoken[i]) {
         mapping[i] = { start: tokens[j + look].start, end: tokens[j + look].end }
         j = j + look + 1
+        matched = true
         break
+      }
+    }
+    if (matched) {
+      misses = 0
+      continue
+    }
+    misses++
+    if (misses >= 4) {
+      // Lost sync (unspoken block, wrong copy): lock on again
+      // at the next matching phrase instead of leaving the
+      // rest of the article unmapped.
+      const found = bestAnchor(i, j, 250)
+      if (found >= 0) {
+        mapping[i] = { start: tokens[found].start, end: tokens[found].end }
+        j = found + 1
+        misses = 0
       }
     }
   }
