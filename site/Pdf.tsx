@@ -9,7 +9,16 @@ import type { PDFDocumentProxy } from 'pdfjs-dist'
 import { version as pdfjsVersion } from 'pdfjs-dist/package.json'
 import * as db from './Database'
 import type { PdfFileRecord, PdfHighlight } from './Database'
-import { cleanQuote, highlightAtPoint, normalizeRects } from './pdfSelection'
+import {
+  appendPieceText,
+  cleanQuote,
+  exciseAppended,
+  groupHighlightsByNote,
+  highlightAtPoint,
+  isSelectionDuplicate,
+  normalizeRects,
+} from './pdfSelection'
+import type { PinPiece } from './pdfSelection'
 import {
   clampPage,
   findMatchesOnPage,
@@ -29,7 +38,9 @@ pdfjs.GlobalWorkerOptions.workerSrc = `/pdf.worker.min.${pdfjsVersion}.js`
 // How long the post-highlight bar stays up untouched, as in the
 // article reader. Any interaction cancels the idle dismiss.
 const BAR_IDLE_MS = 15000
-const MAX_PAGE_WIDTH = 900
+// Reading column, not full width: fit-width means this cap,
+// centered with backdrop either side. Zoom can exceed it.
+const MAX_PAGE_WIDTH = 760
 const MIN_ZOOM = 0.6
 const MAX_ZOOM = 2.5
 
@@ -58,6 +69,7 @@ function PdfPage(props: {
   flashRects: db.PdfRect[]
   searchRects: db.PdfRect[]
   flashKey: number
+  ocrRect: db.PdfRect | null
 }) {
   const { doc, pageNumber, cssWidth, highlights } = props
   const rootRef = useRef<HTMLDivElement | null>(null)
@@ -115,7 +127,7 @@ function PdfPage(props: {
         canvasContext: context,
         viewport,
         transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined,
-      } as any)
+      })
       textContainer.replaceChildren()
       const layer = new pdfjs.TextLayer({
         textContentSource: page.streamTextContent(),
@@ -161,6 +173,7 @@ function PdfPage(props: {
               key={`${highlight._id}-${i}`}
               className={
                 'pdf-highlight-rect' +
+                (highlight.kind === 'ocr' ? ' pdf-highlight-ocr' : '') +
                 (String(highlight._id).startsWith('temp-')
                   ? ' pdf-highlight-pending'
                   : '')
@@ -211,6 +224,18 @@ function PdfPage(props: {
           ))}
         </div>
       ) : null}
+      {props.ocrRect ? (
+        <div
+          className="pdf-ocr-select-rect"
+          aria-hidden="true"
+          style={{
+            left: `${props.ocrRect.x * 100}%`,
+            top: `${props.ocrRect.y * 100}%`,
+            width: `${props.ocrRect.w * 100}%`,
+            height: `${props.ocrRect.h * 100}%`,
+          }}
+        />
+      ) : null}
       <div ref={textRef} className="textLayer pdf-text-layer" />
       <span className="pdf-page-number">{pageNumber}</span>
     </div>
@@ -255,6 +280,26 @@ function Pdf(props: any) {
     key: number
   } | null>(null)
   const [noTextLayer, setNoTextLayer] = useState(false)
+  const [ocrMode, setOcrMode] = useState(false)
+  const [ocrDrag, setOcrDrag] = useState<{
+    page: number
+    rect: db.PdfRect
+  } | null>(null)
+  const [ocrBusy, setOcrBusy] = useState(false)
+  const [ocrFailed, setOcrFailed] = useState<{
+    page: number
+    rect: db.PdfRect
+    noteId?: string
+    message: string
+  } | null>(null)
+  const [ocrText, setOcrText] = useState('')
+  // Pin-to-append: while pinned, selections and OCR captures append
+  // to this one Note (cross-page / cross-column quotes).
+  const [pinned, setPinned] = useState<{
+    noteId: string
+    text: string
+    pieces: PinPiece[]
+  } | null>(null)
   const [resumedPage, setResumedPage] = useState(0)
 
   const pagesRef = useRef<HTMLDivElement | null>(null)
@@ -274,6 +319,26 @@ function Pdf(props: any) {
   const textCacheRef = useRef<Map<number, SearchItem[]>>(new Map())
   const searchRunRef = useRef(0)
   const restoredRef = useRef(false)
+  const ocrDragRef = useRef<{
+    page: number
+    startX: number
+    startY: number
+    rect: db.PdfRect
+    // Page bounds at drag start: pointer capture retargets move
+    // events to the container, so the page element cannot be
+    // re-found from event.target during the drag.
+    bounds: { left: number; top: number; width: number; height: number }
+  } | null>(null)
+  const ocrBlobRef = useRef<Blob | null>(null)
+  const pinnedRef = useRef(pinned)
+  pinnedRef.current = pinned
+  const panelCycleRef = useRef<Map<string, number>>(new Map())
+  const lastSelectionRef = useRef<{
+    page: number
+    quote: string
+    rects: db.PdfRect[]
+    at: number
+  } | null>(null)
   const currentPageRef = useRef(1)
   currentPageRef.current = currentPage
   const pageCountRef = useRef(0)
@@ -607,16 +672,24 @@ function Pdf(props: any) {
   }, [])
 
   const openBar = useCallback((highlight: PdfHighlight, isNew: boolean) => {
-    setTake(highlight.take || '')
-    savedTakeRef.current = highlight.take || ''
-    setNoteIdeas(highlight.ideas || [])
-    setNotePiles(highlight.piles || [])
+    setOcrText(highlight.kind === 'ocr' ? highlight.quote || '' : '')
+    // Appending to the pinned note: its take/ideas/piles carry over
+    // (the new anchor response does not repeat them).
+    const appending =
+      pinnedRef.current && highlight.note === pinnedRef.current.noteId
+    if (!appending || highlight.take) {
+      setTake(highlight.take || '')
+      savedTakeRef.current = highlight.take || ''
+    }
+    if (!appending || highlight.ideas) setNoteIdeas(highlight.ideas || [])
+    if (!appending || highlight.piles) setNotePiles(highlight.piles || [])
     barTouchedRef.current = false
     setActive({ highlight, isNew })
   }, [])
 
   const dismissBar = useCallback(() => {
     void flushTake()
+    setPinned(null)
     setActive(null)
     setTake('')
     savedTakeRef.current = ''
@@ -624,6 +697,282 @@ function Pdf(props: any) {
     setNotePiles([])
     barTouchedRef.current = false
   }, [flushTake])
+
+  // Pin the active (or a panel) annotation's Note: further
+  // selections/OCR append to it. Pieces are rebuilt from the note's
+  // existing marks so pinning an old note works after reload.
+  const pinNote = useCallback(async (highlight: PdfHighlight) => {
+    if (!highlight.note) return
+    const group =
+      groupHighlightsByNote(highlightsRef.current).find(
+        g => g.note === String(highlight.note),
+      )?.pieces || [highlight]
+    let text = group.map(g => g.quote).filter(Boolean).join('\n\n')
+    try {
+      const response = await db.getInfo(db.types.note, highlight.note)
+      const note = response.data?.data ?? response.data ?? {}
+      if (typeof note.text === 'string' && note.text) text = note.text
+      if (note.take) {
+        setTake(note.take)
+        savedTakeRef.current = note.take
+      }
+    } catch {}
+    const pieces: PinPiece[] = []
+    let built = ''
+    group.forEach((pieceHighlight, i) => {
+      if (i === 0) {
+        built = pieceHighlight.quote || ''
+        pieces.push({
+          highlightId: pieceHighlight._id,
+          page: pieceHighlight.page,
+          quote: pieceHighlight.quote || '',
+          kind: pieceHighlight.kind,
+          appended: '',
+        })
+      } else {
+        const { text: next, appended } = appendPieceText(
+          built,
+          pieceHighlight.quote || '',
+          pieceHighlight.page,
+          group[i - 1].page,
+        )
+        built = next
+        pieces.push({
+          highlightId: pieceHighlight._id,
+          page: pieceHighlight.page,
+          quote: pieceHighlight.quote || '',
+          kind: pieceHighlight.kind,
+          appended: pieceHighlight.quote ? appended : '',
+        })
+      }
+    })
+    setPinned({ noteId: String(highlight.note), text, pieces })
+    showToast({
+      kind: 'info',
+      message:
+        'Pinned. Selections and OCR captures now append to this note, on any page.',
+    })
+  }, [])
+
+  const unpin = useCallback(() => setPinned(null), [])
+
+  // --- OCR region select -------------------------------------------
+  // Drag a rectangle on a page; the region is re-rendered from the
+  // PDF at high resolution, attached as an image to a new Note, and
+  // read by the existing auto-OCR on upload. The anchor (kind 'ocr')
+  // makes it a mark + panel entry like any highlight. This is the
+  // path for scans, figures, and broken text layers.
+  const cropPageRegion = useCallback(
+    async (pageNumber: number, rect: db.PdfRect): Promise<Blob> => {
+      if (!doc) throw new Error('PDF not loaded')
+      const page = await doc.getPage(pageNumber)
+      const base = page.getViewport({ scale: 1 })
+      // Aim for a ~1600px-wide crop, 2-4x the PDF's own points.
+      let scale = Math.min(
+        4,
+        Math.max(2, 1600 / Math.max(1, rect.w * base.width)),
+      )
+      const maxPixels = 16_000_000
+      while (base.width * scale * (base.height * scale) > maxPixels) {
+        scale *= 0.8
+      }
+      const viewport = page.getViewport({ scale })
+      const full = document.createElement('canvas')
+      full.width = Math.floor(viewport.width)
+      full.height = Math.floor(viewport.height)
+      const fullCtx = full.getContext('2d')
+      if (!fullCtx) throw new Error('Canvas unavailable')
+      fullCtx.fillStyle = '#fff'
+      fullCtx.fillRect(0, 0, full.width, full.height)
+      await page.render({ canvas: full, canvasContext: fullCtx, viewport })
+        .promise
+      const crop = document.createElement('canvas')
+      crop.width = Math.max(1, Math.round(rect.w * full.width))
+      crop.height = Math.max(1, Math.round(rect.h * full.height))
+      const cropCtx = crop.getContext('2d')
+      if (!cropCtx) throw new Error('Canvas unavailable')
+      cropCtx.drawImage(
+        full,
+        rect.x * full.width,
+        rect.y * full.height,
+        crop.width,
+        crop.height,
+        0,
+        0,
+        crop.width,
+        crop.height,
+      )
+      const blob = await new Promise<Blob | null>(resolve =>
+        crop.toBlob(resolve, 'image/png'),
+      )
+      if (!blob) throw new Error('Could not encode the cropped image')
+      return blob
+    },
+    [doc],
+  )
+
+  const captureOcr = useCallback(
+    async (
+      pageNumber: number,
+      rect: db.PdfRect,
+      retry?: { noteId?: string; blob?: Blob },
+    ) => {
+      const workId = pdf?.workRecords?.[0]?._id
+      if (!workId) return
+      setOcrBusy(true)
+      setOcrFailed(null)
+      const pin = pinnedRef.current
+      let noteId = retry?.noteId || pin?.noteId
+      try {
+        const blob = retry?.blob || (await cropPageRegion(pageNumber, rect))
+        ocrBlobRef.current = blob
+        if (!noteId) {
+          const note = await db.createNoteForWorkPage(workId, pageNumber)
+          if (!note?._id) throw new Error('Note was not created')
+          noteId = note._id
+        }
+        if (!noteId) throw new Error('Note was not created')
+        // Upload triggers auto-OCR server-side; the returned note
+        // carries the read text.
+        const response = await db.addImageToNote(
+          noteId,
+          blob,
+          `pdf-page-${pageNumber}.png`,
+        )
+        const note = response.data?.data?.newNote ?? response.data?.newNote
+        let text = (note?.text || '').trim()
+        let appendedText: { text: string; appended: string } | null = null
+        if (pin) {
+          // Auto-OCR may not write over the pinned note's existing
+          // text. Recover what it read: either the upload appended
+          // it, or ask for the images' OCR text directly (the new
+          // image is last).
+          if (text.startsWith(pin.text) && text.length > pin.text.length) {
+            text = text.slice(pin.text.length).trim()
+          } else if (text === pin.text.trim() || !text) {
+            const all = (await db.ocrNoteText(noteId).catch(() => '')).trim()
+            const chunks = all.split(/\n\n+/).filter(Boolean)
+            text = chunks.length ? chunks[chunks.length - 1].trim() : ''
+          }
+          if (text) {
+            appendedText = appendPieceText(
+              pin.text,
+              text,
+              pageNumber,
+              pin.pieces[pin.pieces.length - 1]?.page ?? null,
+            )
+            await db.updateRecord(db.types.note, pin.noteId, {
+              text: appendedText.text,
+            })
+          }
+        }
+        const { highlight } = await db.createPdfHighlight(id, {
+          page: pageNumber,
+          rects: [rect],
+          quote: text,
+          kind: 'ocr',
+          noteId,
+          workId,
+          piece: pin ? pin.pieces.length : undefined,
+        })
+        if (!highlight) throw new Error('OCR mark was not saved')
+        setHighlights(prev => [
+          ...prev.filter(h => h._id !== highlight._id),
+          highlight,
+        ])
+        ocrBlobRef.current = null
+        if (pin) {
+          setPinned({
+            noteId: pin.noteId,
+            text: appendedText ? appendedText.text : pin.text,
+            pieces: [
+              ...pin.pieces,
+              {
+                highlightId: highlight._id,
+                page: pageNumber,
+                quote: text,
+                kind: 'ocr',
+                appended: appendedText ? appendedText.appended : '',
+              },
+            ],
+          })
+        }
+        openBar(highlight, true)
+        if (!text) {
+          showToast({
+            kind: 'error',
+            message:
+              'OCR read no text. The image note is saved; retry from the bar.',
+          })
+        }
+      } catch (error: any) {
+        setOcrFailed({
+          page: pageNumber,
+          rect,
+          noteId,
+          message:
+            error?.response?.data?.message ||
+            error?.message ||
+            'OCR capture failed.',
+        })
+      } finally {
+        setOcrBusy(false)
+      }
+    },
+    [pdf, cropPageRegion, id, openBar],
+  )
+
+  // Retry OCR on the active OCR highlight's note image.
+  const retryActiveOcr = useCallback(async () => {
+    const current = activeRef.current
+    if (!current?.highlight.note) return
+    setOcrBusy(true)
+    try {
+      const text = (await db.retryNoteOcr(current.highlight.note)).trim()
+      if (text) {
+        setOcrText(text)
+        setHighlights(prev =>
+          prev.map(h =>
+            h._id === current.highlight._id ? { ...h, quote: text } : h,
+          ),
+        )
+        setActive({
+          ...current,
+          highlight: { ...current.highlight, quote: text },
+        })
+      } else {
+        showToast({
+          kind: 'error',
+          message: 'OCR still read no text. The image note is saved.',
+        })
+      }
+    } catch {
+      showToast({ kind: 'error', message: 'OCR retry failed.' })
+    } finally {
+      setOcrBusy(false)
+    }
+  }, [])
+
+  const saveOcrText = useCallback(async () => {
+    const current = activeRef.current
+    if (!current?.highlight.note || current.highlight.kind !== 'ocr') return
+    const text = ocrText.trim()
+    if (text === (current.highlight.quote || '')) return
+    try {
+      await db.updateRecord(db.types.note, current.highlight.note, { text })
+      setHighlights(prev =>
+        prev.map(h =>
+          h._id === current.highlight._id ? { ...h, quote: text } : h,
+        ),
+      )
+      setActive({
+        ...current,
+        highlight: { ...current.highlight, quote: text },
+      })
+    } catch {
+      // Toasted by the Database interceptor.
+    }
+  }, [ocrText])
 
   const createHighlight = useCallback(
     async (pending: PendingHighlight) => {
@@ -640,15 +989,56 @@ function Pdf(props: any) {
         quote: pending.quote,
       }
       setHighlights(prev => [...prev, temp])
+      const pin = pinnedRef.current
+      let appendedText: { text: string; appended: string } | null = null
       try {
-        const { highlight, existed } = await db.createPdfHighlight(id, pending)
+        let highlight: PdfHighlight | null
+        let existed = false
+        if (pin) {
+          // Append to the pinned note: text first (reverted on
+          // failure), then the new mark linked to the same Note.
+          appendedText = appendPieceText(
+            pin.text,
+            pending.quote,
+            pending.page,
+            pin.pieces[pin.pieces.length - 1]?.page ?? null,
+          )
+          await db.updateRecord(db.types.note, pin.noteId, {
+            text: appendedText.text,
+          })
+          const result = await db.createPdfHighlight(id, {
+            ...pending,
+            noteId: pin.noteId,
+            piece: pin.pieces.length,
+          })
+          highlight = result.highlight
+          existed = result.existed
+        } else {
+          const result = await db.createPdfHighlight(id, pending)
+          highlight = result.highlight
+          existed = result.existed
+        }
         window.getSelection()?.removeAllRanges()
         if (!highlight) throw new Error('Highlight was not saved.')
         setHighlights(prev => [
           ...prev.filter(h => h._id !== temp._id && h._id !== highlight._id),
           highlight,
         ])
-        if (existed) {
+        if (pin && appendedText) {
+          const piece: PinPiece = {
+            highlightId: highlight._id,
+            page: pending.page,
+            quote: pending.quote,
+            kind: 'text',
+            appended: appendedText.appended,
+          }
+          setPinned({
+            noteId: pin.noteId,
+            text: appendedText.text,
+            pieces: [...pin.pieces, piece],
+          })
+          openBar(highlight, true)
+        } else if (existed) {
           // Same passage already highlighted: open it, no new Note.
           const known = highlightsRef.current.find(h => h._id === highlight._id)
           openBar(known || highlight, false)
@@ -656,6 +1046,12 @@ function Pdf(props: any) {
           openBar(highlight, true)
         }
       } catch {
+        if (pin && appendedText) {
+          // Anchor failed after the text append: put the text back.
+          db.updateRecord(db.types.note, pin.noteId, {
+            text: pin.text,
+          }).catch(() => {})
+        }
         setHighlights(prev => prev.filter(h => h._id !== temp._id))
         setFailed(pending)
       } finally {
@@ -692,11 +1088,29 @@ function Pdf(props: any) {
     if (rects.length === 0) return
     const key = `${page}\u0000${quote}\u0000${JSON.stringify(rects)}`
     if (handledKeyRef.current === key) return
+    // Touch selection growing after lift: same passage, moments
+    // later, bigger. Not a second highlight.
+    if (
+      isSelectionDuplicate(
+        lastSelectionRef.current,
+        { page, quote, rects },
+        Date.now(),
+      )
+    ) {
+      handledKeyRef.current = key
+      window.getSelection()?.removeAllRanges()
+      return
+    }
     handledKeyRef.current = key
+    lastSelectionRef.current = { page, quote, rects, at: Date.now() }
     const existing = highlightsRef.current.find(
       h => h.page === page && h.quote === quote,
     )
-    if (existing) {
+    if (
+      existing &&
+      (!pinnedRef.current ||
+        String(existing.note) === pinnedRef.current.noteId)
+    ) {
       window.getSelection()?.removeAllRanges()
       openBar(existing, false)
       return
@@ -718,7 +1132,11 @@ function Pdf(props: any) {
   )
 
   useEffect(() => {
-    const onSelectionChange = () => scheduleSettle(500)
+    const onSelectionChange = () => {
+      // A collapsed selection re-arms the same passage for later.
+      if (window.getSelection()?.isCollapsed) handledKeyRef.current = null
+      scheduleSettle(500)
+    }
     document.addEventListener('selectionchange', onSelectionChange)
     return () => {
       document.removeEventListener('selectionchange', onSelectionChange)
@@ -731,6 +1149,52 @@ function Pdf(props: any) {
   const deleteActive = useCallback(async () => {
     const current = activeRef.current
     if (!current) return
+    const pin = pinnedRef.current
+    // One piece of a pinned multi-mark note: remove only that mark
+    // and excise exactly its appended text. The note and the other
+    // pieces stay; pinning continues on the remaining last piece.
+    if (
+      pin &&
+      String(current.highlight.note) === pin.noteId &&
+      pin.pieces.length > 1
+    ) {
+      const piece = pin.pieces.find(
+        pc => pc.highlightId === current.highlight._id,
+      )
+      try {
+        await db.deletePdfHighlight(id, current.highlight._id, {
+          keepNote: true,
+        })
+        const nextText = piece
+          ? exciseAppended(pin.text, piece.appended)
+          : pin.text
+        if (nextText !== pin.text) {
+          await db.updateRecord(db.types.note, pin.noteId, {
+            text: nextText,
+          })
+        }
+        const pieces = pin.pieces.filter(
+          pc => pc.highlightId !== current.highlight._id,
+        )
+        setPinned({ noteId: pin.noteId, text: nextText, pieces })
+        setHighlights(prev =>
+          prev.filter(h => h._id !== current.highlight._id),
+        )
+        handledKeyRef.current = null
+        const remaining = highlightsRef.current.find(
+          h => h._id === pieces[pieces.length - 1]?.highlightId,
+        )
+        if (remaining) openBar(remaining, true)
+        else setActive(null)
+        showToast({
+          kind: 'success',
+          message: 'Last piece removed. Note kept, still pinned.',
+        })
+      } catch {
+        // Toasted by the Database interceptor; bar stays for retry.
+      }
+      return
+    }
     try {
       await db.deletePdfHighlight(id, current.highlight._id)
     } catch {
@@ -739,6 +1203,9 @@ function Pdf(props: any) {
     }
     setHighlights(prev => prev.filter(h => h._id !== current.highlight._id))
     handledKeyRef.current = null
+    if (pin && String(current.highlight.note) === pin.noteId) {
+      setPinned(null)
+    }
     setActive(null)
     setTake('')
     savedTakeRef.current = ''
@@ -748,7 +1215,7 @@ function Pdf(props: any) {
       kind: 'success',
       message: current.isNew ? 'Highlight undone.' : 'Highlight deleted.',
     })
-  }, [id])
+  }, [id, openBar])
 
   // Cmd/Ctrl+Z undoes a just-made highlight while the bar is up;
   // Escape dismisses. Same as the article reader.
@@ -780,12 +1247,12 @@ function Pdf(props: any) {
   }, [active, failed, deleteActive, dismissBar])
 
   useEffect(() => {
-    if (!active) return
+    if (!active || pinned) return
     const timer = window.setTimeout(() => {
       if (!barTouchedRef.current) dismissBar()
     }, BAR_IDLE_MS)
     return () => window.clearTimeout(timer)
-  }, [active, dismissBar])
+  }, [active, pinned, dismissBar])
 
   // Ideas/piles on the highlight's Note, same pill ops as the
   // article reader. Optimistic; reverted if the server refuses.
@@ -841,7 +1308,90 @@ function Pdf(props: any) {
     }
   }
 
+  const pagePoint = (event: React.PointerEvent) => {
+    const pageElement = (event.target as Element).closest?.(
+      '.pdf-page',
+    ) as HTMLElement | null
+    if (!pageElement) return null
+    const bounds = pageElement.getBoundingClientRect()
+    return {
+      pageElement,
+      page: Number(pageElement.dataset.page),
+      x: Math.min(1, Math.max(0, (event.clientX - bounds.left) / bounds.width)),
+      y: Math.min(1, Math.max(0, (event.clientY - bounds.top) / bounds.height)),
+    }
+  }
+
+  const onPagesPointerDown = (event: React.PointerEvent) => {
+    if (ocrMode) {
+      const point = pagePoint(event)
+      if (!point?.page) return
+      event.preventDefault()
+      ;(event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId)
+      const rect = { x: point.x, y: point.y, w: 0, h: 0 }
+      const bounds = point.pageElement.getBoundingClientRect()
+      ocrDragRef.current = {
+        page: point.page,
+        startX: point.x,
+        startY: point.y,
+        rect,
+        bounds: {
+          left: bounds.left,
+          top: bounds.top,
+          width: bounds.width,
+          height: bounds.height,
+        },
+      }
+      setOcrDrag({ page: point.page, rect })
+      return
+    }
+    // PDF.js text-layer contract: while selecting, the layer gets
+    // .selecting so its endOfContent spacer covers the page and the
+    // selection cannot jump/grab the whole page past a line end.
+    const layer = (event.target as Element).closest?.('.pdf-text-layer')
+    layer?.classList.add('selecting')
+  }
+
+  const onPagesPointerMove = (event: React.PointerEvent) => {
+    const drag = ocrDragRef.current
+    if (!ocrMode || !drag) return
+    const point = {
+      x: Math.min(
+        1,
+        Math.max(0, (event.clientX - drag.bounds.left) / drag.bounds.width),
+      ),
+      y: Math.min(
+        1,
+        Math.max(0, (event.clientY - drag.bounds.top) / drag.bounds.height),
+      ),
+    }
+    const rect = {
+      x: Math.min(drag.startX, point.x),
+      y: Math.min(drag.startY, point.y),
+      w: Math.abs(point.x - drag.startX),
+      h: Math.abs(point.y - drag.startY),
+    }
+    drag.rect = rect
+    setOcrDrag({ page: drag.page, rect })
+  }
+
+  const onPagesPointerUp = (event: React.PointerEvent) => {
+    document
+      .querySelectorAll('.pdf-text-layer.selecting')
+      .forEach(layer => layer.classList.remove('selecting'))
+    const drag = ocrDragRef.current
+    if (!ocrMode || !drag) return
+    ocrDragRef.current = null
+    setOcrDrag(null)
+    setOcrMode(false)
+    const { page, rect } = drag
+    // Ignore accidental clicks / slivers.
+    if (rect.w < 0.02 || rect.h < 0.008) return
+    void captureOcr(page, rect)
+  }
+
   const onPagesClick = (event: React.MouseEvent) => {
+    if (ocrMode) return
     if (window.getSelection()?.isCollapsed === false) return
     const pageElement = (event.target as Element).closest?.(
       '.pdf-page',
@@ -919,6 +1469,12 @@ function Pdf(props: any) {
           window.scrollBy({ top: -window.innerHeight * 0.4 })
           break
         case 'Escape':
+          if (pinnedRef.current) setPinned(null)
+          if (ocrMode) {
+            setOcrMode(false)
+            ocrDragRef.current = null
+            setOcrDrag(null)
+          }
           setPanel('none')
           setSearchOpen(false)
           break
@@ -961,6 +1517,15 @@ function Pdf(props: any) {
               <span className="pdf-toolbar-author"> · {authorLine}</span>
             ) : null}
           </span>
+          {pinned ? (
+            <span className="pdf-pinned-chip" role="status">
+              Pinned: adding to this note ({pinned.pieces.length}{' '}
+              {pinned.pieces.length === 1 ? 'piece' : 'pieces'})
+              <button className="button compact" onClick={unpin}>
+                Unpin
+              </button>
+            </span>
+          ) : null}
           <span className="pdf-pager">
             <button
               className="button compact"
@@ -1065,6 +1630,14 @@ function Pdf(props: any) {
               Find
             </button>
             <button
+              className={'button compact' + (ocrMode ? ' pdf-tool-on' : '')}
+              title="Drag a rectangle on a page; it is sent for OCR right away and becomes a note"
+              aria-pressed={ocrMode}
+              onClick={() => setOcrMode(!ocrMode)}
+            >
+              Select image for OCR
+            </button>
+            <button
               className="button compact"
               title="Create a note for this page"
               onClick={() => void addPageNote()}
@@ -1166,8 +1739,21 @@ function Pdf(props: any) {
       ) : null}
       {noTextLayer ? (
         <div className="pdf-notice">
-          This PDF has no text layer (likely a scan), so highlighting and
-          find will not work. Paging and page notes still do.
+          This PDF has no text layer (likely a scan), so text highlighting
+          and find will not work. Use{' '}
+          <button
+            className="articles-manage-link"
+            onClick={() => setOcrMode(true)}
+          >
+            Select image for OCR
+          </button>{' '}
+          and drag over a passage to make a note from it.
+        </div>
+      ) : null}
+      {ocrMode ? (
+        <div className="pdf-notice">
+          Drag a rectangle over part of a page. It is sent for OCR right
+          away and becomes a note. Esc cancels.
         </div>
       ) : null}
 
@@ -1204,42 +1790,83 @@ function Pdf(props: any) {
           ) : highlights.length === 0 ? (
             <p className="pdf-panel-empty">
               No highlights yet. Select text in the PDF and it becomes a
-              highlight and a Note at once.
+              highlight and a Note at once. Pin a note to keep adding
+              pieces from other pages or columns to the same note.
             </p>
           ) : (
             <ul className="pdf-panel-list">
-              {[...highlights]
-                .sort((a, b) => a.page - b.page)
-                .map(highlight => (
-                  <li key={highlight._id} className="pdf-annotation">
+              {groupHighlightsByNote(highlights).map(group => {
+                const first = group.pieces[0]
+                const pages = [...new Set(group.pieces.map(pc => pc.page))]
+                const joined = group.pieces
+                  .map(pc => pc.quote)
+                  .filter(Boolean)
+                  .join(' … ')
+                return (
+                  <li key={group.note} className="pdf-annotation">
                     <button
                       className="pdf-panel-item"
-                      onClick={() =>
-                        goToPage(highlight.page, highlight.rects)
+                      title={
+                        group.pieces.length > 1
+                          ? 'Click to cycle through this note’s pieces'
+                          : undefined
                       }
+                      onClick={() => {
+                        const at =
+                          panelCycleRef.current.get(group.note) ?? -1
+                        const next = (at + 1) % group.pieces.length
+                        panelCycleRef.current.set(group.note, next)
+                        const piece = group.pieces[next]
+                        goToPage(piece.page, piece.rects)
+                      }}
                     >
                       <span className="pdf-annotation-page">
-                        p. {highlight.page}
+                        p. {pages.join(', ')}
+                        {group.pieces.length > 1
+                          ? ` · ${group.pieces.length} pieces`
+                          : ''}
                       </span>{' '}
-                      {highlight.quote.length > 160
-                        ? highlight.quote.slice(0, 160) + '…'
-                        : highlight.quote}
-                      {highlight.take ? (
+                      {first.kind === 'ocr' && group.pieces.length === 1
+                        ? 'OCR · '
+                        : ''}
+                      {joined
+                        ? joined.length > 160
+                          ? joined.slice(0, 160) + '…'
+                          : joined
+                        : 'OCR image — no text read'}
+                      {first.take ? (
                         <span className="pdf-annotation-take">
-                          {highlight.take}
+                          {first.take}
                         </span>
                       ) : null}
                     </button>
-                    {highlight.note ? (
+                    {first.note ? (
                       <Link
                         className="pdf-annotation-note"
-                        to={`/note/${highlight.note}`}
+                        to={`/note/${first.note}`}
                       >
                         Note
                       </Link>
-                    ) : null}
+                    ) : null}{' '}
+                    <button
+                      className={
+                        'articles-manage-link' +
+                        (pinned?.noteId === group.note ? ' pdf-tool-on' : '')
+                      }
+                      title="Pin this note and append further selections to it"
+                      onClick={() => {
+                        if (pinned?.noteId === group.note) unpin()
+                        else {
+                          openBar(first, false)
+                          void pinNote(first)
+                        }
+                      }}
+                    >
+                      {pinned?.noteId === group.note ? 'Pinned' : 'Pin'}
+                    </button>
                   </li>
-                ))}
+                )
+              })}
             </ul>
           )}
         </aside>
@@ -1247,10 +1874,14 @@ function Pdf(props: any) {
 
       <div
         ref={pagesRef}
-        className="pdf-pages"
+        className={'pdf-pages' + (ocrMode ? ' pdf-pages-ocr' : '')}
         onMouseUp={() => scheduleSettle(50)}
         onTouchEnd={() => scheduleSettle(300)}
         onClick={onPagesClick}
+        onPointerDown={onPagesPointerDown}
+        onPointerMove={onPagesPointerMove}
+        onPointerUp={onPagesPointerUp}
+        onPointerCancel={onPagesPointerUp}
       >
         {doc && cssWidth > 0
           ? Array.from({ length: pageCount }, (_, i) => i + 1).map(pageNumber => (
@@ -1270,12 +1901,53 @@ function Pdf(props: any) {
                     ? searchMatches[searchIndex].rects
                     : []
                 }
+                ocrRect={
+                  ocrDrag && ocrDrag.page === pageNumber ? ocrDrag.rect : null
+                }
               />
             ))
           : null}
       </div>
 
-      {failed ? (
+      {ocrBusy ? (
+        <div className="article-selection-bar" role="status" aria-label="OCR">
+          <span className="article-highlighted-label">OCR…</span>
+          <span className="article-selection-text">
+            Reading the selected image.
+          </span>
+        </div>
+      ) : ocrFailed ? (
+        <div
+          className="article-selection-bar"
+          role="toolbar"
+          aria-label="OCR failed"
+        >
+          <span>OCR failed.</span>
+          <span className="article-selection-text">
+            {ocrFailed.message}
+            {ocrFailed.noteId
+              ? ' The image note is saved.'
+              : ''}
+          </span>
+          <button
+            className="button compact"
+            onClick={() =>
+              void captureOcr(ocrFailed.page, ocrFailed.rect, {
+                noteId: ocrFailed.noteId,
+                blob: ocrBlobRef.current || undefined,
+              })
+            }
+          >
+            Retry
+          </button>
+          <button
+            className="button compact"
+            onClick={() => setOcrFailed(null)}
+          >
+            Dismiss
+          </button>
+        </div>
+      ) : failed ? (
         <div
           className="article-selection-bar"
           role="toolbar"
@@ -1307,19 +1979,65 @@ function Pdf(props: any) {
           }}
         >
           <span className="article-highlighted-label">
-            Highlighted · p. {active.highlight.page}
+            {active.highlight.kind === 'ocr' ? 'OCR' : 'Highlighted'} · p.{' '}
+            {active.highlight.page}
           </span>
           <button className="button compact" onClick={() => void deleteActive()}>
             {active.isNew ? 'Undo' : 'Delete'}
           </button>
+          {pinned &&
+          String(active.highlight.note) === pinned.noteId ? (
+            <button
+              className="button compact pdf-tool-on"
+              aria-pressed={true}
+              title="Selections and OCR captures append to this note. Click to unpin."
+              onClick={unpin}
+            >
+              Pinned
+            </button>
+          ) : (
+            <button
+              className="button compact"
+              aria-pressed={false}
+              title="Pin this note: keep selecting on any page or column and each piece appends to it"
+              onClick={() => void pinNote(active.highlight)}
+            >
+              Pin
+            </button>
+          )}
           {active.highlight.note ? (
             <Link to={`/note/${active.highlight.note}`}>Note</Link>
           ) : null}
-          <span className="article-selection-text">
-            {active.highlight.quote.length > 90
-              ? active.highlight.quote.slice(0, 90) + '…'
-              : active.highlight.quote}
-          </span>
+          {active.highlight.kind === 'ocr' ? (
+            <>
+              <textarea
+                className="article-take-input pdf-ocr-text"
+                placeholder="OCR read no text. Type it here, or retry OCR."
+                aria-label="OCR text"
+                rows={3}
+                value={ocrText}
+                onChange={event => {
+                  barTouchedRef.current = true
+                  setOcrText(event.target.value)
+                }}
+                onBlur={() => void saveOcrText()}
+              />
+              {!ocrText.trim() ? (
+                <button
+                  className="button compact"
+                  onClick={() => void retryActiveOcr()}
+                >
+                  Retry OCR
+                </button>
+              ) : null}
+            </>
+          ) : (
+            <span className="article-selection-text">
+              {active.highlight.quote.length > 90
+                ? active.highlight.quote.slice(0, 90) + '…'
+                : active.highlight.quote}
+            </span>
+          )}
           <input
             type="text"
             className="article-take-input"
