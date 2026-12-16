@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link, useParams } from 'react-router'
+import { Link, useNavigate, useParams } from 'react-router'
 import * as pdfjs from 'pdfjs-dist'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 // The worker is NOT bundled by Parcel: its optimizer mangles the
@@ -32,6 +32,7 @@ import type { OutlineEntry, SearchItem, SearchMatch } from './pdfReader'
 import IdeasPillList from './IdeasPillList'
 import PilesPillList from './PilesPillList'
 import { showToast } from './Toast'
+import { titleWithNick } from './utils'
 
 pdfjs.GlobalWorkerOptions.workerSrc = `/pdf.worker.min.${pdfjsVersion}.js`
 
@@ -126,6 +127,9 @@ function PdfPage(props: {
         canvas,
         canvasContext: context,
         viewport,
+        // Baked-in annotations (old highlights) must not paint over
+        // the page; Commonplace overlay marks are the record.
+        annotationMode: pdfjs.AnnotationMode.DISABLE,
         transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined,
       })
       textContainer.replaceChildren()
@@ -293,6 +297,10 @@ function Pdf(props: any) {
     message: string
   } | null>(null)
   const [ocrText, setOcrText] = useState('')
+  const [ocrPreview, setOcrPreview] = useState('')
+  const [workPdfs, setWorkPdfs] = useState<PdfFileRecord[]>([])
+  const [workNick, setWorkNick] = useState('')
+  const navigate = useNavigate()
   // Pin-to-append: while pinned, selections and OCR captures append
   // to this one Note (cross-page / cross-column quotes).
   const [pinned, setPinned] = useState<{
@@ -330,6 +338,14 @@ function Pdf(props: any) {
     bounds: { left: number; top: number; width: number; height: number }
   } | null>(null)
   const ocrBlobRef = useRef<Blob | null>(null)
+  const ocrTokenRef = useRef(0)
+  const ocrTextRef = useRef('')
+  const pinIntentRef = useRef(false)
+  const noteIdeasRef = useRef<NotePill[]>([])
+  const notePilesRef = useRef<NotePill[]>([])
+  ocrTextRef.current = ocrText
+  noteIdeasRef.current = noteIdeas
+  notePilesRef.current = notePiles
   const pinnedRef = useRef(pinned)
   pinnedRef.current = pinned
   const panelCycleRef = useRef<Map<string, number>>(new Map())
@@ -344,7 +360,12 @@ function Pdf(props: any) {
   const pageCountRef = useRef(0)
   pageCountRef.current = pageCount
 
-  props.setPageTitle(pdf?.filename || 'PDF')
+  // Page title is the Work, as on the Work/Read pages.
+  props.setPageTitle(
+    pdf?.workRecords?.[0]?.name
+      ? titleWithNick(pdf.workRecords[0].name, workNick)
+      : pdf?.filename || 'PDF',
+  )
 
   useEffect(() => {
     let cancelled = false
@@ -366,6 +387,15 @@ function Pdf(props: any) {
         loadingTask = pdfjs.getDocument({
           url: db.pdfFileUrl(id),
           withCredentials: true,
+          // Runtime assets copied byte-identical by
+          // scripts/copy-pdf-worker.js. Without the wasm decoders,
+          // JBIG2/JPEG2000 scanned pages render blank; without
+          // standard fonts/cMaps, non-embedded fonts drop glyphs.
+          wasmUrl: `/pdfjs-${pdfjsVersion}/wasm/`,
+          standardFontDataUrl: `/pdfjs-${pdfjsVersion}/standard_fonts/`,
+          cMapUrl: `/pdfjs-${pdfjsVersion}/cmaps/`,
+          cMapPacked: true,
+          iccUrl: `/pdfjs-${pdfjsVersion}/iccs/`,
         })
         const loaded = await loadingTask.promise
         if (cancelled) return
@@ -399,6 +429,12 @@ function Pdf(props: any) {
         })().catch(() => {})
         const workId = record.workRecords?.[0]?._id
         if (workId) {
+          db.listPdfsForWork(workId)
+            .then(list => { if (!cancelled) setWorkPdfs(list) })
+            .catch(() => {})
+          db.getWorkNick(workId)
+            .then(r => { if (!cancelled) setWorkNick(r.data?.data?.key || '') })
+            .catch(() => {})
           db.getInfo('work', workId)
             .then(response => {
               const work = response.data?.data ?? response.data ?? {}
@@ -689,6 +725,7 @@ function Pdf(props: any) {
 
   const dismissBar = useCallback(() => {
     void flushTake()
+    setOcrPreview('')
     setPinned(null)
     setActive(null)
     setTake('')
@@ -769,8 +806,8 @@ function Pdf(props: any) {
       const base = page.getViewport({ scale: 1 })
       // Aim for a ~1600px-wide crop, 2-4x the PDF's own points.
       let scale = Math.min(
-        4,
-        Math.max(2, 1600 / Math.max(1, rect.w * base.width)),
+        3,
+        Math.max(2, 1400 / Math.max(1, rect.w * base.width)),
       )
       const maxPixels = 16_000_000
       while (base.width * scale * (base.height * scale) > maxPixels) {
@@ -784,7 +821,7 @@ function Pdf(props: any) {
       if (!fullCtx) throw new Error('Canvas unavailable')
       fullCtx.fillStyle = '#fff'
       fullCtx.fillRect(0, 0, full.width, full.height)
-      await page.render({ canvas: full, canvasContext: fullCtx, viewport })
+      await page.render({ canvas: full, canvasContext: fullCtx, viewport, annotationMode: pdfjs.AnnotationMode.DISABLE })
         .promise
       const crop = document.createElement('canvas')
       crop.width = Math.max(1, Math.round(rect.w * full.width))
@@ -819,57 +856,51 @@ function Pdf(props: any) {
     ) => {
       const workId = pdf?.workRecords?.[0]?._id
       if (!workId) return
-      setOcrBusy(true)
       setOcrFailed(null)
       const pin = pinnedRef.current
+      const token = ++ocrTokenRef.current
       let noteId = retry?.noteId || pin?.noteId
+      // Bar opens on release, before crop/note/OCR: annotate at
+      // once; take/ideas/piles typed now are applied when the
+      // Note exists (queued in state, flushed below).
+      if (!pin) {
+        setTake('')
+        savedTakeRef.current = ''
+        setNoteIdeas([])
+        setNotePiles([])
+      }
+      setOcrText('')
+      setOcrPreview('')
+      setOcrBusy(true)
+      barTouchedRef.current = true
+      setActive({
+        highlight: {
+          _id: 'temp-ocr',
+          note: noteId || '',
+          page: pageNumber,
+          rects: [rect],
+          quote: '',
+          kind: 'ocr',
+        } as PdfHighlight,
+        isNew: true,
+      })
       try {
         const blob = retry?.blob || (await cropPageRegion(pageNumber, rect))
         ocrBlobRef.current = blob
+        setOcrPreview(URL.createObjectURL(blob))
         if (!noteId) {
           const note = await db.createNoteForWorkPage(workId, pageNumber)
           if (!note?._id) throw new Error('Note was not created')
           noteId = note._id
         }
         if (!noteId) throw new Error('Note was not created')
-        // Upload triggers auto-OCR server-side; the returned note
-        // carries the read text.
-        const response = await db.addImageToNote(
-          noteId,
-          blob,
-          `pdf-page-${pageNumber}.png`,
-        )
-        const note = response.data?.data?.newNote ?? response.data?.newNote
-        let text = (note?.text || '').trim()
-        let appendedText: { text: string; appended: string } | null = null
-        if (pin) {
-          // Auto-OCR may not write over the pinned note's existing
-          // text. Recover what it read: either the upload appended
-          // it, or ask for the images' OCR text directly (the new
-          // image is last).
-          if (text.startsWith(pin.text) && text.length > pin.text.length) {
-            text = text.slice(pin.text.length).trim()
-          } else if (text === pin.text.trim() || !text) {
-            const all = (await db.ocrNoteText(noteId).catch(() => '')).trim()
-            const chunks = all.split(/\n\n+/).filter(Boolean)
-            text = chunks.length ? chunks[chunks.length - 1].trim() : ''
-          }
-          if (text) {
-            appendedText = appendPieceText(
-              pin.text,
-              text,
-              pageNumber,
-              pin.pieces[pin.pieces.length - 1]?.page ?? null,
-            )
-            await db.updateRecord(db.types.note, pin.noteId, {
-              text: appendedText.text,
-            })
-          }
-        }
+        // Anchor first, bar immediately: annotate (take/ideas/piles/
+        // pin) while OCR runs in the background. The note exists, so
+        // edits save against it right away.
         const { highlight } = await db.createPdfHighlight(id, {
           page: pageNumber,
           rects: [rect],
-          quote: text,
+          quote: '',
           kind: 'ocr',
           noteId,
           workId,
@@ -880,25 +911,125 @@ function Pdf(props: any) {
           ...prev.filter(h => h._id !== highlight._id),
           highlight,
         ])
-        ocrBlobRef.current = null
         if (pin) {
           setPinned({
             noteId: pin.noteId,
-            text: appendedText ? appendedText.text : pin.text,
+            text: pin.text,
             pieces: [
               ...pin.pieces,
               {
                 highlightId: highlight._id,
                 page: pageNumber,
-                quote: text,
+                quote: '',
                 kind: 'ocr',
-                appended: appendedText ? appendedText.appended : '',
+                appended: '',
               },
             ],
           })
         }
+        if (ocrTokenRef.current !== token) {
+          // Undone while creating: remove the anchor/note again.
+          void db.deletePdfHighlight(id, highlight._id, {
+            keepNote: !!pin,
+          }).catch(() => {})
+          return
+        }
+        const queuedTake = takeRef.current.trim()
+        const queuedIdeas = noteIdeasRef.current
+        const queuedPiles = notePilesRef.current
+        const queuedText = ocrTextRef.current
         openBar(highlight, true)
-        if (!text) {
+        if (queuedText) setOcrText(queuedText)
+        if (queuedTake && !pin) {
+          setTake(queuedTake)
+          savedTakeRef.current = queuedTake
+          void db.updateRecord(db.types.note, noteId, {
+            take: queuedTake,
+          }).catch(() => {})
+        }
+        if (!pin && queuedIdeas.length) setNoteIdeas(queuedIdeas)
+        if (!pin && queuedPiles.length) setNotePiles(queuedPiles)
+        for (const pill of pin ? [] : queuedIdeas) {
+          if (pill._id.startsWith('queued:')) {
+            void db.createAndLinkToRecord('idea', pill.name, db.types.note, noteId).catch(() => {})
+          } else {
+            void db.addLinkToRecord('idea', pill._id, db.types.note, noteId)?.catch(() => {})
+          }
+        }
+        for (const pill of pin ? [] : queuedPiles) {
+          if (pill._id.startsWith('queued:')) {
+            void db.createAndLinkToRecord('pile', pill.name, db.types.note, noteId).catch(() => {})
+          } else {
+            void db.addLinkToRecord('pile', pill._id, db.types.note, noteId)?.catch(() => {})
+          }
+        }
+        if (pinIntentRef.current && !pin) {
+          pinIntentRef.current = false
+          void pinNote(highlight)
+        }
+        setOcrBusy(true)
+        // Background: upload triggers auto-OCR server-side.
+        const response = await db.addImageToNote(
+          noteId,
+          blob,
+          `pdf-page-${pageNumber}.png`,
+        )
+        if (ocrTokenRef.current !== token) return // undone meanwhile
+        const note = response.data?.data?.newNote ?? response.data?.newNote
+        let text = (note?.text || '').trim()
+        const pinNow = pinnedRef.current
+        const isPinPiece = pinNow && pinNow.noteId === noteId && pin
+        if (isPinPiece) {
+          if (text.startsWith(pin.text) && text.length > pin.text.length) {
+            text = text.slice(pin.text.length).trim()
+          } else if (text === pin.text.trim() || !text) {
+            const all = (await db.ocrNoteText(noteId).catch(() => '')).trim()
+            const chunks = all.split(/\n\n+/).filter(Boolean)
+            text = chunks.length ? chunks[chunks.length - 1].trim() : ''
+          }
+        }
+        // Never clobber what he typed while waiting: OCR text is
+        // appended below his text in the box and in the note.
+        const typed = ocrTextRef.current.trim()
+        const finalText = [typed, text].filter(Boolean).join('\n\n')
+        if (finalText) {
+          if (isPinPiece && pinNow) {
+            const appendedText = appendPieceText(
+              pinNow.text,
+              finalText,
+              pageNumber,
+              pinNow.pieces[pinNow.pieces.length - 2]?.page ?? null,
+            )
+            await db.updateRecord(db.types.note, noteId, {
+              text: appendedText.text,
+            })
+            setPinned({
+              noteId,
+              text: appendedText.text,
+              pieces: pinNow.pieces.map(pc =>
+                pc.highlightId === highlight._id
+                  ? { ...pc, quote: finalText, appended: appendedText.appended }
+                  : pc,
+              ),
+            })
+          } else if (typed) {
+            await db.updateRecord(db.types.note, noteId, { text: finalText })
+          }
+          void db.updatePdfHighlightQuote(id, highlight._id, finalText).catch(() => {})
+          setOcrText(finalText)
+          setHighlights(prev =>
+            prev.map(h =>
+              h._id === highlight._id ? { ...h, quote: finalText } : h,
+            ),
+          )
+          setActive(prev =>
+            prev && prev.highlight._id === highlight._id
+              ? { ...prev, highlight: { ...prev.highlight, quote: finalText } }
+              : prev,
+          )
+        }
+        ocrBlobRef.current = null
+        if (!text && !typed) {
           showToast({
             kind: 'error',
             message:
@@ -906,6 +1037,7 @@ function Pdf(props: any) {
           })
         }
       } catch (error: any) {
+        if (ocrTokenRef.current !== token) return
         setOcrFailed({
           page: pageNumber,
           rect,
@@ -916,10 +1048,10 @@ function Pdf(props: any) {
             'OCR capture failed.',
         })
       } finally {
-        setOcrBusy(false)
+        if (ocrTokenRef.current === token) setOcrBusy(false)
       }
     },
-    [pdf, cropPageRegion, id, openBar],
+    [pdf, cropPageRegion, id, openBar, pinNote],
   )
 
   // Retry OCR on the active OCR highlight's note image.
@@ -930,6 +1062,7 @@ function Pdf(props: any) {
     try {
       const text = (await db.retryNoteOcr(current.highlight.note)).trim()
       if (text) {
+        void db.updatePdfHighlightQuote(id, current.highlight._id, text).catch(() => {})
         setOcrText(text)
         setHighlights(prev =>
           prev.map(h =>
@@ -951,15 +1084,42 @@ function Pdf(props: any) {
     } finally {
       setOcrBusy(false)
     }
-  }, [])
+  }, [id])
 
   const saveOcrText = useCallback(async () => {
     const current = activeRef.current
     if (!current?.highlight.note || current.highlight.kind !== 'ocr') return
+    if (ocrBusy) return // arrival appends OCR below typed text and saves
     const text = ocrText.trim()
     if (text === (current.highlight.quote || '')) return
     try {
-      await db.updateRecord(db.types.note, current.highlight.note, { text })
+      const pin = pinnedRef.current
+      const piece = pin?.pieces.find(
+        pc => pc.highlightId === current.highlight._id,
+      )
+      if (pin && piece && String(current.highlight.note) === pin.noteId) {
+        const base = exciseAppended(pin.text, piece.appended)
+        const idx = pin.pieces.indexOf(piece)
+        const { text: next, appended } = appendPieceText(
+          base,
+          text,
+          piece.page,
+          pin.pieces[idx - 1]?.page ?? null,
+        )
+        await db.updateRecord(db.types.note, pin.noteId, { text: next })
+        setPinned({
+          noteId: pin.noteId,
+          text: next,
+          pieces: pin.pieces.map(pc =>
+            pc.highlightId === piece.highlightId
+              ? { ...pc, quote: text, appended }
+              : pc,
+          ),
+        })
+      } else {
+        await db.updateRecord(db.types.note, current.highlight.note, { text })
+      }
+      void db.updatePdfHighlightQuote(id, current.highlight._id, text).catch(() => {})
       setHighlights(prev =>
         prev.map(h =>
           h._id === current.highlight._id ? { ...h, quote: text } : h,
@@ -972,7 +1132,7 @@ function Pdf(props: any) {
     } catch {
       // Toasted by the Database interceptor.
     }
-  }, [ocrText])
+  }, [ocrText, ocrBusy, id])
 
   const createHighlight = useCallback(
     async (pending: PendingHighlight) => {
@@ -1149,6 +1309,13 @@ function Pdf(props: any) {
   const deleteActive = useCallback(async () => {
     const current = activeRef.current
     if (!current) return
+    ocrTokenRef.current += 1
+    setOcrBusy(false)
+    setOcrPreview('')
+    if (current.highlight._id === 'temp-ocr') {
+      setActive(null)
+      return
+    }
     const pin = pinnedRef.current
     // One piece of a pinned multi-mark note: remove only that mark
     // and excise exactly its appended text. The note and the other
@@ -1262,7 +1429,17 @@ function Pdf(props: any) {
     const setValue = kind === 'pile' ? setNotePiles : setNoteIdeas
     return {
       addExisting: (item: { _id?: string; name?: string | null }) => {
-        if (!noteId || !item._id) return
+        if (!item._id) return
+        if (!noteId) {
+          // Note still being created (OCR capture): queue in state,
+          // flushed to the Note when it exists.
+          barTouchedRef.current = true
+          const pill = { _id: item._id, name: item.name || '' }
+          setValue(prev =>
+            prev.some(p => p._id === pill._id) ? prev : [...prev, pill],
+          )
+          return
+        }
         barTouchedRef.current = true
         const pill = { _id: item._id, name: item.name || '' }
         if (value.some(p => p._id === pill._id)) return
@@ -1272,7 +1449,11 @@ function Pdf(props: any) {
         })
       },
       createNew: (name: string) => {
-        if (!noteId) return
+        if (!noteId) {
+          barTouchedRef.current = true
+          setValue(prev => [...prev, { _id: 'queued:' + name, name }])
+          return
+        }
         barTouchedRef.current = true
         db.createAndLinkToRecord(kind, name, db.types.note, noteId)
           .then(response => {
@@ -1517,6 +1698,22 @@ function Pdf(props: any) {
               <span className="pdf-toolbar-author"> · {authorLine}</span>
             ) : null}
           </span>
+          {workPdfs.length > 1 ? (
+            <select
+              className="pdf-switcher"
+              aria-label="PDFs on this work"
+              value={id}
+              onChange={event => navigate(`/pdf/${event.target.value}`)}
+            >
+              {workPdfs.map(p => (
+                <option key={p._id} value={p._id}>
+                  {p.filename}
+                  {p.pageCount ? ` (${p.pageCount} pages)` : ''}
+                  {p._id === id ? ' — current' : ''}
+                </option>
+              ))}
+            </select>
+          ) : null}
           {pinned ? (
             <span className="pdf-pinned-chip" role="status">
               Pinned: adding to this note ({pinned.pieces.length}{' '}
@@ -1764,6 +1961,7 @@ function Pdf(props: any) {
               {panel === 'contents'
                 ? 'Contents'
                 : `Highlights (${highlights.length})`}
+              <span className="pdf-panel-file">{pdf.filename}</span>
             </strong>
             <button
               className="button compact"
@@ -1909,7 +2107,7 @@ function Pdf(props: any) {
           : null}
       </div>
 
-      {ocrBusy ? (
+      {ocrBusy && !active ? (
         <div className="article-selection-bar" role="status" aria-label="OCR">
           <span className="article-highlighted-label">OCR…</span>
           <span className="article-selection-text">
@@ -1979,9 +2177,20 @@ function Pdf(props: any) {
           }}
         >
           <span className="article-highlighted-label">
-            {active.highlight.kind === 'ocr' ? 'OCR' : 'Highlighted'} · p.{' '}
-            {active.highlight.page}
+            {active.highlight.kind === 'ocr'
+              ? ocrBusy
+                ? 'OCR…'
+                : 'OCR'
+              : 'Highlighted'}{' '}
+            · p. {active.highlight.page}
           </span>
+          {active.highlight.kind === 'ocr' && ocrPreview ? (
+            <img
+              className="pdf-ocr-preview"
+              src={ocrPreview}
+              alt="Selected region"
+            />
+          ) : null}
           <button className="button compact" onClick={() => void deleteActive()}>
             {active.isNew ? 'Undo' : 'Delete'}
           </button>
@@ -2000,7 +2209,12 @@ function Pdf(props: any) {
               className="button compact"
               aria-pressed={false}
               title="Pin this note: keep selecting on any page or column and each piece appends to it"
-              onClick={() => void pinNote(active.highlight)}
+              onClick={() => {
+                if (active.highlight._id === 'temp-ocr') {
+                  pinIntentRef.current = true
+                  showToast({ kind: 'info', message: 'Pinning as soon as the note is created.' })
+                } else void pinNote(active.highlight)
+              }}
             >
               Pin
             </button>
@@ -2012,7 +2226,7 @@ function Pdf(props: any) {
             <>
               <textarea
                 className="article-take-input pdf-ocr-text"
-                placeholder="OCR read no text. Type it here, or retry OCR."
+                placeholder={ocrBusy ? "OCR is reading… annotate meanwhile; text lands here." : "OCR read no text. Type it here, or retry OCR."}
                 aria-label="OCR text"
                 rows={3}
                 value={ocrText}
@@ -2022,7 +2236,7 @@ function Pdf(props: any) {
                 }}
                 onBlur={() => void saveOcrText()}
               />
-              {!ocrText.trim() ? (
+              {!ocrText.trim() && !ocrBusy ? (
                 <button
                   className="button compact"
                   onClick={() => void retryActiveOcr()}

@@ -4,6 +4,7 @@ import {
   reqCreatePdfHighlight,
   reqDeletePdf,
   reqDeletePdfHighlight,
+  reqUpdatePdfHighlight,
   reqGetPdf,
   reqGetPdfFile,
   reqListPdfHighlights,
@@ -37,6 +38,7 @@ router.route('/:id/highlights').get(asyncWrapper(reqListPdfHighlights, 200))
 router.route('/:id/highlight').post(asyncWrapper(reqCreatePdfHighlight, 201))
 router
   .route('/:id/highlight/:highlightId')
+  .put(asyncWrapper(reqUpdatePdfHighlight, 200))
   .delete(asyncWrapper(reqDeletePdfHighlight, 200))
 
 router

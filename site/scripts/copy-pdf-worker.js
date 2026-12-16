@@ -19,3 +19,18 @@ const dest = path.join(dist, `pdf.worker.min.${version}.js`)
 fs.mkdirSync(dist, { recursive: true })
 fs.copyFileSync(src, dest)
 console.log(`copied pdf.js worker -> ${path.relative(process.cwd(), dest)}`)
+
+// Same treatment for the runtime asset dirs PDF.js fetches by URL:
+// wasm image decoders (JBIG2/JPEG2000 scanned pages render blank
+// without them), standard fonts (non-embedded Times/Helvetica),
+// cMaps (CID fonts), ICC profiles. Byte-identical copies, versioned
+// path; Pdf.tsx builds the same URLs from the package version.
+for (const dir of ['wasm', 'standard_fonts', 'cmaps', 'iccs']) {
+  const from = path.join(pkgDir, dir)
+  const to = path.join(dist, `pdfjs-${version}`, dir)
+  fs.mkdirSync(to, { recursive: true })
+  for (const name of fs.readdirSync(from)) {
+    fs.copyFileSync(path.join(from, name), path.join(to, name))
+  }
+  console.log(`copied pdf.js ${dir} -> ${path.relative(process.cwd(), to)}`)
+}

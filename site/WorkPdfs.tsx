@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router'
 import * as db from './Database'
 import type { PdfFileRecord } from './Database'
 import { showToast } from './Toast'
@@ -13,7 +12,7 @@ function formatSize(bytes: number): string {
 // PDFs attached to this Work: list, open in the reader, upload by
 // picker or drag-and-drop. Uploading bytes already stored links the
 // existing file instead of duplicating it (server dedupes by hash).
-function WorkPdfs({ workId }: { workId: string }) {
+function WorkPdfs({ workId, onLoad }: { workId: string; onLoad?: (pdfs: PdfFileRecord[]) => void }) {
   const [pdfs, setPdfs] = useState<PdfFileRecord[]>([])
   const [loaded, setLoaded] = useState(false)
   const [uploading, setUploading] = useState(false)
@@ -22,7 +21,9 @@ function WorkPdfs({ workId }: { workId: string }) {
 
   const load = useCallback(async () => {
     try {
-      setPdfs(await db.listPdfsForWork(workId))
+      const list = await db.listPdfsForWork(workId)
+      setPdfs(list)
+      onLoad?.(list)
     } catch {
       // Toasted by the Database interceptor; empty list is the
       // failure mode, upload still works.
@@ -30,7 +31,7 @@ function WorkPdfs({ workId }: { workId: string }) {
     } finally {
       setLoaded(true)
     }
-  }, [workId])
+  }, [workId]) // eslint-disable-line
 
   useEffect(() => {
     void load()
@@ -88,9 +89,6 @@ function WorkPdfs({ workId }: { workId: string }) {
         <ul className="work-pdfs-list">
           {pdfs.map(pdf => (
             <li key={pdf._id} className="work-pdfs-row">
-              <Link className="button compact" to={`/pdf/${pdf._id}`}>
-                Read PDF
-              </Link>
               <span>{pdf.filename}</span>
               <span className="work-pdfs-meta">
                 {[

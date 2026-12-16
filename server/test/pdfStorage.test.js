@@ -44,6 +44,12 @@ describe('pdf storage helpers', () => {
     )
     expect(countPdfPages(pdf)).toBe(2)
     expect(countPdfPages(Buffer.from('%PDF-1.4 compressed'))).toBeNull()
+    // Linearized: page objects duplicated, /Count is the truth.
+    const linearized = Buffer.from(
+      '%PDF-1.6 << /Type /Pages /Count 28 /Kids [] >> ' +
+        '<< /Type /Page >> '.repeat(56),
+    )
+    expect(countPdfPages(linearized)).toBe(28)
   })
 })
 

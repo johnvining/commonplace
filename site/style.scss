@@ -3002,8 +3002,8 @@ mark.search-highlight {
   top: auto; bottom: calc(100% + 4px);
 }
 
-// Distraction-free reader: no sidebar/top bar (App.tsx), column
-// centered in the full width at the same measure.
+// Article reader only: distraction-free, full width (App.tsx).
+// The PDF reader keeps the normal .main max-width column.
 .main-reader { max-width: none; }
 .app-shell-reader { margin-top: 0; }
 .article-highlighted-label { font-weight: 600; }
@@ -3077,17 +3077,18 @@ mark.search-highlight {
   .button { margin: 0; text-decoration: none; white-space: nowrap; }
 }
 .pdf-toolbar-row {
-  display: flex; align-items: center; gap: 8px;
-  padding: 8px 12px; overflow-x: auto; scrollbar-width: none;
-  &::-webkit-scrollbar { display: none; }
+  // Wraps to more rows as the column narrows; nothing hides
+  // behind horizontal scroll.
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 8px 12px;
 }
 .pdf-toolbar-title {
-  color: var(--ink); font-weight: 600; white-space: nowrap;
-  overflow: hidden; text-overflow: ellipsis; max-width: 34vw;
+  color: var(--ink); font-weight: 600;
+  flex: 1 1 220px; min-width: 0;
   a { color: inherit; text-decoration: none; &:hover { text-decoration: underline; } }
 }
 .pdf-toolbar-author { color: var(--muted); font-weight: 400; }
-.pdf-pager, .pdf-tools { display: inline-flex; align-items: center; gap: 4px; }
+.pdf-pager, .pdf-tools { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .pdf-tools { margin-left: auto; }
 .pdf-toolbar .pdf-page-input {
   width: 44px; flex: 0 0 44px; text-align: center; font-family: $main_font;
@@ -3117,16 +3118,24 @@ mark.search-highlight {
   text-align: center; padding: 0 12px 12px;
 }
 .pdf-panel {
-  position: fixed; top: 60px; right: 0; bottom: 0; z-index: 45;
+  // Float outside the normal max-width column when the right margin
+  // can hold it: right margin is (100vw - 1180px)/2 (the .main
+  // column cap in _minimal.scss), panel is 360px
+  // plus a 12px gap from the column edge. Narrower windows clamp to
+  // right: 0 and overlay as before. Never pushes the page column.
+  position: fixed; top: 60px; bottom: 0; z-index: 45;
+  right: max(0px, calc((100vw - 1180px) / 2 - 372px));
   width: min(360px, 92vw); overflow-y: auto;
   background: var(--surface); color: var(--ink);
   border-left: 1px solid var(--hairline);
+  border-right: 1px solid var(--hairline);
   box-shadow: -6px 0 24px rgba(0, 0, 0, 0.18);
   font-family: $main_font; font-size: var(--font-size-md);
 }
 .pdf-panel-head {
   position: sticky; top: 0; display: flex; align-items: center;
   justify-content: space-between; padding: 10px 12px;
+  flex-wrap: wrap; gap: 6px;
   background: var(--surface); border-bottom: 1px solid var(--hairline);
   .button { margin: 0; }
 }
@@ -3247,4 +3256,26 @@ mark.search-highlight {
   padding: 10px 12px; color: var(--muted);
   &.dragging { border-color: var(--accent); color: var(--ink); }
   .button { margin: 0 8px 0 0; }
+}
+
+.pdf-panel-file {
+  display: block; font-weight: 400; color: var(--muted);
+  font-size: var(--font-size-sm); overflow-wrap: anywhere;
+}
+.pdf-switcher {
+  font-family: $main_font; font-size: var(--font-size-sm);
+  background: var(--input-background); color: var(--ink);
+  border: 1px solid var(--hairline); border-radius: 4px;
+  padding: 4px 6px; max-width: 100%;
+}
+.pdf-ocr-preview {
+  max-height: 72px; max-width: 180px; object-fit: contain;
+  border: 1px solid var(--hairline); border-radius: 4px;
+  background: #fff;
+}
+
+.work-reading-row {
+  display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+  margin: 2px 0 8px;
+  .button { margin: 0; text-decoration: none; }
 }

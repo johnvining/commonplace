@@ -62,6 +62,24 @@ export function pdfPathForHash(root: string, sha256: string): string {
 // viewer reports the true count after opening the file).
 export function countPdfPages(bytes: Buffer): number | null {
   const text = bytes.toString('latin1')
+  // The page tree root declares /Count. Counting /Type /Page
+  // objects double-counts linearized files (the Jacobs scan:
+  // 56 counted, 28 real). Take the largest /Count on a /Pages
+  // node; fall back to object counting only if none is readable
+  // (compressed object streams), and the viewer corrects it on
+  // first open either way.
+  let best: number | null = null
+  const patterns = [
+    /\/Type\s*\/Pages\b[^>]*?\/Count\s+(\d+)/g,
+    /\/Count\s+(\d+)[^>]*?\/Type\s*\/Pages\b/g,
+  ]
+  for (const pattern of patterns) {
+    for (const match of text.matchAll(pattern)) {
+      const n = Number(match[1])
+      if (n > 0 && (best === null || n > best)) best = n
+    }
+  }
+  if (best !== null) return best
   const matches = text.match(/\/Type\s*\/Page(?![a-zA-Z])/g)
   return matches && matches.length > 0 ? matches.length : null
 }

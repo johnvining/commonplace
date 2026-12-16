@@ -870,6 +870,16 @@ export async function createPdfHighlight(
   }
 }
 
+export async function updatePdfHighlightQuote(
+  id: string,
+  highlightId: string,
+  quote: string,
+) {
+  return axios.put(url_api + 'pdf/' + id + '/highlight/' + highlightId, {
+    quote,
+  })
+}
+
 // Deletes the anchor and, by default, the Note it created (undo /
 // delete). keepNote removes only the mark (pin-to-append undo of one
 // piece of a multi-mark note).

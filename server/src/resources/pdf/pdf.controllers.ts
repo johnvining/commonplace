@@ -418,6 +418,26 @@ export const reqCreatePdfHighlight = async (req: Request, res: Response) => {
   return { highlight, note: { _id: note._id }, existed: false }
 }
 
+// PUT /pdf/:id/highlight/:highlightId { quote } — OCR anchors are
+// created before the text is read; this fills the quote in when it
+// arrives (or when he edits it in the bar).
+export const reqUpdatePdfHighlight = async (req: Request) => {
+  const pdf = await getPdfOr404(req.params.id)
+  const highlight = (pdf.highlights ?? []).find(
+    (h) => String(h._id) === String(req.params.highlightId)
+  )
+  if (!highlight) throw httpError(404, 'Highlight not found')
+  const quote = typeof req.body?.quote === 'string' ? req.body.quote : null
+  if (quote === null || quote.length > 20000) {
+    throw httpError(400, 'quote must be a string')
+  }
+  await PdfFile.updateOne(
+    { _id: pdf._id, 'highlights._id': highlight._id },
+    { $set: { 'highlights.$.quote': quote } }
+  )
+  return { highlight: { ...highlight, quote } }
+}
+
 // DELETE /pdf/:id/highlight/:highlightId — removes the anchor and,
 // by default, the Note it created (undo and delete are the same act
 // here). ?deleteNote=0 keeps the Note, removing only the mark. The

@@ -64,6 +64,7 @@ function Work(props: any) {
   const [nick, setNick] = useState<any>()
   const [notesRefreshKey, setNotesRefreshKey] = useState(0)
   const [scans, setScans] = useState<any[]>([])
+  const [workPdfs, setWorkPdfs] = useState<any[]>([])
   const [scansLoaded, setScansLoaded] = useState(false)
   const [searchParams, setSearchParams] = useSearchParams()
   const scanParamHandled = useRef('')
@@ -565,6 +566,30 @@ function Work(props: any) {
                 </div>
               ) : (
                 <>
+                  {/* Reading first: article text, PDFs, notes.
+                      One click each, only what exists. */}
+                  <div className="work-reading-row">
+                    <ReadArticleLink workId={id} />
+                    {workPdfs.map((pdf: any) => (
+                      <Link
+                        key={pdf._id}
+                        className="button compact"
+                        to={`/pdf/${pdf._id}`}
+                        title={pdf.filename}
+                      >
+                        {workPdfs.length > 1
+                          ? 'Read PDF: ' + pdf.filename
+                          : 'Read PDF'}
+                      </Link>
+                    ))}
+                    <TopLevelStandardButton
+                      name="Read notes"
+                      shortcut="r"
+                      onClick={() => {
+                        navigate('/read/' + id)
+                      }}
+                    />
+                  </div>
                   <TopLevelStandardButtonContainer className="top-level-toolbar">
                     <TopLevelStarButton
                       type="work"
@@ -602,14 +627,6 @@ function Work(props: any) {
                     <TopLevelStandardButton name="Delete" shortcut="#" onClick={deleteWork} />
                   </TopLevelStandardButtonContainer>
                   <TopLevelStandardButtonContainer className="top-level-toolbar">
-                    <TopLevelStandardButton
-                      name="Read notes"
-                      shortcut="r"
-                      onClick={() => {
-                        navigate('/read/' + id)
-                      }}
-                    />
-                    <ReadArticleLink workId={id} />
                     <TopLevelStandardButton
                       name="Add Note"
                       shortcut="Ctrl+N"
@@ -652,7 +669,7 @@ function Work(props: any) {
                         ))}
                     </div>
                   )}
-                  <WorkPdfs workId={id} />
+                  <WorkPdfs workId={id} onLoad={setWorkPdfs} />
                   {piles && piles.length > 0 && (
                     <div className="entity-page-piles">
                       <PileListForItem piles={piles} allowTabbing={true} />

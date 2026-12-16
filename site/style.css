@@ -6235,21 +6235,15 @@ a.grid-link > a {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
   padding: 8px 12px;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.pdf-toolbar-row::-webkit-scrollbar {
-  display: none;
 }
 
 .pdf-toolbar-title {
   color: var(--ink);
   font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 34vw;
+  flex: 1 1 220px;
+  min-width: 0;
 }
 .pdf-toolbar-title a {
   color: inherit;
@@ -6268,6 +6262,7 @@ a.grid-link > a {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  flex-wrap: wrap;
 }
 
 .pdf-tools {
@@ -6347,14 +6342,15 @@ a.grid-link > a {
 .pdf-panel {
   position: fixed;
   top: 60px;
-  right: 0;
   bottom: 0;
   z-index: 45;
+  right: max(0px, (100vw - 1180px) / 2 - 372px);
   width: min(360px, 92vw);
   overflow-y: auto;
   background: var(--surface);
   color: var(--ink);
   border-left: 1px solid var(--hairline);
+  border-right: 1px solid var(--hairline);
   box-shadow: -6px 0 24px rgba(0, 0, 0, 0.18);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   font-size: var(--font-size-md);
@@ -6367,6 +6363,8 @@ a.grid-link > a {
   align-items: center;
   justify-content: space-between;
   padding: 10px 12px;
+  flex-wrap: wrap;
+  gap: 6px;
   background: var(--surface);
   border-bottom: 1px solid var(--hairline);
 }
@@ -6631,6 +6629,46 @@ a.grid-link > a {
 }
 .work-pdfs-drop .button {
   margin: 0 8px 0 0;
+}
+
+.pdf-panel-file {
+  display: block;
+  font-weight: 400;
+  color: var(--muted);
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
+}
+
+.pdf-switcher {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  font-size: var(--font-size-sm);
+  background: var(--input-background);
+  color: var(--ink);
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
+  padding: 4px 6px;
+  max-width: 100%;
+}
+
+.pdf-ocr-preview {
+  max-height: 72px;
+  max-width: 180px;
+  object-fit: contain;
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
+  background: #fff;
+}
+
+.work-reading-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin: 2px 0 8px;
+}
+.work-reading-row .button {
+  margin: 0;
+  text-decoration: none;
 }
 
 /*# sourceMappingURL=style.css.map */
