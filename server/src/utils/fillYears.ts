@@ -1,18 +1,27 @@
 // Fill missing life/period/publication years for authors, ideas,
-// and works with an AI suggestion (#329), for the timeline to
-// graph. One call per record, only ever into empty fields: a year
-// already there — typed or previously filled — is never replaced,
-// and anything the model will not stand behind (implausible
-// range, start after end, or less than the confidence a record
-// kind needs) is skipped with the reason logged. The same record
-// fill runs from the maintenance backlog and, deferred, whenever
-// a new record is created without its years.
+// and works (#329), for the timeline to graph. One call per
+// record, only ever into empty fields: a year already there —
+// typed or previously filled — is never replaced, and anything
+// the model will not stand behind (implausible range, start
+// after end, or less than the confidence a record kind needs)
+// is skipped with the reason logged. The same record fill runs
+// from the maintenance backlog and, deferred, whenever a new
+// record is created without its years.
+//
+// Works are stricter (workYearPlan.ts): a dated source — article
+// publishedAt, a date in the URL — fills the year with no AI
+// call, and the AI is asked only about book-shaped works
+// (credited author, no URL, no outlet, no saved article). A
+// title-only guess at a news headline is how a Dec 2026 WSJ
+// piece got year 2023.
 import OpenAI from 'openai'
 import config from '../config'
+import Article from '../resources/article/article.model.js'
 import { Auth } from '../resources/auth/auth.model.js'
 import Idea from '../resources/idea/idea.model.js'
 import Work from '../resources/work/work.model.js'
 import { isOcrConfigured } from './autoOcr.js'
+import { planWorkYear, type WorkYearPlan } from './workYearPlan.js'
 
 const openai = new OpenAI({
   apiKey: config.secrets.openaikey,
@@ -99,6 +108,8 @@ export interface FillYearsOutcome {
   reason?: string
   fields?: Record<string, number>
   suggestion?: YearsSuggestion | null
+  source?: string
+  basis?: string
 }
 
 // Authors' life years are ordinary reference facts, so a medium
@@ -124,13 +135,12 @@ async function setFieldIfMissing(
 async function markChecked(
   model: { updateOne: (filter: any, update: any) => Promise<any> },
   id: unknown,
-  suggestion?: YearsSuggestion | null,
-  filled = false
+  filled?: { source: string; basis: string } | null
 ) {
   const set: Record<string, unknown> = { yearsCheckedAt: new Date() }
-  if (filled && suggestion) {
-    set.yearsSource = 'ai'
-    set.yearsBasis = suggestion.basis || suggestion.confidence
+  if (filled) {
+    set.yearsSource = filled.source
+    set.yearsBasis = filled.basis
   }
   await model.updateOne({ _id: id }, { $set: set })
 }
@@ -149,6 +159,8 @@ export async function fillYearsForRecord(
   let person = kind === 'author'
   let context: string | undefined
   let wanted: Array<{ field: string; from: 'start' | 'end'; current: unknown }> = []
+  let workPlan: WorkYearPlan | null = null
+  let earliestBirth: number | null = null
 
   if (kind === 'author') {
     model = Auth as any
@@ -172,26 +184,64 @@ export async function fillYearsForRecord(
   } else {
     model = Work as any
     record = await Work.findById(id)
-      .populate('authors', 'name')
-      .populate('editors', 'name')
-      .populate('translators', 'name')
+      .populate('authors', 'name birth_year')
+      .populate('editors', 'name birth_year')
+      .populate('translators', 'name birth_year')
       .lean()
     if (!record?.name) return { status: 'skipped', reason: 'work not found' }
-    const credited = [...(record.authors ?? []), ...(record.editors ?? []), ...(record.translators ?? [])]
-      .map((a: any) => a?.name)
-      .filter(Boolean)
+    const people = [...(record.authors ?? []), ...(record.editors ?? []), ...(record.translators ?? [])]
+    const credited = people.map((a: any) => a?.name).filter(Boolean)
     context = credited.length ? credited.join(', ') : undefined
+    const births = people
+      .map((a: any) => a?.birth_year)
+      .filter((y: unknown): y is number => typeof y === 'number')
+    earliestBirth = births.length ? Math.min(...births) : null
     name = record.original_name && record.original_name !== record.name
       ? `${record.original_name} (${record.name})`
       : record.name
     wanted = [{ field: 'year', from: 'start', current: record.year }]
+    if (isMissing(record.year)) {
+      const article = await Article.findOne({ work: record._id })
+        .select('publishedAt url canonicalUrl')
+        .lean()
+      workPlan = planWorkYear({
+        url: record.url,
+        outlet: record.outlet,
+        creditedNames: credited,
+        article,
+      })
+    }
+  }
+
+  if (wanted.every((w) => !isMissing(w.current))) {
+    return { status: 'skipped', name, reason: 'years already present' }
+  }
+
+  // A dated source fills a work's year with no AI call, even if
+  // an earlier check already stamped the record: publishedAt can
+  // arrive after creation (backfill), and it outranks the stamp.
+  if (workPlan?.action === 'fill') {
+    if (!(await setFieldIfMissing(model, record._id, 'year', workPlan.year))) {
+      return { status: 'skipped', name, reason: 'nothing new to fill' }
+    }
+    await markChecked(model, record._id, { source: workPlan.source, basis: workPlan.basis })
+    return {
+      status: 'filled',
+      name,
+      fields: { year: workPlan.year },
+      source: workPlan.source,
+      basis: workPlan.basis,
+    }
+  }
+  // No dated source and not book-shaped: leave the year blank.
+  // No checked stamp — an author, URL date, or publishedAt added
+  // later should still get its chance on the next run.
+  if (workPlan?.action === 'skip') {
+    return { status: 'skipped', name, reason: workPlan.reason }
   }
 
   if (!force && record.yearsCheckedAt) {
     return { status: 'skipped', name, reason: 'already checked' }
-  }
-  if (wanted.every((w) => !isMissing(w.current))) {
-    return { status: 'skipped', name, reason: 'years already present' }
   }
 
   let suggestion: YearsSuggestion | null
@@ -201,10 +251,20 @@ export async function fillYearsForRecord(
     // A transient failure must not stamp the record checked.
     return { status: 'skipped', name, reason: 'fetch failed' }
   }
-  await markChecked(model, record._id, suggestion, false)
+  await markChecked(model, record._id)
   if (!suggestion) return { status: 'skipped', name, reason: 'no datable years', suggestion }
   if (!confidenceAccepted(kind, suggestion)) {
     return { status: 'skipped', name, reason: `${suggestion.confidence} confidence`, suggestion }
+  }
+  // Book-shaped is not proof: a work cannot be published in the
+  // future, or before its earliest credited author was born.
+  if (kind === 'work' && suggestion.start != null) {
+    if (suggestion.start > new Date().getFullYear()) {
+      return { status: 'skipped', name, reason: 'future year', suggestion }
+    }
+    if (earliestBirth !== null && suggestion.start < earliestBirth) {
+      return { status: 'skipped', name, reason: 'before author birth', suggestion }
+    }
   }
 
   const fields: Record<string, number> = {}
@@ -216,8 +276,9 @@ export async function fillYearsForRecord(
   if (!Object.keys(fields).length) {
     return { status: 'skipped', name, reason: 'nothing new to fill', suggestion }
   }
-  await markChecked(model, record._id, suggestion, true)
-  return { status: 'filled', name, fields, suggestion }
+  const basis = suggestion.basis || suggestion.confidence
+  await markChecked(model, record._id, { source: 'ai', basis })
+  return { status: 'filled', name, fields, suggestion, source: 'ai', basis }
 }
 
 // Deferred fill for newly created records: debounced per record
@@ -281,7 +342,7 @@ export async function runFillYears({
   ])
   log(
     `${authors.length} authors, ${ideas.length} ideas, and ${works.length} works are missing a year; ` +
-      `${dryRun ? 'would ask' : 'asking'} the model about each (dry run makes no calls)`
+      `${dryRun ? 'would fill' : 'filling'} from dated sources first, model only where allowed (dry run makes no calls)`
   )
   if (dryRun) return { filled: 0, skipped: 0 }
 
@@ -301,7 +362,7 @@ export async function runFillYears({
       filled++
       log(
         `${kind} "${outcome.name}": ${Object.entries(outcome.fields ?? {}).map(([k, v]) => `${k}=${v}`).join(', ')}` +
-          ` (${outcome.suggestion?.confidence ?? ''}${outcome.suggestion?.basis ? `; ${outcome.suggestion.basis}` : ''})`
+          ` (${outcome.source ?? ''}${outcome.basis ? `; ${outcome.basis}` : ''})`
       )
     } else {
       skipped++

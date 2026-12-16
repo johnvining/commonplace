@@ -31,6 +31,7 @@ import {
 import { highlightNoteToDelete } from '../../utils/highlightUndo.js'
 import { deleteEntity } from '../../utils/deleteEntity.js'
 import { outletForUrl } from '../../utils/outlet.js'
+import { guessYearFromUrl } from '../../utils/urls.js'
 
 // Queue state lives on the Work's piles, never on the Article (see
 // article.model.ts). Found-or-created by exact name, like every pile.
@@ -54,6 +55,51 @@ function scheduleTtsBufferCheck(reason: string) {
 
 const readingMinutesFor = (wordCount: number) =>
   wordCount > 0 ? Math.max(1, Math.ceil(wordCount / 200)) : 0
+
+// A year with a dated source behind it, strictest first: an
+// explicit publishedAt, the page's own date metadata, a date in
+// the URL. Never a guess — the AI year fill no longer dates
+// article works at all (workYearPlan.ts).
+interface DatedYear {
+  year: number
+  source: 'publishedAt' | 'page' | 'url'
+  basis: string
+}
+
+const datedYear = (
+  extracted: ExtractedArticle | null,
+  publishedAt: Date | undefined,
+  url: string
+): DatedYear | null => {
+  if (publishedAt) {
+    return { year: publishedAt.getUTCFullYear(), source: 'publishedAt', basis: 'article publishedAt' }
+  }
+  if (extracted?.publishedYear) {
+    return { year: extracted.publishedYear, source: 'page', basis: 'date in page metadata' }
+  }
+  const fromUrl = guessYearFromUrl(extracted?.canonicalUrl ?? url)
+  if (fromUrl !== null) return { year: fromUrl, source: 'url', basis: 'date in URL' }
+  return null
+}
+
+// Put a dated year on a work: fill a blank, or replace an AI
+// guess (a dated source outranks it). A year John typed, or one
+// from another dated source, is never replaced.
+async function applyDatedYear(workId: Types.ObjectId | string, dated: DatedYear | null) {
+  if (!dated) return
+  const work = await Work.findById(workId).select('year yearsSource').lean()
+  if (!work) return
+  if (work.year != null && work.yearsSource !== 'ai') return
+  await Work.updateOne(
+    { _id: workId },
+    {
+      year: dated.year,
+      yearsSource: dated.source,
+      yearsBasis: dated.basis,
+      yearsCheckedAt: new Date(),
+    }
+  )
+}
 
 const idStrings = (ids: unknown[] | undefined) =>
   (ids ?? []).map((id) => String(id))
@@ -324,7 +370,6 @@ async function saveArticle(body: Record<string, unknown>): Promise<SaveResult> {
         const workUpdates: Record<string, unknown> = {}
         if (title) workUpdates.name = title
         if (extracted.canonicalUrl) workUpdates.url = extracted.canonicalUrl
-        if (extracted.publishedYear) workUpdates.year = extracted.publishedYear
         // Never Work.summary: that field is John's own notes. The
         // excerpt stays on the Article record only, and an existing
         // summary he wrote is left alone.
@@ -333,14 +378,21 @@ async function saveArticle(body: Record<string, unknown>): Promise<SaveResult> {
         if (Object.keys(workUpdates).length) {
           await Work.updateOne({ _id: existing.work }, workUpdates)
         }
+        await applyDatedYear(existing.work, datedYear(extracted, opts.publishedAt, normalized))
       } else {
         keptExisting = true
       }
     }
+    if (!hasSuppliedContent(body) || keptExisting) {
+      await applyDatedYear(existing.work, datedYear(null, opts.publishedAt, normalized))
+    }
     await moveWorkToState(existing.work, opts.state)
     const updated = await Article.findByIdAndUpdate(
       existing._id,
-      { savedAt: opts.savedAt },
+      {
+        savedAt: opts.savedAt,
+        ...(opts.publishedAt ? { publishedAt: opts.publishedAt } : {}),
+      },
       { new: true }
     ).lean()
     const article = await serialize(updated as LeanArticle, await queuePiles(false), {
@@ -369,18 +421,22 @@ async function saveArticle(body: Record<string, unknown>): Promise<SaveResult> {
     // authors John already set.
     const backfill: Record<string, unknown> = {}
     if (!work.url) backfill.url = extracted.canonicalUrl ?? normalized
-    if (!work.year && extracted.publishedYear) backfill.year = extracted.publishedYear
     if (!work.outlet) { const o = outletForUrl(normalized, extracted.siteName); if (o) backfill.outlet = o }
     if (!work.authors?.length) {
       const authorIds = await authorIdsForByline(extracted.byline)
       if (authorIds.length) backfill.authors = authorIds
     }
     if (Object.keys(backfill).length) await Work.updateOne({ _id: work._id }, backfill)
+    await applyDatedYear(work._id, datedYear(extracted, opts.publishedAt, normalized))
   } else {
+    const dated = datedYear(extracted, opts.publishedAt, normalized)
     work = await Work.create({
       name: title,
       url: extracted.canonicalUrl ?? normalized,
-      year: extracted.publishedYear ?? undefined,
+      year: dated?.year,
+      yearsSource: dated?.source,
+      yearsBasis: dated?.basis,
+      yearsCheckedAt: dated ? new Date() : undefined,
       authors: await authorIdsForByline(extracted.byline),
       outlet: outletForUrl(normalized, extracted.siteName) ?? undefined,
       piles: [],
@@ -595,6 +651,9 @@ export const reqUpdateArticle = async (req: Request) => {
   const updated = Object.keys(updates).length
     ? await Article.findByIdAndUpdate(article._id, updates, { new: true }).lean()
     : await Article.findById(article._id).lean()
+  if (updates.publishedAt) {
+    await applyDatedYear(article.work, datedYear(null, updates.publishedAt as Date, article.url))
+  }
   if (body.state !== undefined || body.markdown !== undefined) {
     scheduleTtsBufferCheck(
       body.state !== undefined ? 'archive-change' : 'article-update'
@@ -625,10 +684,10 @@ export const reqRefetchArticle = async (req: Request) => {
     const workUpdates: Record<string, unknown> = {}
     if (extracted.title) workUpdates.name = extracted.title
     if (extracted.canonicalUrl) workUpdates.url = extracted.canonicalUrl
-    if (extracted.publishedYear) workUpdates.year = extracted.publishedYear
     if (Object.keys(workUpdates).length) {
       await Work.updateOne({ _id: article.work }, workUpdates)
     }
+    await applyDatedYear(article.work, datedYear(extracted, undefined, article.url))
   }
   scheduleTtsBufferCheck('article-refetch')
   return serialize(updated as LeanArticle, await queuePiles(false), { full: true })
