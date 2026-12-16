@@ -575,9 +575,35 @@ export const reqListArticles = async (req: Request) => {
     filter = { work: { $in: works.map((w) => w._id) } }
   }
   const articles = await Article.find(filter).sort({ savedAt: -1 }).lean()
-  return Promise.all(
+  const serialized = await Promise.all(
     articles.map((a) => serialize(a as LeanArticle, piles, { full: false }))
   )
+  // Queue rows show the author record (saved capitalization), same as
+  // the reader; raw byline is the fallback. Batch: works, then authors.
+  const works = await Work.find({
+    _id: { $in: articles.map((a) => a.work) },
+  })
+    .select('authors')
+    .lean()
+  const authorIds = works.flatMap((w) => idStrings(w.authors))
+  const authors = authorIds.length
+    ? await Author.find({ _id: { $in: authorIds } }).select('name').lean()
+    : []
+  const authorById = new Map(authors.map((a) => [String(a._id), a]))
+  const authorsByWork = new Map(
+    works.map((w) => [
+      String(w._id),
+      idStrings(w.authors)
+        .map((id) => authorById.get(id))
+        .filter(Boolean)
+        .map((a) => ({ _id: a!._id, name: a!.name })),
+    ])
+  )
+  serialized.forEach((s, i) => {
+    ;(s as Record<string, unknown>).workAuthors =
+      authorsByWork.get(String(articles[i].work)) ?? []
+  })
+  return serialized
 }
 
 // GET /article/by-work/:workId — the article for a work, if any, so
@@ -605,11 +631,13 @@ export const reqGetArticle = async (req: Request) => {
   return serialize(article, await queuePiles(false), { full: true })
 }
 
-// PUT /article/:id {state?, progress?, markdown?, title?}
+// PUT /article/:id {state?, progress?, markdown?, title?, byline?}
 // `state` moves the work between queue piles; it is never stored.
+// `byline` is cleaned on write, same as extraction, so bad source
+// capitalization cannot be saved through the API either.
 export const reqUpdateArticle = async (req: Request) => {
   const article = await getArticleOr404(req.params.id)
-  const body = pickAllowed(req.body, ['state', 'progress', 'markdown', 'title', 'publishedAt'])
+  const body = pickAllowed(req.body, ['state', 'progress', 'markdown', 'title', 'publishedAt', 'byline'])
   const updates: Record<string, unknown> = {}
 
   if (body.state !== undefined) {
@@ -643,6 +671,12 @@ export const reqUpdateArticle = async (req: Request) => {
     await Work.updateOne({ _id: article.work }, { name: updates.title })
   }
 
+  if (body.byline !== undefined) {
+    if (body.byline !== null && typeof body.byline !== 'string') {
+      throw httpError(400, 'byline must be a string or null')
+    }
+    updates.byline = cleanByline(body.byline as string | null)
+  }
   if (body.publishedAt !== undefined) {
     const d = new Date(body.publishedAt as string)
     if (Number.isNaN(d.getTime())) throw httpError(400, 'publishedAt is not a valid date')

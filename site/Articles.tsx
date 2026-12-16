@@ -20,7 +20,13 @@ const TABS: Array<{ key: Tab; label: string }> = [
 
 function metaLine(article: Article): string {
   const parts: string[] = []
-  if (article.byline) parts.push(article.byline)
+  // Author record capitalization wins, same as the reader; the raw
+  // extracted byline is only a fallback when no author is attached.
+  const authorNames = (article.workAuthors ?? [])
+    .map((a) => a.name)
+    .filter(Boolean)
+  if (authorNames.length) parts.push(authorNames.join(', '))
+  else if (article.byline) parts.push(article.byline)
   const outlet = article.workOutlet || article.siteName
   if (outlet) parts.push(outlet)
   if (article.readingMinutes) {

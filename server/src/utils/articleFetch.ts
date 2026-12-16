@@ -289,7 +289,11 @@ export function cleanByline(raw: string | null | undefined): string | null {
     .trim()
   // All-caps bylines ("JASON FURMAN") title-case; keep short acronyms.
   if (name && name === name.toUpperCase() && /[A-Z]{4,}/.test(name)) {
-    name = name.toLowerCase().replace(/(^|[\s'-])([a-z])/g, (_, p, c) => p + c.toUpperCase())
+    name = name
+      .toLowerCase()
+      .replace(/(^|[\s'-])([a-z])/g, (_, p, c) => p + c.toUpperCase())
+      // "CALDER MCHUGH" -> Calder McHugh, not Mchugh.
+      .replace(/\bMc([a-z])/g, (_, c) => `Mc${c.toUpperCase()}`)
   }
   return name || null
 }
