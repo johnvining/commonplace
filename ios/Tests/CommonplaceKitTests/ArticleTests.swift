@@ -67,6 +67,51 @@ final class ArticleHighlightRangeTests: XCTestCase {
     }
 }
 
+final class ReaderNavigationRouteTests: XCTestCase {
+    func testArticleAndPdfRoutesUseDistinctNavigationValueTypes() throws {
+        let articleJSON = #"{"_id":"shared-id","url":"https://example.com/article"}"#
+        let article = try APIClient.makeDecoder().decode(
+            Article.self, from: Data(articleJSON.utf8))
+        let pdf = PdfFileRecord(_id: "shared-id", sha256: "abc", filename: "Paper.pdf")
+
+        let articleRoute = try XCTUnwrap(article.readerRoute)
+        XCTAssertEqual(articleRoute, ReaderArticleRoute(id: "shared-id"))
+        XCTAssertEqual(pdf.readerRoute, ReaderPdfRoute(id: "shared-id"))
+        XCTAssertNotEqual(AnyHashable(articleRoute), AnyHashable(pdf.readerRoute))
+        XCTAssertNil(Article(url: "https://example.com/unrouted").readerRoute)
+    }
+
+    func testSplitShellMountsOnlyTheSelectedReaderSection() {
+        XCTAssertEqual(readerSplitMountedSections(selected: .readLater), [.readLater])
+        XCTAssertEqual(readerSplitMountedSections(selected: .pdfs), [.pdfs])
+
+        XCTAssertEqual(
+            readerSectionForPendingRoute(
+                hasPdf: true, hasDroppedPdfs: false,
+                hasArticle: true, hasSaveURL: false,
+                current: .readLater),
+            .pdfs)
+        XCTAssertEqual(
+            readerSectionForPendingRoute(
+                hasPdf: false, hasDroppedPdfs: true,
+                hasArticle: false, hasSaveURL: false,
+                current: .readLater),
+            .pdfs)
+        XCTAssertEqual(
+            readerSectionForPendingRoute(
+                hasPdf: false, hasDroppedPdfs: false,
+                hasArticle: true, hasSaveURL: false,
+                current: .pdfs),
+            .readLater)
+        XCTAssertEqual(
+            readerSectionForPendingRoute(
+                hasPdf: false, hasDroppedPdfs: false,
+                hasArticle: false, hasSaveURL: false,
+                current: .pdfs),
+            .pdfs)
+    }
+}
+
 final class ArticlePlainTextTests: XCTestCase {
     func testEmptyForMissing() {
         XCTAssertEqual(markdownToPlainText(nil), ArticlePlainText(text: "", paragraphs: []))
@@ -157,6 +202,145 @@ final class ArticlePlainTextTests: XCTestCase {
     func testKeepsFencedCode() {
         XCTAssertEqual(markdownToPlainText("Before.\n\n```js\nconst x = 1\n```\n\nAfter.").paragraphs,
                        ["Before.", "const x = 1", "After."])
+    }
+}
+
+/// The reader lays the body out in one text view with fixed
+/// leading (18/1.6). A paragraph carrying an image must not
+/// keep that maximum line height: the layout clamps the
+/// image's line to the text leading, the picture paints over
+/// the lines below it, and the text reads behind the image.
+final class ArticleBodyLayoutTests: XCTestCase {
+    func testTextParagraphKeepsFixedLeading() {
+        // 18pt body at 1.6 (17pt narrow), 26pt heading at 1.3.
+        XCTAssertEqual(articleMaximumLineHeight(textMaximum: 18 * 1.6, containsImage: false), 18 * 1.6)
+        XCTAssertEqual(articleMaximumLineHeight(textMaximum: 17 * 1.6, containsImage: false), 17 * 1.6)
+        XCTAssertEqual(articleMaximumLineHeight(textMaximum: 26 * 1.3, containsImage: false), 26 * 1.3)
+    }
+
+    func testImageParagraphHasNoMaximumLineHeight() {
+        XCTAssertEqual(articleMaximumLineHeight(textMaximum: 18 * 1.6, containsImage: true), 0)
+        XCTAssertEqual(articleMaximumLineHeight(textMaximum: 17 * 1.6, containsImage: true), 0)
+        XCTAssertEqual(articleMaximumLineHeight(textMaximum: 26 * 1.3, containsImage: true), 0)
+        XCTAssertEqual(articleMaximumLineHeight(textMaximum: 0, containsImage: true), 0)
+        XCTAssertEqual(articleMaximumLineHeight(textMaximum: 0, containsImage: false), 0)
+    }
+}
+
+/// Reading position: the fraction is the scrolled span over
+/// the scrollable span (web scrollProgress), and a save goes
+/// out only after the saved position was restored and the
+/// reader moved at least 1% from the last position the server
+/// confirmed — an attempted save that failed does not count.
+final class ArticleProgressTests: XCTestCase {
+    func testScrollProgressMath() {
+        XCTAssertEqual(articleScrollProgress(offset: 0, contentHeight: 3000, viewportHeight: 1000), 0)
+        XCTAssertEqual(articleScrollProgress(offset: -500, contentHeight: 3000, viewportHeight: 1000), 0.25)
+        XCTAssertEqual(articleScrollProgress(offset: -2000, contentHeight: 3000, viewportHeight: 1000), 1)
+        // Overscroll in either direction clamps.
+        XCTAssertEqual(articleScrollProgress(offset: -9999, contentHeight: 3000, viewportHeight: 1000), 1)
+        XCTAssertEqual(articleScrollProgress(offset: 80, contentHeight: 3000, viewportHeight: 1000), 0)
+        // Nothing to scroll is always the top.
+        XCTAssertEqual(articleScrollProgress(offset: -10, contentHeight: 900, viewportHeight: 1000), 0)
+        XCTAssertEqual(articleScrollProgress(offset: -10, contentHeight: 0, viewportHeight: 0), 0)
+    }
+
+    func testProgressSaveGate() {
+        // Never before restore: the restore jump itself and
+        // pre-restore layout must not overwrite the saved spot.
+        XCTAssertFalse(articleProgressShouldSave(restored: false, current: 0.8, lastSaved: 0.2))
+        // Under the 1% delta holds, over it saves, both ways.
+        XCTAssertFalse(articleProgressShouldSave(restored: true, current: 0.209, lastSaved: 0.2))
+        XCTAssertTrue(articleProgressShouldSave(restored: true, current: 0.211, lastSaved: 0.2))
+        XCTAssertTrue(articleProgressShouldSave(restored: true, current: 0.189, lastSaved: 0.2))
+        XCTAssertFalse(articleProgressShouldSave(restored: true, current: 0.5, lastSaved: 0.5))
+        // Nothing confirmed yet (-1) always saves.
+        XCTAssertTrue(articleProgressShouldSave(restored: true, current: 0, lastSaved: -1))
+    }
+
+    /// On return, the page catches up to the audio resume word
+    /// only when listening is paused at a real resume point
+    /// ahead of the reading position — background listening
+    /// advances the audio while the page never scrolled, so
+    /// the bar can be minutes in with the page at the top.
+    /// An audio point at or behind the reading spot never
+    /// drags the page back.
+    /// #472: during progressive playback a finished chunk
+    /// must never be appended again by a later status poll,
+    /// and chunks before a seek target must never be appended
+    /// behind it. The planner gets the rendered indices, the
+    /// indices already handed to the queue in this generation
+    /// (queued OR played), and where this queue generation
+    /// started.
+    func testTtsQueuePlanning() {
+        // Chunk 0 finishes mid-render; the next poll must not
+        // re-append it, only genuinely new chunks join.
+        XCTAssertEqual(ttsChunksToAppend(
+            readyChunkIndices: [0, 1], queuedOrPlayed: [0, 1], queueStartIndex: 0), [])
+        XCTAssertEqual(ttsChunksToAppend(
+            readyChunkIndices: [0, 1, 2], queuedOrPlayed: [0, 1], queueStartIndex: 0), [2])
+        // Seek forward mid-render: skipped chunks never return.
+        XCTAssertEqual(ttsChunksToAppend(
+            readyChunkIndices: [0, 1, 2], queuedOrPlayed: [2], queueStartIndex: 2), [])
+        XCTAssertEqual(ttsChunksToAppend(
+            readyChunkIndices: [0, 1, 2, 3], queuedOrPlayed: [2], queueStartIndex: 2), [3])
+        // Seek back to 0 starts a fresh generation from 0.
+        XCTAssertEqual(ttsChunksToAppend(
+            readyChunkIndices: [0, 1, 2], queuedOrPlayed: [0, 1], queueStartIndex: 0), [2])
+        // Failed-item rebuild at chunk 1: chunk 0 stays out.
+        XCTAssertEqual(ttsChunksToAppend(
+            readyChunkIndices: [0, 1, 2], queuedOrPlayed: [1], queueStartIndex: 1), [2])
+        // Render completes before chunk 0 ends: unchanged behavior.
+        XCTAssertEqual(ttsChunksToAppend(
+            readyChunkIndices: [0, 1, 2], queuedOrPlayed: [0], queueStartIndex: 0), [1, 2])
+        XCTAssertEqual(ttsChunksToAppend(
+            readyChunkIndices: [0, 1, 2], queuedOrPlayed: [0, 1, 2], queueStartIndex: 0), [])
+        // No queue generation yet: everything ready appends, in order.
+        XCTAssertEqual(ttsChunksToAppend(
+            readyChunkIndices: [1, 0, 1], queuedOrPlayed: [], queueStartIndex: nil), [0, 1])
+        // A hole behind the furthest queued chunk never backfills.
+        XCTAssertEqual(ttsChunksToAppend(
+            readyChunkIndices: [0, 1, 2, 3], queuedOrPlayed: [0, 2], queueStartIndex: 0), [3])
+    }
+
+    func testAudioResumeAheadGate() {
+        // 8 minutes in, word a quarter down, page at the top.
+        XCTAssertTrue(articleAudioResumeIsAhead(audioSeconds: 480, wordFraction: 0.25, readingProgress: 0))
+        XCTAssertTrue(articleAudioResumeIsAhead(audioSeconds: 480, wordFraction: 0.5, readingProgress: 0.2))
+        // No real resume point yet (the player's own 5s rule).
+        XCTAssertFalse(articleAudioResumeIsAhead(audioSeconds: 0, wordFraction: 0.25, readingProgress: 0))
+        XCTAssertFalse(articleAudioResumeIsAhead(audioSeconds: 5, wordFraction: 0.25, readingProgress: 0))
+        XCTAssertTrue(articleAudioResumeIsAhead(audioSeconds: 5.1, wordFraction: 0.25, readingProgress: 0))
+        // Audio behind or level with reading: no catch-up.
+        XCTAssertFalse(articleAudioResumeIsAhead(audioSeconds: 480, wordFraction: 0.1, readingProgress: 0.4))
+        XCTAssertFalse(articleAudioResumeIsAhead(audioSeconds: 480, wordFraction: 0.41, readingProgress: 0.4))
+        XCTAssertFalse(articleAudioResumeIsAhead(audioSeconds: 480, wordFraction: 0.4, readingProgress: 0.4))
+    }
+
+    /// A background pause/checkpoint writes reading progress
+    /// from the spoken word's mapped place in the body, since
+    /// the page itself never scrolled. Unmapped words (number
+    /// expansions, descriptions) fall back to the last word
+    /// that did map, never forward to a word not yet spoken.
+    func testListeningBodyFraction() {
+        let mapping: [HighlightRange?] = [
+            HighlightRange(start: 0, end: 5),
+            nil,
+            HighlightRange(start: 250, end: 255),
+            nil,
+            nil,
+            HighlightRange(start: 900, end: 905),
+        ]
+        XCTAssertEqual(listeningBodyFraction(wordIndex: 0, mapping: mapping, bodyLength: 1000), 0)
+        XCTAssertEqual(listeningBodyFraction(wordIndex: 1, mapping: mapping, bodyLength: 1000), 0)
+        XCTAssertEqual(listeningBodyFraction(wordIndex: 2, mapping: mapping, bodyLength: 1000), 0.25)
+        XCTAssertEqual(listeningBodyFraction(wordIndex: 4, mapping: mapping, bodyLength: 1000), 0.25)
+        XCTAssertEqual(listeningBodyFraction(wordIndex: 5, mapping: mapping, bodyLength: 1000), 0.9)
+        XCTAssertNil(listeningBodyFraction(wordIndex: nil, mapping: mapping, bodyLength: 1000))
+        XCTAssertNil(listeningBodyFraction(wordIndex: 99, mapping: mapping, bodyLength: 1000))
+        XCTAssertNil(listeningBodyFraction(wordIndex: 2, mapping: [], bodyLength: 1000))
+        XCTAssertNil(listeningBodyFraction(wordIndex: 2, mapping: mapping, bodyLength: 0))
+        XCTAssertNil(listeningBodyFraction(wordIndex: 0, mapping: [nil, nil], bodyLength: 1000))
     }
 }
 

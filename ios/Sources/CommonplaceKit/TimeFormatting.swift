@@ -258,6 +258,21 @@ public func menuBarSubjectLabel(_ label: String) -> String {
     return value.isEmpty ? label : value
 }
 
+/// The menu bar timer's whole text decision: a running timer
+/// reads as "Subject 12:34" (elapsed only when the subject is
+/// empty), an idle one as today's logged total, and empty
+/// before the first log of the day. One pure function so the
+/// label can stay a single always-present dynamic string —
+/// the status item refreshes that reliably, where text that
+/// appears conditionally in the label does not.
+public func menuBarTimerText(elapsedSeconds: Double?, subject: String, todayMinutes: Int) -> String {
+    if let elapsedSeconds {
+        let elapsed = formatElapsed(elapsedSeconds * 1000)
+        return subject.isEmpty ? elapsed : "\(subject) \(elapsed)"
+    }
+    return todayMinutes > 0 ? formatMinutes(todayMinutes) : ""
+}
+
 /// Star key + label for an entry (web `subjectKeyFor`): pile wins
 /// over work over title; non-24-hex ids fall through to the title,
 /// whose empty form is "Untitled".

@@ -824,6 +824,101 @@ public func markdownImageURLs(_ markdown: String?) -> [String] {
     }
 }
 
+/// Maximum line height (points) for one rendered article
+/// paragraph. Text sits on fixed leading (the web's 18/1.6), so
+/// its maximum passes through. A paragraph carrying an image
+/// gets no maximum (0): TextKit would otherwise clamp the
+/// image's line to the text leading, the picture would paint
+/// over the lines below it, and the text would read behind
+/// the image. With no maximum the line grows to fit the image
+/// while the paragraph's minimum still holds the leading for
+/// its text lines.
+public func articleMaximumLineHeight(textMaximum: Double, containsImage: Bool) -> Double {
+    containsImage ? 0 : textMaximum
+}
+
+/// Reading position as a fraction (web scrollProgress):
+/// how far the viewport top has travelled over the scrollable
+/// span. `offset` is the content's top in the scroll
+/// coordinate space (0 at rest, negative as it scrolls up).
+/// With nothing to scroll the position is always the top.
+public func articleScrollProgress(offset: Double, contentHeight: Double,
+                                  viewportHeight: Double) -> Double {
+    let span = contentHeight - viewportHeight
+    if span <= 0 { return 0 }
+    return min(1, max(0, -offset / span))
+}
+
+/// Whether the current position is worth a server save: only
+/// once the saved position has been restored (pre-restore
+/// layout and the restore jump itself must never overwrite
+/// it), and only once the reader has moved at least 1% from
+/// the last position the server confirmed. `lastSaved` is the
+/// confirmed value, never merely the last attempted one, so a
+/// failed save is retried instead of reading as stored.
+public func articleProgressShouldSave(restored: Bool, current: Double, lastSaved: Double) -> Bool {
+    restored && abs(current - lastSaved) >= 0.01
+}
+
+/// Whether the audio resume point sits ahead of the reading
+/// position. Listening and reading positions stay separate
+/// on the server, but background or lock-screen listening
+/// advances the audio while the page never scrolled (and so
+/// never saved), leaving the bar minutes in with the page at
+/// the top; on return the page catches up once. A resume
+/// point at or behind the reading spot is not a catch-up:
+/// it must be a real one (the player's own 5-second rule)
+/// and the resume word must sit over 2% past the reading
+/// progress — the word fraction is of the body height, the
+/// progress of the scrollable span, so the buffer absorbs
+/// the difference near the same passage.
+public func articleAudioResumeIsAhead(audioSeconds: Double, wordFraction: Double,
+                                      readingProgress: Double) -> Bool {
+    audioSeconds > 5 && wordFraction > readingProgress + 0.02
+}
+
+/// Which rendered TTS chunks may join the live player queue
+/// (#472). A chunk index, once handed to the queue in the
+/// current generation, is never handed over again — finished
+/// chunks stay in `queuedOrPlayed`, so a status poll landing
+/// after an early chunk ends (while later chunks still
+/// render) cannot re-append it behind the rest. Nothing
+/// before the generation's start index (a seek target) or
+/// behind the furthest chunk already handed over is ever
+/// appended either, so a forward seek can't queue the
+/// skipped beginning after the end. A seek resets both
+/// inputs, which is what makes replay-from-here work.
+public func ttsChunksToAppend(readyChunkIndices: [Int], queuedOrPlayed: Set<Int>,
+                              queueStartIndex: Int?) -> [Int] {
+    let furthest = queuedOrPlayed.max()
+    return Array(Set(readyChunkIndices)).sorted().filter { index in
+        if let queueStartIndex, index < queueStartIndex { return false }
+        if queuedOrPlayed.contains(index) { return false }
+        if let furthest, index <= furthest { return false }
+        return true
+    }
+}
+
+/// The spoken word's place in the body as a fraction of its
+/// Character length, from the highlight-as-it-reads mapping.
+/// Unmapped spoken words (number expansions, image
+/// descriptions) count as the last word that did map — a
+/// checkpoint may lag a word or two, never leap past one
+/// unspoken. Nil when there is no current word, no mapping
+/// covers it, or no body: callers fall back to the time
+/// fraction rather than write a made-up position.
+public func listeningBodyFraction(wordIndex: Int?, mapping: [HighlightRange?],
+                                  bodyLength: Int) -> Double? {
+    guard let wordIndex, wordIndex >= 0, wordIndex < mapping.count, bodyLength > 0
+    else { return nil }
+    for index in stride(from: wordIndex, through: 0, by: -1) {
+        if let range = mapping[index] {
+            return min(1, max(0, Double(range.start) / Double(bodyLength)))
+        }
+    }
+    return nil
+}
+
 public func markdownToPlainText(_ markdown: String?) -> ArticlePlainText {
     guard let markdown, !markdown.isEmpty else { return ArticlePlainText(text: "", paragraphs: []) }
     var paragraphs: [String] = []

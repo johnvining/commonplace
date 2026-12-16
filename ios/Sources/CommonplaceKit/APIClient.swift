@@ -312,6 +312,15 @@ public final class APIClient: Sendable {
         return try await performRaw(try request(path: "note", method: "POST", body: body))
     }
 
+    /// A plain Note on a PDF page (web createNoteForWorkPage):
+    /// same create, with the Work and the page recorded
+    /// (Note.page is a string field).
+    public func createNoteForWorkPage(workId: String, page: Int) async throws -> Note {
+        try await performRaw(try request(
+            path: "note", method: "POST",
+            body: ["work": workId, "page": String(page)]))
+    }
+
     public func findNotes(searchString: String) async throws -> [Note] {
         try await put("note/find", body: ["searchString": searchString])
     }
@@ -463,10 +472,17 @@ public final class APIClient: Sendable {
         public var textUpdated: Bool?
         public var titleUpdated: Bool?
         public var suggestedTitle: String?
+        public var ocrText: String?
     }
 
     public func bulkOcr(noteIds: [String]) async throws -> [BulkNoteResult] {
         try await post("note/bulk-ocr", body: ["noteIds": noteIds])
+    }
+
+    /// Re-run OCR on one note's images; the text read, or ''
+    /// when nothing was read (web retryNoteOcr).
+    public func retryNoteOcr(noteId: String) async throws -> String {
+        (try await bulkOcr(noteIds: [noteId])).first?.ocrText ?? ""
     }
 
     public func bulkSuggestTitles(noteIds: [String]) async throws -> [BulkNoteResult] {
@@ -695,15 +711,23 @@ public final class APIClient: Sendable {
         try await post("work/autocomplete/with-counts", body: ["string": string])
     }
 
-    public func workNotes(id: String, skip: Int = 0, limit: Int = 500, reverse: Bool = false) async throws -> [Note] {
+    public func workNotes(
+        id: String, skip: Int = 0, limit: Int = 500, reverse: Bool = false,
+        pdf: WorkPdfNoteFilter = .all
+    ) async throws -> [Note] {
         var q = ["skip": String(skip), "limit": String(limit)]
         if reverse { q["reverse"] = "1" }
+        if let pdfQuery = pdf.queryValue { q["pdf"] = pdfQuery }
         return try await get("work/\(id)/notes", query: q)
     }
 
-    public func workNotesPaged(id: String, skip: Int = 0, limit: Int = 500, reverse: Bool = false) async throws -> Paged<[Note]> {
+    public func workNotesPaged(
+        id: String, skip: Int = 0, limit: Int = 500, reverse: Bool = false,
+        pdf: WorkPdfNoteFilter = .all
+    ) async throws -> Paged<[Note]> {
         var q = ["skip": String(skip), "limit": String(limit)]
         if reverse { q["reverse"] = "1" }
+        if let pdfQuery = pdf.queryValue { q["pdf"] = pdfQuery }
         return try await getPaged("work/\(id)/notes", query: q)
     }
 
@@ -1208,6 +1232,132 @@ public final class APIClient: Sendable {
     public func articleTtsChunkAudioCookies(id: String, index: Int) -> [HTTPCookie] {
         HTTPCookieStorage.shared.cookies(
             for: articleTtsChunkAudioURL(id: id, index: index)) ?? []
+    }
+
+    // MARK: - PDFs (`/api/pdf`)
+    //
+    // Web site/Database.ts PDF section. Bytes live on the
+    // server content-addressed; highlights are Note anchors
+    // drawn as an overlay, never written into the PDF.
+
+    /// Every PDF, newest first, with linked Work names (the
+    /// native reading app's library; the web reaches PDFs from
+    /// Work pages via pdfsForWork instead).
+    public func pdfs() async throws -> [PdfFileRecord] {
+        try await get("pdf")
+    }
+
+    public func pdfsForWork(_ workId: String) async throws -> [PdfFileRecord] {
+        try await get("pdf/by-work/\(workId)")
+    }
+
+    public func pdf(id: String) async throws -> PdfFileRecord {
+        try await get("pdf/\(id)")
+    }
+
+    /// The viewer reports the true page count after opening
+    /// (upload-time counting is best-effort).
+    public func updatePdfPageCount(id: String, pageCount: Int) async throws -> PdfFileRecord {
+        try await put("pdf/\(id)", body: ["pageCount": pageCount])
+    }
+
+    /// Removes the record and its anchors; Notes highlights
+    /// created are kept.
+    public func deletePdf(id: String) async throws -> PdfDeleteResult {
+        try await delete("pdf/\(id)")
+    }
+
+    public func pdfFileURL(id: String) -> URL {
+        baseURL.appendingPathComponent("pdf/\(id)/file")
+    }
+
+    /// Download the PDF bytes (cookie attached, ETag is the
+    /// content hash) to a local file for PDFKit, which cannot
+    /// attach the session cookie to a remote load itself.
+    public func downloadPdfFile(id: String, to destination: URL) async throws {
+        let req = try request(path: "pdf/\(id)/file", method: "GET")
+        let (tempURL, response): (URL, URLResponse)
+        do { (tempURL, response) = try await session.download(for: req) }
+        catch { throw Self.transportError(error) }
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            let body = (try? Data(contentsOf: tempURL)) ?? Data()
+            throw mapError(status: (response as? HTTPURLResponse)?.statusCode ?? 0, body: body)
+        }
+        try FileManager.default.createDirectory(
+            at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if FileManager.default.fileExists(atPath: destination.path) {
+            try FileManager.default.removeItem(at: destination)
+        }
+        try FileManager.default.moveItem(at: tempURL, to: destination)
+    }
+
+    /// Multipart upload (field `pdf` + `workId`), streamed from
+    /// a temp file so a 200 MB book never sits in memory. The
+    /// caller keeps any security-scoped access to `fileURL`
+    /// open for the duration of the call. Same bytes again
+    /// returns the existing record with `existed: true`.
+    public func uploadPdf(workId: String, fileURL: URL) async throws -> PdfUploadResult {
+        let boundary = "Boundary-\(UUID().uuidString)"
+        let filename = fileURL.lastPathComponent
+            .replacingOccurrences(of: "\"", with: "_")
+            .replacingOccurrences(of: "\n", with: "_")
+        let temp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pdf-upload-\(UUID().uuidString).multipart")
+        defer { try? FileManager.default.removeItem(at: temp) }
+        FileManager.default.createFile(atPath: temp.path, contents: nil)
+        let out = try FileHandle(forWritingTo: temp)
+        func write(_ string: String) throws { try out.write(contentsOf: Data(string.utf8)) }
+        do {
+            try write("--\(boundary)\r\n")
+            try write("Content-Disposition: form-data; name=\"workId\"\r\n\r\n\(workId)\r\n")
+            try write("--\(boundary)\r\n")
+            try write("Content-Disposition: form-data; name=\"pdf\"; filename=\"\(filename)\"\r\n")
+            try write("Content-Type: application/pdf\r\n\r\n")
+            let input = try FileHandle(forReadingFrom: fileURL)
+            while let chunk = try input.read(upToCount: 1 << 20), !chunk.isEmpty {
+                try out.write(contentsOf: chunk)
+            }
+            try input.close()
+            try write("\r\n--\(boundary)--\r\n")
+            try out.close()
+        } catch {
+            try? out.close()
+            throw Self.reported(.decoding("Could not read \(filename): \(error.localizedDescription)"))
+        }
+        var req = try request(path: "pdf", method: "POST")
+        req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        let (data, response): (Data, URLResponse)
+        do { (data, response) = try await session.upload(for: req, fromFile: temp) }
+        catch { throw Self.transportError(error) }
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw mapError(status: (response as? HTTPURLResponse)?.statusCode ?? 0, body: data)
+        }
+        do {
+            return try Self.sharedDecoder.decode(APIEnvelope<PdfUploadResult>.self, from: data).data
+        } catch {
+            throw Self.reported(.decoding(error.localizedDescription))
+        }
+    }
+
+    /// Anchors in page order, enriched with each Note's
+    /// take/ideas/piles.
+    public func listPdfHighlights(id: String) async throws -> [PdfHighlight] {
+        try await get("pdf/\(id)/highlights")
+    }
+
+    /// Creates the highlight Note plus its anchor; the same
+    /// passage again answers `existed: true`.
+    public func createPdfHighlight(id: String, _ body: PdfHighlightInput) async throws -> PdfHighlightCreateResult {
+        try await post("pdf/\(id)/highlight", body: body)
+    }
+
+    /// Removes the anchor and, by default, the Note it created;
+    /// keepNote removes only the mark (pin-to-append undo).
+    public func deletePdfHighlight(id: String, highlightId: String,
+                                   keepNote: Bool = false) async throws -> PdfHighlightDeleteResult {
+        let query: [String: String] = keepNote ? ["deleteNote": "0"] : [:]
+        return try await perform(try request(
+            path: "pdf/\(id)/highlight/\(highlightId)", method: "DELETE", query: query))
     }
 
     // MARK: - Maintenance (`/api/maintenance`)

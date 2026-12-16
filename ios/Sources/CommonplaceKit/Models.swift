@@ -389,6 +389,12 @@ public struct Work: Codable, Sendable {
     public var note_count: Int?
     /// Times opened (web ResultWork worn stripe, #333).
     public var openCount: Int?
+    /// Attached-PDF detail payload (#479): the server sizes
+    /// the Work-page chips/filter in one read rather than
+    /// making clients inspect every attached document.
+    public var pdfCount: Int?
+    public var pdfAnchors: [String: [PdfNoteAnchor]]?
+    public var pdfNoteCounts: PdfNoteCounts?
     public var summary: String?
     public var original_name: String?
     public var citation_information: String?

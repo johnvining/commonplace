@@ -138,6 +138,23 @@ final class TimeSubjectServiceTests: XCTestCase {
         XCTAssertEqual(menuBarSubjectLabel(""), "")
     }
 
+    func testMenuBarTimerText() {
+        // Running: subject + live elapsed, from the first second.
+        XCTAssertEqual(menuBarTimerText(elapsedSeconds: 0, subject: "Draft", todayMinutes: 65),
+                       "Draft 0:00")
+        XCTAssertEqual(menuBarTimerText(elapsedSeconds: 65, subject: "Draft", todayMinutes: 65),
+                       "Draft 1:05")
+        XCTAssertEqual(menuBarTimerText(elapsedSeconds: 3661, subject: "", todayMinutes: 0),
+                       "1:01:01")
+        // A start stamp in the future (clock skew) clamps to 0:00.
+        XCTAssertEqual(menuBarTimerText(elapsedSeconds: -30, subject: "Draft", todayMinutes: 0),
+                       "Draft 0:00")
+        // Idle: today's total, or nothing before the first log.
+        XCTAssertEqual(menuBarTimerText(elapsedSeconds: nil, subject: "Draft", todayMinutes: 65),
+                       "1h 5m")
+        XCTAssertEqual(menuBarTimerText(elapsedSeconds: nil, subject: "", todayMinutes: 0), "")
+    }
+
     func testEntrySubjectKeyPileWinsAndUntitledFallback() throws {
         let json = #"{"_id":"t1","title":"Draft","pile":"\#(pileHex)"}"#
         let entry = try APIClient.makeDecoder().decode(TimeEntry.self, from: Data(json.utf8))
@@ -741,6 +758,18 @@ final class KeyboardResolverTests: XCTestCase {
         XCTAssertNil(ShortcutTable.binding(id: ShortcutID.nativeRefresh))
         #endif
     }
+
+    #if os(macOS)
+    /// #469: the sidebar Refresh button is gone on Mac, but
+    /// its Cmd+R binding lives on through the router (the
+    /// edit-loss confirmation happens in MacRootView).
+    func testMacRefreshChordResolvesAndDispatchesWhileEditing() {
+        XCTAssertEqual(
+            KeyboardResolver.resolve(chord: .cmd("r"), activeScopes: [.global])?.id,
+            ShortcutID.nativeRefresh)
+        XCTAssertTrue(KeyboardResolver.shouldDispatch(.cmd("r"), inTextInput: true))
+    }
+    #endif
 }
 
 final class FormFocusChainTests: XCTestCase {

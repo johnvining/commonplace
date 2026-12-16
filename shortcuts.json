@@ -359,7 +359,7 @@
    ],
    "chord": "cmd+r",
    "concept": "nav.reload",
-   "note": "mac platform reload (sidebar Refresh); registered during mac validation (#458) so no live mac binding is unregistered",
+   "note": "mac platform reload (global Cmd+R); registered during mac validation (#458) so no live mac binding is unregistered",
    "scope": "global"
   }
  ],

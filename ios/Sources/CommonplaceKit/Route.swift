@@ -208,6 +208,73 @@ public enum Route: Hashable, Sendable {
     }
 }
 
+// MARK: - Read Later routes
+
+/// The two surfaces in the separate Read Later app.
+public enum ReaderSection: String, CaseIterable, Hashable, Sendable, Identifiable {
+    case readLater
+    case pdfs
+
+    public var id: String { rawValue }
+}
+
+/// The section a pending external route should make current.
+/// PDF routes outrank article/save routes when both are waiting,
+/// matching the app shells' existing precedence.
+public func readerSectionForPendingRoute(
+    hasPdf: Bool,
+    hasDroppedPdfs: Bool,
+    hasArticle: Bool,
+    hasSaveURL: Bool,
+    current: ReaderSection
+) -> ReaderSection {
+    if hasPdf || hasDroppedPdfs { return .pdfs }
+    if hasArticle || hasSaveURL { return .readLater }
+    return current
+}
+
+/// Sections whose views may be mounted in the iPad split-view
+/// detail. Each surface owns a NavigationStack, so mounting both
+/// stacks at once leaves SwiftUI to resolve pushes against the
+/// wrong/hidden stack. Keep exactly the selected one alive.
+public func readerSplitMountedSections(selected: ReaderSection) -> [ReaderSection] {
+    [selected]
+}
+
+/// Article navigation value for the separate Read Later app.
+/// SwiftUI destinations are registered by value type, so an
+/// article id must not travel through navigation as the same
+/// String type used for PDF ids.
+public struct ReaderArticleRoute: Hashable, Sendable {
+    public var id: String
+
+    public init(id: String) {
+        self.id = id
+    }
+}
+
+/// PDF navigation value for the separate Read Later app.
+public struct ReaderPdfRoute: Hashable, Sendable {
+    public var id: String
+
+    public init(id: String) {
+        self.id = id
+    }
+}
+
+public extension Article {
+    var readerRoute: ReaderArticleRoute? {
+        guard let _id, !_id.isEmpty else { return nil }
+        return ReaderArticleRoute(id: _id)
+    }
+}
+
+public extension PdfFileRecord {
+    var readerRoute: ReaderPdfRoute {
+        ReaderPdfRoute(id: id)
+    }
+}
+
 // MARK: - Nicks
 
 /// A nick is a type letter and six digits: n/w/i/p/a (web NickView).
