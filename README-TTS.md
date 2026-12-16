@@ -166,11 +166,13 @@ only when fully rendered). Highlight-as-it-reads wraps
 the current word in `mark.tts-current` and scrolls it into view;
 click-a-word seeks. Word→DOM mapping is sequential token matching
 anchored on a 3-word run (spoken title/expanded numbers don't latch
-onto body text); unmapped words don't highlight. The anchor is
-verified against the words that follow it (a heading or pull quote
-repeating a phrase must not win over the real copy), and after a
-run of missed words the walk re-anchors at the next matching
-phrase (#467) — web `mapSpokenToTokens`, native `mapTtsWordsToBody`,
+onto body text); unmapped words don't highlight. Matching runs
+over word pieces (curly quotes folded, hyphens split) because the
+alignment splits and expands differently from the printed body;
+the first lock needs a verified run of five pieces so a title
+phrase repeated in the body cannot latch mid-article, and after a
+run of missed words the walk re-locks at the nearest six-piece
+run (#467) — web `mapSpokenToTokens`, native `mapTtsWordsToBody`,
 kept in step with mirrored tests. Selection-to-highlight
 and highlight-note clicks are preserved (click-seek ignores selections
 and note marks). Resume position saves every 10s, on pause, and on

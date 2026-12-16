@@ -5,16 +5,21 @@ import { mapSpokenToTokens } from '../ArticleListen'
 // duplicate phrases and unspoken blocks must not strand the
 // highlight on identical text in the wrong spot.
 
+const normWord = (w: string) =>
+  w.replace(/[‘’]/g, "'").toLowerCase().replace(/^[^a-z0-9']+|[^a-z0-9']+$/g, '')
+
 function tokensOf(body: string) {
   const tokens: Array<{ norm: string; start: number; end: number }> = []
   const re = /\S+/g
   let match: RegExpExecArray | null
   while ((match = re.exec(body))) {
-    const norm = match[0].toLowerCase().replace(/^[^a-z0-9']+|[^a-z0-9']+$/g, '')
+    const norm = normWord(match[0])
     if (norm) tokens.push({ norm, start: match.index, end: match.index + match[0].length })
   }
   return tokens
 }
+
+const spokenOf = (text: string) => text.split(' ').map(normWord)
 
 describe('mapSpokenToTokens', () => {
   it('skips a duplicate opening phrase in a heading', () => {
@@ -68,5 +73,43 @@ describe('mapSpokenToTokens', () => {
     expect(map.slice(5, 15).every(m => m === null)).toBe(true)
     expect(map[15]?.start).toBe(body.indexOf('second'))
     expect(map[28]?.start).toBe(body.indexOf('today'))
+  })
+
+  it('maps the video opening: curly quotes, hyphen split, repeated phrase', () => {
+    const body =
+      'Shijie Wang’s piece won one a Grand Prize at the ChinaTalk Essay Contest. ' +
+      'We loved reading this piece on Chinese conspiracy theories and the governance ' +
+      'challenges they create. Shijie Wang is an open-source researcher and Deputy ' +
+      'Editor at The Jamestown Foundation’s China Brief. He completed a ' +
+      'Master’s in Public Policy at Georgetown University. Since last November, ' +
+      'a Douyin account Yang Dongtao （杨东陶） has been posting short videos. ' +
+      'Much later, these movements have begun to merge with Chinese pseudo-history ' +
+      'conspiracy theories in online discourse today.'
+    const spoken = spokenOf(
+      "China's new age conspiracy theories and AI " +
+        "Shijie Wang's piece won one a Grand Prize at the ChinaTalk Essay Contest. " +
+        'We loved reading this piece on Chinese conspiracy theories and the governance challenges they create. ' +
+        "Shijie Wang is an open source researcher and Deputy Editor at The Jamestown Foundation's China Brief. " +
+        "He completed a Master's in Public Policy at Georgetown University. " +
+        'Since last November, a Douyin account Yang Dongtao has been posting short videos.',
+    )
+    const map = mapSpokenToTokens(spoken, tokensOf(body))
+    const at = (w: string, after = 0) => spoken.indexOf(w, after)
+    expect(map[at('conspiracy', 8)]?.start).toBe(body.indexOf('conspiracy'))
+    expect(map[at('researcher')]?.start).toBe(body.indexOf('researcher'))
+    expect(map[at('georgetown')]?.start).toBe(body.indexOf('Georgetown'))
+    expect(map[at('videos')]?.start).toBe(body.indexOf('videos'))
+  })
+
+  it('rides over number and abbreviation expansions', () => {
+    const body =
+      'In 2026 the U.S. share rose 12.5% at last, Dr. Lee wrote, and the trend held firm.'
+    const spoken = spokenOf(
+      'In twenty twenty six the U S share rose twelve point five percent at last, Doctor Lee wrote, and the trend held firm.',
+    )
+    const map = mapSpokenToTokens(spoken, tokensOf(body))
+    expect(map[spoken.indexOf('share')]?.start).toBe(body.indexOf('share'))
+    expect(map[spoken.indexOf('lee')]?.start).toBe(body.indexOf('Lee'))
+    expect(map[spoken.indexOf('firm')]?.start).toBe(body.indexOf('firm'))
   })
 })

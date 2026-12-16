@@ -27,25 +27,30 @@ function formatTime(seconds: number): string {
 // --- DOM word mapping -------------------------------------------------
 // Alignment words index the normalized spoken text (title first,
 // numbers expanded), not the rendered body. Map each word to a span
-// of the body's concatenated text by sequential token matching,
-// anchored on a run of three consecutive matches so the spoken
-// title does not latch onto early body words. Words with no match
-// (expanded numbers, dates) stay unmapped and simply do not
-// highlight.
+// of the body's concatenated text by sequential matching over word
+// PIECES: maximal [a-z0-9'] runs after folding curly quotes to
+// straight ones. Pieces are what make the walk survive real
+// articles (#467 video): the body keeps curly apostrophes,
+// hyphenated compounds, "U.S.", and Chinese parentheticals, while
+// the alignment splits and expands differently ("open source" for
+// "open-source", "U S" for "U.S.", straight quotes). Whole-token
+// equality misses on every one of those, one curly quote desynced
+// the old walk for good, and its forward-only recovery then
+// painted stray common words far down the page.
 //
-// A heading or pull quote can repeat a body phrase, so a bare
-// first triple match can lock onto the wrong copy and paint
-// identical text in the wrong spot for the rest of the article
-// (#467). Two guards: the anchor picks the body copy whose
-// following words keep matching longest, and after a run of
-// missed words (an unspoken block past the lookahead) the walk
-// locks on again at the next matching phrase. Re-locking needs a
-// run of six matching words, not three: spoken image descriptions
-// (manual Listen, server utils/ttsImages.ts) are not in the body,
-// and a coincidental three-word phrase inside one must not jump
-// the highlight ahead; description words stay unmapped and the
-// walk re-locks when real body text resumes. Native mirrors
-// this in CommonplaceKit `mapTtsWordsToBody`; keep them in step.
+// Locking needs a verified run, not a first triple: the spoken
+// title's key phrase usually reappears in the body, so a bare
+// triple can latch the title mid-article and displace everything
+// after it. The first lock therefore takes the earliest spoken
+// piece with a verified run of five or more, every re-lock requires
+// six consecutive matching pieces, and re-lock takes the NEAREST
+// qualifying spot — the true continuation sits just past the gap,
+// while a later repeated phrase is the trap. Six also keeps
+// spoken image descriptions (manual Listen, server
+// utils/ttsImages.ts) from jumping the highlight: their words
+// stay unmapped and the walk re-locks when real body text resumes.
+// Native mirrors this in CommonplaceKit `mapTtsWordsToBody`;
+// keep them in step.
 
 interface DomToken {
   norm: string
@@ -53,8 +58,18 @@ interface DomToken {
   end: number
 }
 
+// Fold curly apostrophes to straight ones, lowercase, and strip
+// edge punctuation. Interior splitting into pieces happens in
+// mapSpokenToTokens.
 const normToken = (token: string) =>
-  token.toLowerCase().replace(/^[^a-z0-9']+|[^a-z0-9']+$/g, '')
+  token
+    .replace(/[‘’]/g, "'")
+    .toLowerCase()
+    .replace(/^[^a-z0-9']+|[^a-z0-9']+$/g, '')
+
+// Split a normalized token into its [a-z0-9'] pieces.
+const piecesOf = (norm: string): string[] =>
+  norm.split(/[^a-z0-9']+/).filter(p => p && /[^']/.test(p))
 
 function bodyText(root: HTMLElement): string {
   let full = ''
@@ -90,100 +105,127 @@ function mapWordsToBody(
 
 // Pure core of the mapping (exported for tests): normalized
 // spoken words against normalized body tokens with offsets.
+// Matching runs over pieces; a piece carries its whole token's
+// span, so a mapped word paints its printed token whole.
 export function mapSpokenToTokens(
   spoken: string[],
   tokens: DomToken[],
 ): Array<{ start: number; end: number } | null> {
   const mapping: Array<{ start: number; end: number } | null> = spoken.map(() => null)
 
-  // How far spoken[i...] and tokens[j...] agree word for word
-  // (capped; only used to tell duplicate copies apart).
-  const forwardRun = (i: number, j: number) => {
+  const bodyPieces: Array<{ norm: string; start: number; end: number }> = []
+  for (const token of tokens) {
+    for (const piece of piecesOf(token.norm)) {
+      bodyPieces.push({ norm: piece, start: token.start, end: token.end })
+    }
+  }
+  const spokenPieces: Array<{ word: number; norm: string }> = []
+  const firstPieceOfWord: number[] = []
+  spoken.forEach((word, index) => {
+    firstPieceOfWord.push(spokenPieces.length)
+    for (const piece of piecesOf(word)) spokenPieces.push({ word: index, norm: piece })
+  })
+  firstPieceOfWord.push(spokenPieces.length)
+  if (!spokenPieces.length || !bodyPieces.length) return mapping
+
+  const forwardRun = (s: number, b: number) => {
     let run = 0
     while (
-      run < 16 &&
-      i + run < spoken.length &&
-      j + run < tokens.length &&
-      spoken[i + run] &&
-      tokens[j + run].norm === spoken[i + run]
+      run < 24 &&
+      s + run < spokenPieces.length &&
+      b + run < bodyPieces.length &&
+      bodyPieces[b + run].norm === spokenPieces[s + run].norm
     ) {
       run++
     }
     return run
   }
 
-  // Best body position at or after `from` where the spoken
-  // triple at i matches, judged by the run that follows it —
-  // a repeated heading diverges fast, the real copy does not.
-  const bestAnchor = (
-    i: number,
-    from: number,
-    limit: number,
-    minRun = 3,
-  ): number => {
-    if (i + 2 >= spoken.length || !spoken[i]) return -1
-    let bestJ = -1
-    let bestRun = -1
-    const end = Math.min(tokens.length - 2, from + limit)
-    for (let j = from; j < end; j++) {
-      if (
-        tokens[j].norm === spoken[i] &&
-        tokens[j + 1].norm === spoken[i + 1] &&
-        tokens[j + 2].norm === spoken[i + 2]
-      ) {
-        const run = forwardRun(i, j)
-        if (run > bestRun) {
-          bestJ = j
-          bestRun = run
+  // Nearest body piece at or after `fromB` (within `limit`)
+  // where the spoken pieces at `s` run at least `minRun` long.
+  const findLock = (s: number, fromB: number, limit: number, minRun: number): number => {
+    const needed = Math.min(minRun, spokenPieces.length - s)
+    if (needed <= 0) return -1
+    const end = Math.min(bodyPieces.length, fromB + limit)
+    for (let b = fromB; b < end; b++) {
+      if (bodyPieces[b].norm === spokenPieces[s].norm && forwardRun(s, b) >= needed) {
+        return b
+      }
+    }
+    return -1
+  }
+
+  // First lock: the earliest spoken piece (in the opening
+  // stretch) that has a run of five or more somewhere in the
+  // body, taking that piece's strongest candidate. Five is
+  // above the coincidental-triple traps (a repeated heading
+  // diverges at three, a title phrase reappears for three)
+  // yet short enough for a brief opening paragraph before an
+  // image description. A three-run fallback covers tiny or
+  // expansion-heavy texts.
+  let anchorS = -1
+  let anchorB = -1
+  for (const minRun of [5, 3]) {
+    if (anchorS >= 0) break
+    for (let s = 0; s < Math.min(spokenPieces.length, 80) && anchorS < 0; s++) {
+      let bestB = -1
+      let bestScore = -Infinity
+      for (let b = 0; b < bodyPieces.length; b++) {
+        if (bodyPieces[b].norm !== spokenPieces[s].norm) continue
+        const run = forwardRun(s, b)
+        if (run < minRun) continue
+        const score = run * 4 - b
+        if (score > bestScore) {
+          bestScore = score
+          bestB = b
         }
       }
-    }
-    // Near the end of the spoken text a shorter run is all that
-    // is left; accept it rather than stranding the last words.
-    const needed = Math.min(minRun, spoken.length - i)
-    return bestRun >= needed ? bestJ : -1
-  }
-
-  let anchorI = -1
-  let anchorJ = -1
-  for (let i = 0; i + 2 < spoken.length; i++) {
-    const j = bestAnchor(i, 0, tokens.length)
-    if (j >= 0) {
-      anchorI = i
-      anchorJ = j
-      break
-    }
-  }
-  if (anchorI < 0) return mapping
-
-  let j = anchorJ
-  let misses = 0
-  for (let i = anchorI; i < spoken.length; i++) {
-    if (!spoken[i]) continue
-    // Look ahead a few body tokens: punctuation-only or image-caption
-    // tokens in the body have no spoken counterpart, and vice versa.
-    let matched = false
-    for (let look = 0; look <= 5 && j + look < tokens.length; look++) {
-      if (tokens[j + look].norm === spoken[i]) {
-        mapping[i] = { start: tokens[j + look].start, end: tokens[j + look].end }
-        j = j + look + 1
-        matched = true
-        break
+      if (bestB >= 0) {
+        anchorS = s
+        anchorB = bestB
       }
     }
-    if (matched) {
+  }
+  if (anchorS < 0) return mapping
+
+  let b = anchorB
+  let misses = 0
+  let s = anchorS
+  while (s < spokenPieces.length) {
+    const wordIndex = spokenPieces[s].word
+    const wordEnd = firstPieceOfWord[wordIndex + 1]
+    let wordMatched = false
+    while (s < wordEnd) {
+      // Look ahead a few body pieces: caption or alt-text pieces
+      // in the body have no spoken counterpart, and vice versa.
+      for (let look = 0; look <= 5 && b + look < bodyPieces.length; look++) {
+        if (bodyPieces[b + look].norm === spokenPieces[s].norm) {
+          const piece = bodyPieces[b + look]
+          const existing = mapping[wordIndex]
+          mapping[wordIndex] = existing
+            ? {
+                start: Math.min(existing.start, piece.start),
+                end: Math.max(existing.end, piece.end),
+              }
+            : { start: piece.start, end: piece.end }
+          b = b + look + 1
+          wordMatched = true
+          break
+        }
+      }
+      s++
+    }
+    if (wordMatched) {
       misses = 0
       continue
     }
     misses++
-    if (misses >= 4) {
-      // Lost sync (unspoken block, wrong copy): lock on again
-      // at the next matching phrase instead of leaving the
-      // rest of the article unmapped.
-      const found = bestAnchor(i, j, 250, 6)
+    if (misses >= 4 && s < spokenPieces.length) {
+      // Lost sync (unspoken block, description, expansion
+      // cluster): re-lock at the nearest verified phrase.
+      const found = findLock(s, b, 400, 6)
       if (found >= 0) {
-        mapping[i] = { start: tokens[found].start, end: tokens[found].end }
-        j = found + 1
+        b = found
         misses = 0
       }
     }
