@@ -746,6 +746,109 @@ export async function deleteArticleHighlight(
   })
 }
 
+// PDFs attached to Works. Bytes live on the server, content-addressed;
+// highlights are Note anchors (page + normalized line rects) drawn as
+// an overlay by the viewer — never written into the PDF.
+export interface PdfRect {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+export interface PdfHighlight {
+  _id: string
+  note: string
+  work?: string
+  page: number
+  rects: PdfRect[]
+  quote: string
+  color?: string
+  createdAt?: string
+  // From the Note, for the reader bar.
+  take?: string
+  ideas?: Array<{ _id: string; name: string }>
+  piles?: Array<{ _id: string; name: string }>
+}
+
+export interface PdfFileRecord {
+  _id: string
+  sha256: string
+  filename: string
+  size: number
+  pageCount?: number | null
+  works?: string[]
+  workRecords?: Array<{ _id: string; name?: string }>
+  highlightCount?: number
+  createdAt?: string
+}
+
+function pdfFromResponse(data: any): PdfFileRecord | null {
+  const body = data?.data && typeof data.data === 'object' ? data.data : data
+  const pdf = body?.pdf ?? body
+  return pdf && pdf._id ? pdf : null
+}
+
+export async function listPdfsForWork(workId: string): Promise<PdfFileRecord[]> {
+  const response = await axios.get(url_api + 'pdf/by-work/' + workId)
+  const body = response.data?.data ?? response.data
+  return Array.isArray(body) ? body : []
+}
+
+export async function getPdf(id: string): Promise<PdfFileRecord | null> {
+  const response = await axios.get(url_api + 'pdf/' + id)
+  return pdfFromResponse(response.data)
+}
+
+export async function uploadPdf(
+  workId: string,
+  file: File,
+): Promise<{ pdf: PdfFileRecord | null; existed: boolean }> {
+  const form = new FormData()
+  form.append('pdf', file)
+  form.append('workId', workId)
+  const response = await axios.post(url_api + 'pdf', form)
+  return {
+    pdf: pdfFromResponse(response.data),
+    existed: !!(response.data?.data?.existed ?? response.data?.existed),
+  }
+}
+
+export async function deletePdf(id: string) {
+  return axios.delete(url_api + 'pdf/' + id)
+}
+
+export function pdfFileUrl(id: string): string {
+  return url_api + 'pdf/' + id + '/file'
+}
+
+export async function updatePdfPageCount(id: string, pageCount: number) {
+  return axios.put(url_api + 'pdf/' + id, { pageCount })
+}
+
+export async function listPdfHighlights(id: string): Promise<PdfHighlight[]> {
+  const response = await axios.get(url_api + 'pdf/' + id + '/highlights')
+  const body = response.data?.data ?? response.data
+  return Array.isArray(body) ? body : []
+}
+
+export async function createPdfHighlight(
+  id: string,
+  highlight: { page: number; rects: PdfRect[]; quote: string; workId?: string },
+): Promise<{ highlight: PdfHighlight | null; existed: boolean }> {
+  const response = await axios.post(url_api + 'pdf/' + id + '/highlight', highlight)
+  const body = response.data?.data ?? response.data
+  return {
+    highlight: body?.highlight ?? null,
+    existed: !!body?.existed,
+  }
+}
+
+// Deletes the anchor and the Note it created (undo / delete).
+export async function deletePdfHighlight(id: string, highlightId: string) {
+  return axios.delete(url_api + 'pdf/' + id + '/highlight/' + highlightId)
+}
+
 // Scoped bookmarklet save token: can save articles via
 // POST /api/article/save and nothing else. Plaintext comes back once,
 // on create/rotate; status never includes it.

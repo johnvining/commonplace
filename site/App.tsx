@@ -78,6 +78,7 @@ const Time        = React.lazy(() => import('./Time'))
 const Timeline    = React.lazy(() => import('./Timeline'))
 const Articles    = React.lazy(() => import('./Articles'))
 const Article     = React.lazy(() => import('./Article'))
+const Pdf         = React.lazy(() => import('./Pdf'))
 
 class App extends React.Component<any, any> {
   // auth: see AuthGate. Starts 'checking', so the login page doesn't
@@ -165,7 +166,7 @@ class App extends React.Component<any, any> {
     // The article reader is distraction-free: no sidebar, no top bar.
     // Keyboard shortcuts live in AppWithKeyboard and keep working;
     // sidebarOpen is left untouched so other routes restore as-was.
-    const reader = /^\/article\/[^/]+$/.test(this.props.pathname || '')
+    const reader = /^\/(article|pdf)\/[^/]+$/.test(this.props.pathname || '')
     return (
       <ErrorBoundary>
       <InstantTooltip />
@@ -468,6 +469,10 @@ class App extends React.Component<any, any> {
               <Route
                 path="/article/:id"
                 element={<Article setPageTitle={this.setPageTitle.bind(this)} />}
+              />
+              <Route
+                path="/pdf/:id"
+                element={<Pdf setPageTitle={this.setPageTitle.bind(this)} />}
               />
             </Routes>
             </Suspense>
