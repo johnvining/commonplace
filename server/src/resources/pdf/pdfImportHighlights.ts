@@ -181,21 +181,3 @@ export async function importPdfHighlights(
   )
   return result
 }
-
-// Upload-time auto-import: background, once per file (the endpoint
-// remains for explicit reruns). Failures only log — an upload must
-// never fail because an old annotation would not parse.
-export function autoImportPdfHighlights(pdfId: string, workId: string) {
-  void (async () => {
-    const pdf = await PdfFile.findById(pdfId)
-      .select('highlightsImportedAt')
-      .lean()
-    if (!pdf || (pdf as any).highlightsImportedAt) return
-    const r = await importPdfHighlights(pdfId, workId)
-    if (r.imported > 0) {
-      console.log(
-        `pdf highlight import: ${r.imported} imported, ${r.deduped} deduped, ${r.skippedNoText} no-text (pdf ${pdfId})`
-      )
-    }
-  })().catch((e) => console.error('pdf highlight auto-import failed', e))
-}

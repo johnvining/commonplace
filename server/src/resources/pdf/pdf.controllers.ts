@@ -13,11 +13,11 @@ import { findOrCreateIdea } from '../idea/idea.controllers.js'
 import { findOrCreatePile } from '../pile/pile.controllers.js'
 import { deleteEntity } from '../../utils/deleteEntity.js'
 import { pickAllowed } from '../../utils/pickAllowed.js'
+import { importPdfHighlights } from './pdfImportHighlights.js'
 import {
-  autoImportPdfHighlights,
-  importPdfHighlights,
-} from './pdfImportHighlights.js'
-import { matchWorkHighlights } from './pdfMatchHighlights.js'
+  matchWorkHighlights,
+  matchWorkHighlightsInBackground,
+} from './pdfMatchHighlights.js'
 import {
   PDF_MAX_BYTES,
   countPdfPages,
@@ -105,7 +105,7 @@ export const reqUploadPdf = async (req: Request, res: Response) => {
         )
         existing.works = [...(existing.works ?? []), new Types.ObjectId(workId)]
       }
-      autoImportPdfHighlights(String(existing._id), workId)
+      matchWorkHighlightsInBackground(workId)
       res.status(200).json({
         data: { pdf: serialize(existing as LeanPdf), existed: true },
       })
@@ -148,7 +148,7 @@ export const reqUploadPdf = async (req: Request, res: Response) => {
         user,
         highlights: [],
       })
-      autoImportPdfHighlights(String(created._id), workId)
+      matchWorkHighlightsInBackground(workId)
       return { pdf: serialize(created.toObject() as LeanPdf), existed: false }
     } catch (e: any) {
       // Lost a race with a concurrent upload of the same bytes: the
@@ -160,6 +160,7 @@ export const reqUploadPdf = async (req: Request, res: Response) => {
             { _id: winner._id },
             { $addToSet: { works: new Types.ObjectId(workId) } }
           )
+          matchWorkHighlightsInBackground(workId)
           res.status(200).json({
             data: { pdf: serialize(winner as LeanPdf), existed: true },
           })
@@ -513,10 +514,19 @@ export const reqListAllPdfs = async () => {
   return pdfs.map((pdf) => serialize(pdf as LeanPdf))
 }
 
-// POST /pdf/:id/import-highlights {workId?} — import highlight
-// annotations baked into the file as anchors + Notes. Read-only on
-// the file; idempotent (already-present anchors are deduped).
+// POST /pdf/:id/import-highlights {workId?, confirmCreateNotes:true}
+// — import highlight annotations baked into the file as anchors +
+// NEW Notes. This duplicates passages already held as Notes, so it
+// is gated: without explicit confirmCreateNotes it refuses and
+// points at match-highlights, which anchors to existing Notes and
+// never creates one. Upload uses the matcher, never this.
 export const reqImportPdfHighlights = async (req: Request) => {
+  if (req.body?.confirmCreateNotes !== true) {
+    throw httpError(
+      400,
+      'import-highlights creates new Notes and can duplicate existing ones; pass confirmCreateNotes:true to proceed, or use POST /pdf/by-work/:workId/match-highlights to anchor to existing Notes'
+    )
+  }
   const pdf = await getPdfOr404(req.params.id)
   const workId =
     typeof req.body?.workId === 'string' ? req.body.workId : undefined

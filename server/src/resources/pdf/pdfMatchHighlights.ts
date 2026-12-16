@@ -230,3 +230,19 @@ export async function matchWorkHighlights(
   }
   return result
 }
+
+// Upload-time matching: background, never blocks or fails the
+// upload. Anchors confident matches to existing Notes; held
+// highlights stay unanchored for a later match run or a human.
+// Never creates a Note.
+export function matchWorkHighlightsInBackground(workId: string) {
+  void matchWorkHighlights(workId, { dryRun: false })
+    .then((r) => {
+      if (r.matched > 0 || r.held > 0) {
+        console.log(
+          `pdf highlight match: ${r.matched} anchored, ${r.held} held, ${r.already} already (work ${workId})`
+        )
+      }
+    })
+    .catch((e) => console.error('pdf highlight match failed', e))
+}
