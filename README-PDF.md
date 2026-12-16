@@ -84,13 +84,15 @@ answers.
 
 ## Deferred (not in this version)
 
-- iOS / Mac clients (PDFKit drawing the same anchor JSON)
-- OCR for scanned PDFs (no text layer = no selection yet)
+- (Done since) Native clients: the Mac and iOS Read Later
+  apps draw the same anchor JSON with PDFKit — local reading
+  position, highlights panel, OCR, pin-to-append and find at
+  web parity, one shared `PdfReaderView`
 - Ink / freehand, underline, sticky comments
 - Export with standard `/Highlight` annotations baked into a copy,
   and import of existing PDF annotations
 - Full-text search / embeddings over PDF pages
-- Reading position sync, highlights list/filter in the reader
+- Reading position *sync* across devices (kept per device)
 - Pre-download of current-reading PDFs for offline
 
 ## Known limits

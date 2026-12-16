@@ -164,6 +164,20 @@ final class ReaderState: ObservableObject {
     /// refreshes from the server itself (like Show Pile); this
     /// snapshot is its offline fallback and first paint.
     @Published var pendingArticleId: String?
+
+    // Shell requests (Mac menu commands and Finder Open
+    // With, iOS Open-In, commonplacereader://save?url=…).
+    // Additive counters/values a visible surface consumes
+    // once; each platform sets the ones its shell can make.
+    @Published var saveURLRequest = 0
+    @Published var pendingSaveURL: String?
+    @Published var pdfImportRequest = 0
+    @Published var droppedPDFURLs: [URL] = []
+    /// commonplacereader://pdf/<id> from Commonplace's Work
+    /// page (attached-PDF rows and Note PDF chips). Consumed
+    /// by the PDF library once its list can route to it.
+    @Published var pendingPdf: ReaderPdfOpenRequest?
+
     private var queueItems: [ReaderQueueItem]?
     private var queueCount: Int?
 

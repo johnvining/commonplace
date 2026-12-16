@@ -1,6 +1,8 @@
 import CommonplaceKit
 import SwiftUI
+#if os(iOS)
 import UIKit
+#endif
 
 /// One applied highlight mark in the rendered body.
 struct BodyMark: Equatable {
@@ -15,7 +17,7 @@ struct BuiltArticleBody {
     var marks: [BodyMark]
 }
 
-private let highlightIdKey = NSAttributedString.Key("ReaderHighlightID")
+let highlightIdKey = NSAttributedString.Key("ReaderHighlightID")
 
 /// UTF-16 offset of a Character offset in `string`.
 func utf16Offset(ofCharOffset offset: Int, in string: String, chars: [Character]? = nil) -> Int {
@@ -32,6 +34,7 @@ func charOffset(ofUTF16Offset offset: Int, in string: String) -> Int {
     return string.distance(from: string.startIndex, to: charIndex)
 }
 
+#if os(iOS)
 /// Build the article body as one attributed string: the markdown
 /// blocks through the Kit's block split and inline pass, in the
 /// reading face at the web's 18/1.6 (17 on narrow screens), with
@@ -39,7 +42,7 @@ func charOffset(ofUTF16Offset offset: Int, in string: String) -> Int {
 /// Overlapping marks are skipped rather than nested, as the web's
 /// wrapRange does.
 func buildArticleBody(markdown: String, highlights: [ArticleHighlight],
-                      narrow: Bool, images: [String: UIImage] = [:],
+                      narrow: Bool, images: [String: ReaderImage] = [:],
                       bodyWidth: CGFloat = 640) -> BuiltArticleBody {
     let bodySize: CGFloat = narrow ? 17 : 18
     let blocks = markdownBlocks(markdown)
@@ -130,8 +133,26 @@ func buildArticleBody(markdown: String, highlights: [ArticleHighlight],
                 .paragraphStyle: paragraphStyle(fontSize: bodySize, spacingAfter: 0),
             ]))
         }
+        // A block carrying an image attachment drops the fixed
+        // maximum line height, or the image's line is clamped to
+        // the text leading and the picture paints over the lines
+        // below it (articleMaximumLineHeight in the Kit).
+        var containsImage = false
+        segment.enumerateAttribute(
+            .attachment, in: NSRange(location: 0, length: segment.length)) { value, _, stop in
+            if value != nil { containsImage = true; stop.pointee = true }
+        }
+        let effectiveStyle: NSParagraphStyle
+        if let copy = style.mutableCopy() as? NSMutableParagraphStyle {
+            copy.maximumLineHeight = CGFloat(articleMaximumLineHeight(
+                textMaximum: Double(style.maximumLineHeight),
+                containsImage: containsImage))
+            effectiveStyle = copy
+        } else {
+            effectiveStyle = style
+        }
         let styled = NSMutableAttributedString(attributedString: segment)
-        styled.addAttribute(.paragraphStyle, value: style,
+        styled.addAttribute(.paragraphStyle, value: effectiveStyle,
                             range: NSRange(location: 0, length: styled.length))
         result.append(styled)
     }
@@ -537,4 +558,5 @@ final class TouchObserverRecognizer: UIGestureRecognizer {
         activeTouches.removeAll()
     }
 }
+#endif
 

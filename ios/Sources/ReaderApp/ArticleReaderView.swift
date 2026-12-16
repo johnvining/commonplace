@@ -19,7 +19,7 @@ struct ArticleReaderView: View {
     @State private var loading = true
     @State private var loadError = ""
     @State private var builtBody: BuiltArticleBody?
-    @State private var loadedImages: [String: UIImage] = [:]
+    @State private var loadedImages: [String: ReaderImage] = [:]
     @State private var columnWidth: CGFloat = 350
     @State private var clearSelectionSignal = 0
     @State private var busy = false
@@ -55,15 +55,36 @@ struct ArticleReaderView: View {
     /// the highlighted passage back on screen (#467).
     @State private var lastWordFraction: CGFloat?
     @State private var foregroundTick = 0
+    /// One-shot per appearance/foreground return: if the
+    /// paused audio resume word is ahead of the reading
+    /// position, scroll the page to it once. Rearmed when the
+    /// app comes back to the foreground.
+    @State private var audioCatchUpDone = false
 
     // Progress (web: throttled 2s, delta >= 0.01, flush on leave).
+    // lastSavedProgress is the last position the server
+    // confirmed; an attempted save that fails never lands
+    // there, so the next scroll or flush retries it.
     @State private var scrollOffset: CGFloat = 0
     @State private var contentHeight: CGFloat = 0
     @State private var viewportHeight: CGFloat = 0
-    @State private var lastSentProgress: Double = -1
-    @State private var lastSentAt: Date = .distantPast
+    @State private var lastSavedProgress: Double = -1
+    @State private var lastAttemptProgress: Double = -1
+    @State private var lastAttemptAt: Date = .distantPast
     @State private var restored = false
+    /// The restore jump has physically happened (or wasn't
+    /// needed); the audio catch-up waits for this so its
+    /// decision reads the landed scroll position instead of
+    /// the top-of-page moment before the jump.
+    @State private var restoreLanded = false
     @State private var progressTimer: Task<Void, Never>?
+    /// Restore waits for the article images, whose real heights
+    /// move everything below them; restoring into the
+    /// alt-text layout lands at the wrong place and the
+    /// positions saved from there corrupt the saved spot.
+    @State private var imagesSettled = false
+    @State private var pendingRestoreProgress: Double?
+    @State private var restoreTask: Task<Void, Never>?
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -104,11 +125,11 @@ struct ArticleReaderView: View {
         // Distraction-free, as the web reader: no app chrome.
         // Hiding the bar disables the edge swipe in SwiftUI, so
         // re-enable the navigation controller's pop gesture.
-        .toolbar(.hidden, for: .navigationBar)
-        .background(InteractivePopGestureEnabler())
+        .readerHiddenChrome()
         .task { await load() }
         .onDisappear {
             flushProgress()
+            restoreTask?.cancel()
             listenPlayer?.teardown()
             barIdleTask?.cancel()
             let pendingTake = (created?.noteId, take, savedTake)
@@ -122,11 +143,27 @@ struct ArticleReaderView: View {
             if phase != .active {
                 flushProgress()
                 listenPlayer?.savePositionNow()
-            } else if listenPlayer?.isPlaying == true {
-                // Audio may have played on in the background:
-                // bring the highlighted passage back on screen
-                // at the current playback position (#467).
-                foregroundTick += 1
+            } else {
+                // The player's background checkpoints may have
+                // advanced the stored reading progress past
+                // this view's last confirmed save; adopt that
+                // floor so a later scroll save never overwrites
+                // the listened spot with the stale page spot.
+                if let known = listenPlayer?.lastKnownReadingProgress,
+                   known > lastSavedProgress {
+                    lastSavedProgress = known
+                }
+                if listenPlayer?.isPlaying == true {
+                    // Audio may have played on in the background:
+                    // bring the highlighted passage back on screen
+                    // at the current playback position (#467).
+                    foregroundTick += 1
+                } else {
+                    // Paused in the background (lock screen,
+                    // AirPods) after the audio ran ahead of the
+                    // page: allow one catch-up jump on return.
+                    audioCatchUpDone = false
+                }
             }
         }
         .sheet(item: $selectedMark) { item in
@@ -164,9 +201,10 @@ struct ArticleReaderView: View {
     }
 
     private func currentProgress() -> Double {
-        let span = contentHeight - viewportHeight
-        if span <= 0 { return 0 }
-        return min(1, max(0, Double(-scrollOffset / span)))
+        articleScrollProgress(
+            offset: Double(scrollOffset),
+            contentHeight: Double(contentHeight),
+            viewportHeight: Double(viewportHeight))
     }
 
     // MARK: Reader page
@@ -194,7 +232,24 @@ struct ArticleReaderView: View {
                                         onTapNote: { mark in openMark(mark) },
                                         onCurrentWordFrame: { rect, fraction in
                                             lastWordFraction = fraction
-                                            followWord(rect, fraction: fraction, proxy: proxy)
+                                            if listenPlayer.isPlaying {
+                                                followWord(rect, fraction: fraction, proxy: proxy)
+                                            } else if restoreLanded, !audioCatchUpDone {
+                                                // Paused return with the
+                                                // audio ahead of the page
+                                                // (background listening):
+                                                // one catch-up jump, then
+                                                // never again this visit,
+                                                // so paused reading and
+                                                // scrolling stay unfollowed.
+                                                audioCatchUpDone = true
+                                                if articleAudioResumeIsAhead(
+                                                    audioSeconds: listenPlayer.currentTime,
+                                                    wordFraction: Double(fraction),
+                                                    readingProgress: currentProgress()) {
+                                                    followWord(rect, fraction: fraction, proxy: proxy)
+                                                }
+                                            }
                                         }
                                     )
                                 } else {
@@ -225,7 +280,7 @@ struct ArticleReaderView: View {
                     .onAppear {
                         viewportHeight = outer.size.height
                         rebuild(width: max(120, min(outer.size.width - 40, RDS.readerMaxWidth)))
-                        restoreScroll(proxy: proxy)
+                        beginRestore(proxy: proxy)
                     }
                     .onChange(of: outer.size.width) { _, width in
                         rebuild(width: max(120, min(width - 40, RDS.readerMaxWidth)))
@@ -236,34 +291,79 @@ struct ArticleReaderView: View {
                     // Foreground return during playback (#467):
                     // jump straight to the spoken word, even if
                     // it sits inside followWord's comfort band
-                    // math against a stale viewport.
-                    guard let fraction = lastWordFraction else { return }
+                    // math against a stale viewport. Prefer the
+                    // player's current mapped fraction: the last
+                    // frame reported by the suspended text view
+                    // can be minutes behind background playback.
+                    guard let fraction = listenPlayer?.listeningReadingFraction().map({ CGFloat($0) })
+                        ?? lastWordFraction else { return }
                     withAnimation(.easeInOut(duration: 0.35)) {
                         proxy.scrollTo(
                             "article-body",
                             anchor: UnitPoint(x: 0.5, y: min(max(fraction, 0), 1)))
                     }
                 }
+                .onChange(of: imagesSettled) { _, settled in
+                    if settled { performRestore(proxy: proxy) }
+                }
                 .onPreferenceChange(ReaderScrollKey.self) { metrics in
                     scrollOffset = metrics.offset
                     contentHeight = metrics.height
                     viewportHeight = outer.size.height
+                    // The reader started scrolling from the top
+                    // while the restore was still waiting on
+                    // images: they have taken over, so don't
+                    // yank the page to the saved spot.
+                    if pendingRestoreProgress != nil, metrics.offset < -80 {
+                        pendingRestoreProgress = nil
+                        restoreTask?.cancel()
+                        restored = true
+                        restoreLanded = true
+                    }
                     trackProgress()
                 }
             }
         }
     }
 
-    private func restoreScroll(proxy: ScrollViewProxy) {
-        guard !restored, let progress = article?.progress else { return }
+    /// Arm the one-shot restore of the saved position. At the
+    /// ends there is nowhere to jump, so saving starts at
+    /// once. Mid-article the jump waits until the images have
+    /// settled (their heights move the text under them), with
+    /// a ceiling so a slow image can't hold the reader at the
+    /// top; a reader who scrolls first cancels it above.
+    private func beginRestore(proxy: ScrollViewProxy) {
+        guard !restored, pendingRestoreProgress == nil else { return }
+        let progress = article?.progress ?? 0
+        lastSavedProgress = progress
+        lastAttemptProgress = progress
+        guard progress > 0.01 && progress < 0.99 else {
+            restored = true
+            restoreLanded = true
+            return
+        }
+        pendingRestoreProgress = progress
+        if imagesSettled {
+            performRestore(proxy: proxy)
+            return
+        }
+        restoreTask?.cancel()
+        restoreTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            if !Task.isCancelled { performRestore(proxy: proxy) }
+        }
+    }
+
+    private func performRestore(proxy: ScrollViewProxy) {
+        guard let progress = pendingRestoreProgress, !restored else { return }
+        pendingRestoreProgress = nil
+        restoreTask?.cancel()
         restored = true
-        lastSentProgress = progress
-        if progress > 0.01 && progress < 0.99 {
-            // Approximate the web's pixel restore: align that
-            // fraction of the body to the top of the viewport.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                proxy.scrollTo("article-body", anchor: UnitPoint(x: 0, y: progress))
-            }
+        // Approximate the web's pixel restore: align that
+        // fraction of the body to the top of the viewport.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            proxy.scrollTo("article-body", anchor: UnitPoint(x: 0, y: progress))
+            restoreLanded = true
         }
     }
 
@@ -361,7 +461,7 @@ struct ArticleReaderView: View {
 
     func openInCommonplace(path webPath: String) {
         let deep = URL(string: "commonplace://" + webPath.dropFirst())!
-        if UIApplication.shared.canOpenURL(deep) {
+        if ReaderPlatform.canOpen(deep) {
             openURL(deep)
         } else if let web = state.webURL(path: String(webPath.dropFirst())) {
             openURL(web)
@@ -422,6 +522,11 @@ struct ArticleReaderView: View {
             articleId: articleId,
             title: loaded.title ?? loaded.url,
             author: authors.isEmpty ? loaded.byline : authors.joined(separator: ", "))
+        // The player's background checkpoints may advance
+        // reading progress, but never below what the server
+        // already holds, so seed its floor from the article.
+        player.lastKnownReadingProgress = loaded.progress ?? 0
+        if let builtBody { player.setBodyText(builtBody.plain) }
         listenPlayer = player
         Task {
             await player.load()
@@ -468,6 +573,7 @@ struct ArticleReaderView: View {
             markdown: cleanedArticleMarkdown(markdown),
             highlights: article.highlights ?? [], narrow: narrow,
             images: loadedImages, bodyWidth: columnWidth)
+        if let builtBody { listenPlayer?.setBodyText(builtBody.plain) }
     }
 
     /// Fetch article images for inline rendering. The server
@@ -475,7 +581,11 @@ struct ArticleReaderView: View {
     /// against the article URL.
     private func loadImages(markdown: String?, base: String) {
         let urls = markdownImageURLs(cleanedArticleMarkdown(markdown))
-        if urls.isEmpty { return }
+        if urls.isEmpty {
+            imagesSettled = true
+            return
+        }
+        imagesSettled = false
         let baseURL = URL(string: base)
         Task {
             for raw in urls.prefix(24) {
@@ -484,12 +594,13 @@ struct ArticleReaderView: View {
                 let key = raw
                 if loadedImages[key] != nil || loadedImages[resolved.absoluteString] != nil { continue }
                 if let (data, _) = try? await URLSession.shared.data(from: resolved),
-                   let image = UIImage(data: data) {
+                   let image = ReaderImage(data: data) {
                     loadedImages[key] = image
                     loadedImages[resolved.absoluteString] = image
                     rebuild()
                 }
             }
+            imagesSettled = true
         }
     }
 
@@ -549,8 +660,7 @@ struct ArticleReaderView: View {
                 article = updated
                 pasteText = updated.markdown ?? ""
                 resetListenPlayer(for: updated)
-                resetListenPlayer(for: updated)
-            loadImages(markdown: updated.markdown, base: updated.url)
+                loadImages(markdown: updated.markdown, base: updated.url)
                 builtSource = BodySource(markdown: "", highlights: [])
                 rebuild()
                 state.showToast(.success, "Refetched.")
@@ -587,17 +697,33 @@ struct ArticleReaderView: View {
     // MARK: Progress
 
     private func sendProgress(_ progress: Double) {
-        lastSentProgress = progress
-        lastSentAt = Date()
+        lastAttemptProgress = progress
+        lastAttemptAt = Date()
         let client = state.client
-        Task { _ = try? await client.updateArticle(id: articleId, .init(progress: progress)) }
+        Task { @MainActor in
+            do {
+                _ = try await client.updateArticle(id: articleId, .init(progress: progress))
+                lastSavedProgress = progress
+                listenPlayer?.lastKnownReadingProgress = progress
+            } catch {
+                // Reported by the API error reporter as before,
+                // but the position stays unsaved: the next move
+                // of 1% or the flush on leave sends it again,
+                // instead of the loss reading as stored.
+            }
+        }
     }
 
     private func trackProgress() {
-        if !restored { return }
         let progress = currentProgress()
-        if abs(progress - lastSentProgress) < 0.01 { return }
-        let wait = 2 - Date().timeIntervalSince(lastSentAt)
+        guard articleProgressShouldSave(
+            restored: restored, current: progress, lastSaved: lastSavedProgress) else { return }
+        // The same position already went out and hasn't been
+        // confirmed yet: the throttle below and the flush on
+        // leave cover its retry, so don't stack duplicates.
+        if progress == lastAttemptProgress,
+           Date().timeIntervalSince(lastAttemptAt) < 2 { return }
+        let wait = 2 - Date().timeIntervalSince(lastAttemptAt)
         if wait <= 0 {
             sendProgress(progress)
         } else if progressTimer == nil {
@@ -605,15 +731,20 @@ struct ArticleReaderView: View {
                 try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
                 progressTimer = nil
                 let latest = currentProgress()
-                if abs(latest - lastSentProgress) >= 0.01 { sendProgress(latest) }
+                if articleProgressShouldSave(
+                    restored: restored, current: latest, lastSaved: lastSavedProgress) {
+                    sendProgress(latest)
+                }
             }
         }
     }
 
     private func flushProgress() {
-        if !restored { return }
         let progress = currentProgress()
-        if abs(progress - lastSentProgress) >= 0.01 { sendProgress(progress) }
+        if articleProgressShouldSave(
+            restored: restored, current: progress, lastSaved: lastSavedProgress) {
+            sendProgress(progress)
+        }
     }
 
     // MARK: Highlight on select
@@ -838,11 +969,11 @@ struct ArticleReaderView: View {
     @ViewBuilder
     private var highlightBar: some View {
         if highlightStatus == "saving" {
-            barShell {
+            ReaderBarShell {
                 Text("Highlighting…").font(RDS.ui(13)).foregroundStyle(RDS.ink)
             }
         } else if highlightStatus == "failed", let failedAnchor {
-            barShell {
+            ReaderBarShell {
                 HStack(spacing: 8) {
                     Text("Highlight failed.").font(RDS.ui(13)).foregroundStyle(RDS.ink)
                     Button("Retry") { Task { await createHighlight(failedAnchor, retry: true) } }
@@ -857,7 +988,7 @@ struct ArticleReaderView: View {
                 barQuote(failedAnchor.text)
             }
         } else if let created {
-            barShell {
+            ReaderBarShell {
                 HStack(spacing: 8) {
                     Text("Highlighted")
                         .font(RDS.ui(13, weight: .semibold)).foregroundStyle(RDS.ink)
@@ -876,8 +1007,7 @@ struct ArticleReaderView: View {
                 barQuote(created.anchor.text)
                 TextField("Add a take…", text: $take)
                     .font(RDS.ui(13))
-                    .focused($takeFocused)
-                    .readerInput()
+                    .readerInput(focused: $takeFocused)
                     .accessibilityLabel("Take")
                     .onChange(of: take) { _, _ in touchBar() }
                     .onChange(of: takeFocused) { _, focused in
@@ -933,18 +1063,6 @@ struct ArticleReaderView: View {
         }
     }
 
-    private func barShell<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 8) { content() }
-            .frame(maxWidth: 680, alignment: .leading)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background(RDS.surface, in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(RDS.hairline, lineWidth: 1))
-            .shadow(color: .black.opacity(0.22), radius: 24, y: 6)
-            .padding(.horizontal, 12)
-            .padding(.bottom, 16)
-            .frame(maxWidth: .infinity)
-    }
 }
 
 private struct ReaderScrollMetrics: Equatable {
@@ -1004,7 +1122,7 @@ struct NoteSheetView: View {
                         sheetPillRow("Piles", kind: .pile, note: note)
                         Button("Open full note in Commonplace") {
                             let deep = URL(string: "commonplace://note/\(noteId)")!
-                            if UIApplication.shared.canOpenURL(deep) {
+                            if ReaderPlatform.canOpen(deep) {
                                 openURL(deep)
                             } else if let web = state.webURL(path: "note/\(noteId)") {
                                 openURL(web)
@@ -1027,7 +1145,7 @@ struct NoteSheetView: View {
             }
             .background(RDS.background)
             .navigationTitle("Highlight note")
-            .navigationBarTitleDisplayMode(.inline)
+            .readerInlineTitle()
             .confirmationDialog("Remove this highlight?", isPresented: $confirmingUnhighlight) {
                 Button("Remove highlight only") {
                     removing = true
@@ -1124,6 +1242,23 @@ struct NoteSheetView: View {
     }
 }
 
+extension View {
+    /// Distraction-free reader chrome: hidden navigation bar on
+    /// iOS (with the edge-swipe pop restored below); the Mac
+    /// keeps its window chrome by convention.
+    @ViewBuilder
+    func readerHiddenChrome() -> some View {
+        #if os(iOS)
+        self
+            .toolbar(.hidden, for: .navigationBar)
+            .background(InteractivePopGestureEnabler())
+        #else
+        self
+        #endif
+    }
+}
+
+#if os(iOS)
 /// Re-enables the interactive edge-swipe pop while the
 /// navigation bar is hidden (SwiftUI turns it off with the bar).
 /// The delegate only lets the gesture begin when there is a
@@ -1158,3 +1293,4 @@ private struct InteractivePopGestureEnabler: UIViewControllerRepresentable {
         coordinator.navigationController?.interactivePopGestureRecognizer?.delegate = nil
     }
 }
+#endif

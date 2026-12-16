@@ -1,6 +1,5 @@
 import CommonplaceKit
 import SwiftUI
-import UIKit
 
 /// The read-later queue (web /articles): save a URL, read it
 /// here later, archive when done. Tabs are Unread, Archive, All;
@@ -30,7 +29,15 @@ struct ArticleListView: View {
     @State private var saving = false
     @State private var showSaveSheet = false
     @State private var confirmingDelete: Article?
-    @State private var path: [String] = []
+    // Bookmarklet save token (web /articles block): nil status
+    // is still loading, like the web's null.
+    @State private var saveTokenStatus: ArticleSaveTokenStatus?
+    @State private var newSaveToken = ""
+    @State private var managingBookmarklet = false
+    @State private var saveTokenBusy = false
+    @State private var confirmingRotateToken = false
+    @State private var confirmingRevokeToken = false
+    @State private var path: [ReaderArticleRoute] = []
     /// Audio status polled locally while a row is rendering, so
     /// the row can settle without refetching the whole queue.
     @State private var audioOverrides: [String: ArticleTtsSummary] = [:]
@@ -46,10 +53,9 @@ struct ArticleListView: View {
                         .padding(.top, 12)
                         .padding(.bottom, 8)
                     tabs
+                    bookmarkletSection
                 }
-                .frame(maxWidth: RDS.listMaxWidth, alignment: .leading)
-                .frame(maxWidth: .infinity, alignment: .center)
-                .padding(.horizontal, 20)
+                .readerListColumn()
                 content
                     .frame(maxWidth: RDS.listMaxWidth)
                     .frame(maxWidth: .infinity, alignment: .center)
@@ -59,7 +65,7 @@ struct ArticleListView: View {
             // with the short loading state.
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(RDS.background)
-            .navigationBarTitleDisplayMode(.inline)
+            .readerInlineTitle()
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
                     Button {
@@ -76,18 +82,40 @@ struct ArticleListView: View {
                     .accessibilityLabel("Settings")
                 }
             }
-            .sheet(isPresented: $showSaveSheet) {
-                SaveURLSheet(saving: saving) { url in
-                    if await save(url) { showSaveSheet = false }
+            .sheet(isPresented: $showSaveSheet, onDismiss: { state.pendingSaveURL = nil }) {
+                SaveURLSheet(saving: saving, initialURL: state.pendingSaveURL ?? "") { url in
+                    if await save(url) {
+                        state.pendingSaveURL = nil
+                        showSaveSheet = false
+                    }
                 }
             }
-            .navigationDestination(for: String.self) { id in
-                ArticleReaderView(articleId: id)
+            .onChange(of: state.saveURLRequest) { _, _ in showSaveSheet = true }
+            .onChange(of: state.pendingSaveURL) { _, url in
+                if url != nil { showSaveSheet = true }
+            }
+            .navigationDestination(for: ReaderArticleRoute.self) { route in
+                ArticleReaderView(articleId: route.id)
             }
         }
         .task {
             consumePendingArticle()
             await load(tab)
+        }
+        .task { await loadSaveTokenStatus() }
+        .confirmationDialog(
+            "Rotate the save token? Every existing copy of the bookmarklet stops working.",
+            isPresented: $confirmingRotateToken
+        ) {
+            Button("Rotate token") { Task { await createSaveToken() } }
+            Button("Cancel", role: .cancel) {}
+        }
+        .confirmationDialog(
+            "Revoke the save token? The bookmarklet stops working.",
+            isPresented: $confirmingRevokeToken
+        ) {
+            Button("Revoke", role: .destructive) { Task { await revokeSaveToken() } }
+            Button("Cancel", role: .cancel) {}
         }
         .onChange(of: state.pendingArticleId) { _, _ in
             consumePendingArticle()
@@ -97,6 +125,13 @@ struct ArticleListView: View {
         }
         .onChange(of: tab) { _, newTab in
             Task { await load(newTab) }
+        }
+        // Coming back from the reader: refetch so the row shows
+        // the position just saved (and an archive made in the
+        // reader takes the row out) instead of the values from
+        // before the reading session.
+        .onChange(of: path) { old, new in
+            if new.count < old.count { Task { await load(tab) } }
         }
         .alert("Delete from the queue?", isPresented: Binding(
             get: { confirmingDelete != nil },
@@ -142,6 +177,149 @@ struct ArticleListView: View {
         .accessibilityLabel("Queue")
     }
 
+    // MARK: Bookmarklet (save from logged-in sites, web /articles)
+
+    private var tokenExists: Bool { saveTokenStatus?.exists == true }
+
+    private var bookmarkletSection: some View {
+        let mode = bookmarkletSectionMode(
+            statusLoaded: saveTokenStatus != nil,
+            tokenExists: tokenExists,
+            newToken: newSaveToken,
+            managing: managingBookmarklet)
+        return Group {
+            switch mode {
+            case .loading:
+                EmptyView()
+            case .compact:
+                HStack(spacing: 4) {
+                    Text(bookmarkletStatusLine(saveTokenStatus ?? .init()) + " ·")
+                        .font(RDS.ui(12)).foregroundStyle(RDS.muted)
+                    Button("Manage") { managingBookmarklet = true }
+                        .font(RDS.ui(12)).foregroundStyle(RDS.accent)
+                        .buttonStyle(.plain)
+                    Spacer()
+                }
+                .padding(.top, 8)
+            case .expanded:
+                expandedBookmarklet
+            }
+        }
+    }
+
+    private var expandedBookmarklet: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Save from logged-in sites")
+                .font(RDS.reading(17, weight: .semibold)).foregroundStyle(RDS.ink)
+            Text("For WSJ and other login walls: this bookmarklet runs on the article page, where you are signed in, and sends the page text here.")
+                .font(RDS.ui(13)).foregroundStyle(RDS.ink)
+            if tokenExists, let status = saveTokenStatus {
+                Text(bookmarkletStatusLine(status) + ".")
+                    .font(RDS.ui(12)).foregroundStyle(RDS.muted)
+            }
+            HStack(spacing: 6) {
+                Button(tokenExists ? "Rotate token" : "Create save token") {
+                    if tokenExists { confirmingRotateToken = true }
+                    else { Task { await createSaveToken() } }
+                }
+                .buttonStyle(ReaderButtonStyle())
+                .disabled(saveTokenBusy)
+                if tokenExists {
+                    Button("Revoke") { confirmingRevokeToken = true }
+                        .buttonStyle(ReaderButtonStyle())
+                        .disabled(saveTokenBusy)
+                    if newSaveToken.isEmpty {
+                        Button("Hide") { managingBookmarklet = false }
+                            .buttonStyle(ReaderButtonStyle())
+                    }
+                }
+            }
+            if !newSaveToken.isEmpty {
+                Text("Copy this bookmarklet now — it is shown once — and make a bookmark with it in your browser:")
+                    .font(RDS.ui(13)).foregroundStyle(RDS.ink)
+                TextEditor(text: .constant(
+                    buildSaveBookmarklet(origin: state.webOrigin, token: newSaveToken)))
+                    .font(RDS.mono(11))
+                    .frame(height: 64)
+                    .readerInput()
+                    .accessibilityLabel("Bookmarklet code")
+                HStack(spacing: 6) {
+                    Button("Copy bookmarklet") {
+                        ReaderPlatform.setPasteboardString(
+                            buildSaveBookmarklet(origin: state.webOrigin, token: newSaveToken))
+                        state.showToast(.success, "Bookmarklet copied.")
+                    }
+                    .buttonStyle(ReaderButtonStyle())
+                    Button("Done") {
+                        newSaveToken = ""
+                        managingBookmarklet = false
+                    }
+                    .buttonStyle(ReaderButtonStyle())
+                }
+            } else if tokenExists {
+                Text("The bookmarklet itself is only shown when the token is created. Rotate to get a fresh one.")
+                    .font(RDS.ui(13)).foregroundStyle(RDS.ink)
+            }
+            HStack(spacing: 4) {
+                Text("Or copy")
+                    .font(RDS.ui(13)).foregroundStyle(RDS.ink)
+                Button("Save link to Commonplace") {
+                    ReaderPlatform.setPasteboardString(
+                        "javascript:void(window.open('\(state.webOrigin)/articles?save='+encodeURIComponent(location.href),'_blank'))")
+                    state.showToast(.success, "Bookmarklet copied.")
+                }
+                .font(RDS.ui(13)).foregroundStyle(RDS.accent)
+                .buttonStyle(.plain)
+                Text("to save a page by URL only (no login-wall text).")
+                    .font(RDS.ui(13)).foregroundStyle(RDS.ink)
+            }
+            Text("Anyone holding the bookmarklet can save articles to your queue — nothing else; it cannot read your notes. Rotating or revoking kills every old copy. On iOS, the share sheet does the same job without it.")
+                .font(RDS.ui(12)).foregroundStyle(RDS.muted)
+        }
+        .padding(.top, 12)
+        .padding(.bottom, 4)
+    }
+
+    private func loadSaveTokenStatus() async {
+        do {
+            saveTokenStatus = try await state.client.articleSaveTokenStatus()
+        } catch {
+            saveTokenStatus = ArticleSaveTokenStatus(exists: false)
+        }
+    }
+
+    private func createSaveToken() async {
+        saveTokenBusy = true
+        do {
+            var status = try await state.client.createArticleSaveToken()
+            newSaveToken = status.token ?? ""
+            // The share extension reads the plaintext from the
+            // App Group snapshot; keep it in step with rotation.
+            state.storeSaveToken(status.token)
+            status.exists = true
+            status.token = nil
+            saveTokenStatus = status
+            state.showToast(.success, "Save token created. Copy the bookmarklet below now.")
+        } catch {
+            // Toasted by the API error reporter.
+        }
+        saveTokenBusy = false
+    }
+
+    private func revokeSaveToken() async {
+        saveTokenBusy = true
+        do {
+            saveTokenStatus = try await state.client.deleteArticleSaveToken()
+            newSaveToken = ""
+            managingBookmarklet = false
+            state.storeSaveToken(nil)
+            state.showToast(.success, "Save token revoked.")
+        } catch {
+            // Toasted by the API error reporter.
+        }
+        saveTokenBusy = false
+    }
+
     // MARK: List
 
     @ViewBuilder
@@ -165,9 +343,25 @@ struct ArticleListView: View {
                 .padding(.vertical, 18)
                 .padding(.horizontal, 20)
         } else {
+            #if os(macOS)
+            // As in the PDF library: on macOS a List pads rows
+            // past listRowInsets, breaking the header's left
+            // edge; a stack in the same column aligns exactly.
+            // Swipe actions stay with the iOS List.
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(articles) { article in
+                        rowWithMenu(article)
+                    }
+                }
+                .padding(.horizontal, 20)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .refreshable { await load(tab) }
+            #else
             List {
                 ForEach(articles) { article in
-                    row(article)
+                    rowWithMenu(article)
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                         .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
@@ -189,42 +383,47 @@ struct ArticleListView: View {
                                 confirmingDelete = article
                             }
                         }
-                        .contextMenu {
-                            if article.fetchStatus != "failed" {
-                                switch articleAudioView(audioSummary(for: article)) {
-                                case .prepare:
-                                    Button("Prepare audio", systemImage: "waveform.badge.plus") {
-                                        Task { await startAudio(article) }
-                                    }
-                                    .disabled(article._id.map { startingAudio.contains($0) } ?? false)
-                                case .failed:
-                                    Button("Retry audio", systemImage: "arrow.clockwise") {
-                                        Task { await startAudio(article) }
-                                    }
-                                    .disabled(article._id.map { startingAudio.contains($0) } ?? false)
-                                case .preparing, .ready:
-                                    EmptyView()
-                                }
-                            }
-                            if article.state == "archived" {
-                                Button("Unarchive", systemImage: "tray.and.arrow.up") {
-                                    Task { await setArchived(article, false) }
-                                }
-                            } else {
-                                Button("Archive", systemImage: "archivebox") {
-                                    Task { await setArchived(article, true) }
-                                }
-                            }
-                            Button("Delete", systemImage: "trash", role: .destructive) {
-                                confirmingDelete = article
-                            }
-                        }
                 }
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .refreshable { await load(tab) }
+            #endif
         }
+    }
+
+    private func rowWithMenu(_ article: Article) -> some View {
+        row(article)
+            .contextMenu {
+                if article.fetchStatus != "failed" {
+                    switch articleAudioView(audioSummary(for: article)) {
+                    case .prepare:
+                        Button("Prepare audio", systemImage: "waveform.badge.plus") {
+                            Task { await startAudio(article) }
+                        }
+                        .disabled(article._id.map { startingAudio.contains($0) } ?? false)
+                    case .failed:
+                        Button("Retry audio", systemImage: "arrow.clockwise") {
+                            Task { await startAudio(article) }
+                        }
+                        .disabled(article._id.map { startingAudio.contains($0) } ?? false)
+                    case .preparing, .ready:
+                        EmptyView()
+                    }
+                }
+                if article.state == "archived" {
+                    Button("Unarchive", systemImage: "tray.and.arrow.up") {
+                        Task { await setArchived(article, false) }
+                    }
+                } else {
+                    Button("Archive", systemImage: "archivebox") {
+                        Task { await setArchived(article, true) }
+                    }
+                }
+                Button("Delete", systemImage: "trash", role: .destructive) {
+                    confirmingDelete = article
+                }
+            }
     }
 
     private func row(_ article: Article) -> some View {
@@ -232,7 +431,7 @@ struct ArticleListView: View {
         return VStack(alignment: .leading, spacing: 6) {
             VStack(alignment: .leading, spacing: 0) {
                 Button {
-                    if let id = article._id { path.append(id) }
+                    if let route = article.readerRoute { path.append(route) }
                 } label: {
                     Text(article.title ?? article.url)
                         .font(RDS.reading(17))
@@ -279,7 +478,7 @@ struct ArticleListView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .onTapGesture {
-            if let id = article._id { path.append(id) }
+            if let route = article.readerRoute { path.append(route) }
         }
         .overlay(alignment: .bottom) {
             Rectangle().fill(RDS.hairline).frame(height: 1)
@@ -388,7 +587,8 @@ struct ArticleListView: View {
     private func consumePendingArticle() {
         guard let id = state.pendingArticleId else { return }
         state.pendingArticleId = nil
-        if path.last != id { path.append(id) }
+        let route = ReaderArticleRoute(id: id)
+        if path.last != route { path.append(route) }
     }
 
     private func load(_ which: Tab) async {
@@ -475,6 +675,7 @@ struct ArticleListView: View {
 private struct SaveURLSheet: View {
     @Environment(\.dismiss) private var dismiss
     var saving: Bool
+    var initialURL: String = ""
     var onSave: (String) async -> Void
     @State private var urlText = ""
     @FocusState private var focused: Bool
@@ -485,8 +686,8 @@ private struct SaveURLSheet: View {
                 TextField("Paste a URL to save", text: $urlText)
                     .font(RDS.ui(14))
                     .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    .keyboardType(.URL)
+                    .readerNoAutocapitalization()
+                    .readerURLKeyboard()
                     .focused($focused)
                     .readerInput()
                     .onSubmit { submit() }
@@ -496,7 +697,7 @@ private struct SaveURLSheet: View {
             .padding(20)
             .background(RDS.background)
             .navigationTitle("Save to read later")
-            .navigationBarTitleDisplayMode(.inline)
+            .readerInlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
@@ -507,9 +708,11 @@ private struct SaveURLSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium])
+        .readerSheetDetents()
         .onAppear {
-            if urlText.isEmpty, let clip = UIPasteboard.general.string,
+            if urlText.isEmpty, !initialURL.isEmpty {
+                urlText = initialURL
+            } else if urlText.isEmpty, let clip = ReaderPlatform.pasteboardString(),
                let url = URL(string: clip.trimmingCharacters(in: .whitespacesAndNewlines)),
                url.scheme == "http" || url.scheme == "https" {
                 urlText = clip.trimmingCharacters(in: .whitespacesAndNewlines)

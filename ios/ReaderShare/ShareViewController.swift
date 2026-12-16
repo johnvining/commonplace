@@ -6,11 +6,14 @@ import UniformTypeIdentifiers
 /// Save to Read Later from the share sheet: the iOS form of the
 /// web bookmarklet. A shared page arrives as a URL, and in
 /// Safari with the rendered page HTML from the preprocessing
-/// script, so logged-in pages save with their text. Saving goes
+/// script, so logged-in pages save with their text. A shared
+/// PDF file instead attaches to a picked Work by the same
+/// deduped upload the web/Mac library uses. Saving goes
 /// through the scoped save-token endpoint when the Reader app
 /// has stored a token, else the app's session cookie from the
-/// shared snapshot. Either way the article lands in the same
-/// queue the web reader shows.
+/// shared snapshot (PDF upload always needs the session: the
+/// token can only save articles). Either way the reading lands
+/// in the same place the web reader shows.
 final class ShareViewController: UIViewController {
     private let model = ShareSaveModel()
 
@@ -50,6 +53,15 @@ final class ShareSaveModel: ObservableObject {
     private var pageHTML: String?
     private var snapshot: ReaderShareSnapshot?
 
+    /// A shared PDF file instead of a page: copied out of the
+    /// provider's temp file at load, uploaded to the picked
+    /// Work on save. Non-nil pdfName switches the view.
+    @Published var pdfName: String?
+    private var pdfTempURL: URL?
+    @Published var workQuery = ""
+    @Published var workResults: [Work] = []
+    @Published var pickedWork: Work?
+
     var onFinish: (() -> Void)?
     var onCancel: (() -> Void)?
 
@@ -58,6 +70,19 @@ final class ShareSaveModel: ObservableObject {
         guard snapshot != nil else {
             phase = .failed("Open Read Later and sign in first, then share again.")
             return
+        }
+        // A PDF file wins over any page payload riding along.
+        for item in context?.inputItems as? [NSExtensionItem] ?? [] {
+            for provider in item.attachments ?? []
+            where provider.hasItemConformingToTypeIdentifier(UTType.pdf.identifier) {
+                if let url = await loadPdfFile(provider) {
+                    pdfTempURL = url
+                    pdfName = url.lastPathComponent
+                    phase = .ready
+                    await searchWorks("")
+                    return
+                }
+            }
         }
         var foundURL: String?
         var foundTitle: String?
@@ -90,7 +115,7 @@ final class ShareSaveModel: ObservableObject {
             }
         }
         guard let url = foundURL, !url.isEmpty else {
-            phase = .failed("Nothing to save. Share a web page or a link.")
+            phase = .failed("Nothing to save. Share a web page, a link, or a PDF.")
             return
         }
         pageURL = url
@@ -133,6 +158,73 @@ final class ShareSaveModel: ObservableObject {
         }
     }
 
+    /// The provider's file is deleted when its handler returns,
+    /// so copy it into our own temp space inside the handler.
+    private func loadPdfFile(_ provider: NSItemProvider) async -> URL? {
+        await withCheckedContinuation { continuation in
+            provider.loadFileRepresentation(forTypeIdentifier: UTType.pdf.identifier) { url, _ in
+                guard let url else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                let name = url.lastPathComponent.isEmpty ? "shared.pdf" : url.lastPathComponent
+                let dest = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+                try? FileManager.default.removeItem(at: dest)
+                continuation.resume(
+                    returning: (try? FileManager.default.copyItem(at: url, to: dest)) != nil ? dest : nil)
+            }
+        }
+    }
+
+    /// A client carrying the app's session cookie, or nil when
+    /// the snapshot has no usable session. PDF upload and work
+    /// search need this; the save token cannot do either.
+    private func sessionClient() -> APIClient? {
+        guard let snapshot, let base = snapshot.apiBaseURL,
+              let jwt = snapshot.jwt, !jwt.isEmpty else { return nil }
+        installSessionCookie(jwt: jwt, base: base)
+        return APIClient(baseURL: base)
+    }
+
+    func searchWorks(_ query: String) async {
+        guard let client = sessionClient() else {
+            phase = .failed("Open Read Later and sign in first, then share again.")
+            return
+        }
+        if let results = try? await client.autocompleteWorks(
+            query.trimmingCharacters(in: .whitespaces)) {
+            workResults = results
+        }
+    }
+
+    func savePdf() async {
+        guard let pdfTempURL, let workId = pickedWork?._id else { return }
+        guard let client = sessionClient() else {
+            phase = .failed("Open Read Later and sign in first, then share again.")
+            return
+        }
+        phase = .saving
+        do {
+            let result = try await client.uploadPdf(workId: workId, fileURL: pdfTempURL)
+            let name = pickedWork?.name ?? "the work"
+            phase = .saved(result.existed == true
+                ? "That PDF was already stored; linked to \(name)."
+                : "PDF added to \(name).")
+        } catch {
+            phase = .failed("Save failed: \(failureMessage(error))")
+        }
+    }
+
+    private func failureMessage(_ error: Error) -> String {
+        (error as? APIError).map { api in
+            switch api {
+            case .unauthorized: return "Sign in again in Read Later, then share again."
+            case .transport(let m): return m
+            default: return error.localizedDescription
+            }
+        } ?? error.localizedDescription
+    }
+
     func save() async {
         guard let snapshot, let base = snapshot.apiBaseURL else {
             phase = .failed("Open Read Later and sign in first, then share again.")
@@ -161,14 +253,7 @@ final class ShareSaveModel: ObservableObject {
                 phase = .failed("Open Read Later and sign in first, then share again.")
             }
         } catch {
-            let message = (error as? APIError).map { api in
-                switch api {
-                case .unauthorized: return "Sign in again in Read Later, then share again."
-                case .transport(let m): return m
-                default: return error.localizedDescription
-                }
-            } ?? error.localizedDescription
-            phase = .failed("Save failed: \(message)")
+            phase = .failed("Save failed: \(failureMessage(error))")
         }
     }
 
@@ -201,21 +286,25 @@ private struct ShareSaveView: View {
             case .loading:
                 Text("Loading…").foregroundStyle(.secondary)
             case .ready, .saving:
-                Text(model.pageTitle)
-                    .font(.custom("Iowan Old Style", size: 19))
-                    .lineLimit(3)
-                Text(model.pageURL)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                HStack(spacing: 8) {
-                    Button(model.phase == .saving ? "Saving…" : "Save to Read Later") {
-                        Task { await model.save() }
+                if let pdfName = model.pdfName {
+                    pdfForm(pdfName)
+                } else {
+                    Text(model.pageTitle)
+                        .font(.custom("Iowan Old Style", size: 19))
+                        .lineLimit(3)
+                    Text(model.pageURL)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                    HStack(spacing: 8) {
+                        Button(model.phase == .saving ? "Saving…" : "Save to Read Later") {
+                            Task { await model.save() }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(model.phase == .saving)
+                        Button("Cancel", role: .cancel) { model.cancel() }
+                            .buttonStyle(.bordered)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(model.phase == .saving)
-                    Button("Cancel", role: .cancel) { model.cancel() }
-                        .buttonStyle(.bordered)
                 }
             case .saved(let message):
                 Label(message, systemImage: "checkmark.circle")
@@ -226,7 +315,10 @@ private struct ShareSaveView: View {
                 Text(message)
                     .font(.system(size: 14))
                 HStack(spacing: 8) {
-                    if !model.pageURL.isEmpty {
+                    if model.pdfName != nil, model.pickedWork != nil {
+                        Button("Retry") { Task { await model.savePdf() } }
+                            .buttonStyle(.bordered)
+                    } else if !model.pageURL.isEmpty {
                         Button("Retry") { Task { await model.save() } }
                             .buttonStyle(.bordered)
                     }
@@ -238,5 +330,57 @@ private struct ShareSaveView: View {
         }
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+
+    /// PDF shares pick the Work the file attaches to, like the
+    /// in-app library's Add PDF picker.
+    @ViewBuilder
+    private func pdfForm(_ pdfName: String) -> some View {
+        Text(pdfName)
+            .font(.custom("Iowan Old Style", size: 19))
+            .lineLimit(2)
+        Text("Attach this PDF to…")
+            .font(.system(size: 13))
+            .foregroundStyle(.secondary)
+        TextField("Search works", text: $model.workQuery)
+            .textFieldStyle(.roundedBorder)
+            .autocorrectionDisabled()
+            .onChange(of: model.workQuery) { _, value in
+                Task { await model.searchWorks(value) }
+            }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(Array(model.workResults.prefix(8)), id: \._id) { work in
+                    Button {
+                        model.pickedWork = work
+                    } label: {
+                        HStack {
+                            Text(work.name ?? "Untitled work")
+                                .font(.system(size: 15))
+                                .foregroundStyle(.primary)
+                                .multilineTextAlignment(.leading)
+                            Spacer()
+                            if model.pickedWork?._id == work._id, work._id != nil {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                        .contentShape(Rectangle())
+                        .padding(.vertical, 6)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(maxHeight: 220)
+        HStack(spacing: 8) {
+            Button(model.phase == .saving ? "Uploading…" : "Add PDF") {
+                Task { await model.savePdf() }
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(model.phase == .saving || model.pickedWork?._id == nil)
+            Button("Cancel", role: .cancel) { model.cancel() }
+                .buttonStyle(.bordered)
+        }
     }
 }

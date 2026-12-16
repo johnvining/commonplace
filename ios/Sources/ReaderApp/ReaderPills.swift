@@ -18,6 +18,7 @@ struct ReaderPillList: View {
     @State private var query = ""
     @State private var matches: [PopulatedRef] = []
     @State private var searchTask: Task<Void, Never>?
+    @State private var hoveredMatchId: String?
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -27,6 +28,7 @@ struct ReaderPillList: View {
                     chip(pill)
                 }
                 TextField(kind == .idea ? "Add idea" : "Add pile", text: $query)
+                    .textFieldStyle(.plain)
                     .font(RDS.ui(13))
                     .autocorrectionDisabled()
                     .focused($focused)
@@ -35,10 +37,14 @@ struct ReaderPillList: View {
                     .onChange(of: query) { _, newValue in scheduleSearch(newValue) }
                     .onTapGesture { onInteract() }
             }
+            // Same chrome as ReaderInputModifier, focus included:
+            // the field inside is plain, this row is the box.
             .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(RDS.surface, in: RoundedRectangle(cornerRadius: 3))
-            .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(RDS.hairline, lineWidth: 1))
+            .padding(.vertical, 6)
+            .background(focused ? RDS.surface : RDS.background,
+                        in: RoundedRectangle(cornerRadius: 4))
+            .overlay(RoundedRectangle(cornerRadius: 4)
+                .strokeBorder(focused ? RDS.accent : RDS.hairline, lineWidth: 1))
             if focused, !query.isEmpty, !matches.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(matches, id: \.id) { match in
@@ -47,14 +53,24 @@ struct ReaderPillList: View {
                             query = ""
                             matches = []
                         } label: {
-                            Text(match.name ?? match.id)
-                                .font(RDS.ui(13))
-                                .foregroundStyle(RDS.ink)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
+                            // DS Typeahead row: flat 13px, accent
+                            // tint + 2pt left tick when highlighted.
+                            HStack(spacing: 8) {
+                                Rectangle()
+                                    .fill(hoveredMatchId == match.id ? RDS.accent : Color.clear)
+                                    .frame(width: 2)
+                                Text(match.name ?? match.id)
+                                    .font(RDS.ui(13))
+                                    .foregroundStyle(RDS.ink)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(hoveredMatchId == match.id ? RDS.accentSoft : Color.clear)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .onHover { hoveredMatchId = $0 ? match.id : nil }
                     }
                 }
                 .background(RDS.surface, in: RoundedRectangle(cornerRadius: 4))
@@ -79,7 +95,8 @@ struct ReaderPillList: View {
         .foregroundStyle(kind == .pile ? RDS.pile : RDS.ink)
         .padding(.horizontal, 6)
         .frame(height: 19)
-        .background(kind == .pile ? RDS.pileSoft : RDS.accentSoft)
+        .background(kind == .pile ? RDS.pileSoft : RDS.accentSoft,
+                    in: RoundedRectangle(cornerRadius: 2))
     }
 
     private func scheduleSearch(_ text: String) {

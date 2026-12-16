@@ -2,17 +2,37 @@ import CommonplaceKit
 import SwiftUI
 
 /// Read Later: the separate reading app for Commonplace saved
-/// articles (web /articles + /article/:id). Opens on the queue;
-/// the reader is distraction-free, with highlight-on-select.
-/// Audio is the web's v0 Listen (system speech over paragraphs);
-/// the fuller audio work lands separately.
+/// articles (web /articles + /article/:id) and PDFs (web
+/// /pdf/:id) — its own app on both platforms, apart from the
+/// Commonplace app. Opens on the queue; both readers are
+/// distraction-free, with highlight-on-select into Notes.
 @main
 struct ReaderApp: App {
     @StateObject private var state = ReaderState()
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
-        WindowGroup {
+        #if os(macOS)
+        WindowGroup { root }
+            .commands {
+                CommandGroup(replacing: .newItem) {
+                    Button("Save URL to Read Later…") { state.saveURLRequest += 1 }
+                        .keyboardShortcut("d", modifiers: [.command, .shift])
+                    Button("Add PDF…") { state.pdfImportRequest += 1 }
+                        .keyboardShortcut("o", modifiers: .command)
+                }
+            }
+        Settings {
+            ReaderSettingsView()
+                .environmentObject(state)
+                .frame(minWidth: 460, minHeight: 420)
+        }
+        #else
+        WindowGroup { root }
+        #endif
+    }
+
+    private var root: some View {
             ZStack {
                 Group {
                     if state.authChecking && !state.isSignedIn {
@@ -21,7 +41,11 @@ struct ReaderApp: App {
                     } else if state.unreachable && !state.isSignedIn {
                         ReaderUnreachableView()
                     } else if state.isSignedIn {
-                        ArticleListView()
+                        #if os(macOS)
+                        ReaderMacRootView()
+                        #else
+                        ReaderRootView()
+                        #endif
                     } else {
                         ReaderLoginView()
                     }
@@ -38,14 +62,30 @@ struct ReaderApp: App {
                 }
             }
             .onOpenURL { url in
+                if url.isFileURL, url.pathExtension.lowercased() == "pdf" {
+                    state.droppedPDFURLs = [url]
+                    return
+                }
+                guard url.scheme == "commonplacereader" else { return }
+                if url.host == "save",
+                   let target = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                       .queryItems?.first(where: { $0.name == "url" })?.value, !target.isEmpty {
+                    // commonplacereader://save?url=<page>: the
+                    // web queue's ?save=, prefilled in the save
+                    // sheet exactly once (refreshes never resave).
+                    state.pendingSaveURL = target
+                    return
+                }
+                if let pdf = ReaderPdfOpenRequest(url: url) {
+                    state.pendingPdf = pdf
+                    return
+                }
                 // Widget rows: commonplacereader://article/<id>
-                guard url.scheme == "commonplacereader",
-                      url.host == "article",
+                guard url.host == "article",
                       let id = url.pathComponents.dropFirst().first, !id.isEmpty
                 else { return }
                 state.pendingArticleId = id
             }
-        }
     }
 }
 
@@ -67,13 +107,13 @@ struct ReaderLoginView: View {
                     TextField("Server URL", text: $state.serverURLString)
                         .font(RDS.mono(13))
                         .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                        .keyboardType(.URL)
+                        .readerNoAutocapitalization()
+                        .readerURLKeyboard()
                 }
                 field("Username") {
                     TextField("Username", text: $state.username)
                         .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
+                        .readerNoAutocapitalization()
                 }
                 field("Password") {
                     SecureField("Password", text: $password)
@@ -150,8 +190,8 @@ struct ReaderUnreachableView: View {
                     TextField("Server URL", text: $state.serverURLString)
                         .font(RDS.mono(13))
                         .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                        .keyboardType(.URL)
+                        .readerNoAutocapitalization()
+                        .readerURLKeyboard()
                         .readerInput()
                         .onSubmit { retry() }
                 }
@@ -198,11 +238,11 @@ struct ReaderSettingsView: View {
                 TextField("Server URL", text: $state.serverURLString)
                     .font(RDS.mono(13))
                     .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    .keyboardType(.URL)
+                    .readerNoAutocapitalization()
+                    .readerURLKeyboard()
                 TextField("Username", text: $state.username)
                     .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
+                    .readerNoAutocapitalization()
                 Button("Apply server change") {
                     state.applyServerChange(oldURLString: serverOnAppear)
                     serverOnAppear = state.serverURLString
@@ -225,14 +265,14 @@ struct ReaderSettingsView: View {
             }
             Section {
                 Text(state.storedSaveToken != nil
-                     ? "A save token is stored for the share extension. Saving from the share sheet uses it first."
-                     : "The share sheet signs in with this app's session. Browser bookmarklet tokens are managed on the web read later page.")
+                     ? "A save token is stored for the share extension. Saving from the share sheet uses it first. Manage the token in the queue's bookmarklet section."
+                     : "The share sheet signs in with this app's session. Browser bookmarklet tokens are managed in the queue's bookmarklet section.")
                     .font(RDS.ui(12))
                     .foregroundStyle(RDS.muted)
             }
         }
         .navigationTitle("Settings")
-        .navigationBarTitleDisplayMode(.inline)
+        .readerInlineTitle()
         .onAppear { serverOnAppear = state.serverURLString }
     }
 }

@@ -21,9 +21,10 @@
 #   ./build.sh mac      Mac app
 #   ./build.sh ios      iOS app (compile only, no signing)
 #   ./build.sh reader   Read Later app + share extension (compile only)
+#   ./build.sh readermac  Native Mac Read Later app (compile only)
 #   ./build.sh kit      SwiftPM package only (fast check)
 #   ./build.sh test     SwiftPM tests
-#   ./build.sh all      kit, then Mac, then iOS
+#   ./build.sh all      kit, Mac, iOS, then both Read Later apps
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -58,12 +59,19 @@ reader() {
     -destination 'generic/platform=iOS' build
 }
 
+readermac() {
+  # shellcheck disable=SC2086
+  xcodebuild $XCODE_FLAGS -scheme ReaderMac -configuration Debug \
+    -destination 'platform=macOS' build
+}
+
 case "${1:-mac}" in
   kit) kit ;;
   test) tests ;;
   mac) mac ;;
   ios) ios ;;
   reader) reader ;;
-  all) kit; mac; ios; reader ;;
-  *) echo "usage: $0 [mac|ios|reader|kit|test|all]" >&2; exit 2 ;;
+  readermac) readermac ;;
+  all) kit; mac; ios; reader; readermac ;;
+  *) echo "usage: $0 [mac|ios|reader|readermac|kit|test|all]" >&2; exit 2 ;;
 esac

@@ -143,11 +143,15 @@ struct ListenMiniPlayer: View {
                 }
                 .frame(height: 38)
             }
+            // Same measure as ReaderBarShell: the player floats
+            // within the reading column, never window-wide.
+            .frame(maxWidth: 680)
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .background(RDS.surface, in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(RDS.hairline, lineWidth: 1))
             .shadow(color: .black.opacity(0.14), radius: 16, y: 4)
+            .frame(maxWidth: .infinity)
         }
     }
 
@@ -226,8 +230,13 @@ struct ListeningBodyView: View {
             onTapSeek: { utf16 in seekTapped(utf16) },
             scrollSyncSignal: scrollSyncSignal,
             onScrolledToCharacter: { utf16 in syncToScrolledCharacter(utf16) },
+            // Paused frames go up too: the reader needs the
+            // resume word's spot once per return to catch the
+            // page up when background listening ran ahead of
+            // it. The reader owns that one-shot decision, so
+            // ordinary paused scrolling never gets followed.
             onCurrentWordFrame: { rect, fraction in
-                if player.isPlaying { onCurrentWordFrame(rect, fraction) }
+                onCurrentWordFrame(rect, fraction)
             }
         )
         .task(id: "\(Int(scrollOffset))|\(player.isPlaying)") {
