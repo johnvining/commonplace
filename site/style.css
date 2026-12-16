@@ -6210,4 +6210,390 @@ a.grid-link > a {
   padding: 0 1px;
 }
 
+.pdf-reader {
+  max-width: none;
+  padding: 0 0 64px;
+}
+
+.pdf-toolbar {
+  position: sticky;
+  top: 60px;
+  z-index: 40;
+  background: var(--background-color);
+  border-bottom: 1px solid var(--hairline);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  font-size: var(--font-size-sm);
+  margin-bottom: 16px;
+}
+.pdf-toolbar .button {
+  margin: 0;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.pdf-toolbar-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.pdf-toolbar-row::-webkit-scrollbar {
+  display: none;
+}
+
+.pdf-toolbar-title {
+  color: var(--ink);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 34vw;
+}
+.pdf-toolbar-title a {
+  color: inherit;
+  text-decoration: none;
+}
+.pdf-toolbar-title a:hover {
+  text-decoration: underline;
+}
+
+.pdf-toolbar-author {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.pdf-pager, .pdf-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pdf-tools {
+  margin-left: auto;
+}
+
+.pdf-toolbar .pdf-page-input {
+  width: 44px;
+  flex: 0 0 44px;
+  text-align: center;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+  background: var(--input-background);
+  color: var(--ink);
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
+  padding: 4px 2px;
+}
+
+.pdf-page-total {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.pdf-zoom {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.pdf-tool-on {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.pdf-progress {
+  height: 2px;
+  background: var(--accent);
+  transition: width 0.2s ease;
+}
+
+.pdf-search-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px 8px;
+}
+.pdf-search-row .button {
+  margin: 0;
+}
+
+.pdf-search-input {
+  flex: 0 1 280px;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  font-size: var(--font-size-md);
+  background: var(--input-background);
+  color: var(--ink);
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
+  padding: 6px 8px;
+}
+
+.pdf-search-count {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.pdf-notice {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  font-size: var(--font-size-sm);
+  color: var(--muted);
+  text-align: center;
+  padding: 0 12px 12px;
+}
+
+.pdf-panel {
+  position: fixed;
+  top: 60px;
+  right: 0;
+  bottom: 0;
+  z-index: 45;
+  width: min(360px, 92vw);
+  overflow-y: auto;
+  background: var(--surface);
+  color: var(--ink);
+  border-left: 1px solid var(--hairline);
+  box-shadow: -6px 0 24px rgba(0, 0, 0, 0.18);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  font-size: var(--font-size-md);
+}
+
+.pdf-panel-head {
+  position: sticky;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--hairline);
+}
+.pdf-panel-head .button {
+  margin: 0;
+}
+
+.pdf-panel-list {
+  list-style: none;
+  margin: 0;
+  padding: 6px 0;
+}
+
+.pdf-panel-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: none;
+  cursor: pointer;
+  font: inherit;
+  color: var(--ink);
+  padding: 8px 12px;
+  line-height: 1.4;
+}
+.pdf-panel-item:hover {
+  background: var(--background-color);
+}
+
+.pdf-panel-empty {
+  color: var(--muted);
+  padding: 12px;
+  line-height: 1.5;
+}
+
+.pdf-annotation {
+  position: relative;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.pdf-annotation-page {
+  color: var(--muted);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.pdf-annotation-take {
+  display: block;
+  color: var(--muted);
+  font-style: italic;
+  margin-top: 4px;
+}
+
+.pdf-annotation-note {
+  display: inline-block;
+  padding: 0 12px 8px;
+}
+
+.pdf-search-rect {
+  position: absolute;
+  background: rgba(255, 140, 0, 0.45);
+  border-radius: 2px;
+  z-index: 2;
+}
+
+.pdf-flash-rect {
+  position: absolute;
+  background: rgba(80, 140, 255, 0.4);
+  border-radius: 2px;
+  z-index: 2;
+  animation: pdf-flash 1.6s ease-out forwards;
+}
+
+@keyframes pdf-flash {
+  0% {
+    opacity: 1;
+  }
+  70% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+.pdf-pages {
+  overflow-x: auto;
+  padding: 4px 12px 0;
+}
+
+.pdf-page {
+  position: relative;
+  margin: 0 auto 18px;
+  background: #fff;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.25);
+}
+
+.pdf-page-canvas {
+  display: block;
+}
+
+.pdf-highlight-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.pdf-highlight-rect {
+  position: absolute;
+  background: rgba(246, 226, 122, 0.55);
+  mix-blend-mode: multiply;
+  border-radius: 2px;
+}
+
+.pdf-highlight-pending {
+  background: rgba(246, 226, 122, 0.85);
+}
+
+.pdf-text-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  overflow: clip;
+  line-height: 1;
+  text-align: initial;
+  letter-spacing: normal;
+  word-spacing: normal;
+  -webkit-text-size-adjust: none;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  caret-color: CanvasText;
+  color-scheme: only light;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+.pdf-text-layer span, .pdf-text-layer br {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.pdf-text-layer > :not(.markedContent),
+.pdf-text-layer .markedContent span:not(.markedContent) {
+  z-index: 1;
+  --font-height: 0;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  --scale-x: 1;
+  --rotate: 0deg;
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+.pdf-text-layer .markedContent {
+  display: contents;
+}
+.pdf-text-layer ::selection {
+  background: rgba(80, 140, 255, 0.35);
+  color: transparent;
+}
+.pdf-text-layer .endOfContent {
+  display: block;
+  position: absolute;
+  inset: 100% 0 0;
+  z-index: 0;
+  cursor: default;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.pdf-text-layer.selecting .endOfContent {
+  top: 0;
+}
+
+.pdf-page-number {
+  position: absolute;
+  right: 6px;
+  bottom: 4px;
+  z-index: 3;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  font-size: 11px;
+  color: rgba(0, 0, 0, 0.4);
+  pointer-events: none;
+}
+
+.work-pdfs {
+  margin: 10px 0;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  font-size: var(--font-size-md);
+}
+
+.work-pdfs-list {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+}
+
+.work-pdfs-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 4px 0;
+}
+.work-pdfs-row .button {
+  margin: 0;
+  text-decoration: none;
+}
+
+.work-pdfs-meta {
+  color: var(--muted);
+  font-size: var(--font-size-sm);
+}
+
+.work-pdfs-drop {
+  border: 1px dashed var(--hairline);
+  border-radius: 6px;
+  padding: 10px 12px;
+  color: var(--muted);
+}
+.work-pdfs-drop.dragging {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+.work-pdfs-drop .button {
+  margin: 0 8px 0 0;
+}
+
 /*# sourceMappingURL=style.css.map */
