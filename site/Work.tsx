@@ -547,18 +547,21 @@ function Work(props: any) {
                     <YearSpan year={pending.year} />
                   </span>
                 )}
-                {pending.url && (
+                {(pending.url || outlet) && (
                   <span className="work-meta-item">
-                    <a
-                      className="work-meta-link"
-                      href={pending.url}
-                      title={pending.url}
-                    >
-                      link
-                    </a>
+                    {pending.url ? (
+                      <a
+                        className="work-meta-link"
+                        href={pending.url}
+                        title={pending.url}
+                      >
+                        {outlet || 'link'}
+                      </a>
+                    ) : (
+                      outlet
+                    )}
                   </span>
                 )}
-                {outlet && <span className="work-meta-item">{outlet}</span>}
                 {nick && (
                   <span className="work-meta-item work-meta-nick">
                     <ClickToCopyNick nick={nick} />
