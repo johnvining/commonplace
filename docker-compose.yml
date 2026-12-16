@@ -50,6 +50,9 @@ services:
       # LLM descriptions on manual Listen.
       - TTS_AUTO_PREPARE=${TTS_AUTO_PREPARE:-}
       - TTS_IMAGE_DESCRIPTIONS=${TTS_IMAGE_DESCRIPTIONS:-}
+      # ElevenLabs text normalization: empty/off (default) because
+      # the server already normalizes; set auto or on to re-enable.
+      - TTS_ELEVENLABS_NORMALIZE=${TTS_ELEVENLABS_NORMALIZE:-}
       - TTS_CACHE_DIR=/usr/src/app/tts-cache
     networks:
       - app-network

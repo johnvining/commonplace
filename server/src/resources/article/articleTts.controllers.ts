@@ -17,6 +17,8 @@ import {
   readTtsChunkCache,
   renderTts,
   spokenTextForArticle,
+  spokenTextWithImageDescriptions,
+  type SpokenText,
   ttsAlignmentPath,
   ttsAudioPath,
   ttsCacheExists,
@@ -90,6 +92,9 @@ function statusPayload(article: LeanArticle, config: TtsConfig) {
     // What a render started now would produce, and what the cached
     // audio actually is. mock=true audio is placeholder tones.
     mode: config.mock ? 'mock' : 'live',
+    // apply_text_normalization a new render would send ElevenLabs
+    // ('off' by default; TTS_ELEVENLABS_NORMALIZE=auto re-enables).
+    elevenLabsNormalize: config.elevenLabsNormalize,
     mock: tts?.mock ?? config.mock,
     modelId: tts?.modelId ?? (config.mock ? null : config.modelId),
     voiceId: tts?.voiceId ?? (config.mock ? null : config.voiceId),
@@ -136,7 +141,7 @@ const rendering = new Set<string>()
 async function runRender(
   articleId: string,
   force = false,
-  preparedText?: string
+  prepared?: SpokenText
 ): Promise<void> {
   if (rendering.has(articleId)) return
   rendering.add(articleId)
@@ -147,7 +152,8 @@ async function runRender(
     // Manual renders pass text with image descriptions already
     // resolved (and cached) by kickRender; auto-prepare renders
     // plain text and never calls the vision LLM.
-    const text = preparedText ?? spokenTextForArticle(article)
+    const spoken = prepared ?? spokenTextWithImageDescriptions(article)
+    const text = spoken.text
     const chunks = chunkTextForSpeech(text)
     const cacheKey = ttsCacheKey(text, config)
     if (force) {
@@ -186,6 +192,7 @@ async function runRender(
     )
     const readyChunks: TtsChunkInfo[] = []
     const result = await renderTts(text, config, {
+      imageDescriptionTexts: spoken.imageDescriptionTexts,
       reuseChunk: force
         ? undefined
         : (index, chunkText) =>
@@ -274,8 +281,8 @@ async function kickRender(
 ): Promise<boolean> {
   const article = await getArticleOr404(articleId)
   const config = ttsConfig()
-  let text = spokenTextForArticle(article)
-  if (!text) return false
+  let spoken = spokenTextWithImageDescriptions(article)
+  if (!spoken.text) return false
   if (manual && !config.mock) {
     const { descriptions, newEntries } = await resolveImageDescriptions(
       article.markdown ?? '',
@@ -288,10 +295,10 @@ async function kickRender(
       )
     }
     if (descriptions.size) {
-      text = spokenTextForArticle(article, descriptions)
+      spoken = spokenTextWithImageDescriptions(article, descriptions)
     }
   }
-  const cacheKey = ttsCacheKey(text, config)
+  const cacheKey = ttsCacheKey(spoken.text, config)
   const tts = article.tts
   if (
     !force &&
@@ -320,7 +327,7 @@ async function kickRender(
   )
   // Fire and forget: clients poll GET .../tts. Errors land in
   // tts.status/tts.error, never as an unhandled rejection.
-  void runRender(String(article._id), force, text)
+  void runRender(String(article._id), force, spoken)
   return true
 }
 
@@ -463,6 +470,8 @@ export const reqGetArticleTtsAlignment = async (req: Request, res: Response) => 
     throw httpError(404, 'No rendered audio for this article yet')
   }
   const words = []
+  let spokenText: string | undefined
+  let imageDescriptionRanges: unknown
   for (const chunk of chunkList) {
     const alignment = await readTtsChunkAlignment(
       config,
@@ -471,6 +480,8 @@ export const reqGetArticleTtsAlignment = async (req: Request, res: Response) => 
       chunk.index
     )
     if (!alignment) continue
+    spokenText ??= alignment.spokenText
+    imageDescriptionRanges ??= alignment.imageDescriptionRanges
     for (const w of alignment.words) {
       words.push({
         ...w,
@@ -487,6 +498,12 @@ export const reqGetArticleTtsAlignment = async (req: Request, res: Response) => 
       duration:
         Math.round((last.startSeconds + last.durationSeconds) * 100) / 100,
       mock: tts.mock ?? config.mock,
+      // v2 payload fields when the chunk cache carries them;
+      // absent on pre-v2 renders (old clients ignore either way).
+      ...(spokenText !== undefined ? { spokenText } : {}),
+      ...(imageDescriptionRanges !== undefined
+        ? { imageDescriptionRanges }
+        : {}),
       words,
       complete: false,
       chunksReady: chunkList.length,

@@ -34,6 +34,17 @@ const PRICE_PER_1K: Record<string, number> = {
   eleven_flash_v2_5: 0.04,
 }
 
+export type ElevenLabsNormalization = 'auto' | 'on' | 'off'
+
+// Alignment payload version. v2 (Dec 15 2026) adds spokenText,
+// imageDescriptionRanges, and per-word imageDescription flags, and
+// renders with ElevenLabs normalization off by default. The version
+// is part of the cache key and chunk hash, so a pre-v2 ready render
+// re-renders once on the next manual Listen instead of serving an
+// old payload (or old-normalization audio) as new. Auto-prepare is
+// off in prod, so nothing re-bills in the background.
+export const TTS_ALIGNMENT_VERSION = 2
+
 export interface TtsConfig {
   apiKey: string | null
   voiceId: string
@@ -41,6 +52,23 @@ export interface TtsConfig {
   outputFormat: string
   mock: boolean
   cacheDir: string
+  // apply_text_normalization sent to ElevenLabs. The server already
+  // normalizes (normalizeForSpeech), so a second ElevenLabs pass is
+  // one more source of word drift: default 'off' (Dec 15 2026, for
+  // John's ear test). TTS_ELEVENLABS_NORMALIZE=auto (or on/1) in
+  // the server env re-enables it; restart the server to flip.
+  elevenLabsNormalize: ElevenLabsNormalization
+}
+
+export function elevenLabsNormalization(
+  env: NodeJS.ProcessEnv = process.env
+): ElevenLabsNormalization {
+  const value = env.TTS_ELEVENLABS_NORMALIZE?.trim().toLowerCase()
+  if (value === 'auto') return 'auto'
+  if (value === 'on' || value === '1' || value === 'true' || value === 'yes') {
+    return 'on'
+  }
+  return 'off'
 }
 
 export function ttsConfig(env: NodeJS.ProcessEnv = process.env): TtsConfig {
@@ -56,6 +84,7 @@ export function ttsConfig(env: NodeJS.ProcessEnv = process.env): TtsConfig {
     // Survives container rebuilds when this is a mounted volume (see
     // docker-compose.yml tts-cache). Default sits next to image-store.
     cacheDir: env.TTS_CACHE_DIR?.trim() || path.join(process.cwd(), 'tts-cache'),
+    elevenLabsNormalize: elevenLabsNormalization(env),
   }
 }
 
@@ -69,11 +98,31 @@ export interface TtsWord {
   // not appear verbatim in the article body; clients skip those.
   charStart: number
   charEnd: number
+  // True when the word came from a vision-LLM image description
+  // ("Image: ..."), which is not in the article body. Clients must
+  // not highlight these or let them re-lock the highlight walk.
+  // Absent on body words and on pre-v2 cached payloads.
+  imageDescription?: boolean
+}
+
+export interface TtsCharRange {
+  charStart: number
+  charEnd: number
 }
 
 export interface TtsAlignment {
+  // Payload version (TTS_ALIGNMENT_VERSION). Absent on pre-v2 cache.
+  version: number
   duration: number
   mock: boolean
+  // Exact text synthesized: the chunk texts joined with a single
+  // space. Word charStart/charEnd and imageDescriptionRanges index
+  // into this string, so any highlight drift is debuggable from
+  // the payload alone.
+  spokenText: string
+  // Char ranges of the image-description paragraphs in spokenText,
+  // in spoken order. Empty when the article had no descriptions.
+  imageDescriptionRanges: TtsCharRange[]
   words: TtsWord[]
 }
 
@@ -109,6 +158,10 @@ export interface TtsChunkInfo {
 export interface TtsChunkRender {
   info: TtsChunkInfo
   audio: Buffer
+  // Full-article coordinate text + image ranges (see TtsAlignment),
+  // carried so partial alignment can echo them while rendering.
+  spokenText: string
+  imageDescriptionRanges: TtsCharRange[]
   // Word timings relative to this chunk (start/end seconds from the
   // chunk start, charStart/charEnd from the chunk text start).
   words: TtsWord[]
@@ -213,11 +266,15 @@ const ABBREVIATIONS: Array<[RegExp, string]> = [
 ]
 
 // Spoken form of plain text: expand what a voice would otherwise
-// misread. ElevenLabs also gets apply_text_normalization=auto, but
-// doing it here keeps mock and live renders aligned to the same text
-// (and the alignment offsets meaningful to clients).
+// misread. Doing it here keeps mock and live renders aligned to
+// the same text (and the alignment offsets meaningful to clients);
+// ElevenLabs normalization is off by default so it cannot drift
+// the words a second time (see TtsConfig.elevenLabsNormalize).
 export function normalizeForSpeech(text: string): string {
   let out = text.replace(/\r\n/g, '\n')
+  // Linked-image leftovers [](url) / [][ref] are bracket noise.
+  out = out.replace(/\[\]\([^)]*\)/g, ' ')
+  out = out.replace(/\[\]\[[^\]]*\]/g, ' ')
   // Bare URLs and emails are not speakable prose.
   out = out.replace(/https?:\/\/\S+/g, ' ')
   out = out.replace(/\bwww\.\S+/g, ' ')
@@ -361,13 +418,22 @@ export function imageDescriptionsEnabled(
 // only), each is inserted as its own "Image: ..." paragraph after
 // the block the image sits in. With no descriptions the text — and
 // therefore the cache key — is exactly as before this feature.
-export function spokenTextForArticle(
+//
+// Also returns the normalized image-description paragraphs in spoken
+// order, so renderTts can mark their words/ranges in the alignment
+// payload instead of clients guessing which words are descriptions.
+export interface SpokenText {
+  text: string
+  imageDescriptionTexts: string[]
+}
+
+export function spokenTextWithImageDescriptions(
   article: {
     title?: string | null
     markdown?: string | null
   },
   descriptions?: Map<string, string>
-): string {
+): SpokenText {
   const markdown = article.markdown ?? ''
   const { paragraphs } = markdownToPlainText(markdown)
   const title = article.title?.trim()
@@ -378,27 +444,81 @@ export function spokenTextForArticle(
     paragraphs[0]?.toLowerCase().replace(/[^a-z0-9 ]/g, '') ===
       title.toLowerCase().replace(/[^a-z0-9 ]/g, '')
   const titlePart = title && !titleInBody ? [title] : []
-  if (!descriptions?.size) {
-    return normalizeForSpeech([...titlePart, ...paragraphs].join('\n\n'))
+  const parts: Array<{ text: string; image: boolean }> = titlePart.map(
+    (text) => ({ text, image: false })
+  )
+  let inserted = false
+  if (descriptions?.size) {
+    const images = extractArticleImages(markdown)
+    const byBlock = new Map<number, string[]>()
+    for (const image of images) {
+      const description = descriptions.get(image.url)?.trim()
+      if (!description) continue
+      const list = byBlock.get(image.blockIndex) ?? []
+      list.push(`Image: ${description}`)
+      byBlock.set(image.blockIndex, list)
+    }
+    if (byBlock.size) {
+      inserted = true
+      markdownBlocks(markdown).forEach((block, blockIndex) => {
+        for (const text of markdownToPlainText(block).paragraphs) {
+          parts.push({ text, image: false })
+        }
+        for (const text of byBlock.get(blockIndex) ?? []) {
+          parts.push({ text, image: true })
+        }
+      })
+    }
   }
-  const images = extractArticleImages(markdown)
-  const byBlock = new Map<number, string[]>()
-  for (const image of images) {
-    const description = descriptions.get(image.url)?.trim()
-    if (!description) continue
-    const list = byBlock.get(image.blockIndex) ?? []
-    list.push(`Image: ${description}`)
-    byBlock.set(image.blockIndex, list)
+  if (!inserted) {
+    for (const text of paragraphs) parts.push({ text, image: false })
   }
-  if (!byBlock.size) {
-    return normalizeForSpeech([...titlePart, ...paragraphs].join('\n\n'))
+  // Normalize per paragraph, then join. Equivalent to normalizing
+  // the joined text (no rule crosses a paragraph break) and it
+  // keeps each description paragraph identifiable after expansion.
+  const normalized = parts
+    .map((part) => ({ text: normalizeForSpeech(part.text), image: part.image }))
+    .filter((part) => part.text)
+  return {
+    text: normalized.map((part) => part.text).join('\n\n'),
+    imageDescriptionTexts: normalized
+      .filter((part) => part.image)
+      .map((part) => part.text),
   }
-  const parts: string[] = [...titlePart]
-  markdownBlocks(markdown).forEach((block, blockIndex) => {
-    parts.push(...markdownToPlainText(block).paragraphs)
-    parts.push(...(byBlock.get(blockIndex) ?? []))
-  })
-  return normalizeForSpeech(parts.join('\n\n'))
+}
+
+export function spokenTextForArticle(
+  article: {
+    title?: string | null
+    markdown?: string | null
+  },
+  descriptions?: Map<string, string>
+): string {
+  return spokenTextWithImageDescriptions(article, descriptions).text
+}
+
+// Locate each image-description paragraph in the coordinate text
+// (chunk texts joined with a single space; see renderTts). Chunking
+// preserves sentence text verbatim apart from whitespace joins, so
+// a sequential search in spoken order finds each paragraph —
+// including a repeated description, which matches its next copy.
+// A paragraph that cannot be found (pathological hard-split) is
+// omitted rather than mis-marked.
+export function imageDescriptionRanges(
+  coordinateText: string,
+  descriptionTexts: string[]
+): TtsCharRange[] {
+  const ranges: TtsCharRange[] = []
+  let cursor = 0
+  for (const description of descriptionTexts) {
+    const flat = description.replace(/\s+/g, ' ').trim()
+    if (!flat) continue
+    const at = coordinateText.indexOf(flat, cursor)
+    if (at < 0) continue
+    ranges.push({ charStart: at, charEnd: at + flat.length })
+    cursor = at + flat.length
+  }
+  return ranges
 }
 
 // Split on sentence boundaries into chunks of at most `limit` chars.
@@ -504,8 +624,8 @@ const round3 = (n: number) => Math.round(n * 1000) / 1000
 
 export function ttsCacheKey(text: string, config: TtsConfig): string {
   const source = config.mock
-    ? `mock\n${text}`
-    : `${config.modelId}\n${config.voiceId}\n${config.outputFormat}\n${text}`
+    ? `v${TTS_ALIGNMENT_VERSION}\nmock\n${text}`
+    : `v${TTS_ALIGNMENT_VERSION}\n${config.modelId}\n${config.voiceId}\n${config.outputFormat}\nnormalize=${config.elevenLabsNormalize}\n${text}`
   return createHash('sha256').update(source).digest('hex').slice(0, 16)
 }
 
@@ -621,19 +741,33 @@ export function mockChunk(text: string): ChunkResult {
   }
 }
 
+// ElevenLabs request body (pure, so the normalization mode is
+// unit-testable without a live render). apply_text_normalization
+// accepts 'auto' | 'on' | 'off'; ours defaults to 'off' because
+// normalizeForSpeech already expanded numbers/dates/abbreviations.
+export function elevenLabsRequestBody(
+  text: string,
+  prevText: string,
+  nextText: string,
+  config: TtsConfig
+): Record<string, unknown> {
+  const body: Record<string, unknown> = {
+    text,
+    model_id: config.modelId,
+    apply_text_normalization: config.elevenLabsNormalize,
+  }
+  if (prevText) body.previous_text = prevText.slice(-300)
+  if (nextText) body.next_text = nextText.slice(0, 300)
+  return body
+}
+
 async function liveChunk(
   text: string,
   prevText: string,
   nextText: string,
   config: TtsConfig
 ): Promise<ChunkResult> {
-  const body: Record<string, unknown> = {
-    text,
-    model_id: config.modelId,
-    apply_text_normalization: 'auto',
-  }
-  if (prevText) body.previous_text = prevText.slice(-300)
-  if (nextText) body.next_text = nextText.slice(0, 300)
+  const body = elevenLabsRequestBody(text, prevText, nextText, config)
   const url =
     `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(config.voiceId)}` +
     `/with-timestamps?output_format=${encodeURIComponent(config.outputFormat)}`
@@ -695,6 +829,9 @@ export async function renderTts(
   text: string,
   config: TtsConfig,
   opts: {
+    // Normalized "Image: ..." paragraphs in spoken order; their
+    // words are flagged imageDescription in the alignment.
+    imageDescriptionTexts?: string[]
     onChunk?: (chunk: TtsChunkRender, total: number) => Promise<void> | void
     reuseChunk?: (
       index: number,
@@ -704,6 +841,17 @@ export async function renderTts(
 ): Promise<TtsRenderResult> {
   const chunks = chunkTextForSpeech(text)
   if (!chunks.length) throw new Error('Article has no speakable text')
+  // Coordinate text: chunk texts joined with a single space. Word
+  // char offsets index into this (charOffset below advances by
+  // chunk length + 1), so it is the spokenText echoed in the
+  // alignment payload.
+  const spokenText = chunks.join(' ')
+  const ranges = imageDescriptionRanges(
+    spokenText,
+    opts.imageDescriptionTexts ?? []
+  )
+  const inImageRange = (charStart: number) =>
+    ranges.some((r) => charStart >= r.charStart && charStart < r.charEnd)
   const parts: Buffer[] = []
   const words: TtsWord[] = []
   let timeOffset = 0
@@ -731,6 +879,15 @@ export async function renderTts(
       relativeWords = wordsFromAlignment(chunk.alignment, 0, 0)
     }
     parts.push(audio)
+    // Flag description words on the relative words too, so the
+    // per-chunk cache (and partial alignment built from it)
+    // carries the marking. Reused v2 chunks already have it;
+    // re-deriving from the range keeps it exact either way.
+    relativeWords = relativeWords.map((w) =>
+      inImageRange(w.charStart + charOffset)
+        ? { ...w, imageDescription: true }
+        : w
+    )
     words.push(
       ...relativeWords.map((w) => ({
         ...w,
@@ -754,7 +911,14 @@ export async function renderTts(
     // preferred above, so offsets track the spoken form.)
     charOffset += chunks[i].length + 1
     await opts.onChunk?.(
-      { info, audio, words: relativeWords, reused: !!reused },
+      {
+        info,
+        audio,
+        words: relativeWords,
+        reused: !!reused,
+        spokenText,
+        imageDescriptionRanges: ranges,
+      },
       chunks.length
     )
   }
@@ -764,7 +928,14 @@ export async function renderTts(
     audio,
     audioFile,
     contentType,
-    alignment: { duration: durationSeconds, mock: config.mock, words },
+    alignment: {
+      version: TTS_ALIGNMENT_VERSION,
+      duration: durationSeconds,
+      mock: config.mock,
+      spokenText,
+      imageDescriptionRanges: ranges,
+      words,
+    },
     chars: text.length,
     chunks: chunks.length,
     durationSeconds,
@@ -885,8 +1056,8 @@ export function ttsChunkAlignmentPath(
 // (or mock), so reuse can never serve audio for different text.
 export function ttsChunkHash(chunkText: string, config: TtsConfig): string {
   const source = config.mock
-    ? `mock\n${chunkText}`
-    : `${config.modelId}\n${config.voiceId}\n${config.outputFormat}\n${chunkText}`
+    ? `v${TTS_ALIGNMENT_VERSION}\nmock\n${chunkText}`
+    : `v${TTS_ALIGNMENT_VERSION}\n${config.modelId}\n${config.voiceId}\n${config.outputFormat}\nnormalize=${config.elevenLabsNormalize}\n${chunkText}`
   return createHash('sha256').update(source).digest('hex').slice(0, 16)
 }
 
@@ -898,6 +1069,10 @@ export interface TtsChunkAlignmentFile {
   mock: boolean
   chunkHash: string
   words: TtsWord[] // relative to chunk start
+  // Full-article coordinate text + image ranges, so partial
+  // alignment can echo them before the render completes.
+  spokenText?: string
+  imageDescriptionRanges?: TtsCharRange[]
 }
 
 export async function writeTtsChunkCache(
@@ -919,6 +1094,8 @@ export async function writeTtsChunkCache(
     mock: config.mock,
     chunkHash: ttsChunkHash(chunkText, config),
     words: chunk.words,
+    spokenText: chunk.spokenText,
+    imageDescriptionRanges: chunk.imageDescriptionRanges,
   }
   await writeAtomic(
     ttsChunkAlignmentPath(config, articleId, cacheKey, chunk.info.index),

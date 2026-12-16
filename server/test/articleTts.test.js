@@ -13,6 +13,11 @@ import {
   imageDescriptionsEnabled,
   MAX_TTS_IMAGES,
   chunkTextForSpeech,
+  elevenLabsNormalization,
+  elevenLabsRequestBody,
+  imageDescriptionRanges,
+  spokenTextWithImageDescriptions,
+  TTS_ALIGNMENT_VERSION,
   FIRST_CHUNK_CHARS,
   estimatedAudioSeconds,
   readTtsChunkCache,
@@ -326,18 +331,27 @@ describe('progressive chunking', () => {
     }
   })
 
-  it('legacy cache key is unchanged, so ready renders never re-bill', () => {
-    // Pre-progressive formula: hash of model/voice/format/text (or
-    // mock/text). If this changes, every ready render re-renders.
+  it('v2 cache key differs from legacy, so old renders re-render once', () => {
+    // Alignment v2 + ElevenLabs normalization off: the key carries
+    // the version and normalize mode, so a pre-v2 ready render
+    // re-renders on the next manual Listen (auto-prepare is off,
+    // so nothing re-bills in the background).
     const live = ttsConfig({ ELEVENLABS_API_KEY: 'test-key' })
     const expected = createHash('sha256')
-      .update(`${live.modelId}\n${live.voiceId}\n${live.outputFormat}\nhello`)
+      .update(
+        `v${TTS_ALIGNMENT_VERSION}\n${live.modelId}\n${live.voiceId}\n${live.outputFormat}\nnormalize=off\nhello`
+      )
       .digest('hex')
       .slice(0, 16)
     expect(ttsCacheKey('hello', live)).toBe(expected)
+    const legacy = createHash('sha256')
+      .update(`${live.modelId}\n${live.voiceId}\n${live.outputFormat}\nhello`)
+      .digest('hex')
+      .slice(0, 16)
+    expect(ttsCacheKey('hello', live)).not.toBe(legacy)
     const mock = ttsConfig({})
     const expectedMock = createHash('sha256')
-      .update('mock\nhello')
+      .update(`v${TTS_ALIGNMENT_VERSION}\nmock\nhello`)
       .digest('hex')
       .slice(0, 16)
     expect(ttsCacheKey('hello', mock)).toBe(expectedMock)
@@ -510,5 +524,117 @@ describe('spokenTextForArticle with image descriptions', () => {
     expect(
       spokenTextForArticle(article, new Map([['https://other.example/x.png', 'Nope.']]))
     ).toBe(plain)
+  })
+})
+
+describe('linked images leave no bracket noise', () => {
+  it('spoken text drops linked image and empty link entirely', () => {
+    const text = spokenTextForArticle({
+      title: 'T',
+      markdown:
+        'Before [![alt text](https://example.com/a.jpg)](https://example.com/post) after.\n\n[![b](https://example.com/b.jpg)][ref] Next para.',
+    })
+    expect(text).not.toContain('[]')
+    expect(text).not.toContain('example.com')
+    expect(text).toContain('Before after.')
+    expect(text).toContain('Next para.')
+  })
+
+  it('normalizeForSpeech strips leftover [](url)', () => {
+    expect(normalizeForSpeech('Before [](https://example.com/x) after.')).toBe(
+      'Before after.'
+    )
+  })
+})
+
+describe('alignment v2 payload', () => {
+  const article = {
+    title: 'My Title',
+    markdown: [
+      'First paragraph here.',
+      '',
+      '![A chart](https://example.com/chart.png)',
+      '',
+      'Second paragraph follows.',
+    ].join('\n'),
+  }
+  const descriptions = new Map([
+    ['https://example.com/chart.png', 'Sales rose 12% in 2026.'],
+  ])
+
+  it('marks description words and echoes exact spoken text', async () => {
+    const spoken = spokenTextWithImageDescriptions(article, descriptions)
+    expect(spoken.imageDescriptionTexts).toHaveLength(1)
+    const result = await renderTts(spoken.text, ttsConfig({}), {
+      imageDescriptionTexts: spoken.imageDescriptionTexts,
+    })
+    const alignment = result.alignment
+    expect(alignment.version).toBe(TTS_ALIGNMENT_VERSION)
+    // Spoken text is the chunk-joined coordinate text; offsets index it.
+    expect(alignment.spokenText).toBe(
+      chunkTextForSpeech(spoken.text).join(' ')
+    )
+    expect(alignment.imageDescriptionRanges).toHaveLength(1)
+    const range = alignment.imageDescriptionRanges[0]
+    expect(alignment.spokenText.slice(range.charStart, range.charEnd)).toBe(
+      spoken.imageDescriptionTexts[0]
+    )
+    const flagged = alignment.words.filter((w) => w.imageDescription)
+    expect(flagged.map((w) => w.w).join(' ')).toBe(
+      spoken.imageDescriptionTexts[0]
+    )
+    for (const w of flagged) {
+      expect(alignment.spokenText.slice(w.charStart, w.charEnd)).toBe(w.w)
+    }
+    const body = alignment.words.filter((w) => !w.imageDescription)
+    expect(body.map((w) => w.w)).toContain('First')
+    expect(body.map((w) => w.w)).not.toContain('Image:')
+  })
+
+  it('no descriptions: empty ranges, no flags, spoken text present', async () => {
+    const result = await renderTts('Hello world.', ttsConfig({}))
+    expect(result.alignment.spokenText).toBe('Hello world.')
+    expect(result.alignment.imageDescriptionRanges).toEqual([])
+    expect(result.alignment.words.every((w) => !w.imageDescription)).toBe(true)
+  })
+
+  it('repeated descriptions match successive copies', () => {
+    const text = 'Intro. Image: Same words. Middle. Image: Same words. End.'
+    const ranges = imageDescriptionRanges(text, [
+      'Image: Same words.',
+      'Image: Same words.',
+    ])
+    expect(ranges).toHaveLength(2)
+    expect(ranges[1].charStart).toBeGreaterThan(ranges[0].charEnd)
+    expect(imageDescriptionRanges(text, ['Image: Missing.'])).toEqual([])
+  })
+})
+
+describe('ElevenLabs normalization mode', () => {
+  it('defaults off; auto/on re-enable', () => {
+    expect(elevenLabsNormalization({})).toBe('off')
+    expect(elevenLabsNormalization({ TTS_ELEVENLABS_NORMALIZE: '0' })).toBe('off')
+    expect(elevenLabsNormalization({ TTS_ELEVENLABS_NORMALIZE: 'off' })).toBe('off')
+    expect(elevenLabsNormalization({ TTS_ELEVENLABS_NORMALIZE: 'auto' })).toBe('auto')
+    expect(elevenLabsNormalization({ TTS_ELEVENLABS_NORMALIZE: 'on' })).toBe('on')
+    expect(elevenLabsNormalization({ TTS_ELEVENLABS_NORMALIZE: '1' })).toBe('on')
+    expect(ttsConfig({}).elevenLabsNormalize).toBe('off')
+  })
+
+  it('request body carries the mode; cache key changes with it', () => {
+    const off = ttsConfig({ ELEVENLABS_API_KEY: 'x' })
+    const auto = ttsConfig({
+      ELEVENLABS_API_KEY: 'x',
+      TTS_ELEVENLABS_NORMALIZE: 'auto',
+    })
+    expect(elevenLabsRequestBody('Hi.', '', '', off)).toMatchObject({
+      text: 'Hi.',
+      apply_text_normalization: 'off',
+    })
+    expect(
+      elevenLabsRequestBody('Hi.', 'prev', 'next', auto)
+        .apply_text_normalization
+    ).toBe('auto')
+    expect(ttsCacheKey('hello', off)).not.toBe(ttsCacheKey('hello', auto))
   })
 })

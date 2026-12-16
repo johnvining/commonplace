@@ -50,9 +50,11 @@ image failure skips that image and the render continues. Mock
 renders skip descriptions. Kill switch:
 `TTS_IMAGE_DESCRIPTIONS=0`; no OpenAI key also skips silently.
 Highlight: description words are not in the article body, so they
-stay unhighlighted while spoken; the word mapper's re-lock needs a
-six-word run (web `ArticleListen.tsx`, iOS `mapTtsWordsToBody`) so
-a phrase inside a description cannot jump the highlight ahead.
+stay unhighlighted while spoken. Since payload v2 the server marks
+them (`imageDescription: true` per word plus
+`imageDescriptionRanges`); clients can stop guessing — the web/iOS
+six-piece re-lock rule remains as the fallback for pre-v2 payloads
+until they adopt the flag.
 
 **Progressive playback** (Dec 15, 2026): the first chunk is small
 (~1,500 chars), later chunks ≤9,000. Each chunk is playable as soon
@@ -74,13 +76,20 @@ setting the key env var (below) flips new renders live.
   paragraphs from stored markdown via existing `markdownToPlainText`,
   then normalization: numbers/currency/percent/dates/years expanded to
   words, abbreviations expanded (Dr., e.g., U.S., …), bare URLs and
-  emails dropped.
+  emails dropped. Linked images (`[![alt](img)](link)`) drop
+  entirely — they used to leave `[](link)` bracket noise the voice
+  read aloud (fixed Dec 15, 2026, in `markdownToPlainText` plus a
+  leftover strip in `normalizeForSpeech`).
 - Chunking on sentence boundaries: first chunk ≤1,500 chars
   (`FIRST_CHUNK_CHARS`, for progressive start), later chunks
   ≤9,000 chars, previous/next context sent to ElevenLabs per chunk
   (prosody across joins unchanged).
 - Synthesis: `POST api.elevenlabs.io/v1/text-to-speech/{voice}/with-timestamps`,
-  `apply_text_normalization: auto`, character alignment collapsed to
+  `apply_text_normalization: off` by default (Dec 15, 2026: the
+  server already normalizes, so ElevenLabs' second pass only adds
+  word drift; set `TTS_ELEVENLABS_NORMALIZE=auto` — or `on`/`1` —
+  in the server env and restart to re-enable; compose passes it
+  through), character alignment collapsed to
   word timings `{w, start, end, charStart, charEnd}` (char offsets
   into the normalized spoken text). If the API returns no alignment,
   the render fails with an error saying to retry with
@@ -134,11 +143,30 @@ already send it).
 - `POST /api/article/:id/tts` — start render, 202 + status. Poll GET.
   Idempotent. Body `{force: true}` re-renders even if ready (re-bills
   when live; deletes chunk cache; no UI exposes it yet).
-- `GET /api/article/:id/tts/alignment` — bare JSON
-  `{duration, mock, words: [{w, start, end, charStart, charEnd}],
-  complete, chunksReady, chunksTotal}`. While rendering (or after a
-  mid-render failure with chunks ready) `complete: false` and words
-  cover only the ready chunks, in global time/char offsets.
+- `GET /api/article/:id/tts/alignment` — bare JSON, payload
+  **version 2** (Dec 15, 2026):
+  `{version: 2, duration, mock, spokenText,
+  imageDescriptionRanges: [{charStart, charEnd}],
+  words: [{w, start, end, charStart, charEnd, imageDescription?}],
+  complete, chunksReady, chunksTotal}`. `spokenText` is the exact
+  text synthesized (chunk texts joined with a single space); word
+  char offsets and `imageDescriptionRanges` index into it, so drift
+  is debuggable from the payload alone. Words from a vision-LLM
+  image description carry `imageDescription: true` (absent on body
+  words) — clients must not highlight them or re-lock on them,
+  instead of guessing with a word-run rule. While rendering (or
+  after a mid-render failure with chunks ready) `complete: false`,
+  words cover only the ready chunks in global time/char offsets,
+  and `spokenText`/`imageDescriptionRanges` still describe the
+  full article. Pre-v2 cached payloads lack the new fields; old
+  clients ignore them either way. Status also carries
+  `elevenLabsNormalize` (mode a new render would send).
+- Cache versioning: the cache key and chunk hash carry the payload
+  version and normalization mode, so a pre-v2 ready render
+  re-renders **once on the next manual Listen** (new audio with
+  normalization off + v2 alignment; old cache files stay on disk,
+  unreferenced). With auto-prepare off nothing re-bills in the
+  background.
 - `GET /api/article/:id/tts/audio` — full audio when ready, HTTP
   Range (206/Content-Range/Accept-Ranges, suffix ranges, 416 when
   unsatisfiable), correct content type, `Cache-Control: private,

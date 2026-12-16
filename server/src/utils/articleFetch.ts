@@ -248,6 +248,13 @@ export function markdownToPlainText(md: string): { text: string; paragraphs: str
       )
     const text = lines
       .join(' ')
+      // Linked images [![alt](img)](link) drop entirely, link and
+      // all — dropping only the image left [](link) bracket noise
+      // that TTS read aloud. Empty-alt links are the same leftover.
+      .replace(/\[\s*!\[[^\]]*\]\([^)]*\)\s*\]\([^)]*\)/g, '')
+      .replace(/\[\s*!\[[^\]]*\]\([^)]*\)\s*\]\[[^\]]*\]/g, '')
+      .replace(/\[\]\([^)]*\)/g, '')
+      .replace(/\[\]\[[^\]]*\]/g, '')
       .replace(/!\[[^\]]*\]\([^)]*\)/g, '') // images: drop entirely
       .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1') // links: keep text
       .replace(/\[([^\]]+)\]\[[^\]]*\]/g, '$1')
