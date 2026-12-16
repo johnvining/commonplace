@@ -11,6 +11,7 @@ import {
   reqListAllPdfs,
   reqListPdfHighlights,
   reqListPdfsForWork,
+  reqMatchWorkHighlights,
   reqUpdatePdf,
   reqUploadPdf,
 } from './pdf.controllers.js'
@@ -37,6 +38,9 @@ router
 
 // Before /:id, or "by-work" would be read as a pdf id.
 router.route('/by-work/:workId').get(asyncWrapper(reqListPdfsForWork, 200))
+router
+  .route('/by-work/:workId/match-highlights')
+  .post(asyncWrapper(reqMatchWorkHighlights, 200))
 
 router.route('/:id/file').get(asyncWrapper(reqGetPdfFile, 200))
 router.route('/:id/highlights').get(asyncWrapper(reqListPdfHighlights, 200))

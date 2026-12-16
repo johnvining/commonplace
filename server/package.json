@@ -16,7 +16,8 @@
     "start": "node dist/index.js",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "match-pdf-highlights": "node dist/cli/matchPdfHighlights.js"
   },
   "dependencies": {
     "@mozilla/readability": "^0.6.0",
