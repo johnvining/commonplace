@@ -2,9 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router'
 import * as pdfjs from 'pdfjs-dist'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
-// Parcel bundles the worker as a separate asset; PDF.js runs parsing
-// and rendering off the main thread.
-import workerUrl from 'url:pdfjs-dist/build/pdf.worker.min.mjs'
+// The worker is NOT bundled by Parcel: its optimizer mangles the
+// worker's private class fields and the worker dies at startup.
+// scripts/copy-pdf-worker.js copies it into dist byte-identical,
+// version-stamped; keep this name in sync with that script.
+import { version as pdfjsVersion } from 'pdfjs-dist/package.json'
 import * as db from './Database'
 import type { PdfFileRecord, PdfHighlight } from './Database'
 import { cleanQuote, highlightAtPoint, normalizeRects } from './pdfSelection'
@@ -12,7 +14,7 @@ import IdeasPillList from './IdeasPillList'
 import PilesPillList from './PilesPillList'
 import { showToast } from './Toast'
 
-pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
+pdfjs.GlobalWorkerOptions.workerSrc = `/pdf.worker.min.${pdfjsVersion}.js`
 
 // How long the post-highlight bar stays up untouched, as in the
 // article reader. Any interaction cancels the idle dismiss.

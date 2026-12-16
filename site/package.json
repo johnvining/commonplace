@@ -2,10 +2,12 @@
   "name": "commonplace-site",
   "version": "1.0.0",
   "scripts": {
+    "predev": "node scripts/copy-pdf-worker.js",
     "dev": "parcel index.html",
     "sass": "sass --watch style.scss:style.css",
     "prebuild": "node scripts/ensure-parcel-native.js",
     "build": "rm -rf dist .parcel-cache && parcel build index.html",
+    "postbuild": "node scripts/copy-pdf-worker.js",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
