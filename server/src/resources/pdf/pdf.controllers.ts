@@ -17,6 +17,7 @@ import {
   autoImportPdfHighlights,
   importPdfHighlights,
 } from './pdfImportHighlights.js'
+import { matchWorkHighlights } from './pdfMatchHighlights.js'
 import {
   PDF_MAX_BYTES,
   countPdfPages,
@@ -523,5 +524,19 @@ export const reqImportPdfHighlights = async (req: Request) => {
     return await importPdfHighlights(String(pdf._id), workId)
   } catch (e: any) {
     throw httpError(400, e?.message || 'Highlight import failed')
+  }
+}
+
+// POST /pdf/by-work/:workId/match-highlights {dryRun?} — match
+// baked-in highlights in the Work's attached PDFs to existing
+// Notes and anchor confident matches. Never creates a Note;
+// no-match highlights are held in the report. dryRun defaults
+// true (report only); pass {dryRun:false} to write anchors.
+export const reqMatchWorkHighlights = async (req: Request) => {
+  const dryRun = req.body?.dryRun !== false
+  try {
+    return await matchWorkHighlights(String(req.params.workId), { dryRun })
+  } catch (e: any) {
+    throw httpError(400, e?.message || 'Highlight match failed')
   }
 }
