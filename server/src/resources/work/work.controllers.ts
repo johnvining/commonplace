@@ -12,6 +12,9 @@ import { findEntityNotesPage } from '../../utils/pagination.js'
 import { pickAllowed } from '../../utils/pickAllowed.js'
 import { withNoteCounts } from '../../utils/noteCounts.js'
 import { mergeWorks, planOptionsFrom, respondWithPlan } from '../../utils/merge.js'
+import PdfFile from '../pdf/pdf.model.js'
+import Note from '../note/note.model.js'
+import { buildPdfNoteAnchors } from '../../utils/pdfNoteAnchors.js'
 import type { Request, Response } from 'express'
 
 const WORK_WRITABLE = [
@@ -21,10 +24,28 @@ const WORK_WRITABLE = [
 ] as const
 
 
+// Anchors into this Work's attached PDFs, by Note id. Shared by the
+// Work payload (page chips + filter counts) and the notes filter.
+async function pdfAnchorsForWork(workId: string) {
+  const pdfs = await PdfFile.find({ works: workId })
+    .select('highlights')
+    .lean()
+    .exec()
+  return { pdfCount: pdfs.length, pdfAnchors: buildPdfNoteAnchors(pdfs, workId) }
+}
+
 // Request response
 export const reqGetNotesForWork = async (req: Request, res: Response) => {
+  const query: Record<string, unknown> = { work: req.params.id }
+  // ?pdf=linked|unlinked: only Notes anchored in an attached PDF, or
+  // only Notes that are not. Anything else means all Notes.
+  if (req.query.pdf === 'linked' || req.query.pdf === 'unlinked') {
+    const { pdfAnchors } = await pdfAnchorsForWork(String(req.params.id))
+    const linkedIds = Object.keys(pdfAnchors)
+    query._id = req.query.pdf === 'linked' ? { $in: linkedIds } : { $nin: linkedIds }
+  }
   // Insertion order (the order notes were added to the work).
-  return findEntityNotesPage(req, res, { work: req.params.id }, { _id: 1 })
+  return findEntityNotesPage(req, res, query, { _id: 1 })
 }
 
 export const reqGetWorkInfo = async (req: Request, res: Response) => {
@@ -175,7 +196,21 @@ export const getWorkInfo = async function(workId: string) {
     .populate('ideas')
     .lean()
     .exec()
-  return results
+  if (!results) return results
+  // Which Notes link back into an attached PDF, and where: the Work
+  // page draws a page chip per anchored Note and counts the rest as
+  // not in the PDF. Counts cover Notes on this Work only — an anchor
+  // can point at a Note since moved elsewhere.
+  const { pdfCount, pdfAnchors } = await pdfAnchorsForWork(workId)
+  let pdfNoteCounts: { total: number; linked: number } | null = null
+  if (pdfCount > 0) {
+    const [total, linked] = await Promise.all([
+      Note.countDocuments({ work: workId }),
+      Note.countDocuments({ work: workId, _id: { $in: Object.keys(pdfAnchors) } }),
+    ])
+    pdfNoteCounts = { total, linked }
+  }
+  return { ...results, pdfCount, pdfAnchors, pdfNoteCounts }
 }
 
 export const updateWorkInfo = async function(workId: string, updateObject: object) {

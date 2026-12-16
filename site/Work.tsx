@@ -65,6 +65,12 @@ function Work(props: any) {
   const [notesRefreshKey, setNotesRefreshKey] = useState(0)
   const [scans, setScans] = useState<any[]>([])
   const [workPdfs, setWorkPdfs] = useState<any[]>([])
+  // Per-Note PDF anchors + linked counts from the Work payload;
+  // pdfCount null until it loads, so no chip flashes either way.
+  const [pdfAnchors, setPdfAnchors] = useState<Record<string, any[]>>({})
+  const [pdfCount, setPdfCount] = useState<number | null>(null)
+  const [pdfNoteCounts, setPdfNoteCounts] = useState<{ total: number; linked: number } | null>(null)
+  const [pdfFilter, setPdfFilter] = useState<'all' | 'linked' | 'unlinked'>('all')
   const [outlet, setOutlet] = useState('')
   const [scansLoaded, setScansLoaded] = useState(false)
   const [searchParams, setSearchParams] = useSearchParams()
@@ -110,6 +116,9 @@ function Work(props: any) {
       setPiles(work.piles)
       setIdeas(work.ideas ?? [])
       setOutlet(work.outlet ?? '')
+      setPdfAnchors(work.pdfAnchors ?? {})
+      setPdfCount(typeof work.pdfCount === 'number' ? work.pdfCount : 0)
+      setPdfNoteCounts(work.pdfNoteCounts ?? null)
       setNick(nickResponse.data.data.key)
     }).catch((error: any) => {
       if (!isNotFound(error)) return console.error(error)
@@ -122,6 +131,10 @@ function Work(props: any) {
   }
 
   useEffect(() => {
+    setPdfFilter('all')
+    setPdfCount(null)
+    setPdfAnchors({})
+    setPdfNoteCounts(null)
     fetchWorkInfo(id)
   }, [id])
 
@@ -178,6 +191,7 @@ function Work(props: any) {
     try {
       await db.deletePdf(pdf._id)
       setWorkPdfs((prev: any[]) => prev.filter((p: any) => p._id !== pdf._id))
+      fetchWorkInfo(id)
     } catch {
       // Toasted by the Database interceptor.
     }
@@ -221,7 +235,9 @@ function Work(props: any) {
   const getListOfNotes = async (_index: any, page: number) => {
     var notesResponse
     await db
-      .getNotesPageForEntity(db.types.work, id, page)
+      .getNotesPageForEntity(db.types.work, id, page, {
+        pdf: pdfFilter === 'all' ? undefined : pdfFilter,
+      })
       .then((response: any) => {
         notesResponse = response
       })
@@ -755,7 +771,7 @@ function Work(props: any) {
                 setImportMode(!importMode)
               }}
             />
-            <WorkPdfsAdd workId={id} onUploaded={loadWorkPdfs} />
+            <WorkPdfsAdd workId={id} onUploaded={() => { loadWorkPdfs(); fetchWorkInfo(id) }} />
           </div>
         </>
       )}
@@ -775,13 +791,37 @@ function Work(props: any) {
           </TopLevelStandardButtonContainer>
         </TopLevelFormContainer>
       ) : (
-        <NoteList
-          key={`work-${id}-${notesRefreshKey}`}
-          viewMode={props.viewMode}
-          getListOfNotes={getListOfNotes}
-          pageSize={constants.ENTITY_NOTES_PAGE_SIZE}
-          hideCitation
-        />
+        <>
+          {(pdfCount ?? 0) > 0 && pdfNoteCounts ? (
+            <div className="work-pdf-filter" role="group" aria-label="Notes in PDF">
+              {(
+                [
+                  ['all', 'All'],
+                  ['linked', `In PDF (${pdfNoteCounts.linked})`],
+                  ['unlinked', `Not in PDF (${pdfNoteCounts.total - pdfNoteCounts.linked})`],
+                ] as const
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  className={'button compact' + (pdfFilter === value ? ' work-pdf-filter-on' : '')}
+                  aria-pressed={pdfFilter === value}
+                  onClick={() => setPdfFilter(value)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          <NoteList
+            key={`work-${id}-${notesRefreshKey}-${pdfFilter}`}
+            viewMode={props.viewMode}
+            getListOfNotes={getListOfNotes}
+            pageSize={constants.ENTITY_NOTES_PAGE_SIZE}
+            hideCitation
+            pdfAnchors={pdfAnchors}
+            hasPdf={pdfCount !== null && pdfCount > 0}
+          />
+        </>
       )}
     </>
   )

@@ -4,6 +4,7 @@ import WorkCitationSpan from './WorkCitationSpan'
 import { authorsWithWorkFallback } from './authorsDisplay'
 import { wornClass, wornTitle } from './utils'
 import { CompactNoteProps, NoteTags, SelectToggle, imageCountLabel } from './NoteCompactParts'
+import PdfNoteChip from './PdfNoteChip'
 
 class NoteSlim extends React.PureComponent<CompactNoteProps> {
   render() {
@@ -45,6 +46,7 @@ class NoteSlim extends React.PureComponent<CompactNoteProps> {
             </div>
           </Link>
         </div>
+        <PdfNoteChip anchors={this.props.pdfAnchors} hasPdf={this.props.hasPdf} tabIndex={-1} />
       </div>
     )
   }

@@ -68,7 +68,7 @@ class NoteTile extends React.PureComponent<CompactNoteProps> {
             </div>
           </Link>
           <div className="note-slim tile-tags">
-            <NoteTags note={this.props.note} id={this.props.id} />
+            <NoteTags note={this.props.note} id={this.props.id} pdfAnchors={this.props.pdfAnchors} hasPdf={this.props.hasPdf} />
           </div>
         </div>
         <div className="note-slim tile-footer">
