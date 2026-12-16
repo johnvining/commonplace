@@ -6606,6 +6606,9 @@ a.grid-link > a {
 .work-meta-line a {
   color: inherit;
 }
+.work-meta-line .work-meta-link {
+  text-decoration: underline;
+}
 
 .work-meta-nick {
   font-size: var(--font-size-sm);

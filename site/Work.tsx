@@ -542,22 +542,26 @@ function Work(props: any) {
                     <WorkCitationSpan authors={pending.translators} />
                   </span>
                 )}
-                {(pending.year || pending.url) && (
+                {pending.year && (
                   <span className="work-meta-item">
-                    {pending.year ? (
-                      pending.url ? (
-                        <a href={pending.url}>
-                          <YearSpan year={pending.year} />
-                        </a>
-                      ) : (
-                        <YearSpan year={pending.year} />
-                      )
+                    <YearSpan year={pending.year} />
+                  </span>
+                )}
+                {(pending.url || outlet) && (
+                  <span className="work-meta-item">
+                    {pending.url ? (
+                      <a
+                        className="work-meta-link"
+                        href={pending.url}
+                        title={pending.url}
+                      >
+                        {outlet || 'link'}
+                      </a>
                     ) : (
-                      <a href={pending.url}>link</a>
+                      outlet
                     )}
                   </span>
                 )}
-                {outlet && <span className="work-meta-item">{outlet}</span>}
                 {nick && (
                   <span className="work-meta-item work-meta-nick">
                     <ClickToCopyNick nick={nick} />

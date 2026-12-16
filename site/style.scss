@@ -3257,6 +3257,7 @@ mark.search-highlight {
     content: ' · ';
   }
   a { color: inherit; }
+  .work-meta-link { text-decoration: underline; }
 }
 .work-meta-nick { font-size: var(--font-size-sm); }
 .work-pills-line {
