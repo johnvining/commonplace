@@ -78,9 +78,12 @@ const envSecrets = Object.fromEntries(
 )
 merged.secrets = { ...merged.secrets, ...envSecrets } as Secrets
 
-// PDF bytes: env var wins, then file config, then data/files under
-// the server working directory (gitignored; back it up with Mongo).
+// PDF bytes: env var wins, then file config, then a pdfs/ folder
+// inside the image store (same volume and backup as note images,
+// like scans/). data/files only if no image store is configured.
 merged.pdfStorePath =
-  process.env.PDF_STORE_PATH?.trim() || merged.pdfStorePath || 'data/files'
+  process.env.PDF_STORE_PATH?.trim() ||
+  merged.pdfStorePath ||
+  (merged.imageStorePath ? merged.imageStorePath + '/pdfs' : 'data/files')
 
 export default merged

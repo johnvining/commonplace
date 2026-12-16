@@ -16,7 +16,7 @@ dev database tooling). From the repo root:
 
 ```sh
 cd server && npm ci
-PDF_STORE_PATH=./data/files npm run dev   # API on :3000
+npm run dev   # API on :3000; PDFs go in <imageStorePath>/pdfs
 cd ../site && npm ci && npm run dev       # Parcel dev server
 ```
 
@@ -30,7 +30,7 @@ Cmd/Ctrl+Z undoes a just-made highlight while the bar is up.
 
 | Var | Default | Meaning |
 |---|---|---|
-| `PDF_STORE_PATH` | `data/files` under the server working directory | Where PDF bytes live. Back this up with Mongo. `devconfig`/`prodconfig` may set `pdfStorePath` instead; the env var wins. |
+| `PDF_STORE_PATH` | `<imageStorePath>/pdfs` | Where PDF bytes live: same volume and backup as note images (like `scans/`). `devconfig`/`prodconfig` may set `pdfStorePath` instead; the env var wins. |
 
 Upload cap is 200 MB (`PDF_MAX_BYTES` in
 `server/src/utils/pdfStorage.ts`). The pdf router carries its own
