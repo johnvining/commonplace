@@ -284,6 +284,49 @@ final class ArticleAudioStatusTests: XCTestCase {
         XCTAssertEqual(ttsWordIndex(words: words, at: 2.6), 5)
         XCTAssertNil(ttsWordIndex(words: [], at: 1))
     }
+
+    /// #467: a heading or pull quote can repeat the body's
+    /// opening phrase and then diverge. The first triple match
+    /// is the wrong copy; the anchor must test the words that
+    /// follow and lock onto the copy that keeps matching.
+    func testWordMappingSkipsDuplicateOpeningPhrase() {
+        func word(_ w: String, _ start: Double) -> APIClient.ArticleTtsWord {
+            APIClient.ArticleTtsWord(w: w, start: start, end: start + 0.4, charStart: 0, charEnd: 0)
+        }
+        let bodyWords = ["alpha", "beta", "gamma", "epsilon", "zeta", "eta", "theta"]
+        let words = bodyWords.enumerated().map { word($0.element, Double($0.offset)) }
+        // Heading repeats the first three words, then six other
+        // words (past the walk's lookahead) before the real text.
+        let body = "alpha beta gamma delta iota kappa lambda mu nu. "
+            + bodyWords.joined(separator: " ")
+        let map = mapTtsWordsToBody(words: words, bodyText: body)
+        let realStart = (body as NSString).range(of: "epsilon").location
+        XCTAssertEqual(map[3]?.start, realStart,
+                       "epsilon must land on the real body copy, not after the heading")
+        XCTAssertNotNil(map[6], "the walk must reach the end of the real copy")
+    }
+
+    /// #467: an unspoken block in the body (caption, pull
+    /// quote) longer than the lookahead used to end mapping
+    /// for the rest of the article. After a run of misses the
+    /// walk must lock on again at the next matching phrase.
+    func testWordMappingReanchorsAfterUnspokenBlock() {
+        func word(_ w: String, _ start: Double) -> APIClient.ArticleTtsWord {
+            APIClient.ArticleTtsWord(w: w, start: start, end: start + 0.4, charStart: 0, charEnd: 0)
+        }
+        let spokenWords = (1...16).map { "w\($0)" }
+        let words = spokenWords.enumerated().map { word($0.element, Double($0.offset)) }
+        let junk = (1...8).map { "junk\($0)" }.joined(separator: " ")
+        let body = spokenWords[0..<8].joined(separator: " ") + " " + junk + " "
+            + spokenWords[8...].joined(separator: " ")
+        let map = mapTtsWordsToBody(words: words, bodyText: body)
+        XCTAssertNotNil(map[7], "words before the block still map")
+        XCTAssertNotNil(map[15], "words after the block map again after re-anchoring")
+        if let last = map[15] {
+            let expected = (body as NSString).range(of: "w16").location
+            XCTAssertEqual(last.start, expected)
+        }
+    }
 }
 
 final class ArticleDecodingTests: XCTestCase {

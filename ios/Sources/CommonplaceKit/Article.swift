@@ -472,9 +472,17 @@ public func makeSelectionAnchor(fullText: String, range: HighlightRange,
 // Alignment words index the normalized spoken text (title first,
 // numbers expanded), not the rendered body. Map each word to a
 // span of the body's text by sequential token matching, anchored
-// on the first run of three consecutive matches so the spoken
-// title does not latch onto early body words. Unmapped words
-// (expanded numbers, dates) simply do not highlight.
+// on a run of three consecutive matches so the spoken title does
+// not latch onto early body words. Unmapped words (expanded
+// numbers, dates) simply do not highlight.
+//
+// A heading or pull quote can repeat a body phrase, so a bare
+// first triple match can lock onto the wrong copy and paint
+// identical text in the wrong spot for the rest of the article
+// (#467). Two guards: the anchor picks the body copy whose
+// following words keep matching longest, and after a run of
+// missed words (an unspoken block past the lookahead) the walk
+// locks on again at the next matching phrase.
 
 private func ttsNormToken(_ token: String) -> String {
     let allowed = Set<Character>("abcdefghijklmnopqrstuvwxyz0123456789'")
@@ -500,29 +508,70 @@ public func mapTtsWordsToBody(words: [APIClient.ArticleTtsWord],
     }
     let spoken = words.map { ttsNormToken($0.w) }
     var mapping: [HighlightRange?] = Array(repeating: nil, count: words.count)
+
+    // How far spoken[i...] and tokens[j...] agree word for word
+    // (capped; only used to tell duplicate copies apart).
+    func forwardRun(_ i: Int, _ j: Int) -> Int {
+        var run = 0
+        while run < 16, i + run < spoken.count, j + run < tokens.count,
+              !spoken[i + run].isEmpty, tokens[j + run].norm == spoken[i + run] {
+            run += 1
+        }
+        return run
+    }
+
+    // Best body position at or after `from` where the spoken
+    // triple at i matches, judged by the run that follows it —
+    // a repeated heading diverges fast, the real copy does not.
+    func bestAnchor(_ i: Int, from: Int, limit: Int) -> Int? {
+        guard i + 2 < spoken.count, !spoken[i].isEmpty else { return nil }
+        var best: (j: Int, run: Int)?
+        let end = min(tokens.count - 2, from + limit)
+        guard from < end else { return nil }
+        for j in from..<end
+        where tokens[j].norm == spoken[i]
+            && tokens[j + 1].norm == spoken[i + 1]
+            && tokens[j + 2].norm == spoken[i + 2] {
+            let run = forwardRun(i, j)
+            if best == nil || run > best!.run { best = (j, run) }
+        }
+        return best?.j
+    }
+
     var anchorI = -1
     var anchorJ = -1
-    outer: for i in 0..<spoken.count where i + 2 < spoken.count {
-        if spoken[i].isEmpty { continue }
-        for j in 0..<tokens.count where j + 2 < tokens.count {
-            if tokens[j].norm == spoken[i],
-               tokens[j + 1].norm == spoken[i + 1],
-               tokens[j + 2].norm == spoken[i + 2] {
-                anchorI = i
-                anchorJ = j
-                break outer
-            }
+    for i in 0..<spoken.count where i + 2 < spoken.count {
+        if let j = bestAnchor(i, from: 0, limit: tokens.count) {
+            anchorI = i
+            anchorJ = j
+            break
         }
     }
     if anchorI < 0 { return mapping }
     var j = anchorJ
+    var misses = 0
     for i in anchorI..<spoken.count where !spoken[i].isEmpty {
+        var matched = false
         for look in 0...5 where j + look < tokens.count {
             if tokens[j + look].norm == spoken[i] {
                 mapping[i] = tokens[j + look].range
                 j = j + look + 1
+                matched = true
                 break
             }
+        }
+        if matched {
+            misses = 0
+            continue
+        }
+        misses += 1
+        if misses >= 4, let found = bestAnchor(i, from: j, limit: 250) {
+            // Lost sync (unspoken block, wrong copy): lock on
+            // again at the next matching phrase instead of
+            // leaving the rest of the article unmapped.
+            mapping[i] = tokens[found].range
+            j = found + 1
+            misses = 0
         }
     }
     return mapping
