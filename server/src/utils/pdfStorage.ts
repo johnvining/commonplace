@@ -111,6 +111,11 @@ export interface PdfHighlightInput {
   rects: PdfRect[]
   quote: string
   color: string
+  // 'text' = selected from the text layer; 'ocr' = a dragged image
+  // region read by OCR (the path for scans and figures).
+  kind: 'text' | 'ocr'
+  // Pin-to-append: which piece of a multi-mark Note this anchor is.
+  piece?: number
 }
 
 const MAX_RECTS = 200
@@ -150,8 +155,11 @@ export function validateHighlightInput(
   if (!isFiniteNumber(page) || !Number.isInteger(page) || page < 1) {
     return 'page must be an integer >= 1'
   }
+  const kind = b.kind === 'ocr' ? 'ocr' : 'text'
   const quote = typeof b.quote === 'string' ? b.quote.trim() : ''
-  if (!quote) return 'quote is required'
+  // An OCR anchor may carry no quote yet (OCR read nothing); the
+  // image on its Note is the record. Text highlights need a quote.
+  if (!quote && kind !== 'ocr') return 'quote is required'
   if (quote.length > MAX_QUOTE_CHARS) return 'quote is too long'
   if (!Array.isArray(b.rects) || b.rects.length === 0) {
     return 'rects must be a non-empty array'
@@ -167,15 +175,20 @@ export function validateHighlightInput(
     typeof b.color === 'string' && /^[a-z]{1,20}$/.test(b.color)
       ? b.color
       : PDF_DEFAULT_COLOR
-  return { page, rects, quote, color }
+  const piece =
+    isFiniteNumber(b.piece) && Number.isInteger(b.piece) && b.piece >= 0
+      ? b.piece
+      : undefined
+  return { page, rects, quote, color, kind, piece }
 }
 
 // Same page, same quote, near-identical rects = the same highlight
 // selected twice; the create endpoint returns the existing one.
 export function isSameHighlight(
-  a: { page: number; quote: string; rects: PdfRect[] },
-  b: { page: number; quote: string; rects: PdfRect[] }
+  a: { page: number; quote: string; rects: PdfRect[]; kind?: string },
+  b: { page: number; quote: string; rects: PdfRect[]; kind?: string }
 ): boolean {
+  if ((a.kind ?? 'text') !== (b.kind ?? 'text')) return false
   if (a.page !== b.page || a.quote !== b.quote) return false
   if (a.rects.length !== b.rects.length) return false
   return a.rects.every((r, i) => {

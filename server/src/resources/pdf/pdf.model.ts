@@ -21,6 +21,8 @@ export interface PdfHighlight {
   rects: PdfRect[]
   quote: string
   color: string
+  kind?: 'text' | 'ocr'
+  piece?: number
   createdAt: Date
 }
 
@@ -55,8 +57,10 @@ const highlightSchema = new Schema<PdfHighlight>(
     work: { type: Schema.Types.ObjectId, ref: 'work' },
     page: { type: Number, required: true, min: 1 },
     rects: { type: [rectSchema], required: true },
-    quote: { type: String, required: true },
+    quote: { type: String, default: '' },
     color: { type: String, default: 'yellow' },
+    kind: { type: String, enum: ['text', 'ocr'], default: 'text' },
+    piece: { type: Number, min: 0 },
     createdAt: { type: Date, default: Date.now },
   },
   { _id: true }

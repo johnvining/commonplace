@@ -44,33 +44,70 @@ export function normalizeRects(
     if (clamped.w < MIN_W || clamped.h < MIN_H) continue
     normalized.push(clamped)
   }
-  return mergeLineRects(normalized)
+  return mergeLineRects(dropStrayRects(normalized))
+}
+
+// Range.getClientRects() sometimes includes a stray block rect (the
+// whole text-layer container or a full-width line box) alongside the
+// real line rects, plus exact duplicates when spans nest. Duplicates
+// merge harmlessly, but a block rect paints a giant mark. Drop
+// near-duplicates, and drop rects far taller than the median line
+// when real line rects exist.
+export function dropStrayRects(rects: PdfRect[]): PdfRect[] {
+  const deduped: PdfRect[] = []
+  for (const rect of rects) {
+    const dupe = deduped.some(
+      r =>
+        Math.abs(r.x - rect.x) < 0.002 &&
+        Math.abs(r.y - rect.y) < 0.002 &&
+        Math.abs(r.w - rect.w) < 0.002 &&
+        Math.abs(r.h - rect.h) < 0.002,
+    )
+    if (!dupe) deduped.push(rect)
+  }
+  if (deduped.length < 2) return deduped
+  const heights = deduped.map(r => r.h).sort((a, b) => a - b)
+  const median = heights[Math.floor(heights.length / 2)]
+  const kept = deduped.filter(
+    r => r.h <= Math.max(median * 2.5, 0.06),
+  )
+  return kept.length ? kept : deduped
 }
 
 // Merge rects that overlap vertically by more than half the smaller
-// height: they are runs on one line. Result is in reading order
-// (top to bottom, then left to right within the merged line box).
+// height: they are runs on one line. The horizontal gap must also be
+// word-sized: two columns share a baseline, and merging across the
+// gutter would paint one mark over both columns and the gap between.
+// Result is in reading order (top to bottom, then left to right).
 export function mergeLineRects(rects: PdfRect[]): PdfRect[] {
   const sorted = [...rects].sort((a, b) => a.y - b.y || a.x - b.x)
   const lines: PdfRect[] = []
   for (const rect of sorted) {
-    const line = lines[lines.length - 1]
-    if (line) {
+    // A rect can belong to an earlier line, not only the last one:
+    // column text arrives interleaved by baseline.
+    let merged = false
+    for (const line of lines) {
       const overlap =
         Math.min(line.y + line.h, rect.y + rect.h) - Math.max(line.y, rect.y)
-      if (overlap > Math.min(line.h, rect.h) / 2) {
-        const x = Math.min(line.x, rect.x)
-        const y = Math.min(line.y, rect.y)
-        line.w = Math.max(line.x + line.w, rect.x + rect.w) - x
-        line.h = Math.max(line.y + line.h, rect.y + rect.h) - y
-        line.x = x
-        line.y = y
-        continue
-      }
+      if (overlap <= Math.min(line.h, rect.h) / 2) continue
+      const gap = Math.max(
+        rect.x - (line.x + line.w),
+        line.x - (rect.x + rect.w),
+      )
+      const maxGap = Math.max(0.04, Math.min(line.h, rect.h) * 3)
+      if (gap > maxGap) continue
+      const x = Math.min(line.x, rect.x)
+      const y = Math.min(line.y, rect.y)
+      line.w = Math.max(line.x + line.w, rect.x + rect.w) - x
+      line.h = Math.max(line.y + line.h, rect.y + rect.h) - y
+      line.x = x
+      line.y = y
+      merged = true
+      break
     }
-    lines.push({ ...rect })
+    if (!merged) lines.push({ ...rect })
   }
-  return lines
+  return lines.sort((a, b) => a.y - b.y || a.x - b.x)
 }
 
 // The highlight under a point (normalized page coordinates), or null.
@@ -95,8 +132,147 @@ export function highlightAtPoint(
   return null
 }
 
-// PDF text layers carry hard line breaks and doubled spaces; the
-// Note quote should read as prose.
+const LIGATURES: Record<string, string> = {
+  '\uFB00': 'ff',
+  '\uFB01': 'fi',
+  '\uFB02': 'fl',
+  '\uFB03': 'ffi',
+  '\uFB04': 'ffl',
+  '\uFB05': 'st',
+  '\uFB06': 'st',
+}
+
+// Words that legitimately follow a hyphen-space in compounds
+// ("state- of-the-art" is a line break, but joining to "stateof"
+// is worse than keeping the break visible as a space).
+const HYPHEN_STOPWORDS = new Set([
+  'a', 'an', 'the', 'of', 'to', 'in', 'on', 'and', 'or', 'by',
+  'for', 'with', 'at', 'as', 'is', 'it',
+])
+
+// PDF text layers carry hard line breaks, doubled spaces, ligature
+// glyphs, soft hyphens, and words broken across lines with a hyphen.
+// The Note quote should read as prose.
 export function cleanQuote(text: string): string {
-  return text.replace(/\s+/g, ' ').trim()
+  let out = text
+    .replace(/[\uFB00-\uFB06]/g, ch => LIGATURES[ch] || ch)
+    .replace(/\u00AD/g, '') // soft hyphen
+    .replace(/[\u200B-\u200D\uFEFF]/g, '') // zero-width dust
+    .replace(/\u00A0/g, ' ')
+  // Word broken at a line end: "river-\nbank" or, when the browser
+  // flattened the break to a space, "river- bank". Join it back.
+  out = out.replace(
+    /(\p{L}{2,})-\s*\n\s*(\p{Ll})/gu,
+    '$1$2',
+  )
+  out = out.replace(
+    /(\p{L}{3,})- (\p{Ll}{2,})/gu,
+    (match, before: string, after: string) =>
+      HYPHEN_STOPWORDS.has(after.toLowerCase())
+        ? match
+        : before + after,
+  )
+  out = out
+    .replace(/\s+/g, ' ')
+    .replace(/ ([,.;:!?%])/g, '$1')
+    .replace(/([(\u201C\u2018]) /g, '$1')
+    .replace(/ ([\])\u201D\u2019])/g, '$1')
+    .trim()
+  return out
+}
+
+// Touch selections often grow after the finger lifts: the first
+// settle creates a highlight, then a second, larger selection for
+// the same passage arrives. Treat a same-page selection moments
+// later whose quote contains (or is contained by) the last one and
+// whose rects overlap it as the same act, not a second highlight.
+export function isSelectionDuplicate(
+  last: { page: number; quote: string; rects: PdfRect[]; at: number } | null,
+  next: { page: number; quote: string; rects: PdfRect[] },
+  now: number,
+): boolean {
+  if (!last || last.page !== next.page) return false
+  if (now - last.at > 3000) return false
+  const contained =
+    next.quote.includes(last.quote) || last.quote.includes(next.quote)
+  if (!contained) return false
+  return next.rects.some(a =>
+    last.rects.some(
+      b =>
+        a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h,
+    ),
+  )
+}
+
+// --- Pin-to-append ---------------------------------------------------
+// A pinned Note collects pieces from any page/column: each selection
+// or OCR capture appends its quote and adds its own mark, all linked
+// to the one Note. The appended chunk is tracked exactly so undo can
+// excise just that piece.
+
+export interface PinPiece {
+  highlightId: string
+  page: number
+  quote: string
+  kind?: 'text' | 'ocr'
+  // Exact text this piece added to the note (separator included).
+  // Empty for the first piece, whose text is the note itself.
+  appended: string
+}
+
+export function appendPieceText(
+  current: string,
+  quote: string,
+  page: number,
+  previousPage: number | null,
+): { text: string; appended: string } {
+  const clean = quote.trim()
+  if (!current.trim()) return { text: clean, appended: '' }
+  const marked =
+    previousPage != null && page !== previousPage
+      ? `p. ${page} — ${clean}`
+      : clean
+  const appended = `\n\n${marked}`
+  return { text: current + appended, appended }
+}
+
+// Remove one piece's appended chunk. Exact suffix first (the common
+// undo-last case), then first exact occurrence.
+export function exciseAppended(text: string, appended: string): string {
+  if (!appended) return text
+  if (text.endsWith(appended)) return text.slice(0, -appended.length)
+  const at = text.indexOf(appended)
+  if (at >= 0) return text.slice(0, at) + text.slice(at + appended.length)
+  return text
+}
+
+// Highlights panel grouping: one entry per Note, pieces in pin
+// order (piece index, then creation). Single-mark notes are groups
+// of one, unchanged.
+export function groupHighlightsByNote(
+  highlights: PdfHighlight[],
+): Array<{ note: string; pieces: PdfHighlight[] }> {
+  const byNote = new Map<string, PdfHighlight[]>()
+  for (const highlight of highlights) {
+    const key = String(highlight.note || highlight._id)
+    const list = byNote.get(key) || []
+    list.push(highlight)
+    byNote.set(key, list)
+  }
+  const groups = [...byNote.entries()].map(([note, pieces]) => ({
+    note,
+    pieces: [...pieces].sort(
+      (a, b) =>
+        (a.piece ?? 0) - (b.piece ?? 0) ||
+        String(a.createdAt || '').localeCompare(String(b.createdAt || '')) ||
+        a.page - b.page,
+    ),
+  }))
+  return groups.sort(
+    (a, b) =>
+      a.pieces[0].page - b.pieces[0].page ||
+      String(a.pieces[0].createdAt || '').localeCompare(
+        String(b.pieces[0].createdAt || ''),
+      ),
+  )
 }

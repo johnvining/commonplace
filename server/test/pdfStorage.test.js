@@ -110,4 +110,17 @@ describe('pdf highlight anchor validation', () => {
     expect(isSameHighlight(a, { ...b, page: 4 })).toBe(false)
     expect(isSameHighlight(a, { ...b, quote: 'other' })).toBe(false)
   })
+
+  it('allows an OCR anchor with no quote yet, defaults kind to text', () => {
+    const ocr = validateHighlightInput({ ...good, kind: 'ocr', quote: '' })
+    expect(ocr.kind).toBe('ocr')
+    expect(ocr.quote).toBe('')
+    expect(validateHighlightInput(good).kind).toBe('text')
+    expect(validateHighlightInput({ ...good, kind: 'bogus' }).kind).toBe('text')
+    const a = validateHighlightInput(good)
+    expect(isSameHighlight(a, { ...a, kind: 'ocr' })).toBe(false)
+    expect(validateHighlightInput({ ...good, piece: 2 }).piece).toBe(2)
+    expect(validateHighlightInput({ ...good, piece: -1 }).piece).toBeUndefined()
+    expect(validateHighlightInput(good).piece).toBeUndefined()
+  })
 })

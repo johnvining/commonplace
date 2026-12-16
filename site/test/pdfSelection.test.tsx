@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
   cleanQuote,
+  dropStrayRects,
   highlightAtPoint,
+  appendPieceText,
+  exciseAppended,
+  groupHighlightsByNote,
+  isSelectionDuplicate,
   mergeLineRects,
   normalizeRects,
 } from '../pdfSelection'
@@ -76,5 +81,111 @@ describe('cleanQuote', () => {
     expect(cleanQuote('  first line\nsecond   line ')).toBe(
       'first line second line',
     )
+  })
+})
+
+describe('cleanQuote robustness', () => {
+  it('dehyphenates line-break words, both newline and space forms', () => {
+    expect(cleanQuote('near the river-\nbank where')).toBe(
+      'near the riverbank where',
+    )
+    expect(cleanQuote('in the second col- umn the')).toBe(
+      'in the second column the',
+    )
+  })
+  it('expands ligatures and drops soft hyphens', () => {
+    expect(cleanQuote('the \uFB01shermen\u00AD cast \uFB02ies')).toBe(
+      'the fishermen cast flies',
+    )
+  })
+  it('fixes spaced punctuation', () => {
+    expect(cleanQuote('hello , world . ( yes )')).toBe('hello, world. (yes)')
+  })
+})
+
+describe('rect robustness', () => {
+  it('does not merge across a column gutter', () => {
+    const lines = mergeLineRects([
+      { x: 0.1, y: 0.1, w: 0.32, h: 0.015 },
+      { x: 0.54, y: 0.1, w: 0.32, h: 0.015 },
+      { x: 0.1, y: 0.13, w: 0.32, h: 0.015 },
+      { x: 0.54, y: 0.13, w: 0.32, h: 0.015 },
+    ])
+    expect(lines).toHaveLength(4)
+    expect(Math.max(...lines.map(l => l.w))).toBeLessThan(0.4)
+  })
+  it('drops stray block rects and duplicates', () => {
+    const kept = dropStrayRects([
+      { x: 0, y: 0, w: 1, h: 0.9 },
+      { x: 0.1, y: 0.1, w: 0.5, h: 0.015 },
+      { x: 0.1, y: 0.1, w: 0.5, h: 0.015 },
+      { x: 0.1, y: 0.13, w: 0.4, h: 0.015 },
+    ])
+    expect(kept).toHaveLength(2)
+  })
+})
+
+describe('isSelectionDuplicate', () => {
+  const last = {
+    page: 1,
+    quote: 'quick brown fox',
+    rects: [{ x: 0.1, y: 0.1, w: 0.3, h: 0.015 }],
+    at: 1000,
+  }
+  it('catches a touch selection that grew after lift', () => {
+    expect(
+      isSelectionDuplicate(
+        last,
+        {
+          page: 1,
+          quote: 'the quick brown fox jumps',
+          rects: [{ x: 0.08, y: 0.1, w: 0.4, h: 0.015 }],
+        },
+        2000,
+      ),
+    ).toBe(true)
+  })
+  it('allows a later or different selection', () => {
+    expect(
+      isSelectionDuplicate(
+        last,
+        { page: 1, quote: 'quick brown fox', rects: last.rects },
+        9000,
+      ),
+    ).toBe(false)
+    expect(
+      isSelectionDuplicate(
+        last,
+        {
+          page: 2,
+          quote: 'quick brown fox',
+          rects: last.rects,
+        },
+        2000,
+      ),
+    ).toBe(false)
+  })
+})
+
+describe('pin-to-append', () => {
+  it('appends with paragraph break and page marker only on page change', () => {
+    const first = appendPieceText('', 'first quote', 1, null)
+    expect(first).toEqual({ text: 'first quote', appended: '' })
+    const same = appendPieceText(first.text, 'more', 1, 1)
+    expect(same.text).toBe('first quote\n\nmore')
+    const other = appendPieceText(same.text, 'far away', 3, 1)
+    expect(other.text).toBe('first quote\n\nmore\n\np. 3 — far away')
+    expect(exciseAppended(other.text, other.appended)).toBe(same.text)
+    expect(exciseAppended(same.text, same.appended)).toBe('first quote')
+  })
+  it('groups marks by note in piece order', () => {
+    const groups = groupHighlightsByNote([
+      { _id: 'b', note: 'n1', page: 3, rects: [], quote: 'second', piece: 1 },
+      { _id: 'a', note: 'n1', page: 1, rects: [], quote: 'first', piece: 0 },
+      { _id: 'c', note: 'n2', page: 2, rects: [], quote: 'solo' },
+    ] as any)
+    expect(groups).toHaveLength(2)
+    expect(groups[0].pieces.map(p => p._id)).toEqual(['a', 'b'])
+    expect(groups[1].pieces).toHaveLength(1)
   })
 })

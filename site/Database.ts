@@ -230,10 +230,26 @@ async function setLinkOnRecord(linkType: string, linkId: string, recordType: str
 }
 
 // Image handling
-export async function addImageToNote(noteId: string, image: File | Blob) {
+export async function addImageToNote(
+  noteId: string,
+  image: File | Blob,
+  filename?: string,
+) {
   const data = new FormData()
-  data.append('image', image)
+  if (filename) data.append('image', image, filename)
+  else data.append('image', image)
   return axios.put(url_api + 'note/' + noteId + '/image', data)
+}
+
+// Re-run OCR on a note's images (bulk endpoint, one note). Returns
+// the OCR text, or '' when nothing was read.
+export async function retryNoteOcr(noteId: string): Promise<string> {
+  const response = await axios.post(url_api + 'note/bulk-ocr', {
+    noteIds: [noteId],
+  })
+  const results = response.data?.data ?? response.data
+  const first = Array.isArray(results) ? results[0] : null
+  return first?.ocrText || ''
 }
 
 export async function deleteImage(noteId: string, imagePath: string) {
@@ -764,6 +780,8 @@ export interface PdfHighlight {
   rects: PdfRect[]
   quote: string
   color?: string
+  kind?: 'text' | 'ocr'
+  piece?: number
   createdAt?: string
   // From the Note, for the reader bar.
   take?: string
@@ -834,7 +852,15 @@ export async function listPdfHighlights(id: string): Promise<PdfHighlight[]> {
 
 export async function createPdfHighlight(
   id: string,
-  highlight: { page: number; rects: PdfRect[]; quote: string; workId?: string },
+  highlight: {
+    page: number
+    rects: PdfRect[]
+    quote: string
+    workId?: string
+    kind?: 'text' | 'ocr'
+    noteId?: string
+    piece?: number
+  },
 ): Promise<{ highlight: PdfHighlight | null; existed: boolean }> {
   const response = await axios.post(url_api + 'pdf/' + id + '/highlight', highlight)
   const body = response.data?.data ?? response.data
@@ -844,9 +870,25 @@ export async function createPdfHighlight(
   }
 }
 
-// Deletes the anchor and the Note it created (undo / delete).
-export async function deletePdfHighlight(id: string, highlightId: string) {
-  return axios.delete(url_api + 'pdf/' + id + '/highlight/' + highlightId)
+// Deletes the anchor and, by default, the Note it created (undo /
+// delete). keepNote removes only the mark (pin-to-append undo of one
+// piece of a multi-mark note).
+export async function deletePdfHighlight(
+  id: string,
+  highlightId: string,
+  { keepNote = false }: { keepNote?: boolean } = {},
+) {
+  return axios.delete(url_api + 'pdf/' + id + '/highlight/' + highlightId, {
+    params: keepNote ? { deleteNote: 0 } : undefined,
+  })
+}
+
+// OCR text of a note's images without writing it (used when the
+// note already has text auto-OCR may not overwrite, e.g. pinned).
+export async function ocrNoteText(noteId: string): Promise<string> {
+  const response = await axios.get(url_api + 'note/' + noteId + '/ocr')
+  const body = response.data?.data ?? response.data
+  return typeof body === 'string' ? body : ''
 }
 
 // A plain Note on a PDF page: same Note create as elsewhere, with

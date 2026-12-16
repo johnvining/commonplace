@@ -300,7 +300,7 @@ function stringArray(value: unknown, field: string): string[] {
 export const reqListPdfHighlights = async (req: Request) => {
   const pdf = await getPdfOr404(req.params.id)
   const anchors = [...(pdf.highlights ?? [])].sort(
-    (a, b) => a.page - b.page || String(a._id).localeCompare(String(b._id))
+    (a, b) => a.page - b.page || (a.piece ?? 0) - (b.piece ?? 0) || String(a._id).localeCompare(String(b._id))
   )
   if (anchors.length === 0) return []
   const notes = await Note.find({ _id: { $in: anchors.map((a) => a.note) } })
@@ -323,26 +323,31 @@ export const reqListPdfHighlights = async (req: Request) => {
     })
 }
 
-// POST /pdf/:id/highlight {page, rects, quote, color?, workId?,
-// take?, ideaIds?, newIdeaNames?, pileIds?, newPileNames?}
+// POST /pdf/:id/highlight {page, rects, quote, color?, kind?, workId?,
+// noteId?, take?, ideaIds?, newIdeaNames?, pileIds?, newPileNames?}
 // Creates the Note (quote as text, filed under the Work, page kept
 // in Note.page) and the anchor, like read-later highlight creation.
 // Selecting the same passage again returns the existing highlight.
+// With noteId (the OCR flow: Note created first, image attached and
+// read by auto-OCR on upload), the anchor attaches to that Note
+// instead of creating a second one. The Note must belong to a Work
+// this PDF is linked to.
 export const reqCreatePdfHighlight = async (req: Request, res: Response) => {
   const pdf = await getPdfOr404(req.params.id)
   const input = validateHighlightInput(req.body)
   if (typeof input === 'string') throw httpError(400, input)
 
-  const existing = (pdf.highlights ?? []).find((h) =>
-    isSameHighlight(h, input)
-  )
+  const existing =
+    input.kind === 'ocr' || req.body?.noteId
+      ? undefined
+      : (pdf.highlights ?? []).find((h) => isSameHighlight(h, input))
   if (existing) {
     res.status(200).json({ data: { highlight: existing, existed: true } })
     return
   }
 
   const body = pickAllowed(req.body, [
-    'page', 'rects', 'quote', 'color',
+    'page', 'rects', 'quote', 'color', 'kind', 'noteId', 'piece',
     'workId', 'take', 'ideaIds', 'newIdeaNames', 'pileIds', 'newPileNames',
   ])
   const linkedWorkIds = (pdf.works ?? []).map(String)
@@ -363,20 +368,37 @@ export const reqCreatePdfHighlight = async (req: Request, res: Response) => {
     if (pile) pileIds.add(String(pile._id))
   }
 
-  const work = await Work.findById(workId).select('authors year').lean()
-  const note = await Note.create({
-    text: input.quote,
-    work: new Types.ObjectId(workId),
-    authors: work?.authors ?? [],
-    year: work?.year,
-    page: String(input.page),
-    take:
-      typeof body.take === 'string' && body.take.trim()
-        ? body.take.trim()
-        : undefined,
-    ideas: [...ideaIds],
-    piles: [...pileIds],
-  })
+  let note
+  if (typeof body.noteId === 'string' && body.noteId) {
+    if (!Types.ObjectId.isValid(body.noteId)) {
+      throw httpError(400, 'noteId is not a valid id')
+    }
+    note = await Note.findById(body.noteId)
+    if (!note) throw httpError(404, 'Note not found')
+    if (!linkedWorkIds.includes(String(note.work))) {
+      throw httpError(400, 'Note does not belong to a Work this PDF is attached to')
+    }
+    const work = await Work.findById(note.work).select('authors year').lean()
+    if (!note.page) note.page = String(input.page)
+    if (!note.authors?.length && work?.authors?.length) note.authors = work.authors
+    if (!note.year && work?.year) note.year = work.year
+    await note.save()
+  } else {
+    const work = await Work.findById(workId).select('authors year').lean()
+    note = await Note.create({
+      text: input.quote,
+      work: new Types.ObjectId(workId),
+      authors: work?.authors ?? [],
+      year: work?.year,
+      page: String(input.page),
+      take:
+        typeof body.take === 'string' && body.take.trim()
+          ? body.take.trim()
+          : undefined,
+      ideas: [...ideaIds],
+      piles: [...pileIds],
+    })
+  }
   const highlight = {
     _id: new Types.ObjectId(),
     note: note._id,
@@ -385,6 +407,8 @@ export const reqCreatePdfHighlight = async (req: Request, res: Response) => {
     rects: input.rects,
     quote: input.quote,
     color: input.color,
+    kind: input.kind,
+    piece: input.piece,
     createdAt: new Date(),
   }
   await PdfFile.updateOne(
