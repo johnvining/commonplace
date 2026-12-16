@@ -164,15 +164,18 @@ class App extends React.Component<any, any> {
 
     let environment = process.env.NODE_ENV
     // The article reader is distraction-free: no sidebar, no top bar.
+    // The PDF reader keeps the Commonplace header, no sidebar.
     // Keyboard shortcuts live in AppWithKeyboard and keep working;
     // sidebarOpen is left untouched so other routes restore as-was.
-    const reader = /^\/(article|pdf)\/[^/]+$/.test(this.props.pathname || '')
+    const articleReader = /^\/article\/[^/]+$/.test(this.props.pathname || '')
+    const reader =
+      articleReader || /^\/pdf\/[^/]+$/.test(this.props.pathname || '')
     return (
       <ErrorBoundary>
       <InstantTooltip />
       <PullToRefresh />
       <div className={'main' + (reader ? ' main-reader' : '')}>
-        {reader ? null : (
+        {articleReader ? null : (
         <div className="top-bar">
           <div className="title-bar">
             <Link to="/" className="title-link">
