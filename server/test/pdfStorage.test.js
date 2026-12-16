@@ -1,0 +1,113 @@
+import { describe, it, expect } from 'vitest'
+import {
+  countPdfPages,
+  hasPdfMagic,
+  isSameHighlight,
+  isSha256,
+  parseByteRange,
+  pdfPathForHash,
+  sha256OfBuffer,
+  validateHighlightInput,
+  validateRect,
+} from '../src/utils/pdfStorage.js'
+
+// Pure: no setup.js, no database. Storage addressing, range parsing,
+// and highlight-anchor validation only.
+describe('pdf storage helpers', () => {
+  it('recognizes PDF magic bytes', () => {
+    expect(hasPdfMagic(Buffer.from('%PDF-1.7\n'))).toBe(true)
+    expect(hasPdfMagic(Buffer.from('not a pdf'))).toBe(false)
+    expect(hasPdfMagic(Buffer.from('%PD'))).toBe(false)
+  })
+
+  it('hashes content and shards the storage path by hash', () => {
+    const hash = sha256OfBuffer(Buffer.from('%PDF-hello'))
+    expect(isSha256(hash)).toBe(true)
+    expect(pdfPathForHash('/data/files', hash)).toBe(
+      `/data/files/${hash.slice(0, 2)}/${hash.slice(2, 4)}/${hash}.pdf`
+    )
+    // Same bytes, same address — the dedupe rule.
+    expect(sha256OfBuffer(Buffer.from('%PDF-hello'))).toBe(hash)
+  })
+
+  it('refuses a malformed hash as a path', () => {
+    expect(() => pdfPathForHash('/data', '../etc/passwd')).toThrow()
+    expect(() => pdfPathForHash('/data', 'abc')).toThrow()
+    expect(isSha256('Z'.repeat(64))).toBe(false)
+  })
+
+  it('counts pages in an uncompressed object table', () => {
+    const pdf = Buffer.from(
+      '%PDF-1.4\n1 0 obj<</Type/Pages/Count 2>>endobj\n' +
+        '2 0 obj<</Type /Page/Parent 1 0 R>>endobj\n' +
+        '3 0 obj<</Type/Page/Parent 1 0 R>>endobj\n'
+    )
+    expect(countPdfPages(pdf)).toBe(2)
+    expect(countPdfPages(Buffer.from('%PDF-1.4 compressed'))).toBeNull()
+  })
+})
+
+describe('pdf byte ranges', () => {
+  it('parses open, closed, and suffix ranges', () => {
+    expect(parseByteRange(undefined, 100)).toBeNull()
+    expect(parseByteRange('bytes=0-', 100)).toEqual({ start: 0, end: 99 })
+    expect(parseByteRange('bytes=10-19', 100)).toEqual({ start: 10, end: 19 })
+    expect(parseByteRange('bytes=90-999', 100)).toEqual({ start: 90, end: 99 })
+    expect(parseByteRange('bytes=-10', 100)).toEqual({ start: 90, end: 99 })
+    expect(parseByteRange('bytes=-999', 100)).toEqual({ start: 0, end: 99 })
+  })
+
+  it('rejects malformed and unsatisfiable ranges', () => {
+    expect(parseByteRange('bytes=100-', 100)).toBe('invalid')
+    expect(parseByteRange('bytes=50-40', 100)).toBe('invalid')
+    expect(parseByteRange('bytes=-', 100)).toBe('invalid')
+    expect(parseByteRange('bytes=-0', 100)).toBe('invalid')
+    expect(parseByteRange('items=0-10', 100)).toBe('invalid')
+    expect(parseByteRange('bytes=0-10,20-30', 100)).toBe('invalid')
+  })
+})
+
+describe('pdf highlight anchor validation', () => {
+  const good = {
+    page: 3,
+    quote: '  a quoted passage  ',
+    rects: [{ x: 0.1, y: 0.2, w: 0.5, h: 0.02 }],
+  }
+
+  it('accepts and cleans a good anchor', () => {
+    const input = validateHighlightInput(good)
+    expect(input.page).toBe(3)
+    expect(input.quote).toBe('a quoted passage')
+    expect(input.color).toBe('yellow')
+    expect(input.rects).toHaveLength(1)
+  })
+
+  it('rejects bad pages, empty quotes, and missing rects', () => {
+    expect(typeof validateHighlightInput({ ...good, page: 0 })).toBe('string')
+    expect(typeof validateHighlightInput({ ...good, page: 1.5 })).toBe('string')
+    expect(typeof validateHighlightInput({ ...good, quote: '  ' })).toBe('string')
+    expect(typeof validateHighlightInput({ ...good, rects: [] })).toBe('string')
+    expect(typeof validateHighlightInput(null)).toBe('string')
+  })
+
+  it('rejects rects outside the page, clamps float dust', () => {
+    expect(validateRect({ x: 0.9, y: 0.1, w: 0.2, h: 0.02 })).toBeNull()
+    expect(validateRect({ x: -0.1, y: 0.1, w: 0.2, h: 0.02 })).toBeNull()
+    expect(validateRect({ x: 0.1, y: 0.1, w: 0, h: 0.02 })).toBeNull()
+    expect(validateRect({ x: '0.1', y: 0.1, w: 0.2, h: 0.02 })).toBeNull()
+    const dust = validateRect({ x: -0.0001, y: 0.5, w: 1.0001, h: 0.02 })
+    expect(dust.x).toBe(0)
+    expect(dust.x + dust.w).toBeLessThanOrEqual(1)
+  })
+
+  it('detects the same highlight selected twice', () => {
+    const a = validateHighlightInput(good)
+    const b = validateHighlightInput({
+      ...good,
+      rects: [{ x: 0.1005, y: 0.2004, w: 0.4996, h: 0.0201 }],
+    })
+    expect(isSameHighlight(a, b)).toBe(true)
+    expect(isSameHighlight(a, { ...b, page: 4 })).toBe(false)
+    expect(isSameHighlight(a, { ...b, quote: 'other' })).toBe(false)
+  })
+})

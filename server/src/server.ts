@@ -22,6 +22,7 @@ import statsRouter from './resources/stats/stats.router'
 import timeRouter from './resources/time/time.router'
 import scanRouter from './resources/scan/scan.router'
 import articleRouter from './resources/article/article.router'
+import pdfRouter from './resources/pdf/pdf.router'
 import { reqPublicSaveArticle } from './resources/article/article.controllers.js'
 import { articleSaveRateLimiter } from './utils/rateLimits.js'
 import { reqAuthenticate } from './resources/user/user.controllers.js'
@@ -53,17 +54,23 @@ app.use(
 )
 app.use(compression())
 
-app.use(
-  fileUpload({
-    createParentPath: true,
-    limits: { fileSize: 20 * 1024 * 1024 },
-    abortOnLimit: true,
-    useTempFiles: true,
-    // No safeFileNames/preserveExtension: together they stripped the dot
-    // and re-split the last 3 letters ("kids.jpeg" -> "kidsj.peg"). The
-    // upload handler makes the stored name safe itself.
-  })
-)
+// Image uploads: 20 MB cap. PDF uploads skip this — books run far
+// past 20 MB, so the pdf router carries its own 200 MB middleware.
+const imageUpload = fileUpload({
+  createParentPath: true,
+  limits: { fileSize: 20 * 1024 * 1024 },
+  abortOnLimit: true,
+  useTempFiles: true,
+  // No safeFileNames/preserveExtension: together they stripped the dot
+  // and re-split the last 3 letters ("kids.jpeg" -> "kidsj.peg"). The
+  // upload handler makes the stored name safe itself.
+})
+app.use((req, res, next) => {
+  if (req.path === '/api/pdf' || req.path.startsWith('/api/pdf/')) {
+    return next()
+  }
+  return imageUpload(req, res, next)
+})
 
 // The one cross-origin endpoint: POST /api/article/save, used by the
 // read-later bookmarklet running on a logged-in third-party page. It
@@ -119,6 +126,7 @@ app.use('/api/time', timeRouter)
 app.use('/api/maintenance', maintenanceRouter)
 app.use('/api/scan', scanRouter)
 app.use('/api/article', articleRouter)
+app.use('/api/pdf', pdfRouter)
 
 export const start = async () => {
   try {

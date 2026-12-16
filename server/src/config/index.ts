@@ -19,6 +19,9 @@ interface Config {
   secrets: Secrets
   dbUrl: string
   imageStorePath: string
+  // Where uploaded PDF bytes live, content-addressed by sha256.
+  // PDF_STORE_PATH env wins; devconfig/prodconfig may set it too.
+  pdfStorePath: string
 }
 
 const env = process.env.NODE_ENV || 'development'
@@ -74,5 +77,13 @@ const envSecrets = Object.fromEntries(
   Object.entries(baseConfig.secrets).filter(([, v]) => v !== undefined && v !== '')
 )
 merged.secrets = { ...merged.secrets, ...envSecrets } as Secrets
+
+// PDF bytes: env var wins, then file config, then a pdfs/ folder
+// inside the image store (same volume and backup as note images,
+// like scans/). data/files only if no image store is configured.
+merged.pdfStorePath =
+  process.env.PDF_STORE_PATH?.trim() ||
+  merged.pdfStorePath ||
+  (merged.imageStorePath ? merged.imageStorePath + '/pdfs' : 'data/files')
 
 export default merged

@@ -3062,3 +3062,69 @@ mark.search-highlight {
   background: var(--accent); color: var(--background-color);
   border-radius: 2px; padding: 0 1px;
 }
+
+// PDF reader (/pdf/:id). Pages render on canvas with a transparent
+// text layer for selection; highlights are overlay rectangles under
+// the text layer, drawn from Mongo anchors — never in the file.
+.pdf-reader { max-width: none; padding: 0 0 64px; }
+.pdf-header {
+  position: sticky; top: 0; z-index: 40;
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 10px 12px; margin-bottom: 16px;
+  background: var(--background-color);
+  border-bottom: 1px solid var(--hairline);
+  font-family: $main_font; font-size: var(--font-size-sm);
+  .button { margin: 0; text-decoration: none; white-space: nowrap; }
+}
+.pdf-filename {
+  color: var(--ink); font-weight: 600;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  max-width: 40vw;
+}
+.pdf-page-indicator { color: var(--muted); font-variant-numeric: tabular-nums; }
+.pdf-zoom { display: inline-flex; gap: 4px; margin-left: auto; }
+.pdf-pages { overflow-x: auto; padding: 0 12px; }
+.pdf-page {
+  position: relative; margin: 0 auto 18px;
+  background: #fff;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.25);
+}
+.pdf-page-canvas { display: block; }
+.pdf-highlight-layer {
+  position: absolute; inset: 0; pointer-events: none; z-index: 1;
+}
+.pdf-highlight-rect {
+  position: absolute; background: rgba(246, 226, 122, 0.55);
+  mix-blend-mode: multiply; border-radius: 2px;
+}
+.pdf-highlight-pending { background: rgba(246, 226, 122, 0.85); }
+// Minimal PDF.js text layer (their pdf_viewer.css is far more than
+// selection needs): transparent glyphs exactly over the canvas text.
+.pdf-text-layer {
+  position: absolute; inset: 0; z-index: 2;
+  overflow: hidden; line-height: 1;
+  text-align: initial; transform-origin: 0 0;
+  forced-color-adjust: none;
+  span, br { color: transparent; position: absolute; white-space: pre; cursor: text; transform-origin: 0% 0%; }
+  ::selection { background: rgba(80, 140, 255, 0.35); }
+}
+.pdf-page-number {
+  position: absolute; right: 6px; bottom: 4px; z-index: 3;
+  font-family: $main_font; font-size: 11px; color: rgba(0, 0, 0, 0.4);
+  pointer-events: none;
+}
+// Work page PDF list + upload.
+.work-pdfs { margin: 10px 0; font-family: $main_font; font-size: var(--font-size-md); }
+.work-pdfs-list { list-style: none; margin: 0 0 8px; padding: 0; }
+.work-pdfs-row {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 4px 0;
+  .button { margin: 0; text-decoration: none; }
+}
+.work-pdfs-meta { color: var(--muted); font-size: var(--font-size-sm); }
+.work-pdfs-drop {
+  border: 1px dashed var(--hairline); border-radius: 6px;
+  padding: 10px 12px; color: var(--muted);
+  &.dragging { border-color: var(--accent); color: var(--ink); }
+  .button { margin: 0 8px 0 0; }
+}

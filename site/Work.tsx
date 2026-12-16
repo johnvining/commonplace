@@ -35,6 +35,7 @@ import {
 } from './TopLevelHeadings'
 import { TopLevelStarButton } from './PinButton'
 import ReadArticleLink from './ReadArticleLink'
+import WorkPdfs from './WorkPdfs'
 import { togglePinned } from './pinned'
 
 function Work(props: any) {
@@ -651,6 +652,7 @@ function Work(props: any) {
                         ))}
                     </div>
                   )}
+                  <WorkPdfs workId={id} />
                   {piles && piles.length > 0 && (
                     <div className="entity-page-piles">
                       <PileListForItem piles={piles} allowTabbing={true} />
