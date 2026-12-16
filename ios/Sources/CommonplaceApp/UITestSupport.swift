@@ -76,6 +76,9 @@ extension View {
 enum A11yID {
     static let noteRow = "note.row"
     static let starButton = "star.button"
+    static let workPdfFilter = "work.pdfFilter"
+    static let workPdfRow = "work.pdf.row"
+    static let pdfNoteChip = "note.pdfChip"
     static let viewModePicker = "viewmode.picker"
     static func viewMode(_ mode: String) -> String { "viewmode.\(mode)" }
     static let quickBarField = "quickbar.field"

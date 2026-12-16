@@ -389,6 +389,10 @@ struct NoteListView: View {
     var hideCitation: Bool = false
     var forcedMode: NoteViewMode? = nil
     var highlight: String? = nil
+    /// Work-page PDF origin metadata (#479). Other hosts leave
+    /// these empty/false and rows render exactly as before.
+    var pdfAnchorsByNote: [String: [PdfNoteAnchor]] = [:]
+    var workHasPdf: Bool = false
     var seedNotes: [Note] = []
     /// Host inside a List section (entity detail pages, U7):
     /// renders the same content without its own ScrollView
@@ -731,7 +735,9 @@ struct NoteListView: View {
                     selected: selectedIds.contains(n._id ?? ""),
                     onToggle: { markChecked(idx) },
                     onShiftToggle: { markShiftChecked(idx) },
-                    onOpen: { focusedIndex = idx; open(n) }
+                    onOpen: { focusedIndex = idx; open(n) },
+                    pdfAnchors: pdfAnchorsByNote[n._id ?? ""] ?? [],
+                    workHasPdf: workHasPdf
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: DS.Radius.tag)
@@ -773,6 +779,8 @@ struct NoteListView: View {
                     note: note,
                     isSelected: index == focusedIndex,
                     hideCitation: hideCitation,
+                    pdfAnchors: pdfAnchorsByNote[note._id ?? ""] ?? [],
+                    workHasPdf: workHasPdf,
                     expanded: expandedIds.contains(note._id ?? ""),
                     onExpand: { if let id = note._id { expandedIds.insert(id) } },
                     onOpen: { focusedIndex = index; open(note) },
@@ -788,14 +796,19 @@ struct NoteListView: View {
                     onToggle: { markChecked(index) },
                     onShiftToggle: { markShiftChecked(index) }
                 )
-                NoteRow(note: note)
+                NoteRow(
+                    note: note,
+                    pdfAnchors: pdfAnchorsByNote[note._id ?? ""] ?? [],
+                    workHasPdf: workHasPdf)
             }
         case .grid:
             NoteGridRow(
                 note: note,
                 selected: selectedIds.contains(note._id ?? ""),
                 onToggle: { markChecked(index) },
-                onShiftToggle: { markShiftChecked(index) }
+                onShiftToggle: { markShiftChecked(index) },
+                pdfAnchors: pdfAnchorsByNote[note._id ?? ""] ?? [],
+                workHasPdf: workHasPdf
             )
         case .result:
             NoteResultRow(note: note, highlight: highlight)
@@ -1286,6 +1299,8 @@ struct NoteCardView: View {
     let note: Note
     var isSelected: Bool = false
     var hideCitation: Bool = false
+    var pdfAnchors: [PdfNoteAnchor] = []
+    var workHasPdf: Bool = false
     var expanded: Bool = false
     var onExpand: () -> Void = {}
     var onOpen: () -> Void = {}
@@ -1356,9 +1371,10 @@ struct NoteCardView: View {
             if Citation.isVisible(note: note, hideCitation: hideCitation) {
                 Citation(note: note, tabbable: isSelected)
             }
-            if !(note.piles ?? []).isEmpty || !(note.ideas ?? []).isEmpty
+            if workHasPdf || !(note.piles ?? []).isEmpty || !(note.ideas ?? []).isEmpty
                 || !(note.people ?? []).isEmpty || !linked.isEmpty {
                 FlowLayout(spacing: 4) {
+                    PdfNoteChip(anchors: pdfAnchors, hasPdf: workHasPdf, tabbable: isSelected)
                     ForEach(note.piles ?? [], id: \.id) { p in
                         Tag(kind: .pile, name: p.name ?? "", action: { router.push(.pile(id: p.id)) }, tabbable: isSelected)
                     }
@@ -2128,12 +2144,16 @@ struct NoteFlowRow: View {
 /// row alone.
 struct NoteRow: View {
     let note: Note
+    var pdfAnchors: [PdfNoteAnchor] = []
+    var workHasPdf: Bool = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             NoteFlowText(note: note, size: DS.FontSize.md, lines: 3, sans: true)
-            if (note.ideas?.isEmpty == false) || (note.piles?.isEmpty == false) {
-                NoteTagRow(note: note, slim: true)
+            if workHasPdf || (note.ideas?.isEmpty == false) || (note.piles?.isEmpty == false) {
+                NoteTagRow(
+                    note: note, slim: true,
+                    pdfAnchors: pdfAnchors, workHasPdf: workHasPdf)
             }
         }
         .padding(.vertical, 2)
@@ -2151,6 +2171,8 @@ struct NoteGridRow: View {
     var selected: Bool = false
     var onToggle: () -> Void = {}
     var onShiftToggle: () -> Void = {}
+    var pdfAnchors: [PdfNoteAnchor] = []
+    var workHasPdf: Bool = false
 
     var body: some View {
         GeometryReader { geo in
@@ -2176,6 +2198,7 @@ struct NoteGridRow: View {
                     .dsLineHeight(1.6, fontSize: DS.FontSize.md)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                PdfNoteChip(anchors: pdfAnchors, hasPdf: workHasPdf)
             }
         }
         .frame(height: 28)
@@ -2194,6 +2217,8 @@ struct NoteTileView: View {
     var onToggle: () -> Void = {}
     var onShiftToggle: () -> Void = {}
     var onOpen: () -> Void = {}
+    var pdfAnchors: [PdfNoteAnchor] = []
+    var workHasPdf: Bool = false
 
     private var hasImages: Bool { !(note.images?.isEmpty ?? true) }
 
@@ -2230,8 +2255,10 @@ struct NoteTileView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             Spacer(minLength: 0)
-            if (note.ideas?.isEmpty == false) || (note.piles?.isEmpty == false) {
-                NoteTagRow(note: note)
+            if workHasPdf || (note.ideas?.isEmpty == false) || (note.piles?.isEmpty == false) {
+                NoteTagRow(
+                    note: note,
+                    pdfAnchors: pdfAnchors, workHasPdf: workHasPdf)
             }
             if !note.displayAuthors.isEmpty || note.work?.name != nil {
                 Citation(authors: note.displayAuthors, workTitle: note.work?.name, plain: true)

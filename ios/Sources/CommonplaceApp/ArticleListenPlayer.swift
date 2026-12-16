@@ -82,11 +82,19 @@ final class ArticleListenPlayer: ObservableObject {
     private var pollTask: Task<Void, Never>?
     private var wasInterrupted = false
     private var tornDown = false
-    #if os(iOS)
+    #if os(iOS) || os(macOS)
     private var remoteTargets: [(MPRemoteCommand, Any)] = []
     #endif
     private var chunks: [APIClient.ArticleTtsChunk] = []
+    /// Indices handed to the queue in the current generation,
+    /// queued OR already played: finished chunks stay in the
+    /// set so a mid-render status poll can't re-append one
+    /// behind the rest (#472). Only a seek (or the failed-item
+    /// rebuild, which re-seeks) starts a new generation.
     private var queuedChunkIndices: Set<Int> = []
+    /// Where the current queue generation started; polls may
+    /// append only from here onward (ttsChunksToAppend).
+    private var queueStartIndex: Int?
     private var itemChunks: [AVPlayerItem: APIClient.ArticleTtsChunk] = [:]
     private var legacyReady = false
     private var status = "none"
@@ -95,6 +103,25 @@ final class ArticleListenPlayer: ObservableObject {
     private var alignmentForChunksReady = -1
     private var lastPositionSave = Date.distantPast
     private var remoteCommandsInstalled = false
+
+    // Background listening also keeps the article's reading
+    // progress (queue bar, reopen, other devices) at the
+    // listened spot: while the app is backgrounded the page
+    // never scrolls, so the view's scroll saves go stale even
+    // though the audio position keeps saving. The player owns
+    // a word-to-body mapping of its own so a checkpoint (the
+    // periodic 10s save, a lock-screen/AirPods pause, an
+    // interruption) can write the mapped fraction without
+    // any view being alive. Only ever writes forward, past
+    // the last reading progress the server is known to hold.
+    private var bodyPlainText = ""
+    private var bodyMapping: [HighlightRange?] = []
+    private var bodyMappingKey = ""
+    private var bodyMappingTask: Task<Void, Never>?
+    /// Seeded by the owner from the loaded article and after
+    /// each confirmed scroll save; the floor a background
+    /// checkpoint must beat before it writes.
+    var lastKnownReadingProgress: Double = -1
 
     init(client: APIClient, articleId: String, title: String, author: String? = nil) {
         self.client = client
@@ -200,7 +227,7 @@ final class ArticleListenPlayer: ObservableObject {
             isWaiting = false
             return
         }
-        guard let player else {
+        guard player != nil else {
             Task { await listen() }
             return
         }
@@ -249,6 +276,7 @@ final class ArticleListenPlayer: ObservableObject {
         if tornDown { return }
         tornDown = true
         pollTask?.cancel()
+        bodyMappingTask?.cancel()
         if isPlaying || currentTime > 0 { savePosition() }
         player?.pause()
         isPlaying = false
@@ -261,7 +289,7 @@ final class ArticleListenPlayer: ObservableObject {
             NotificationCenter.default.removeObserver(token)
         }
         notificationTokens.removeAll()
-        #if os(iOS)
+        #if os(iOS) || os(macOS)
         for (command, target) in remoteTargets {
             command.removeTarget(target)
         }
@@ -293,6 +321,7 @@ final class ArticleListenPlayer: ObservableObject {
         queue.pause()
         queue.removeAllItems()
         queuedChunkIndices = []
+        queueStartIndex = chunk.index
         itemChunks = [:]
         for later in chunks where later.index >= chunk.index {
             enqueue(later)
@@ -336,10 +365,16 @@ final class ArticleListenPlayer: ObservableObject {
         let newChunks = (status.chunkList ?? []).sorted { $0.index < $1.index }
         if !newChunks.isEmpty {
             chunks = newChunks
-            // Append newly rendered chunks to a live queue.
+            // Append newly rendered chunks to a live queue —
+            // only ones this generation has never handed over
+            // and none before where it started (#472).
             if player != nil {
-                for chunk in chunks where !queuedChunkIndices.contains(chunk.index) {
-                    enqueue(chunk)
+                let byIndex = Dictionary(chunks.map { ($0.index, $0) }) { first, _ in first }
+                for index in ttsChunksToAppend(
+                    readyChunkIndices: chunks.map(\.index),
+                    queuedOrPlayed: queuedChunkIndices,
+                    queueStartIndex: queueStartIndex) {
+                    if let chunk = byIndex[index] { enqueue(chunk) }
                 }
             }
         }
@@ -394,6 +429,7 @@ final class ArticleListenPlayer: ObservableObject {
         alignmentForChunksReady = readyCount
         if let alignment = try? await client.articleTtsAlignment(id: articleId) {
             words = alignment.words
+            refreshBodyMapping()
             if duration == 0 { duration = alignment.duration }
         } else {
             alignmentForChunksReady = -1
@@ -445,6 +481,7 @@ final class ArticleListenPlayer: ObservableObject {
             cookies: client.articleTtsChunkAudioCookies(
                 id: articleId, index: chunk.index))
         itemChunks[item] = chunk
+        if queueStartIndex == nil { queueStartIndex = chunk.index }
         queuedChunkIndices.insert(chunk.index)
         queue.insert(item, after: nil)
     }
@@ -460,11 +497,10 @@ final class ArticleListenPlayer: ObservableObject {
 
     private func itemDidFinish(_ item: AVPlayerItem) {
         guard let queue = player else { return }
-        let finishedChunk = itemChunks[item]
+        // The finished index stays in queuedChunkIndices: it
+        // means queued-or-played in this generation, and a
+        // later poll must not hand it to the queue again (#472).
         itemChunks[item] = nil
-        if let finishedChunk {
-            queuedChunkIndices.remove(finishedChunk.index)
-        }
         // AVQueuePlayer advances on its own when a next item exists.
         if !queue.items().isEmpty {
             return
@@ -500,6 +536,7 @@ final class ArticleListenPlayer: ObservableObject {
             resumePosition = currentTime
             queue.removeAllItems()
             queuedChunkIndices = []
+            queueStartIndex = nil
             itemChunks = [:]
             playbackError = nil
         }
@@ -652,21 +689,112 @@ final class ArticleListenPlayer: ObservableObject {
         return found
     }
 
+    /// Hand the player the rendered body's plain text (called
+    /// whenever the reader rebuilds it) and map the alignment
+    /// words onto it off the main actor, so a background
+    /// checkpoint can turn the spoken word into a reading
+    /// fraction without any view. Rebuilt bodies (images
+    /// landing) remap; a stale mapping simply isn't written.
+    func setBodyText(_ plain: String) {
+        if plain == bodyPlainText { return }
+        bodyPlainText = plain
+        refreshBodyMapping()
+    }
+
+    private func refreshBodyMapping() {
+        let key = "\(bodyPlainText.count)|\(bodyPlainText.hashValue)|\(words.count)"
+        guard key != bodyMappingKey, !words.isEmpty, !bodyPlainText.isEmpty else { return }
+        bodyMappingKey = key
+        bodyMappingTask?.cancel()
+        let mappingWords = words
+        let plain = bodyPlainText
+        bodyMappingTask = Task { [weak self] in
+            let mapping = await Task.detached(priority: .utility) {
+                mapTtsWordsToBody(words: mappingWords, bodyText: plain)
+            }.value
+            guard let self, !Task.isCancelled, self.bodyMappingKey == key else { return }
+            self.bodyMapping = mapping
+        }
+    }
+
+    private var isInBackground: Bool {
+        #if os(iOS)
+        UIApplication.shared.applicationState != .active
+        #else
+        false
+        #endif
+    }
+
+    /// Reading fraction for the current spoken word: the
+    /// mapped body fraction when the mapping covers it, else
+    /// the plain time fraction, else nothing worth writing.
+    /// The reader uses this on foreground return to recenter
+    /// immediately, before the text view reports a fresh word
+    /// frame for words spoken while it was suspended.
+    func listeningReadingFraction() -> Double? {
+        if let fraction = listeningBodyFraction(
+            wordIndex: currentWordIndex, mapping: bodyMapping,
+            bodyLength: bodyPlainText.count) {
+            return fraction
+        }
+        if duration > 0, currentTime > 0 {
+            return min(1, currentTime / duration)
+        }
+        return nil
+    }
+
     private func savePosition(_ override: Double? = nil) {
         lastPositionSave = Date()
         let position = override ?? currentTime
+        // In the foreground the page follows the voice and
+        // its own scroll saves own reading progress. In the
+        // background nothing scrolls, so this checkpoint —
+        // periodic, pause, interruption, leave — is the only
+        // writer: advance reading progress to the listened
+        // spot, forward only (the finished-article reset
+        // passes an explicit override and never syncs).
+        var progressToWrite: Double?
+        if override == nil, isInBackground, position > 5,
+           let fraction = listeningReadingFraction(),
+           fraction > lastKnownReadingProgress,
+           articleProgressShouldSave(
+               restored: true, current: fraction,
+               lastSaved: max(0, lastKnownReadingProgress)) {
+            progressToWrite = fraction
+        }
         let client = self.client
         let articleId = self.articleId
-        Task {
+        Task { [weak self] in
+            // A lock-screen pause is the last execution the
+            // app may get: hold a background assertion until
+            // both writes land, or suspension can cut them off
+            // and the pause saves nothing.
+            #if os(iOS)
+            var bgTask = UIBackgroundTaskIdentifier.invalid
+            if UIApplication.shared.applicationState == .background {
+                bgTask = UIApplication.shared.beginBackgroundTask(
+                    withName: "Article position save")
+            }
+            defer {
+                if bgTask != .invalid {
+                    UIApplication.shared.endBackgroundTask(bgTask)
+                }
+            }
+            #endif
             _ = try? await client.putArticleTtsPosition(
                 id: articleId, positionSeconds: position)
+            if let progressToWrite,
+               (try? await client.updateArticle(
+                   id: articleId, .init(progress: progressToWrite))) != nil {
+                self?.lastKnownReadingProgress = progressToWrite
+            }
         }
     }
 
     // MARK: - Lock screen / Control Center
 
     private func installRemoteCommands() {
-        #if os(iOS)
+        #if os(iOS) || os(macOS)
         guard remoteTargets.isEmpty else { return }
         let center = MPRemoteCommandCenter.shared()
         func add(_ command: MPRemoteCommand,
@@ -722,7 +850,7 @@ final class ArticleListenPlayer: ObservableObject {
     }
 
     private func updateNowPlaying() {
-        #if os(iOS)
+        #if os(iOS) || os(macOS)
         guard !tornDown else { return }
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: title,

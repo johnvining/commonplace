@@ -444,7 +444,13 @@ struct WorkDetailView: View {
     @State private var uploading = false
     @State private var uploadDone = 0
     @State private var uploadTotal = 0
+    @State private var attachedPdfs: [PdfFileRecord] = []
+    @State private var pdfFilter: WorkPdfNoteFilter = .all
     @Environment(\.dismiss) private var dismiss
+
+    private var workHasPdf: Bool {
+        work?.hasAttachedPdf == true || !attachedPdfs.isEmpty
+    }
 
     /// Every stop in the edit form, web order (U4 FormFocus,
     /// one chain like the note form): Title → Original → Authors
@@ -521,6 +527,48 @@ struct WorkDetailView: View {
                     }
                     .listRowSeparator(.hidden)
                 }
+                if mode == .viewing && !attachedPdfs.isEmpty {
+                    Section {
+                        VStack(alignment: .leading, spacing: DS.Space.sm) {
+                            DSLabel(text: "PDFs", variant: .topLevel)
+                            ForEach(attachedPdfs) { pdf in
+                                Button {
+                                    openURL(ReaderPdfOpenRequest(pdfId: pdf.id).url)
+                                } label: {
+                                    HStack(alignment: .firstTextBaseline, spacing: DS.Space.sm) {
+                                        Image(systemName: "doc.richtext")
+                                            .foregroundStyle(DS.accent)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(pdf.filename)
+                                                .font(DS.ui(DS.FontSize.md, weight: .medium))
+                                                .foregroundStyle(DS.ink)
+                                                .lineLimit(1)
+                                            if !attachedPdfMeta(pdf).isEmpty {
+                                                Text(attachedPdfMeta(pdf))
+                                                    .font(DS.ui(DS.FontSize.sm))
+                                                    .foregroundStyle(DS.muted)
+                                                    .lineLimit(1)
+                                            }
+                                        }
+                                        Spacer(minLength: DS.Space.sm)
+                                        Image(systemName: "arrow.up.forward.app")
+                                            .foregroundStyle(DS.muted)
+                                    }
+                                    .frame(minHeight: 32)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .dsHandCursor()
+                                .help("Open in Read Later")
+                                .accessibilityLabel("Open \(pdf.filename) in Read Later")
+                                .accessibilityIdentifier(A11yID.workPdfRow)
+                            }
+                        }
+                        .padding(.top, DS.Space.md)
+                        .frame(maxWidth: DS.detailContentMaxWidth, alignment: .leading)
+                    }
+                    .listRowSeparator(.hidden)
+                }
                 // Import is standalone (web importMode): it
                 // replaces the note list until Done/Ctrl+Enter.
                 if mode == .importing {
@@ -529,19 +577,25 @@ struct WorkDetailView: View {
                     // Shared list (U7 embedded): own fetch/retry/
                     // paging, header stands on a notes failure.
                     Section {
+                        if workHasPdf {
+                            pdfNoteFilterPicker(counts: w.pdfNoteCounts)
+                        }
                         NoteListView(
                             fetchPage: { page in
                                 let r = try await state.client.workNotesPaged(
                                     id: workId,
                                     skip: (page - 1) * entityNotesPageSize,
-                                    limit: entityNotesPageSize)
+                                    limit: entityNotesPageSize,
+                                    pdf: pdfFilter)
                                 return (r.value, r.total)
                             },
                             pageSize: entityNotesPageSize,
                             hideCitation: true,
+                            pdfAnchorsByNote: w.pdfAnchors ?? [:],
+                            workHasPdf: workHasPdf,
                             embedded: true
                         )
-                        .id(listGeneration)
+                        .id("\(listGeneration)-\(pdfFilter.rawValue)")
                         .listRowInsets(EdgeInsets())
                         .listRowSeparator(.hidden)
                         .listRowBackground(Color.clear)
@@ -632,12 +686,50 @@ struct WorkDetailView: View {
         }
         .navigationTitle(work.map { titleWithNick($0.name ?? "Work", nick: nick) } ?? "Work")
         // Pull-to-refresh (#449); never over a staged edit.
-        .refreshable { if mode != .editing { await load() } }
+        .refreshable {
+            if mode != .editing {
+                await load()
+                await loadAttachedPdfs()
+            }
+        }
         .task {
             await load()
+            await loadAttachedPdfs()
             if startScanOnAppear && work != nil { startScanCapture() }
         }
         .onChange(of: mode) { focusModeField() }
+    }
+
+    private func loadAttachedPdfs() async {
+        if let pdfs = try? await state.client.pdfsForWork(workId) {
+            attachedPdfs = pdfs
+        }
+    }
+
+    private func attachedPdfMeta(_ pdf: PdfFileRecord) -> String {
+        var parts: [String] = []
+        if let pageCount = pdf.pageCount {
+            parts.append(pageCount == 1 ? "1 page" : "\(pageCount) pages")
+        }
+        if let highlights = pdf.highlightCount, highlights > 0 {
+            parts.append(highlights == 1 ? "1 highlight" : "\(highlights) highlights")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func pdfNoteFilterPicker(counts: PdfNoteCounts?) -> some View {
+        func label(_ title: String, _ count: Int?) -> String {
+            count.map { "\(title) (\($0))" } ?? title
+        }
+        return Picker("PDF notes", selection: $pdfFilter) {
+            Text(label("All", counts?.total)).tag(WorkPdfNoteFilter.all)
+            Text(label("In PDF", counts?.linked)).tag(WorkPdfNoteFilter.linked)
+            Text(label("Not in PDF", counts?.unlinked)).tag(WorkPdfNoteFilter.unlinked)
+        }
+        .labelsHidden()
+        .pickerStyle(.segmented)
+        .frame(maxWidth: DS.detailContentMaxWidth, alignment: .leading)
+        .accessibilityIdentifier(A11yID.workPdfFilter)
     }
 
     // MARK: Modes

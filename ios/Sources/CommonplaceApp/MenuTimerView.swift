@@ -14,40 +14,40 @@ struct MenuTimerLabel: View {
     // the elapsed text without that feedback cycle.
     private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
-    private var todayText: String {
-        state.todayTotalMinutes > 0 ? formatMinutes(state.todayTotalMinutes) : ""
+    var body: some View {
+        // The original, proven form: one single Text — serif C
+        // (Georgia bold, the app-icon letter) then subject +
+        // elapsed — always present, never conditional. The
+        // Dec 12 switch to a template-icon Label (+ title that
+        // appeared conditionally behind a modifier) is what
+        // made a running timer vanish from the bar; the status
+        // item snapshots the label and only tracks this one
+        // simple shape reliably. The C carries the serif here
+        // instead of the MenuBarIcon image.
+        Text(labelText)
+            .task {
+                await state.refreshTodayTotal()
+                // Keep polling alive with the menu bar even when the
+                // main window is closed (its task would cancel).
+                state.startTimerPolling()
+            }
+            .onReceive(ticker) { tick in
+                if state.timerStartedAt != nil { now = tick }
+            }
     }
 
-    var body: some View {
-        // The app icon's C as a template image (MenuBarIcon asset),
-        // then subject + elapsed. A Label maps straight onto the
-        // status item's image + title, so the icon tints and
-        // inverts with the bar like a system icon; arbitrary
-        // multi-view stacks can collapse there.
-        Label {
-            if !timerText.isEmpty {
-                Text(timerText).tabularDigits()
-            }
-        } icon: {
-            Image("MenuBarIcon")
-        }
-        .task {
-            await state.refreshTodayTotal()
-            // Keep polling alive with the menu bar even when the
-            // main window is closed (its task would cancel).
-            state.startTimerPolling()
-        }
-        .onReceive(ticker) { tick in
-            if state.timerStartedAt != nil { now = tick }
-        }
+    private var labelText: AttributedString {
+        var c = AttributedString("C")
+        c.font = .custom("Georgia", size: 15).weight(.bold)
+        let text = timerText
+        return text.isEmpty ? c : c + AttributedString("  \(text)")
     }
 
     private var timerText: String {
-        if let at = state.timerStartedAt {
-            let elapsed = formatElapsed(now.timeIntervalSince(at) * 1000)
-            return shortSubject.isEmpty ? elapsed : "\(shortSubject) \(elapsed)"
-        }
-        return todayText
+        menuBarTimerText(
+            elapsedSeconds: state.timerStartedAt.map { now.timeIntervalSince($0) },
+            subject: shortSubject,
+            todayMinutes: state.todayTotalMinutes)
     }
 
     private var shortSubject: String {

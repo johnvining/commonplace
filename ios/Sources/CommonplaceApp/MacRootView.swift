@@ -221,6 +221,13 @@ struct MacRootView: View {
             .navigationSplitViewColumnWidth(min: 215, ideal: 240, max: 300)
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 0) {
+                    // No New Note/Refresh text overlay at the foot
+                    // of the Mac sidebar (#469): those actions keep
+                    // their menu and keyboard paths (Cmd+N/Cmd+R)
+                    // without the overlaid labels crowding the pin
+                    // and recent rows above them. iPad keeps the
+                    // one-tap controls (#431/#435).
+                    #if !os(macOS)
                     Button {
                         router.requestNewNote()
                     } label: {
@@ -231,6 +238,7 @@ struct MacRootView: View {
                             Text("New Note").font(DS.ui(12)).foregroundStyle(DS.ink)
                             Spacer()
                         }
+                        .frame(minHeight: 44)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -240,18 +248,11 @@ struct MacRootView: View {
                     .accessibilityIdentifier("sidebar.newNote")
                     .padding(.horizontal, DS.Space.lg)
                     .padding(.vertical, DS.Space.sm)
-                    // Visible refresh (#431): pull-to-refresh has
-                    // no Mac affordance, and the web's button lives
-                    // in its top bar. Rebuilding the detail stack
-                    // (below) re-fetches the current view; while a
-                    // field is being edited it asks first, like
-                    // the web's reload guard.
+                    // Visible refresh (#431) on iPad; on Mac the
+                    // global router owns Cmd+R below, with the
+                    // same edit-loss confirmation at the root.
                     Button {
-                        if keyboardRouter?.inTextInput == true {
-                            confirmingRefresh = true
-                        } else {
-                            state.requestRefresh()
-                        }
+                        attemptRefresh()
                     } label: {
                         HStack(spacing: 6) {
                             Image(systemName: "arrow.clockwise")
@@ -260,23 +261,19 @@ struct MacRootView: View {
                             Text("Refresh").font(DS.ui(12)).foregroundStyle(DS.ink)
                             Spacer()
                         }
+                        .frame(minHeight: 44)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .dsHandCursor()
-                    .keyboardShortcut("r", modifiers: .command)
+                    // No direct shortcut here: the shared registry
+                    // route below owns Cmd+R on every platform.
                     .help("Reload the current view from the server (Cmd+R)")
                     .accessibilityLabel("Refresh")
                     .accessibilityIdentifier("sidebar.refresh")
                     .padding(.horizontal, DS.Space.lg)
                     .padding(.vertical, DS.Space.sm)
-                    .confirmationDialog(
-                        "Reload? Anything you are editing will be lost.",
-                        isPresented: $confirmingRefresh
-                    ) {
-                        Button("Refresh") { state.requestRefresh() }
-                        Button("Cancel", role: .cancel) {}
-                    }
+                    #endif
                     if state.timerIsRunning {
                         SidebarTimerView()
                     }
@@ -293,6 +290,7 @@ struct MacRootView: View {
             detail
             #endif
         }
+        .navigationSplitViewStyle(.balanced)
         .onChange(of: router.section) { _, _ in
             keyboardRouter?.requestRootFocus()
             // Bring this (main) window forward: menu shortcuts
@@ -316,7 +314,26 @@ struct MacRootView: View {
         .keyboardShortcuts(.global, actions: [
             ShortcutID.globalHome: { router.navigate(to: .notes) },
             ShortcutID.globalCreateNote: { router.requestNewNote() },
+            ShortcutID.nativeRefresh: { attemptRefresh() },
         ])
+        .confirmationDialog(
+            "Reload? Anything you are editing will be lost.",
+            isPresented: $confirmingRefresh
+        ) {
+            Button("Refresh") { state.requestRefresh() }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    /// Refresh asks first while a field is being edited, like
+    /// the web's reload guard; the rebuild below then re-fetches
+    /// the current view.
+    private func attemptRefresh() {
+        if keyboardRouter?.inTextInput == true {
+            confirmingRefresh = true
+        } else {
+            state.requestRefresh()
+        }
     }
 
     /// Starred clicks open the item itself, in this window — not a new
