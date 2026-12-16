@@ -4,6 +4,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   assertPublicUrl,
+  cleanByline,
   extractFromHtml,
   fetchArticle,
   isPrivateIp,
@@ -56,6 +57,21 @@ ${para(6)}
 <footer>FOOTERJUNK Copyright and privacy links</footer>
 <script>var tracker = 'SCRIPTJUNK';</script>
 </body></html>`
+
+describe('cleanByline', () => {
+  it('title-cases all-caps bylines, Mc included', () => {
+    expect(cleanByline('JASON FURMAN')).toBe('Jason Furman')
+    expect(cleanByline('CALDER MCHUGH')).toBe('Calder McHugh')
+    expect(cleanByline("JOHN O'BRIEN")).toBe("John O'Brien")
+  })
+
+  it('keeps saved capitalization and short acronyms', () => {
+    expect(cleanByline('Calder McHugh')).toBe('Calder McHugh')
+    expect(cleanByline('DHH')).toBe('DHH')
+    expect(cleanByline('By Jane Doe')).toBe('Jane Doe')
+    expect(cleanByline(null)).toBeNull()
+  })
+})
 
 describe('extractFromHtml', () => {
   it('extracts clean markdown: heading, link, image; no nav/script/ads', () => {
