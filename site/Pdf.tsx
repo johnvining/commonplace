@@ -400,11 +400,14 @@ function Pdf(props: any) {
         window.scrollTo({ top: Math.max(0, top), behavior: 'auto' })
       }
       setCurrentPage(target)
+      try {
+        localStorage.setItem(positionKey(id), serializePosition(target))
+      } catch {}
       if (flashRects?.length) {
         setFlash({ page: target, rects: flashRects, key: Date.now() })
       }
     },
-    [scrollOffset],
+    [scrollOffset, id],
   )
 
   // Current page follows scroll; position is saved for resume.
@@ -415,12 +418,20 @@ function Pdf(props: any) {
     const onScroll = () => {
       cancelAnimationFrame(frame)
       frame = requestAnimationFrame(() => {
-        const anchor = scrollOffset() + 30
-        let current = 1
+        // The page filling most of the viewport below the toolbar
+        // is the current page.
+        const top = scrollOffset()
+        let current = currentPageRef.current
+        let best = 0
         pagesRef.current
           ?.querySelectorAll<HTMLElement>('.pdf-page')
           .forEach(element => {
-            if (element.getBoundingClientRect().top <= anchor) {
+            const rect = element.getBoundingClientRect()
+            const visible =
+              Math.min(rect.bottom, window.innerHeight) -
+              Math.max(rect.top, top)
+            if (visible > best) {
+              best = visible
               current = Number(element.dataset.page) || current
             }
           })
