@@ -342,6 +342,7 @@ export const reqCreatePdfHighlight = async (req: Request, res: Response) => {
   }
 
   const body = pickAllowed(req.body, [
+    'page', 'rects', 'quote', 'color',
     'workId', 'take', 'ideaIds', 'newIdeaNames', 'pileIds', 'newPileNames',
   ])
   const linkedWorkIds = (pdf.works ?? []).map(String)
