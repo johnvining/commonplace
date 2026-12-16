@@ -18,6 +18,13 @@ import {
   matchWorkHighlights,
   matchWorkHighlightsInBackground,
 } from './pdfMatchHighlights.js'
+import PdfChunk from './pdfChunk.model.js'
+import {
+  indexAllPdfText,
+  indexPdfText,
+  indexPdfTextInBackground,
+} from './pdfTextIndex.js'
+import { removePdfChunksFromCache } from '../../utils/pdfChunkCache.js'
 import {
   PDF_MAX_BYTES,
   countPdfPages,
@@ -106,6 +113,7 @@ export const reqUploadPdf = async (req: Request, res: Response) => {
         existing.works = [...(existing.works ?? []), new Types.ObjectId(workId)]
       }
       matchWorkHighlightsInBackground(workId)
+      indexPdfTextInBackground(String(existing._id))
       res.status(200).json({
         data: { pdf: serialize(existing as LeanPdf), existed: true },
       })
@@ -149,6 +157,7 @@ export const reqUploadPdf = async (req: Request, res: Response) => {
         highlights: [],
       })
       matchWorkHighlightsInBackground(workId)
+      indexPdfTextInBackground(String(created._id))
       return { pdf: serialize(created.toObject() as LeanPdf), existed: false }
     } catch (e: any) {
       // Lost a race with a concurrent upload of the same bytes: the
@@ -161,6 +170,7 @@ export const reqUploadPdf = async (req: Request, res: Response) => {
             { $addToSet: { works: new Types.ObjectId(workId) } }
           )
           matchWorkHighlightsInBackground(workId)
+          indexPdfTextInBackground(String(winner._id))
           res.status(200).json({
             data: { pdf: serialize(winner as LeanPdf), existed: true },
           })
@@ -272,6 +282,9 @@ export const reqGetPdfFile = async (req: Request, res: Response) => {
 export const reqDeletePdf = async (req: Request) => {
   const pdf = await getPdfOr404(req.params.id)
   await PdfFile.deleteOne({ _id: pdf._id })
+  // The search index is derived from the file; it goes with it.
+  await PdfChunk.deleteMany({ pdf: pdf._id })
+  removePdfChunksFromCache(String(pdf._id))
   const stillReferenced = await PdfFile.exists({ sha256: pdf.sha256 })
   let fileDeleted = false
   if (!stillReferenced) {
@@ -548,5 +561,35 @@ export const reqMatchWorkHighlights = async (req: Request) => {
     return await matchWorkHighlights(String(req.params.workId), { dryRun })
   } catch (e: any) {
     throw httpError(400, e?.message || 'Highlight match failed')
+  }
+}
+
+// POST /pdf/index-text {pdfId?, dryRun?, force?, limit?} — chunk
+// and embed attached PDFs' text layers for search (no OCR; a PDF
+// with no text layer indexes to zero chunks). Uploads index
+// themselves in the background; this is the backfill for files
+// attached before the feature, and the re-index after a chunking
+// change. dryRun defaults true (extract + count + cost estimate,
+// no writes, no embedding calls); pass {dryRun:false} to write.
+// Without pdfId it covers every not-yet-indexed PDF (force: all);
+// the CLI (npm run index-pdf-text) is the same pass without an
+// HTTP request holding it open.
+export const reqIndexPdfText = async (req: Request) => {
+  const dryRun = req.body?.dryRun !== false
+  try {
+    if (typeof req.body?.pdfId === 'string' && req.body.pdfId) {
+      return await indexPdfText(req.body.pdfId, { dryRun })
+    }
+    const limit =
+      typeof req.body?.limit === 'number' && req.body.limit > 0
+        ? Math.floor(req.body.limit)
+        : undefined
+    return await indexAllPdfText({
+      dryRun,
+      force: req.body?.force === true,
+      limit,
+    })
+  } catch (e: any) {
+    throw httpError(400, e?.message || 'PDF text indexing failed')
   }
 }

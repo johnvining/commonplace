@@ -15,6 +15,7 @@ import author_img from 'url:./icons/author.svg'
 import idea_img from 'url:./icons/idea.svg'
 import pile_img from 'url:./icons/stack.svg'
 import PinButton from './PinButton'
+import PdfPassageResult from './PdfPassageResult'
 import left from 'url:./icons/left.svg'
 import right from 'url:./icons/right.svg'
 import {
@@ -109,6 +110,10 @@ function UnifiedResult({ entry, query }: any) {
         </div>
       </Link>
     )
+  }
+
+  if (type === 'pdf') {
+    return <PdfPassageResult item={item} query={query} />
   }
 
   return null
@@ -250,7 +255,9 @@ function Find(props: any) {
     )
   }
 
-  // Main unified search page
+  // Main unified search page. One ranked list: the server weights
+  // notes and actively highlighted material above raw PDF passages,
+  // and relevant passages surface in the same list.
   const totalPages = results ? Math.ceil(results.length / PAGE_SIZE) : 0
   const pageItems = results ? results.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE) : []
 
@@ -303,6 +310,7 @@ function Find(props: any) {
               </TopLevelStandardButton>
             </TopLevelStandardButtonContainer>
           )}
+
         </>
       )}
     </div>

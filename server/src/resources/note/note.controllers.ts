@@ -15,6 +15,9 @@ import config from '../../config'
 import fs from 'fs'
 import { fillFromUrl, fillWorkUrl } from '../../utils/inference.js'
 import { embedNoteIfStale, generateEmbedding, cosineSimilarity } from '../../utils/embeddings.js'
+import { searchPdfChunks } from '../pdf/pdfSearch.js'
+import PdfFile from '../pdf/pdf.model.js'
+import { weightedSearchScore } from '../../utils/pdfText.js'
 import { getEmbeddingCache } from '../../utils/embeddingCache.js'
 import { saveEmbedding } from '../../utils/embeddingRefresh.js'
 import { ocrMayWrite } from '../../utils/noteText.js'
@@ -663,20 +666,29 @@ export const reqBulkGetNotesForMarkdown = async (req: Request, res: Response) =>
   return results
 }
 
-async function hybridSearch(query: string, limit = 20): Promise<PopulatedNote[]> {
+// One query embedding per search, shared by note and PDF-passage
+// semantic ranking. Semantic matching needs OpenAI; if it's down,
+// rate-limited or the key is revoked, fall back to keyword results
+// instead of failing the whole search. A short leash: someone is
+// waiting on these results.
+function queryEmbeddingFor(query: string): Promise<number[] | null> {
+  return generateEmbedding(query, { timeout: 5000, maxRetries: 1 }).catch((err) => {
+    console.error('[search] query embedding failed; keyword results only:', err?.message ?? err)
+    return null
+  })
+}
+
+async function hybridSearch(
+  query: string,
+  limit = 20,
+  sharedQueryEmbedding?: Promise<number[] | null>
+): Promise<PopulatedNote[]> {
   query = sanitizeSearchInput(query)
   if (!query.trim()) return []
 
   const [keywordNotes, queryEmbedding] = await Promise.all([
     keywordSearchNotes(query, Math.max(50, limit)),
-    // Semantic matching needs OpenAI. If it's down, rate-limited or the
-    // key is revoked, fall back to keyword results instead of failing
-    // the whole search.
-    // A short leash: someone is waiting on these results.
-    generateEmbedding(query, { timeout: 5000, maxRetries: 1 }).catch((err) => {
-      console.error('[search] query embedding failed; keyword results only:', err?.message ?? err)
-      return null
-    }),
+    sharedQueryEmbedding ?? queryEmbeddingFor(query),
   ])
 
   const semanticScores: { id: string; score: number }[] = []
@@ -818,26 +830,72 @@ export const reqUnifiedSearch = async (req: Request, res: Response) => {
   if (!query.trim()) return []
 
   const byName = wordPrefixFilter('name', query)
+  const queryEmbedding = queryEmbeddingFor(query)
 
-  const [notes, authors, works, ideas, piles] = await Promise.all([
-    hybridSearch(query, limit),
+  const [notes, authors, works, ideas, piles, pdfPassages] = await Promise.all([
+    hybridSearch(query, limit, queryEmbedding),
     Auth.find(byName).lean().exec(),
     Work.find({ $or: [byName, wordPrefixFilter('original_name', query)] }).populate('authors').lean().exec(),
     Idea.find(byName).lean().exec(),
     Pile.find(byName).lean().exec(),
+    // Passages from attached PDFs' text layers. A failure here
+    // (index not built yet, Mongo hiccup) must not fail the search.
+    queryEmbedding
+      .then((embedding) => searchPdfChunks(query, embedding, 10))
+      .catch((err) => {
+        console.error('[search] pdf passage search failed:', err?.message ?? err)
+        return []
+      }),
   ])
 
+  // Which of these notes are active PDF highlights? Highlighted
+  // material carries extra weight in the ranking below.
+  const highlightedNoteIds = new Set<string>()
+  if (notes.length) {
+    const anchored = await PdfFile.find({
+      'highlights.note': { $in: notes.map((n) => n._id) },
+    })
+      .select('highlights.note')
+      .lean()
+      .exec()
+      .catch(() => [])
+    for (const pdf of anchored) {
+      for (const h of pdf.highlights ?? []) highlightedNoteIds.add(String(h.note))
+    }
+  }
+
   interface SearchResult {
-    type: 'note' | 'auth' | 'work' | 'idea' | 'pile'
+    type: 'note' | 'auth' | 'work' | 'idea' | 'pile' | 'pdf'
     item: unknown
     score: number
   }
   const results: SearchResult[] = []
-  for (const note of notes)   results.push({ type: 'note', item: note, score: note._hybridScore || 0.5 })
+  // Weighting, not a partition (see SEARCH_WEIGHTS): relevant PDF
+  // passages surface in the same ranked list, but at equal
+  // relevance a note outranks raw PDF text and an actively
+  // highlighted note outranks both.
+  for (const note of notes) {
+    const highlighted = highlightedNoteIds.has(String(note._id))
+    results.push({
+      type: 'note',
+      item: highlighted ? { ...note, _highlighted: true } : note,
+      score: weightedSearchScore(
+        highlighted ? 'highlightedNote' : 'note',
+        note._hybridScore || 0.5
+      ),
+    })
+  }
   for (const a of authors)    results.push({ type: 'auth', item: a, score: scoreEntityName(a.name, query) })
   for (const w of works)      results.push({ type: 'work', item: w, score: scoreEntityName(w.name, query) })
   for (const i of ideas)      results.push({ type: 'idea', item: i, score: scoreEntityName(i.name, query) })
   for (const p of piles)      results.push({ type: 'pile', item: p, score: scoreEntityName(p.name, query) })
+  for (const passage of pdfPassages) {
+    results.push({
+      type: 'pdf',
+      item: passage,
+      score: weightedSearchScore('pdfPassage', passage._hybridScore),
+    })
+  }
 
   results.sort((a, b) => b.score - a.score)
   return results

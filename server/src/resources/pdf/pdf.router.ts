@@ -8,6 +8,7 @@ import {
   reqGetPdf,
   reqGetPdfFile,
   reqImportPdfHighlights,
+  reqIndexPdfText,
   reqListAllPdfs,
   reqListPdfHighlights,
   reqListPdfsForWork,
@@ -37,6 +38,7 @@ router
   .post(pdfUpload, asyncWrapper(reqUploadPdf, 201))
 
 // Before /:id, or "by-work" would be read as a pdf id.
+router.route('/index-text').post(asyncWrapper(reqIndexPdfText, 200))
 router.route('/by-work/:workId').get(asyncWrapper(reqListPdfsForWork, 200))
 router
   .route('/by-work/:workId/match-highlights')

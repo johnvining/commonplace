@@ -276,8 +276,22 @@ function confirm(prompt) {
   })
 }
 
+// A passage from an attached PDF's text layer; unified search
+// weights these below notes and highlighted material.
+function formatPdfPassage(item) {
+  const title = item.work?.name || item.filename || '(PDF)'
+  const author = joinAuthorNames(item.work?.authors)
+  const meta = [author, `p. ${item.page}`].filter(Boolean).join('  ')
+  let out = `${BOLD}[PDF]${RESET} ${title}`
+  out += `\n  ${DIM}${meta}${RESET}`
+  if (item.snippet) out += `\n  ${item.snippet}`
+  out += `\n  ${DIM}${item.pdfId}${RESET}`
+  return out
+}
+
 function formatResult(entry) {
   if (entry.type === 'note') return formatNote(entry.item)
+  if (entry.type === 'pdf') return formatPdfPassage(entry.item)
   return formatEntity(entry.type, entry.item)
 }
 
@@ -386,7 +400,8 @@ async function cmdSearch(args, config) {
     console.log(JSON.stringify(results.map(e => ({
       type: e.type,
       id: e.item._id,
-      name: e.item.title || e.item.name,
+      name: e.item.title || e.item.name || e.item.work?.name || e.item.filename,
+      ...(e.type === 'pdf' ? { pdfId: e.item.pdfId, page: e.item.page, snippet: e.item.snippet } : {}),
       score: e.score,
     }))))
     return
