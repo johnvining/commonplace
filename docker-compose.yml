@@ -45,6 +45,11 @@ services:
       - ELEVENLABS_VOICE_ID=${ELEVENLABS_VOICE_ID:-}
       - ELEVENLABS_MODEL_ID=${ELEVENLABS_MODEL_ID:-}
       - ELEVENLABS_OUTPUT_FORMAT=${ELEVENLABS_OUTPUT_FORMAT:-}
+      # Kill switches (see README-TTS.md): TTS_AUTO_PREPARE=0 stops
+      # the background buffer; TTS_IMAGE_DESCRIPTIONS=0 stops vision
+      # LLM descriptions on manual Listen.
+      - TTS_AUTO_PREPARE=${TTS_AUTO_PREPARE:-}
+      - TTS_IMAGE_DESCRIPTIONS=${TTS_IMAGE_DESCRIPTIONS:-}
       - TTS_CACHE_DIR=/usr/src/app/tts-cache
     networks:
       - app-network

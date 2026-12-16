@@ -44,4 +44,29 @@ describe('mapSpokenToTokens', () => {
     expect(map[5]).toBeNull()
     expect(map[6]).not.toBeNull()
   })
+
+  it('does not jump ahead on a phrase inside an image description', () => {
+    // Spoken text has an "Image: ..." description between body
+    // paragraphs; it contains the three-word phrase "the river
+    // bends" that also appears later in the body. The highlight
+    // must stay unmapped through the description and re-lock on
+    // the real next paragraph, not jump to the later phrase.
+    const body =
+      'first paragraph words here now. second paragraph starts again ' +
+      'and later the river bends sharply toward the sea today.'
+    const spoken = [
+      'first', 'paragraph', 'words', 'here', 'now',
+      'image', 'a', 'chart', 'where', 'the', 'river', 'bends',
+      'upward', 'over', 'time',
+      'second', 'paragraph', 'starts', 'again', 'and', 'later',
+      'the', 'river', 'bends', 'sharply', 'toward', 'the', 'sea',
+      'today',
+    ]
+    const map = mapSpokenToTokens(spoken, tokensOf(body))
+    expect(map[4]).not.toBeNull()
+    // Description words (indices 5-14) never map into the body.
+    expect(map.slice(5, 15).every(m => m === null)).toBe(true)
+    expect(map[15]?.start).toBe(body.indexOf('second'))
+    expect(map[28]?.start).toBe(body.indexOf('today'))
+  })
 })

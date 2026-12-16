@@ -22,7 +22,37 @@ markdown/refetch update, article delete, render complete/fail); no
 periodic check, so hand-editing queue piles in the generic pile UI
 re-checks on the next event or restart. Kill switch:
 `TTS_AUTO_PREPARE=0` in the server env. Renders are cached, so
-replays are instant and free.
+replays are instant and free. **Auto-prepare is OFF in prod**
+(Dec 15, 2026, at John's word: "get rid of pre-processing for
+now") via `TTS_AUTO_PREPARE=0` in the prod `.env` and compose
+override on johnnyserv; audio renders only on manual
+Listen/Prepare until he says otherwise. `docker-compose.yml`
+passes `TTS_AUTO_PREPARE` and `TTS_IMAGE_DESCRIPTIONS` through
+from `.env`.
+
+**Image descriptions** (Dec 15, 2026): on manual Listen/Prepare
+only — never on save, archive, startup, or auto-prepare — each
+content image in the article markdown (markdown images, linked
+images, raw `<img>`; deduped by URL, tracking pixels/icons/SVGs
+skipped, cap 20 per article) is fetched server-side with an SSRF
+guard (http/https only, public addresses only on every redirect
+hop, 8 MB / 50 px minimum / png-jpeg-gif-webp sniffed, downscaled
+to 1280 px JPEG when large; residual DNS-rebinding TOCTOU accepted
+for a single-user tailnet server) and sent to `gpt-4o-mini` vision
+with alt/caption context. The 1–3 sentence description (charts:
+axes, trend, key numbers; key text transcribed) is spoken as its
+own "Image: …" paragraph at the image's position. Descriptions
+are cached on the article (`tts.imageDescriptions`, keyed by
+image-URL hash) before the render cache-key check, so replays and
+re-renders never re-call the LLM, and a pre-feature ready render
+re-renders once with descriptions on the next manual Listen. Any
+image failure skips that image and the render continues. Mock
+renders skip descriptions. Kill switch:
+`TTS_IMAGE_DESCRIPTIONS=0`; no OpenAI key also skips silently.
+Highlight: description words are not in the article body, so they
+stay unhighlighted while spoken; the word mapper's re-lock needs a
+six-word run (web `ArticleListen.tsx`, iOS `mapTtsWordsToBody`) so
+a phrase inside a description cannot jump the highlight ahead.
 
 **Progressive playback** (Dec 15, 2026): the first chunk is small
 (~1,500 chars), later chunks ≤9,000. Each chunk is playable as soon
@@ -211,10 +241,17 @@ text).
 
 ## Costs
 
-v4 Turbo $0.04/1k chars ≈ $1.20 per 30k-char article, ~$36/month at
-30 articles. v4 / Multilingual v2 double that. Cached replays are
-free; `estCostUsd` is recorded per render and shown in the web
-player. Mock renders cost $0.
+Actual ElevenLabs price (Dec 15, 2026 account screenshot): top-up
+is $2 per 10,000 credits and v4 Turbo uses 0.5 credit/char, so
+**$0.10 per 1k chars ≈ $3.00 per 30k-char article** (~10¢/min),
+2.5× the $0.04/1k list-price estimate used before. v4 /
+Multilingual v2 double that. Cached replays are free;
+`estCostUsd` is recorded per render and shown in the web player.
+Mock renders cost $0. Image descriptions: `gpt-4o-mini` vision at
+roughly $0.001–0.003 per image (image tokens plus ≤220 output
+tokens), once per image per article thanks to the cache; the
+description text itself adds ~200–400 spoken chars per image to
+the ElevenLabs render (~2–4¢).
 
 ## Verification done (Dec 15, 2026)
 

@@ -39,7 +39,12 @@ function formatTime(seconds: number): string {
 // (#467). Two guards: the anchor picks the body copy whose
 // following words keep matching longest, and after a run of
 // missed words (an unspoken block past the lookahead) the walk
-// locks on again at the next matching phrase. Native mirrors
+// locks on again at the next matching phrase. Re-locking needs a
+// run of six matching words, not three: spoken image descriptions
+// (manual Listen, server utils/ttsImages.ts) are not in the body,
+// and a coincidental three-word phrase inside one must not jump
+// the highlight ahead; description words stay unmapped and the
+// walk re-locks when real body text resumes. Native mirrors
 // this in CommonplaceKit `mapTtsWordsToBody`; keep them in step.
 
 interface DomToken {
@@ -110,7 +115,12 @@ export function mapSpokenToTokens(
   // Best body position at or after `from` where the spoken
   // triple at i matches, judged by the run that follows it —
   // a repeated heading diverges fast, the real copy does not.
-  const bestAnchor = (i: number, from: number, limit: number): number => {
+  const bestAnchor = (
+    i: number,
+    from: number,
+    limit: number,
+    minRun = 3,
+  ): number => {
     if (i + 2 >= spoken.length || !spoken[i]) return -1
     let bestJ = -1
     let bestRun = -1
@@ -128,7 +138,10 @@ export function mapSpokenToTokens(
         }
       }
     }
-    return bestJ
+    // Near the end of the spoken text a shorter run is all that
+    // is left; accept it rather than stranding the last words.
+    const needed = Math.min(minRun, spoken.length - i)
+    return bestRun >= needed ? bestJ : -1
   }
 
   let anchorI = -1
@@ -167,7 +180,7 @@ export function mapSpokenToTokens(
       // Lost sync (unspoken block, wrong copy): lock on again
       // at the next matching phrase instead of leaving the
       // rest of the article unmapped.
-      const found = bestAnchor(i, j, 250)
+      const found = bestAnchor(i, j, 250, 6)
       if (found >= 0) {
         mapping[i] = { start: tokens[found].start, end: tokens[found].end }
         j = found + 1

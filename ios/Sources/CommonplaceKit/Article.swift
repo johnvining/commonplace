@@ -482,7 +482,12 @@ public func makeSelectionAnchor(fullText: String, range: HighlightRange,
 // (#467). Two guards: the anchor picks the body copy whose
 // following words keep matching longest, and after a run of
 // missed words (an unspoken block past the lookahead) the walk
-// locks on again at the next matching phrase.
+// locks on again at the next matching phrase. Re-locking needs a
+// run of six matching words, not three: spoken image descriptions
+// (manual Listen, server utils/ttsImages.ts) are not in the body,
+// and a coincidental three-word phrase inside one must not jump
+// the highlight ahead; description words stay unmapped and the
+// walk re-locks when real body text resumes.
 
 private func ttsNormToken(_ token: String) -> String {
     let allowed = Set<Character>("abcdefghijklmnopqrstuvwxyz0123456789'")
@@ -523,7 +528,7 @@ public func mapTtsWordsToBody(words: [APIClient.ArticleTtsWord],
     // Best body position at or after `from` where the spoken
     // triple at i matches, judged by the run that follows it —
     // a repeated heading diverges fast, the real copy does not.
-    func bestAnchor(_ i: Int, from: Int, limit: Int) -> Int? {
+    func bestAnchor(_ i: Int, from: Int, limit: Int, minRun: Int = 3) -> Int? {
         guard i + 2 < spoken.count, !spoken[i].isEmpty else { return nil }
         var best: (j: Int, run: Int)?
         let end = min(tokens.count - 2, from + limit)
@@ -535,7 +540,12 @@ public func mapTtsWordsToBody(words: [APIClient.ArticleTtsWord],
             let run = forwardRun(i, j)
             if best == nil || run > best!.run { best = (j, run) }
         }
-        return best?.j
+        // Near the end of the spoken text a shorter run is all
+        // that is left; accept it rather than stranding the
+        // last words.
+        let needed = min(minRun, spoken.count - i)
+        guard let best, best.run >= needed else { return nil }
+        return best.j
     }
 
     var anchorI = -1
@@ -565,7 +575,7 @@ public func mapTtsWordsToBody(words: [APIClient.ArticleTtsWord],
             continue
         }
         misses += 1
-        if misses >= 4, let found = bestAnchor(i, from: j, limit: 250) {
+        if misses >= 4, let found = bestAnchor(i, from: j, limit: 250, minRun: 6) {
             // Lost sync (unspoken block, wrong copy): lock on
             // again at the next matching phrase instead of
             // leaving the rest of the article unmapped.

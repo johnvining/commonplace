@@ -29,6 +29,7 @@ import {
   type TtsChunkInfo,
   type TtsConfig,
 } from '../../utils/tts.js'
+import { resolveImageDescriptions } from '../../utils/ttsImages.js'
 
 // Listening endpoints for a saved article. Same auth as the rest of
 // the article router (session JWT cookie, or Bearer personal access
@@ -132,14 +133,21 @@ export const reqGetArticleTts = async (req: Request) => {
 // when no in-flight entry exists.
 const rendering = new Set<string>()
 
-async function runRender(articleId: string, force = false): Promise<void> {
+async function runRender(
+  articleId: string,
+  force = false,
+  preparedText?: string
+): Promise<void> {
   if (rendering.has(articleId)) return
   rendering.add(articleId)
   const config = ttsConfig()
   try {
     const article = await Article.findById(articleId)
     if (!article) return
-    const text = spokenTextForArticle(article)
+    // Manual renders pass text with image descriptions already
+    // resolved (and cached) by kickRender; auto-prepare renders
+    // plain text and never calls the vision LLM.
+    const text = preparedText ?? spokenTextForArticle(article)
     const chunks = chunkTextForSpeech(text)
     const cacheKey = ttsCacheKey(text, config)
     if (force) {
@@ -250,14 +258,39 @@ async function runRender(articleId: string, force = false): Promise<void> {
 // exactly this text/voice/model is served from cache and never
 // re-billed; changing the text, voice, model, or adding the API
 // key changes the key and re-renders.
+//
+// Manual renders (Listen/Prepare) first resolve image descriptions:
+// cached ones are free, missing ones go to the vision LLM and are
+// persisted on the article before the cache-key check, so a ready
+// pre-feature render re-renders once with descriptions on the next
+// manual Listen — and only then. Auto-prepare never resolves
+// descriptions (no background LLM spend) and renders plain text.
+// Mock renders skip descriptions too: no LLM spend for placeholder
+// audio.
 async function kickRender(
   articleId: string,
-  force = false
+  force = false,
+  manual = false
 ): Promise<boolean> {
   const article = await getArticleOr404(articleId)
   const config = ttsConfig()
-  const text = spokenTextForArticle(article)
+  let text = spokenTextForArticle(article)
   if (!text) return false
+  if (manual && !config.mock) {
+    const { descriptions, newEntries } = await resolveImageDescriptions(
+      article.markdown ?? '',
+      article.tts?.imageDescriptions
+    )
+    if (newEntries.length) {
+      await Article.updateOne(
+        { _id: article._id },
+        { $push: { 'tts.imageDescriptions': { $each: newEntries } } }
+      )
+    }
+    if (descriptions.size) {
+      text = spokenTextForArticle(article, descriptions)
+    }
+  }
   const cacheKey = ttsCacheKey(text, config)
   const tts = article.tts
   if (
@@ -287,7 +320,7 @@ async function kickRender(
   )
   // Fire and forget: clients poll GET .../tts. Errors land in
   // tts.status/tts.error, never as an unhandled rejection.
-  void runRender(String(article._id), force)
+  void runRender(String(article._id), force, text)
   return true
 }
 
@@ -296,7 +329,7 @@ export const reqStartArticleTts = async (req: Request) => {
   if (!spokenTextForArticle(article)) {
     throw httpError(400, 'Article has no speakable text yet')
   }
-  await kickRender(String(article._id), req.body?.force === true)
+  await kickRender(String(article._id), req.body?.force === true, true)
   const fresh = await getArticleOr404(req.params.id)
   return statusPayload(fresh, ttsConfig())
 }

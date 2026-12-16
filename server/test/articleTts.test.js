@@ -9,6 +9,9 @@ import path from 'path'
 import {
   autoPrepareEnabled,
   chunkText,
+  extractArticleImages,
+  imageDescriptionsEnabled,
+  MAX_TTS_IMAGES,
   chunkTextForSpeech,
   FIRST_CHUNK_CHARS,
   estimatedAudioSeconds,
@@ -420,5 +423,92 @@ describe('auto-prepare buffer selection', () => {
     expect(autoPrepareEnabled({ TTS_AUTO_PREPARE: '0' })).toBe(false)
     expect(autoPrepareEnabled({ TTS_AUTO_PREPARE: 'false' })).toBe(false)
     expect(autoPrepareEnabled({ TTS_AUTO_PREPARE: '1' })).toBe(true)
+  })
+})
+
+describe('extractArticleImages', () => {
+  const md = [
+    'Opening paragraph.',
+    '',
+    '![A chart](https://example.com/chart.png)',
+    '',
+    'Caption for the chart.',
+    '',
+    'Middle text with [![linked](https://example.com/photo.jpg)](https://example.com/post) inline.',
+    '',
+    '<img src="https://example.com/raw.webp" alt="raw one">',
+    '',
+    '![dupe](https://example.com/chart.png)',
+    '',
+    '![pixel](https://example.com/tracking-pixel.gif)',
+    '',
+    '![icon](https://example.com/icon.svg)',
+    '',
+    '![relative](/local.png)',
+  ].join('\n')
+
+  it('finds content images in order, deduped, decorative skipped', () => {
+    const images = extractArticleImages(md)
+    expect(images.map((i) => i.url)).toEqual([
+      'https://example.com/chart.png',
+      'https://example.com/photo.jpg',
+      'https://example.com/raw.webp',
+    ])
+    expect(images[0].alt).toBe('A chart')
+    expect(images[0].context).toContain('Caption for the chart')
+    expect(images[2].alt).toBe('raw one')
+  })
+
+  it('caps the number of images per article', () => {
+    const many = Array.from(
+      { length: MAX_TTS_IMAGES + 5 },
+      (_, i) => `![i${i}](https://example.com/${i}.png)`
+    ).join('\n\n')
+    expect(extractArticleImages(many)).toHaveLength(MAX_TTS_IMAGES)
+    expect(extractArticleImages(many, 3)).toHaveLength(3)
+  })
+
+  it('kill switch', () => {
+    expect(imageDescriptionsEnabled({})).toBe(true)
+    expect(imageDescriptionsEnabled({ TTS_IMAGE_DESCRIPTIONS: '0' })).toBe(false)
+    expect(imageDescriptionsEnabled({ TTS_IMAGE_DESCRIPTIONS: 'false' })).toBe(false)
+    expect(imageDescriptionsEnabled({ TTS_IMAGE_DESCRIPTIONS: '1' })).toBe(true)
+  })
+})
+
+describe('spokenTextForArticle with image descriptions', () => {
+  const article = {
+    title: 'My Title',
+    markdown: [
+      'First paragraph here.',
+      '',
+      '![A chart](https://example.com/chart.png)',
+      '',
+      'Second paragraph follows.',
+    ].join('\n'),
+  }
+
+  it('inserts the description at the image position', () => {
+    const text = spokenTextForArticle(
+      article,
+      new Map([
+        ['https://example.com/chart.png', 'Sales rise through the year.'],
+      ])
+    )
+    const first = text.indexOf('First paragraph')
+    const image = text.indexOf('Image: Sales rise')
+    const second = text.indexOf('Second paragraph')
+    expect(first).toBeGreaterThanOrEqual(0)
+    expect(image).toBeGreaterThan(first)
+    expect(second).toBeGreaterThan(image)
+  })
+
+  it('without descriptions the text is exactly as before', () => {
+    const plain = spokenTextForArticle(article)
+    expect(plain).not.toContain('Image:')
+    expect(spokenTextForArticle(article, new Map())).toBe(plain)
+    expect(
+      spokenTextForArticle(article, new Map([['https://other.example/x.png', 'Nope.']]))
+    ).toBe(plain)
   })
 })

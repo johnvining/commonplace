@@ -272,13 +272,104 @@ function decimalToWords(amount: string): string {
   return `${numberToWords(Number(whole))} point ${digits}`
 }
 
+// ---------------------------------------------------- image descriptions
+// Images in the article text are described by a vision LLM on manual
+// Listen/Prepare only (see utils/ttsImages.ts) and spoken at the
+// image's position, so listening does not silently skip charts and
+// photos. Extraction and spoken-text insertion are pure here; the
+// fetching/LLM/cache work lives in ttsImages.ts.
+
+export const MAX_TTS_IMAGES = 20
+
+export interface ArticleImage {
+  url: string
+  alt: string
+  // Markdown block (blank-line separated) the image sits in; the
+  // description paragraph is inserted after that block's text.
+  blockIndex: number
+  // Alt text plus nearby caption/block text, for the LLM prompt.
+  context: string
+}
+
+const SKIP_IMAGE_URL =
+  /pixel|spacer|tracking|beacon|favicon|\/open\?|open\.substack|\.(svg|ico)(\?|#|$)/i
+
+function markdownBlocks(md: string): string[] {
+  return md
+    .replace(/```[^\n]*\n([\s\S]*?)\n```/g, '\n\n$1\n\n')
+    .split(/\n\s*\n/)
+}
+
+// Content images in markdown order: ![alt](url), linked
+// [![alt](url)](link), and raw <img> tags. Deduped by URL (first
+// position wins), capped, tracking/decorative forms skipped.
+export function extractArticleImages(
+  markdown: string,
+  max: number = MAX_TTS_IMAGES
+): ArticleImage[] {
+  const blocks = markdownBlocks(markdown ?? '')
+  const seen = new Set<string>()
+  const images: ArticleImage[] = []
+  const push = (url: string, alt: string, blockIndex: number) => {
+    const cleanUrl = url.trim().replace(/^<|>$/g, '')
+    if (
+      !cleanUrl ||
+      seen.has(cleanUrl) ||
+      images.length >= max ||
+      !/^https?:\/\//i.test(cleanUrl) ||
+      SKIP_IMAGE_URL.test(cleanUrl)
+    ) {
+      return
+    }
+    seen.add(cleanUrl)
+    const blockText = markdownToPlainText(blocks[blockIndex] ?? '').text
+    const nextText = markdownToPlainText(blocks[blockIndex + 1] ?? '').text
+    // A short following block is usually the caption.
+    const caption = nextText && nextText.length <= 240 ? nextText : ''
+    const context = [alt.trim(), blockText, caption]
+      .filter(Boolean)
+      .join(' — ')
+      .slice(0, 600)
+    images.push({ url: cleanUrl, alt: alt.trim(), blockIndex, context })
+  }
+  blocks.forEach((block, blockIndex) => {
+    for (const m of block.matchAll(
+      /!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g
+    )) {
+      push(m[2], m[1], blockIndex)
+    }
+    for (const m of block.matchAll(/<img\b[^>]*>/gi)) {
+      const tag = m[0]
+      const src = /\bsrc\s*=\s*"([^"]+)"|\bsrc\s*=\s*'([^']+)'/i.exec(tag)
+      const alt = /\balt\s*=\s*"([^"]*)"|\balt\s*=\s*'([^']*)'/i.exec(tag)
+      if (src) push(src[1] ?? src[2], alt?.[1] ?? alt?.[2] ?? '', blockIndex)
+    }
+  })
+  return images
+}
+
+export function imageDescriptionsEnabled(
+  env: NodeJS.ProcessEnv = process.env
+): boolean {
+  const value = env.TTS_IMAGE_DESCRIPTIONS?.trim().toLowerCase()
+  return value !== '0' && value !== 'false' && value !== 'no'
+}
+
 // The exact text that will be synthesized for an article: title first
-// (as the web v0 Listen button did), then the body paragraphs.
-export function spokenTextForArticle(article: {
-  title?: string | null
-  markdown?: string | null
-}): string {
-  const { paragraphs } = markdownToPlainText(article.markdown ?? '')
+// (as the web v0 Listen button did), then the body paragraphs. When
+// image descriptions are supplied (url -> description, manual renders
+// only), each is inserted as its own "Image: ..." paragraph after
+// the block the image sits in. With no descriptions the text — and
+// therefore the cache key — is exactly as before this feature.
+export function spokenTextForArticle(
+  article: {
+    title?: string | null
+    markdown?: string | null
+  },
+  descriptions?: Map<string, string>
+): string {
+  const markdown = article.markdown ?? ''
+  const { paragraphs } = markdownToPlainText(markdown)
   const title = article.title?.trim()
   // Extracted markdown often opens with the title as a heading;
   // don't speak it twice.
@@ -286,7 +377,27 @@ export function spokenTextForArticle(article: {
     title &&
     paragraphs[0]?.toLowerCase().replace(/[^a-z0-9 ]/g, '') ===
       title.toLowerCase().replace(/[^a-z0-9 ]/g, '')
-  const parts = [...(title && !titleInBody ? [title] : []), ...paragraphs]
+  const titlePart = title && !titleInBody ? [title] : []
+  if (!descriptions?.size) {
+    return normalizeForSpeech([...titlePart, ...paragraphs].join('\n\n'))
+  }
+  const images = extractArticleImages(markdown)
+  const byBlock = new Map<number, string[]>()
+  for (const image of images) {
+    const description = descriptions.get(image.url)?.trim()
+    if (!description) continue
+    const list = byBlock.get(image.blockIndex) ?? []
+    list.push(`Image: ${description}`)
+    byBlock.set(image.blockIndex, list)
+  }
+  if (!byBlock.size) {
+    return normalizeForSpeech([...titlePart, ...paragraphs].join('\n\n'))
+  }
+  const parts: string[] = [...titlePart]
+  markdownBlocks(markdown).forEach((block, blockIndex) => {
+    parts.push(...markdownToPlainText(block).paragraphs)
+    parts.push(...(byBlock.get(blockIndex) ?? []))
+  })
   return normalizeForSpeech(parts.join('\n\n'))
 }
 

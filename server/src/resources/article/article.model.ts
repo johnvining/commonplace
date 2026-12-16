@@ -36,8 +36,20 @@ export interface ArticleTtsChunk {
   durationSeconds: number
 }
 
+export interface ArticleTtsImageDescription {
+  // sha256(image URL) prefix; the URL itself is not stored.
+  urlHash: string
+  description: string
+  model: string
+  createdAt: Date
+}
+
 export interface ArticleTts {
   status: ArticleTtsStatus
+  // Vision-LLM descriptions of images in the article text, cached
+  // by image-URL hash so replays/re-renders never re-call the LLM.
+  // Written only on manual Listen/Prepare (see utils/ttsImages.ts).
+  imageDescriptions?: ArticleTtsImageDescription[]
   // Progressive playback: chunks synthesized so far, in order.
   // Empty/absent on legacy ready renders (stitched file only).
   chunkList?: ArticleTtsChunk[]
@@ -107,9 +119,20 @@ const ttsChunkSchema = new Schema<ArticleTtsChunk>(
   { _id: false }
 )
 
+const ttsImageDescriptionSchema = new Schema<ArticleTtsImageDescription>(
+  {
+    urlHash: { type: String, required: true },
+    description: { type: String, required: true },
+    model: String,
+    createdAt: { type: Date, default: Date.now },
+  },
+  { _id: false }
+)
+
 const ttsSchema = new Schema<ArticleTts>(
   {
     chunkList: { type: [ttsChunkSchema], default: [] },
+    imageDescriptions: { type: [ttsImageDescriptionSchema], default: [] },
     status: {
       type: String,
       enum: ['none', 'queued', 'rendering', 'ready', 'failed'],
