@@ -14,6 +14,10 @@ import { findOrCreatePile } from '../pile/pile.controllers.js'
 import { deleteEntity } from '../../utils/deleteEntity.js'
 import { pickAllowed } from '../../utils/pickAllowed.js'
 import {
+  autoImportPdfHighlights,
+  importPdfHighlights,
+} from './pdfImportHighlights.js'
+import {
   PDF_MAX_BYTES,
   countPdfPages,
   hasPdfMagic,
@@ -100,6 +104,7 @@ export const reqUploadPdf = async (req: Request, res: Response) => {
         )
         existing.works = [...(existing.works ?? []), new Types.ObjectId(workId)]
       }
+      autoImportPdfHighlights(String(existing._id), workId)
       res.status(200).json({
         data: { pdf: serialize(existing as LeanPdf), existed: true },
       })
@@ -142,6 +147,7 @@ export const reqUploadPdf = async (req: Request, res: Response) => {
         user,
         highlights: [],
       })
+      autoImportPdfHighlights(String(created._id), workId)
       return { pdf: serialize(created.toObject() as LeanPdf), existed: false }
     } catch (e: any) {
       // Lost a race with a concurrent upload of the same bytes: the
@@ -463,5 +469,26 @@ export const reqDeletePdfHighlight = async (req: Request) => {
     highlightId: highlight._id,
     note: highlight.note,
     noteDeleted,
+  }
+}
+
+// GET /pdf — every attached PDF (metadata only), newest first.
+// For inventory/import tooling; the Work page uses by-work.
+export const reqListAllPdfs = async () => {
+  const pdfs = await PdfFile.find({}).sort({ createdAt: -1 }).lean()
+  return pdfs.map((pdf) => serialize(pdf as LeanPdf))
+}
+
+// POST /pdf/:id/import-highlights {workId?} — import highlight
+// annotations baked into the file as anchors + Notes. Read-only on
+// the file; idempotent (already-present anchors are deduped).
+export const reqImportPdfHighlights = async (req: Request) => {
+  const pdf = await getPdfOr404(req.params.id)
+  const workId =
+    typeof req.body?.workId === 'string' ? req.body.workId : undefined
+  try {
+    return await importPdfHighlights(String(pdf._id), workId)
+  } catch (e: any) {
+    throw httpError(400, e?.message || 'Highlight import failed')
   }
 }

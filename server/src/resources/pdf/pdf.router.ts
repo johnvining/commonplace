@@ -7,6 +7,8 @@ import {
   reqUpdatePdfHighlight,
   reqGetPdf,
   reqGetPdfFile,
+  reqImportPdfHighlights,
+  reqListAllPdfs,
   reqListPdfHighlights,
   reqListPdfsForWork,
   reqUpdatePdf,
@@ -28,13 +30,19 @@ const pdfUpload = fileUpload({
   useTempFiles: true,
 })
 
-router.route('/').post(pdfUpload, asyncWrapper(reqUploadPdf, 201))
+router
+  .route('/')
+  .get(asyncWrapper(reqListAllPdfs, 200))
+  .post(pdfUpload, asyncWrapper(reqUploadPdf, 201))
 
 // Before /:id, or "by-work" would be read as a pdf id.
 router.route('/by-work/:workId').get(asyncWrapper(reqListPdfsForWork, 200))
 
 router.route('/:id/file').get(asyncWrapper(reqGetPdfFile, 200))
 router.route('/:id/highlights').get(asyncWrapper(reqListPdfHighlights, 200))
+router
+  .route('/:id/import-highlights')
+  .post(asyncWrapper(reqImportPdfHighlights, 200))
 router.route('/:id/highlight').post(asyncWrapper(reqCreatePdfHighlight, 201))
 router
   .route('/:id/highlight/:highlightId')

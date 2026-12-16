@@ -37,6 +37,9 @@ export interface PdfFileDoc {
   works: Types.ObjectId[]
   user?: Types.ObjectId
   highlights: PdfHighlight[]
+  // Set when baked-in annotations have been imported once (upload
+  // auto-import); explicit reruns stay available and idempotent.
+  highlightsImportedAt?: Date | null
   createdAt: Date
   updatedAt: Date
 }
@@ -75,6 +78,7 @@ const pdfFileSchema = new Schema<PdfFileDoc>(
     works: [{ type: Schema.Types.ObjectId, ref: 'work' }],
     user: { type: Schema.Types.ObjectId, ref: 'user' },
     highlights: [highlightSchema],
+    highlightsImportedAt: { type: Date, default: null },
   },
   { timestamps: true }
 )
