@@ -230,11 +230,94 @@ export function isBetterExtraction(
   return extracted.wordCount > existing.wordCount
 }
 
+// Dow Jones (WSJ / Barron's / MarketWatch) inline stock widgets —
+// "chiclets" — extract as a run of market-data links after the company
+// name: [Tenaris](…/market-data/stock/ts?mod=article_chiclet)
+// [TS 0.28%increase; up pointing triangle](same), or Barron's form
+// [NIO](…)[](…) [NIO](…) [ \-3.31% ](…)reported. The name is article
+// text; the ticker, the day's percent move, and the screen-reader
+// triangle phrase are furniture, and stale the moment they are saved.
+// Keep the first non-widget text in each run of adjacent ticker links
+// (a lone [CBRE](…) is the mention itself), drop the rest, and repair
+// the spacing where the widget was glued to the next word. Ordinary
+// links, including other market-data pages mentioned in prose, stay.
+const TICKER_HREF =
+  /article_chiclet|\/market-data\/(?:stocks?|index(?:es)?|quotes|etfs?|futures|mutualfunds?|currenc(?:y|ies)|bonds?)\//i
+const TICKER_WIDGET_TEXT =
+  /^(?:[+\\-]?-?\d+(?:\.\d+)?%|[A-Z][A-Z0-9.]{0,5}\s+[+\\-]?-?\d+(?:\.\d+)?%(?:\s*(?:increase|decrease);.*)?)$/i
+
+export function cleanTickerWidgets(md: string): string {
+  if (!/article_chiclet|market-data|pointing triangle/i.test(md)) return md
+  const linkRe = /\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/g
+  interface TickerLink { start: number; end: number; text: string }
+  const links: TickerLink[] = []
+  for (const m of md.matchAll(linkRe)) {
+    if (!TICKER_HREF.test(m[2])) continue
+    links.push({
+      start: m.index,
+      end: m.index + m[0].length,
+      text: m[1].replace(/\s+/g, ' ').trim(),
+    })
+  }
+  const isWidget = (l: TickerLink) =>
+    !l.text || TICKER_WIDGET_TEXT.test(l.text) || /pointing triangle/i.test(l.text)
+  const isTickerOnly = (l: TickerLink) => /^[A-Z0-9.]{1,6}$/.test(l.text)
+  let out = ''
+  let cursor = 0
+  for (let i = 0; i < links.length;) {
+    // A run is ticker links separated by whitespace only — Barron's
+    // extraction puts paragraph breaks between the chiclet's parts.
+    // It extends only into widget-shaped links (empty, percent,
+    // ticker+percent, or a bare ticker after the name / before a
+    // percent), never into the next company name, so two mentions in
+    // adjoining paragraphs stay two mentions.
+    let j = i
+    while (j + 1 < links.length) {
+      const gap = md.slice(links[j].end, links[j + 1].start)
+      if (!/^\s*$/.test(gap)) break
+      const next = links[j + 1]
+      const after = links[j + 2]
+      const percentFollows =
+        after !== undefined &&
+        /^\s*$/.test(md.slice(next.end, after.start)) &&
+        isWidget(after)
+      const runHasName = links.slice(i, j + 1).some((l) => !isWidget(l))
+      if (isWidget(next) || (isTickerOnly(next) && (runHasName || percentFollows))) j++
+      else break
+    }
+    const run = links.slice(i, j + 1)
+    const kept = run.find(
+      (l) => l.text && !TICKER_WIDGET_TEXT.test(l.text) && !/pointing triangle/i.test(l.text)
+    )
+    out += md.slice(cursor, run[0].start)
+    if (kept) out += kept.text
+    cursor = run[run.length - 1].end
+    // The widget often sits flush against the next word (")reported");
+    // dropping it must not glue the name to that word. Likewise a
+    // dropped run between spaces leaves one space, not two, and none
+    // before punctuation.
+    const next = md[cursor] ?? ''
+    if (kept && /[A-Za-z0-9]/.test(next)) out += ' '
+    if (!kept && out.endsWith(' ') && /[\s,.;:!?)]/.test(next)) out = out.slice(0, -1)
+    i = j + 1
+  }
+  out += md.slice(cursor)
+  // Unlinked form (JSON-LD bodies, pasted text): the screen-reader
+  // phrase with its ticker and percent, or the phrase alone.
+  return out
+    .replace(
+      /\s*\b[A-Z][A-Z0-9.]{0,5}\s+[+-]?\d+(?:\.\d+)?%(?:increase|decrease);\s*(?:red\s+|green\s+)?(?:up|down)\s+pointing triangle\b/g,
+      ''
+    )
+    .replace(/\s*\d+(?:\.\d+)?%(?:increase|decrease);\s*(?:red\s+|green\s+)?(?:up|down)\s+pointing triangle\b/g, '')
+}
+
 // Markdown -> speakable plain text for a future TTS reader: links keep
 // their text, images drop out, headings/list items/blockquotes become
 // their own paragraphs, code fences keep their code.
 export function markdownToPlainText(md: string): { text: string; paragraphs: string[] } {
-  const withoutCodeFences = md.replace(/```[^\n]*\n([\s\S]*?)```/g, '\n\n$1\n\n')
+  // Ticker widgets saved before the cleanup still must not be spoken.
+  const withoutCodeFences = cleanTickerWidgets(md).replace(/```[^\n]*\n([\s\S]*?)```/g, '\n\n$1\n\n')
   const paragraphs: string[] = []
   for (const block of withoutCodeFences.split(/\n\s*\n/)) {
     const lines = block
@@ -431,24 +514,28 @@ function htmlToMarkdown(html: string, baseUrl: string): string {
     } catch { /* keep as-is */ }
     el.removeAttribute('srcset')
   })
-  return turndown
-    .turndown(document.body.innerHTML)
-    // Linked images come out with blank lines inside the link text,
-    // which breaks markdown rendering; collapse to one line.
-    .replace(/\[\s*!\[([^\]]*)\]\(([^)]+)\)\s*\]\(([^)]+)\)/g, "[![$1]($2)]($3)")
-    .replace(/\n{3,}/g, '\n\n')
-    .trim()
+  return cleanTickerWidgets(
+    turndown
+      .turndown(document.body.innerHTML)
+      // Linked images come out with blank lines inside the link text,
+      // which breaks markdown rendering; collapse to one line.
+      .replace(/\[\s*!\[([^\]]*)\]\(([^)]+)\)\s*\]\(([^)]+)\)/g, "[![$1]($2)]($3)")
+      .replace(/\n{3,}/g, '\n\n')
+      .trim()
+  )
 }
 
 function plainBodyToMarkdown(body: string): string {
   if (/<(p|div|br|h[1-6]|ul|ol|blockquote)[\s>]/i.test(body)) {
     return htmlToMarkdown(body, 'about:blank')
   }
-  return body
-    .split(/\n\s*\n|\r\n\s*\r\n/)
-    .map((p) => p.replace(/\s+/g, ' ').trim())
-    .filter(Boolean)
-    .join('\n\n')
+  return cleanTickerWidgets(
+    body
+      .split(/\n\s*\n|\r\n\s*\r\n/)
+      .map((p) => p.replace(/\s+/g, ' ').trim())
+      .filter(Boolean)
+      .join('\n\n')
+  )
 }
 
 // Extract from already-fetched (or client-supplied) HTML. Never throws:
@@ -546,7 +633,7 @@ export function extractFromHtml(html: string, pageUrl: string): ExtractedArticle
     status = 'partial'
   }
   if (!markdown && excerpt) {
-    markdown = excerpt
+    markdown = cleanTickerWidgets(excerpt)
     status = 'partial'
     error = 'Only the page summary could be extracted'
   }

@@ -13,6 +13,7 @@ import { pickAllowed } from '../../utils/pickAllowed.js'
 import {
   assertPublicUrl,
   cleanByline,
+  cleanTickerWidgets,
   countWords,
   extractFromHtml,
   fetchArticle,
@@ -271,7 +272,7 @@ async function extractFromBody(
     return extractFromHtml(body.html, normalized)
   }
   if (typeof body.text === 'string' && body.text.trim()) {
-    const markdown = body.text.trim()
+    const markdown = cleanTickerWidgets(body.text.trim())
     return {
       title: typeof body.title === 'string' ? body.title.trim() || null : null,
       byline: null,
@@ -656,8 +657,11 @@ export const reqUpdateArticle = async (req: Request) => {
     if (typeof body.markdown !== 'string') {
       throw httpError(400, 'markdown must be a string')
     }
-    const wordCount = countWords(markdownToPlainText(body.markdown).text)
-    updates.markdown = body.markdown
+    // Ticker widgets are cleaned on write, same as extraction, so a
+    // paste or import cannot save them through the API either.
+    const markdown = cleanTickerWidgets(body.markdown)
+    const wordCount = countWords(markdownToPlainText(markdown).text)
+    updates.markdown = markdown
     updates.wordCount = wordCount
     updates.readingMinutes = readingMinutesFor(wordCount)
     updates.fetchStatus = 'ok'

@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   assertPublicUrl,
   cleanByline,
+  cleanTickerWidgets,
   extractFromHtml,
   fetchArticle,
   isPrivateIp,
@@ -256,6 +257,85 @@ describe('normalizeUrl', () => {
     expect(normalizeUrl('example.com/no-scheme')).toBeNull()
     expect(normalizeUrl('')).toBeNull()
     expect(normalizeUrl(null)).toBeNull()
+  })
+})
+
+describe('cleanTickerWidgets', () => {
+  const wsj = 'https://wsj.com/market-data/stock/ts?mod=article_chiclet'
+  const barrons = 'https://www.barrons.com/market-data/stocks/nio?mod=article_chiclet'
+
+  it('keeps the company name, drops ticker, percent, and triangle phrase', () => {
+    expect(
+      cleanTickerWidgets(
+        `[Tenaris](${wsj}) [TS 0.28%increase; up pointing triangle](${wsj}), whose roots trace back 117 years.`
+      )
+    ).toBe('Tenaris, whose roots trace back 117 years.')
+    expect(
+      cleanTickerWidgets(
+        `behind [Alphabet’s](https://www.wsj.com/market-data/quotes/GOOGL) ` +
+          `[GOOGL \\-1.40%decrease; red down pointing triangle](https://www.wsj.com/market-data/quotes/GOOGL) Google`
+      )
+    ).toBe('behind Alphabet’s Google')
+  })
+
+  it("handles Barron's empty/ticker/percent run glued to the next word", () => {
+    expect(
+      cleanTickerWidgets(`[NIO](${barrons})[](${barrons}) [NIO](${barrons}) [ \\-3.31% ](${barrons})reported sales`)
+    ).toBe('NIO reported sales')
+    expect(
+      cleanTickerWidgets(
+        `[Dow Jones Industrial Average](https://www.barrons.com/market-data/indexes/djia?mod=article_chiclet)` +
+          `[](https://www.barrons.com/market-data/indexes/djia?mod=article_chiclet) ` +
+          `[DJIA](https://www.barrons.com/market-data/indexes/djia?mod=article_chiclet) ` +
+          `[ \\-1.09% ](https://www.barrons.com/market-data/indexes/djia?mod=article_chiclet)rose sixfold`
+      )
+    ).toBe('Dow Jones Industrial Average rose sixfold')
+  })
+
+  it("joins Barron's chiclet parts split by paragraph breaks", () => {
+    const xpev = 'https://www.barrons.com/market-data/stocks/xpev?mod=article_chiclet'
+    expect(
+      cleanTickerWidgets(
+        `[XPeng](${xpev})[](${xpev})\n\n[XPEV](${xpev})\n\n[\n\n\\-1.53%\n\n](${xpev})reported October sales`
+      )
+    ).toBe('XPeng reported October sales')
+    // Adjoining mentions are not one run.
+    expect(cleanTickerWidgets(`[Nvidia](${wsj}) fell.\n\n[Microsoft](${wsj}) rose.`)).toBe(
+      'Nvidia fell.\n\nMicrosoft rose.'
+    )
+  })
+
+  it('keeps a lone ticker-name mention and bold names, unlinked', () => {
+    expect(cleanTickerWidgets(`data from real-estate giant [CBRE](${wsj}) show.`)).toBe(
+      'data from real-estate giant CBRE show.'
+    )
+    expect(cleanTickerWidgets(`- [**Intel**](${wsj})\n- [**Nvidia**](${wsj})`)).toBe(
+      '- **Intel**\n- **Nvidia**'
+    )
+  })
+
+  it('leaves ordinary links and prose percents alone', () => {
+    const md =
+      'Shares climbed 47% this year; see [the filing](https://example.com/f) ' +
+      'and [market data](https://example.com/market-data/overview) for more.'
+    expect(cleanTickerWidgets(md)).toBe(md)
+  })
+
+  it('drops the unlinked screen-reader phrase', () => {
+    expect(
+      cleanTickerWidgets('Tenaris TS 0.28%increase; up pointing triangle, whose roots trace back.')
+    ).toBe('Tenaris, whose roots trace back.')
+  })
+
+  it('extracts WSJ chiclet HTML without the widget', () => {
+    const html = articleHtml.replace(
+      '<p>See <a href="/related">the related piece</a> for more.</p>',
+      `<p><a href="${wsj}">Tenaris</a> <a href="${wsj}">TS 0.28%increase; up pointing triangle</a>, whose roots trace back.</p>`
+    )
+    const out = extractFromHtml(html, 'https://www.wsj.com/articles/example')
+    expect(out.markdown).toContain('Tenaris, whose roots trace back.')
+    expect(out.markdown).not.toContain('pointing triangle')
+    expect(out.markdown).not.toContain('article_chiclet')
   })
 })
 
