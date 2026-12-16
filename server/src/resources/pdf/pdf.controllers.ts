@@ -424,24 +424,57 @@ export const reqCreatePdfHighlight = async (req: Request, res: Response) => {
   return { highlight, note: { _id: note._id }, existed: false }
 }
 
-// PUT /pdf/:id/highlight/:highlightId { quote } — OCR anchors are
-// created before the text is read; this fills the quote in when it
-// arrives (or when he edits it in the bar).
+// PUT /pdf/:id/highlight/:highlightId { quote?, noteId? } — OCR
+// anchors are created before the text is read; quote fills in when
+// it arrives (or when he edits it in the bar). noteId repoints the
+// anchor at a different Note on a Work this PDF is attached to
+// (reverse attach: a baked-in highlight matched to a Note that
+// already exists, instead of the duplicate the import created).
+// The old Note is not touched; deleting it is a separate act.
 export const reqUpdatePdfHighlight = async (req: Request) => {
   const pdf = await getPdfOr404(req.params.id)
   const highlight = (pdf.highlights ?? []).find(
     (h) => String(h._id) === String(req.params.highlightId)
   )
   if (!highlight) throw httpError(404, 'Highlight not found')
-  const quote = typeof req.body?.quote === 'string' ? req.body.quote : null
-  if (quote === null || quote.length > 20000) {
-    throw httpError(400, 'quote must be a string')
+  const set: Record<string, unknown> = {}
+  if (req.body?.quote !== undefined) {
+    if (typeof req.body.quote !== 'string' || req.body.quote.length > 20000) {
+      throw httpError(400, 'quote must be a string')
+    }
+    set['highlights.$.quote'] = req.body.quote
+  }
+  let noteId: string | undefined
+  if (req.body?.noteId !== undefined) {
+    if (typeof req.body.noteId !== 'string' || !Types.ObjectId.isValid(req.body.noteId)) {
+      throw httpError(400, 'noteId is not a valid id')
+    }
+    const note = await Note.findById(req.body.noteId).select('work').lean()
+    if (!note) throw httpError(404, 'Note not found')
+    const linkedWorkIds = (pdf.works ?? []).map(String)
+    if (!linkedWorkIds.includes(String(note.work))) {
+      throw httpError(400, 'Note does not belong to a Work this PDF is attached to')
+    }
+    noteId = req.body.noteId
+    set['highlights.$.note'] = new Types.ObjectId(noteId)
+    set['highlights.$.work'] = note.work
+  }
+  if (Object.keys(set).length === 0) {
+    throw httpError(400, 'quote or noteId required')
   }
   await PdfFile.updateOne(
     { _id: pdf._id, 'highlights._id': highlight._id },
-    { $set: { 'highlights.$.quote': quote } }
+    { $set: set }
   )
-  return { highlight: { ...highlight, quote } }
+  return {
+    highlight: {
+      ...highlight,
+      ...(set['highlights.$.quote'] !== undefined
+        ? { quote: set['highlights.$.quote'] }
+        : {}),
+      ...(noteId ? { note: noteId } : {}),
+    },
+  }
 }
 
 // DELETE /pdf/:id/highlight/:highlightId — removes the anchor and,
