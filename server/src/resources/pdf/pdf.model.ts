@@ -40,6 +40,13 @@ export interface PdfFileDoc {
   // Set when baked-in annotations have been imported once (upload
   // auto-import); explicit reruns stay available and idempotent.
   highlightsImportedAt?: Date | null
+  // Text-layer search index state (pdfTextIndex.ts): when the
+  // file's own text was last chunked + embedded into pdfChunks.
+  // Null = never indexed. A scanned PDF with no text layer indexes
+  // to zero chunks — that is a result, not a pending state. No OCR.
+  textIndexedAt?: Date | null
+  textChunkCount?: number
+  textCharCount?: number
   createdAt: Date
   updatedAt: Date
 }
@@ -79,6 +86,9 @@ const pdfFileSchema = new Schema<PdfFileDoc>(
     user: { type: Schema.Types.ObjectId, ref: 'user' },
     highlights: [highlightSchema],
     highlightsImportedAt: { type: Date, default: null },
+    textIndexedAt: { type: Date, default: null },
+    textChunkCount: { type: Number, default: 0 },
+    textCharCount: { type: Number, default: 0 },
   },
   { timestamps: true }
 )

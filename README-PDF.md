@@ -70,6 +70,27 @@ Note too (`?deleteNote=0` keeps the Note, removing only the mark).
 | GET | `/api/pdf/:id/highlights` | Anchors in page order, with Note take/ideas/piles. |
 | POST | `/api/pdf/:id/highlight` | `{page, rects, quote, color?, workId?, take?, ideaIds?, newIdeaNames?, pileIds?, newPileNames?}` — creates Note + anchor. Same passage again returns `existed: true`. |
 | DELETE | `/api/pdf/:id/highlight/:highlightId` | Anchor + its Note. |
+| POST | `/api/pdf/index-text` | `{pdfId?, dryRun?, force?, limit?}` — chunk + embed text layers for search. `dryRun` defaults true (counts + cost estimate only). |
+
+## Search inside PDFs
+
+The file's own text layer is chunked per page and embedded
+(`text-embedding-3-small`, 256 dimensions, the same as notes) into
+Mongo `pdfChunks` on upload, in the background. No OCR: a scanned
+PDF with no text layer indexes to zero chunks and contributes
+nothing. Backfill for older attachments:
+`cd server && npm run index-pdf-text` (dry-run counts and cost
+estimate; `-- --apply` writes, `--force` re-checks every file —
+unchanged chunks are never re-embedded).
+
+Unified find search (`POST /api/note/unified-search`) returns PDF
+passages as `type: "pdf"` results, hybrid keyword + semantic like
+notes, in the same ranked list. Weighting, not a partition: a
+relevant passage surfaces, but at equal relevance a note outranks
+raw PDF text (weight 0.55) and a note that is an active highlight
+outranks both (weight 1.25). A passage already held as a highlight
+Note is suppressed in favour of that Note. The web find view links
+each passage into the reader at its page.
 
 ## Web viewer
 
@@ -89,7 +110,6 @@ answers.
 - Ink / freehand, underline, sticky comments
 - Export with standard `/Highlight` annotations baked into a copy,
   and import of existing PDF annotations
-- Full-text search / embeddings over PDF pages
 - Reading position sync, highlights list/filter in the reader
 - Pre-download of current-reading PDFs for offline
 
