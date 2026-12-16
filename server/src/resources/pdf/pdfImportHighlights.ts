@@ -59,12 +59,13 @@ export async function importPdfHighlights(
   // Legacy build: the Node-friendly entry, no worker/DOM needed for
   // annotation + text extraction.
   const pdfjs: any = await import('pdfjs-dist/legacy/build/pdf.mjs')
-  const doc = await pdfjs.getDocument({
+  const loadingTask = pdfjs.getDocument({
     data: new Uint8Array(bytes),
     useSystemFonts: false,
     disableFontFace: true,
     verbosity: 0,
-  }).promise
+  })
+  const doc = await loadingTask.promise
 
   const existing = [...(pdf.highlights ?? [])]
   const result: ImportHighlightsResult = {
@@ -171,7 +172,7 @@ export async function importPdfHighlights(
       }
     }
   } finally {
-    await doc.destroy().catch(() => {})
+    await loadingTask.destroy().catch(() => {})
   }
 
   await PdfFile.updateOne(
