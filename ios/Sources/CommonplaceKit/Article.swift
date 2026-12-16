@@ -471,116 +471,196 @@ public func makeSelectionAnchor(fullText: String, range: HighlightRange,
 //
 // Alignment words index the normalized spoken text (title first,
 // numbers expanded), not the rendered body. Map each word to a
-// span of the body's text by sequential token matching, anchored
-// on a run of three consecutive matches so the spoken title does
-// not latch onto early body words. Unmapped words (expanded
-// numbers, dates) simply do not highlight.
+// span of the body's text by sequential matching over word
+// PIECES: maximal [a-z0-9'] runs after folding curly quotes to
+// straight ones. Pieces are what make the walk survive real
+// articles (#467 video): the body keeps curly apostrophes,
+// hyphenated compounds, "U.S.", and Chinese parentheticals,
+// while the alignment splits and expands differently ("open
+// source" for "open-source", "U S" for "U.S.", straight
+// quotes). Whole-token equality misses on every one of those,
+// one curly quote desynced the old walk for good, and its
+// forward-only recovery then painted stray common words far
+// down the page.
 //
-// A heading or pull quote can repeat a body phrase, so a bare
-// first triple match can lock onto the wrong copy and paint
-// identical text in the wrong spot for the rest of the article
-// (#467). Two guards: the anchor picks the body copy whose
-// following words keep matching longest, and after a run of
-// missed words (an unspoken block past the lookahead) the walk
-// locks on again at the next matching phrase. Re-locking needs a
-// run of six matching words, not three: spoken image descriptions
-// (manual Listen, server utils/ttsImages.ts) are not in the body,
-// and a coincidental three-word phrase inside one must not jump
-// the highlight ahead; description words stay unmapped and the
-// walk re-locks when real body text resumes.
+// Locking needs a verified run, not a first triple: the spoken
+// title's key phrase usually reappears in the body ("China's
+// New Age Conspiracy Theories…" over a body that soon says
+// "conspiracy theories and…"), so a bare triple can latch the
+// title mid-article and displace everything after it. The
+// first lock therefore takes the earliest spoken piece with
+// a verified run of five or more, every re-lock requires six
+// consecutive matching pieces, and re-lock takes
+// the NEAREST qualifying spot — the true continuation sits
+// just past the gap, while a later repeated phrase is the
+// trap. Six also keeps spoken image descriptions (manual
+// Listen, server utils/ttsImages.ts) from jumping the
+// highlight: their words stay unmapped and the walk re-locks
+// when real body text resumes.
 
-private func ttsNormToken(_ token: String) -> String {
-    let allowed = Set<Character>("abcdefghijklmnopqrstuvwxyz0123456789'")
-    var chars = Array(token.lowercased())
-    while let first = chars.first, !allowed.contains(first) { chars.removeFirst() }
-    while let last = chars.last, !allowed.contains(last) { chars.removeLast() }
-    return String(chars)
+/// One piece character after folding, or nil for a separator:
+/// lowercase a-z, digits, and apostrophes (curly folded too).
+private func ttsPieceChar(_ ch: Character) -> Character? {
+    if ch == "\u{2019}" || ch == "\u{2018}" { return "'" }
+    let lowered = Character(ch.lowercased())
+    if ("a"..."z").contains(lowered) || ("0"..."9").contains(lowered) || lowered == "'" {
+        return lowered
+    }
+    return nil
+}
+
+/// Fold a spoken word into its pieces' normalized forms.
+private func ttsPieces(of word: String) -> [String] {
+    var pieces: [String] = []
+    var current = ""
+    for ch in word {
+        if let piece = ttsPieceChar(ch) {
+            current.append(piece)
+        } else if !current.isEmpty {
+            pieces.append(current)
+            current = ""
+        }
+    }
+    if !current.isEmpty { pieces.append(current) }
+    // A piece of nothing but apostrophes carries no signal.
+    return pieces.filter { $0.contains { $0 != "'" } }
 }
 
 public func mapTtsWordsToBody(words: [APIClient.ArticleTtsWord],
                               bodyText: String) -> [HighlightRange?] {
+    // Body pieces with Character-offset ranges into the body.
+    // A piece's range stretches to its whitespace token's edges
+    // (first piece from the token start, last to the token end)
+    // so a mapped word paints "Hello," whole, comma included,
+    // exactly as the old whole-token mapping did.
     let chars = Array(bodyText)
-    var tokens: [(norm: String, range: HighlightRange)] = []
+    var bodyPieces: [(norm: String, range: HighlightRange)] = []
     var index = 0
     while index < chars.count {
         if chars[index].isWhitespace { index += 1; continue }
-        let start = index
+        let tokenStart = index
         while index < chars.count, !chars[index].isWhitespace { index += 1 }
-        let norm = ttsNormToken(String(chars[start..<index]))
-        if !norm.isEmpty {
-            tokens.append((norm, HighlightRange(start: start, end: index)))
+        let tokenEnd = index
+        var pieceStart = -1
+        var pieceNorm = ""
+        var tokenPieces: [(norm: String, start: Int, end: Int)] = []
+        for offset in tokenStart..<tokenEnd {
+            if let piece = ttsPieceChar(chars[offset]) {
+                if pieceStart < 0 { pieceStart = offset; pieceNorm = "" }
+                pieceNorm.append(piece)
+            } else if pieceStart >= 0 {
+                tokenPieces.append((pieceNorm, pieceStart, offset))
+                pieceStart = -1
+            }
+        }
+        if pieceStart >= 0 { tokenPieces.append((pieceNorm, pieceStart, tokenEnd)) }
+        for (pieceIndex, piece) in tokenPieces.enumerated()
+        where piece.norm.contains(where: { $0 != "'" }) {
+            bodyPieces.append((piece.norm, HighlightRange(
+                start: pieceIndex == 0 ? tokenStart : piece.start,
+                end: pieceIndex == tokenPieces.count - 1 ? tokenEnd : piece.end)))
         }
     }
-    let spoken = words.map { ttsNormToken($0.w) }
-    var mapping: [HighlightRange?] = Array(repeating: nil, count: words.count)
 
-    // How far spoken[i...] and tokens[j...] agree word for word
-    // (capped; only used to tell duplicate copies apart).
-    func forwardRun(_ i: Int, _ j: Int) -> Int {
+    // Spoken pieces, each tagged with its word index.
+    var spokenPieces: [(word: Int, norm: String)] = []
+    var firstPieceOfWord: [Int] = []
+    for (index, word) in words.enumerated() {
+        firstPieceOfWord.append(spokenPieces.count)
+        for piece in ttsPieces(of: word.w) {
+            spokenPieces.append((index, piece))
+        }
+    }
+    firstPieceOfWord.append(spokenPieces.count)
+
+    var mapping: [HighlightRange?] = Array(repeating: nil, count: words.count)
+    guard !spokenPieces.isEmpty, !bodyPieces.isEmpty else { return mapping }
+
+    func forwardRun(_ s: Int, _ b: Int) -> Int {
         var run = 0
-        while run < 16, i + run < spoken.count, j + run < tokens.count,
-              !spoken[i + run].isEmpty, tokens[j + run].norm == spoken[i + run] {
+        while run < 24, s + run < spokenPieces.count, b + run < bodyPieces.count,
+              bodyPieces[b + run].norm == spokenPieces[s + run].norm {
             run += 1
         }
         return run
     }
 
-    // Best body position at or after `from` where the spoken
-    // triple at i matches, judged by the run that follows it —
-    // a repeated heading diverges fast, the real copy does not.
-    func bestAnchor(_ i: Int, from: Int, limit: Int, minRun: Int = 3) -> Int? {
-        guard i + 2 < spoken.count, !spoken[i].isEmpty else { return nil }
-        var best: (j: Int, run: Int)?
-        let end = min(tokens.count - 2, from + limit)
-        guard from < end else { return nil }
-        for j in from..<end
-        where tokens[j].norm == spoken[i]
-            && tokens[j + 1].norm == spoken[i + 1]
-            && tokens[j + 2].norm == spoken[i + 2] {
-            let run = forwardRun(i, j)
-            if best == nil || run > best!.run { best = (j, run) }
+    // Nearest body piece at or after `fromB` (within `limit`)
+    // where the spoken pieces at `s` run at least `minRun` long.
+    func findLock(_ s: Int, fromB: Int, limit: Int, minRun: Int) -> Int? {
+        let needed = min(minRun, spokenPieces.count - s)
+        guard needed > 0 else { return nil }
+        let end = min(bodyPieces.count, fromB + limit)
+        guard fromB < end else { return nil }
+        for b in fromB..<end where bodyPieces[b].norm == spokenPieces[s].norm {
+            if forwardRun(s, b) >= needed { return b }
         }
-        // Near the end of the spoken text a shorter run is all
-        // that is left; accept it rather than stranding the
-        // last words.
-        let needed = min(minRun, spoken.count - i)
-        guard let best, best.run >= needed else { return nil }
-        return best.j
+        return nil
     }
 
-    var anchorI = -1
-    var anchorJ = -1
-    for i in 0..<spoken.count where i + 2 < spoken.count {
-        if let j = bestAnchor(i, from: 0, limit: tokens.count) {
-            anchorI = i
-            anchorJ = j
-            break
-        }
-    }
-    if anchorI < 0 { return mapping }
-    var j = anchorJ
-    var misses = 0
-    for i in anchorI..<spoken.count where !spoken[i].isEmpty {
-        var matched = false
-        for look in 0...5 where j + look < tokens.count {
-            if tokens[j + look].norm == spoken[i] {
-                mapping[i] = tokens[j + look].range
-                j = j + look + 1
-                matched = true
-                break
+    // First lock: the earliest spoken piece (in the opening
+    // stretch) that has a run of five or more somewhere in the
+    // body, taking that piece's strongest candidate. Five is
+    // above the coincidental-triple traps (a repeated heading
+    // diverges at three, a title phrase reappears for three)
+    // yet short enough for a brief opening paragraph before an
+    // image description. A three-run fallback covers tiny or
+    // expansion-heavy texts. Picking by earliest spoken piece
+    // keeps a later long run from stranding the whole opening.
+    var anchorS = -1
+    var anchorB = -1
+    for minRun in [5, 3] where anchorS < 0 {
+        for s in 0..<min(spokenPieces.count, 80) where anchorS < 0 {
+            var best: (b: Int, score: Int)?
+            for b in 0..<bodyPieces.count where bodyPieces[b].norm == spokenPieces[s].norm {
+                let run = forwardRun(s, b)
+                guard run >= minRun else { continue }
+                let score = run * 4 - b
+                if best == nil || score > best!.score { best = (b, score) }
+            }
+            if let best {
+                anchorS = s
+                anchorB = best.b
             }
         }
-        if matched {
+    }
+    if anchorS < 0 { return mapping }
+
+    var b = anchorB
+    var misses = 0
+    var s = anchorS
+    while s < spokenPieces.count {
+        let wordIndex = spokenPieces[s].word
+        let wordEnd = firstPieceOfWord[wordIndex + 1]
+        var wordMatched = false
+        while s < wordEnd {
+            for look in 0...5 where b + look < bodyPieces.count {
+                if bodyPieces[b + look].norm == spokenPieces[s].norm {
+                    let range = bodyPieces[b + look].range
+                    if let existing = mapping[wordIndex] {
+                        mapping[wordIndex] = HighlightRange(
+                            start: min(existing.start, range.start),
+                            end: max(existing.end, range.end))
+                    } else {
+                        mapping[wordIndex] = range
+                    }
+                    b = b + look + 1
+                    wordMatched = true
+                    break
+                }
+            }
+            s += 1
+        }
+        if wordMatched {
             misses = 0
             continue
         }
         misses += 1
-        if misses >= 4, let found = bestAnchor(i, from: j, limit: 250, minRun: 6) {
-            // Lost sync (unspoken block, wrong copy): lock on
-            // again at the next matching phrase instead of
-            // leaving the rest of the article unmapped.
-            mapping[i] = tokens[found].range
-            j = found + 1
+        if misses >= 4, s < spokenPieces.count,
+           let found = findLock(s, fromB: b, limit: 400, minRun: 6) {
+            // Lost sync (unspoken block, description, expansion
+            // cluster): re-lock at the nearest verified phrase.
+            b = found
             misses = 0
         }
     }
@@ -658,9 +738,43 @@ private func stripArticleInline(_ line: String) -> String {
 /// paragraph of button ("Subscribe", "Share", "Leave a
 /// comment", tracking pixels) goes away, and a link whose only
 /// text is its own long Substack action URL goes with it.
+/// Raw HTML image tags become markdown images. Extracted
+/// articles from some sources keep `<img src="…" alt="…">`
+/// verbatim; the inline parser shows that whole tag as text
+/// (the "long markdown link" readers see instead of a
+/// picture), while the markdown form renders, loads, and is
+/// what the TTS image extraction already understands.
+private func htmlImagesToMarkdown(_ text: String) -> String {
+    let tagPattern = articleRegex(#"(?i)<img\b[^>]*>"#)
+    let range = NSRange(text.startIndex..., in: text)
+    var result = text
+    for match in tagPattern.matches(in: text, range: range).reversed() {
+        guard let tagRange = Range(match.range, in: text) else { continue }
+        let tag = String(text[tagRange])
+        func attr(_ name: String) -> String? {
+            let pattern = articleRegex(#"(?i)\#(name)\s*=\s*(?:"([^"]*)"|'([^']*)')"#)
+            guard let m = pattern.firstMatch(in: tag, range: NSRange(tag.startIndex..., in: tag))
+            else { return nil }
+            for group in 1...2 {
+                if let r = Range(m.range(at: group), in: tag) { return String(tag[r]) }
+            }
+            return nil
+        }
+        guard let src = attr("src"), !src.isEmpty else {
+            result.replaceSubrange(tagRange, with: "")
+            continue
+        }
+        let alt = (attr("alt") ?? "")
+            .replacingOccurrences(of: "[", with: "(")
+            .replacingOccurrences(of: "]", with: ")")
+        result.replaceSubrange(tagRange, with: "![\(alt)](\(src))")
+    }
+    return result
+}
+
 public func cleanedArticleMarkdown(_ markdown: String?) -> String {
     guard let markdown, !markdown.isEmpty else { return "" }
-    var text = markdown
+    var text = htmlImagesToMarkdown(markdown)
     text = replaceAll(
         #"\[!\[([^\]]*)\]\(([^)]+)\)\]\((?:[^()]|\([^()]*\))+\)"#,
         in: text, template: "![$1]($2)")

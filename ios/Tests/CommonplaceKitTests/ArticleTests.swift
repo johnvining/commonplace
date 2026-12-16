@@ -131,6 +131,29 @@ final class ArticlePlainTextTests: XCTestCase {
                        "Keep [Subscribe](https://example.com) inline in a sentence.")
     }
 
+    /// Raw HTML image tags must become markdown images: the
+    /// reader's inline parser otherwise prints the whole tag
+    /// (src, long query and all) instead of the picture.
+    func testCleanedArticleMarkdownConvertsHTMLImages() {
+        let md = """
+        Before.
+
+        <img src="https://cdn.example.com/a/b.jpg?w=1456&q=80" alt="A lunar base">
+
+        Between <img alt='chart [draft]' src='https://cdn.example.com/c.png'> inline.
+
+        <img width="1" height="1">
+        """
+        let cleaned = cleanedArticleMarkdown(md)
+        XCTAssertFalse(cleaned.contains("<img"))
+        XCTAssertTrue(cleaned.contains("![A lunar base](https://cdn.example.com/a/b.jpg?w=1456&q=80)"))
+        XCTAssertTrue(cleaned.contains("![chart (draft)](https://cdn.example.com/c.png)"))
+        XCTAssertTrue(cleaned.contains("Between"))
+        XCTAssertEqual(markdownImageURLs(cleaned),
+                       ["https://cdn.example.com/a/b.jpg?w=1456&q=80",
+                        "https://cdn.example.com/c.png"])
+    }
+
     func testKeepsFencedCode() {
         XCTAssertEqual(markdownToPlainText("Before.\n\n```js\nconst x = 1\n```\n\nAfter.").paragraphs,
                        ["Before.", "const x = 1", "After."])
@@ -304,6 +327,118 @@ final class ArticleAudioStatusTests: XCTestCase {
         XCTAssertEqual(map[3]?.start, realStart,
                        "epsilon must land on the real body copy, not after the heading")
         XCTAssertNotNil(map[6], "the walk must reach the end of the real copy")
+    }
+
+    /// #467 video case: curly quotes in the body but straight
+    /// ones in the alignment, hyphenated words, a Chinese
+    /// parenthetical, and the title's key phrase repeated deep
+    /// in the article. The bio paragraph must map, and the
+    /// first "conspiracy" must land on its first occurrence.
+    func testWordMappingVideoOpening() {
+        func word(_ w: String, _ start: Double) -> APIClient.ArticleTtsWord {
+            APIClient.ArticleTtsWord(w: w, start: start, end: start + 0.4, charStart: 0, charEnd: 0)
+        }
+        let body = """
+        Shijie Wang\u{2019}s piece won one a Grand Prize at the ChinaTalk Essay Contest. \
+        We loved reading this piece on Chinese conspiracy theories and the governance \
+        challenges they create. Shijie Wang is an open-source researcher and Deputy \
+        Editor at The Jamestown Foundation\u{2019}s China Brief. He completed a \
+        Master\u{2019}s in Public Policy at Georgetown University. Since last November, \
+        a Douyin account Yang Dongtao \u{FF08}\u{6768}\u{4E1C}\u{9676}\u{FF09} has been posting short videos. \
+        Much later, these movements have begun to merge with Chinese pseudo-history \
+        conspiracy theories in online discourse today.
+        """
+        // Spoken: title first (straight quotes from the alignment),
+        // then the body words as the synthesizer split them.
+        var spokenText = "China's new age conspiracy theories and AI "
+        spokenText += "Shijie Wang's piece won one a Grand Prize at the ChinaTalk Essay Contest. "
+        spokenText += "We loved reading this piece on Chinese conspiracy theories and the governance challenges they create. "
+        spokenText += "Shijie Wang is an open source researcher and Deputy Editor at The Jamestown Foundation's China Brief. "
+        spokenText += "He completed a Master's in Public Policy at Georgetown University. "
+        spokenText += "Since last November, a Douyin account Yang Dongtao has been posting short videos."
+        let spokenWords = spokenText.split(separator: " ").map(String.init)
+        let words = spokenWords.enumerated().map { word($0.element, Double($0.offset)) }
+        let map = mapTtsWordsToBody(words: words, bodyText: body)
+
+        func bodyOffset(of needle: String) -> Int {
+            let chars = Array(body)
+            let target = Array(needle)
+            outer: for i in 0...(chars.count - target.count) {
+                for k in 0..<target.count where chars[i + k] != target[k] { continue outer }
+                return i
+            }
+            return -1
+        }
+        func spokenIndex(of w: String, after: Int = 0) -> Int {
+            spokenWords[after...].firstIndex(of: w) ?? -1
+        }
+        // First body "conspiracy" (first paragraph), not the later one.
+        let conspiracySpoken = spokenIndex(of: "conspiracy", after: 8)
+        XCTAssertEqual(map[conspiracySpoken]?.start, bodyOffset(of: "conspiracy"))
+        // Bio paragraph maps through curly quotes and the hyphen split.
+        XCTAssertEqual(map[spokenIndex(of: "researcher")]?.start, bodyOffset(of: "researcher"))
+        XCTAssertEqual(map[spokenIndex(of: "Georgetown")]?.start, bodyOffset(of: "Georgetown"))
+        XCTAssertEqual(map[spokenIndex(of: "videos.")]?.start, bodyOffset(of: "videos"))
+    }
+
+    /// #467: server expansions turn one body token into several
+    /// spoken words (years, percents, abbreviations). The walk
+    /// must ride over the cluster and keep mapping after it.
+    func testWordMappingRidesOverExpansions() {
+        func word(_ w: String, _ start: Double) -> APIClient.ArticleTtsWord {
+            APIClient.ArticleTtsWord(w: w, start: start, end: start + 0.4, charStart: 0, charEnd: 0)
+        }
+        let body = "In 2026 the U.S. share rose 12.5% at last, Dr. Lee wrote, and the trend held firm."
+        let spokenWords = "In twenty twenty six the U S share rose twelve point five percent at last, Doctor Lee wrote, and the trend held firm."
+            .split(separator: " ").map(String.init)
+        let words = spokenWords.enumerated().map { word($0.element, Double($0.offset)) }
+        let map = mapTtsWordsToBody(words: words, bodyText: body)
+        let chars = Array(body)
+        func bodyOffset(of needle: String) -> Int {
+            let target = Array(needle)
+            outer: for i in 0...(chars.count - target.count) {
+                for k in 0..<target.count where chars[i + k] != target[k] { continue outer }
+                return i
+            }
+            return -1
+        }
+        XCTAssertEqual(map[spokenWords.firstIndex(of: "share")!]?.start, bodyOffset(of: "share"))
+        XCTAssertEqual(map[spokenWords.firstIndex(of: "Lee")!]?.start, bodyOffset(of: "Lee"))
+        XCTAssertEqual(map[spokenWords.firstIndex(of: "firm.")!]?.start, bodyOffset(of: "firm"))
+    }
+
+    /// #467, mirror of the web description case: a spoken
+    /// image description contains a phrase that also appears
+    /// later in the body. Description words stay unmapped and
+    /// the walk re-locks on the real next paragraph.
+    func testWordMappingSkipsImageDescription() {
+        func word(_ w: String, _ start: Double) -> APIClient.ArticleTtsWord {
+            APIClient.ArticleTtsWord(w: w, start: start, end: start + 0.4, charStart: 0, charEnd: 0)
+        }
+        let body = "first paragraph words here now. second paragraph starts again "
+            + "and later the river bends sharply toward the sea today."
+        let spokenWords = ["first", "paragraph", "words", "here", "now",
+                           "image", "a", "chart", "where", "the", "river", "bends",
+                           "upward", "over", "time",
+                           "second", "paragraph", "starts", "again", "and", "later",
+                           "the", "river", "bends", "sharply", "toward", "the", "sea",
+                           "today"]
+        let words = spokenWords.enumerated().map { word($0.element, Double($0.offset)) }
+        let map = mapTtsWordsToBody(words: words, bodyText: body)
+        XCTAssertNotNil(map[4])
+        XCTAssertTrue(map[5..<15].allSatisfy { $0 == nil },
+                      "description words never map into the body")
+        let chars = Array(body)
+        func bodyOffset(of needle: String) -> Int {
+            let target = Array(needle)
+            outer: for i in 0...(chars.count - target.count) {
+                for k in 0..<target.count where chars[i + k] != target[k] { continue outer }
+                return i
+            }
+            return -1
+        }
+        XCTAssertEqual(map[15]?.start, bodyOffset(of: "second"))
+        XCTAssertEqual(map[28]?.start, bodyOffset(of: "today"))
     }
 
     /// #467: an unspoken block in the body (caption, pull

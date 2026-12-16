@@ -195,11 +195,20 @@ struct ListeningBodyView: View {
     var onCurrentWordFrame: (CGRect, CGFloat) -> Void
 
     @State private var mapping: [HighlightRange?] = []
+    /// The body/words key `mapping` was built for. Rebuilds
+    /// (images landing swap alt text for one attachment char,
+    /// shifting every later offset) must never paint through a
+    /// mapping computed for the previous plain text — that
+    /// painted words far from the voice and scrolled to them.
+    @State private var mappingKey = ""
     @State private var scrollSyncSignal = 0
     @State private var lastSyncedOffset: CGFloat?
 
+    private var currentMappingKey: String { "\(bodyKey)|\(player.words.count)" }
+
     private var currentRange: NSRange? {
-        guard let index = player.currentWordIndex,
+        guard mappingKey == currentMappingKey,
+              let index = player.currentWordIndex,
               index < mapping.count, let range = mapping[index],
               range.end <= built.plain.count else { return nil }
         let start = built.plain.index(built.plain.startIndex, offsetBy: range.start)
@@ -224,12 +233,17 @@ struct ListeningBodyView: View {
         .task(id: "\(Int(scrollOffset))|\(player.isPlaying)") {
             await syncAfterScrollSettles()
         }
-        .task(id: "\(bodyKey)|\(player.words.count)") {
+        .task(id: currentMappingKey) {
+            let key = currentMappingKey
             let words = player.words
             let text = built.plain
-            mapping = await Task.detached(priority: .userInitiated) {
+            let built = await Task.detached(priority: .userInitiated) {
                 mapTtsWordsToBody(words: words, bodyText: text)
             }.value
+            if !Task.isCancelled {
+                mapping = built
+                mappingKey = key
+            }
         }
     }
 
@@ -253,7 +267,8 @@ struct ListeningBodyView: View {
     }
 
     private func syncToScrolledCharacter(_ utf16Offset: Int) {
-        guard !player.isPlaying, player.isLoaded,
+        guard mappingKey == currentMappingKey,
+              !player.isPlaying, player.isLoaded,
               !player.words.isEmpty, !mapping.isEmpty else { return }
         let offset = charOffset(ofUTF16Offset: utf16Offset, in: built.plain)
         guard let index = ttsWordIndexForBodyOffset(mapping, charOffset: offset),
@@ -266,7 +281,8 @@ struct ListeningBodyView: View {
     }
 
     private func seekTapped(_ utf16Offset: Int) {
-        guard !player.words.isEmpty, !mapping.isEmpty else { return }
+        guard mappingKey == currentMappingKey,
+              !player.words.isEmpty, !mapping.isEmpty else { return }
         let offset = charOffset(ofUTF16Offset: utf16Offset, in: built.plain)
         var best: (index: Int, distance: Int)?
         for (index, range) in mapping.enumerated() {
