@@ -10,6 +10,16 @@ import { version as pdfjsVersion } from 'pdfjs-dist/package.json'
 import * as db from './Database'
 import type { PdfFileRecord, PdfHighlight } from './Database'
 import { cleanQuote, highlightAtPoint, normalizeRects } from './pdfSelection'
+import {
+  clampPage,
+  findMatchesOnPage,
+  flattenOutline,
+  parsePageInput,
+  parsePosition,
+  positionKey,
+  serializePosition,
+} from './pdfReader'
+import type { OutlineEntry, SearchItem, SearchMatch } from './pdfReader'
 import IdeasPillList from './IdeasPillList'
 import PilesPillList from './PilesPillList'
 import { showToast } from './Toast'
@@ -45,7 +55,9 @@ function PdfPage(props: {
   cssWidth: number
   placeholderRatio: number
   highlights: PdfHighlight[]
-  onVisible: (pageNumber: number) => void
+  flashRects: db.PdfRect[]
+  searchRects: db.PdfRect[]
+  flashKey: number
 }) {
   const { doc, pageNumber, cssWidth, highlights } = props
   const rootRef = useRef<HTMLDivElement | null>(null)
@@ -63,11 +75,10 @@ function PdfPage(props: {
         for (const entry of entries) {
           if (entry.isIntersecting) {
             setNear(true)
-            if (entry.intersectionRatio > 0.4) props.onVisible(pageNumber)
           }
         }
       },
-      { rootMargin: '900px 0px', threshold: [0, 0.4] },
+      { rootMargin: '900px 0px', threshold: [0] },
     )
     observer.observe(root)
     return () => observer.disconnect()
@@ -164,6 +175,42 @@ function PdfPage(props: {
           )),
         )}
       </div>
+      {props.searchRects.length ? (
+        <div className="pdf-highlight-layer" aria-hidden="true">
+          {props.searchRects.map((rect, i) => (
+            <div
+              key={`s-${i}`}
+              className="pdf-search-rect"
+              style={{
+                left: `${rect.x * 100}%`,
+                top: `${rect.y * 100}%`,
+                width: `${rect.w * 100}%`,
+                height: `${rect.h * 100}%`,
+              }}
+            />
+          ))}
+        </div>
+      ) : null}
+      {props.flashRects.length ? (
+        <div
+          key={props.flashKey}
+          className="pdf-highlight-layer"
+          aria-hidden="true"
+        >
+          {props.flashRects.map((rect, i) => (
+            <div
+              key={`f-${i}`}
+              className="pdf-flash-rect"
+              style={{
+                left: `${rect.x * 100}%`,
+                top: `${rect.y * 100}%`,
+                width: `${rect.w * 100}%`,
+                height: `${rect.h * 100}%`,
+              }}
+            />
+          ))}
+        </div>
+      ) : null}
       <div ref={textRef} className="textLayer pdf-text-layer" />
       <span className="pdf-page-number">{pageNumber}</span>
     </div>
@@ -192,6 +239,23 @@ function Pdf(props: any) {
   const [take, setTake] = useState('')
   const [noteIdeas, setNoteIdeas] = useState<NotePill[]>([])
   const [notePiles, setNotePiles] = useState<NotePill[]>([])
+  const [authorLine, setAuthorLine] = useState('')
+  const [pageInput, setPageInput] = useState('')
+  const [fitMode, setFitMode] = useState<'width' | 'page'>('width')
+  const [panel, setPanel] = useState<'none' | 'highlights' | 'contents'>('none')
+  const [outline, setOutline] = useState<OutlineEntry[]>([])
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [searchMatches, setSearchMatches] = useState<SearchMatch[]>([])
+  const [searchIndex, setSearchIndex] = useState(0)
+  const [searching, setSearching] = useState(false)
+  const [flash, setFlash] = useState<{
+    page: number
+    rects: db.PdfRect[]
+    key: number
+  } | null>(null)
+  const [noTextLayer, setNoTextLayer] = useState(false)
+  const [resumedPage, setResumedPage] = useState(0)
 
   const pagesRef = useRef<HTMLDivElement | null>(null)
   const highlightsRef = useRef<PdfHighlight[]>([])
@@ -205,6 +269,15 @@ function Pdf(props: any) {
   const savingRef = useRef(false)
   const handledKeyRef = useRef<string | null>(null)
   const settleTimerRef = useRef<number | null>(null)
+  const toolbarRef = useRef<HTMLDivElement | null>(null)
+  const searchInputRef = useRef<HTMLInputElement | null>(null)
+  const textCacheRef = useRef<Map<number, SearchItem[]>>(new Map())
+  const searchRunRef = useRef(0)
+  const restoredRef = useRef(false)
+  const currentPageRef = useRef(1)
+  currentPageRef.current = currentPage
+  const pageCountRef = useRef(0)
+  pageCountRef.current = pageCount
 
   props.setPageTitle(pdf?.filename || 'PDF')
 
@@ -239,6 +312,38 @@ function Pdf(props: any) {
         if (record.pageCount !== loaded.numPages) {
           db.updatePdfPageCount(id, loaded.numPages).catch(() => {})
         }
+        loaded
+          .getOutline()
+          .then(items => {
+            if (!cancelled) setOutline(flattenOutline(items as any))
+          })
+          .catch(() => {})
+        // Scanned PDFs have no text layer: highlighting and search
+        // cannot work. Check the first pages before saying so.
+        ;(async () => {
+          let chars = 0
+          for (let n = 1; n <= Math.min(3, loaded.numPages); n++) {
+            const pg = await loaded.getPage(n)
+            const content = await pg.getTextContent()
+            chars += content.items.reduce(
+              (sum: number, item: any) => sum + (item.str?.length || 0),
+              0,
+            )
+          }
+          if (!cancelled && chars < 20) setNoTextLayer(true)
+        })().catch(() => {})
+        const workId = record.workRecords?.[0]?._id
+        if (workId) {
+          db.getInfo('work', workId)
+            .then(response => {
+              const work = response.data?.data ?? response.data ?? {}
+              const names = (work.authors || [])
+                .map((a: any) => a?.name)
+                .filter(Boolean)
+              if (!cancelled && names.length) setAuthorLine(names.join(', '))
+            })
+            .catch(() => {})
+        }
       } catch (error: any) {
         if (!cancelled) {
           setLoadError(
@@ -269,7 +374,211 @@ function Pdf(props: any) {
     return () => observer.disconnect()
   }, [doc])
 
-  const cssWidth = Math.max(0, Math.round(containerWidth * zoom))
+  const fitPageWidth = Math.round(
+    Math.min(
+      containerWidth,
+      Math.max(200, window.innerHeight - 190) / placeholderRatio,
+    ),
+  )
+  const baseWidth = fitMode === 'page' ? fitPageWidth : containerWidth
+  const cssWidth = Math.max(0, Math.round(baseWidth * zoom))
+
+  const scrollOffset = useCallback(() => {
+    const toolbar = toolbarRef.current?.offsetHeight || 48
+    return 60 + toolbar + 10
+  }, [])
+
+  const goToPage = useCallback(
+    (page: number, flashRects?: db.PdfRect[]) => {
+      const target = clampPage(page, pageCountRef.current || 1)
+      const element = pagesRef.current?.querySelector(
+        `[data-page="${target}"]`,
+      ) as HTMLElement | null
+      if (element) {
+        const top =
+          element.getBoundingClientRect().top + window.scrollY - scrollOffset()
+        window.scrollTo({ top: Math.max(0, top), behavior: 'auto' })
+      }
+      setCurrentPage(target)
+      if (flashRects?.length) {
+        setFlash({ page: target, rects: flashRects, key: Date.now() })
+      }
+    },
+    [scrollOffset],
+  )
+
+  // Current page follows scroll; position is saved for resume.
+  useEffect(() => {
+    if (!doc) return
+    let frame = 0
+    let saveTimer = 0
+    const onScroll = () => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        const anchor = scrollOffset() + 30
+        let current = 1
+        pagesRef.current
+          ?.querySelectorAll<HTMLElement>('.pdf-page')
+          .forEach(element => {
+            if (element.getBoundingClientRect().top <= anchor) {
+              current = Number(element.dataset.page) || current
+            }
+          })
+        if (current !== currentPageRef.current) setCurrentPage(current)
+        window.clearTimeout(saveTimer)
+        saveTimer = window.setTimeout(() => {
+          try {
+            localStorage.setItem(positionKey(id), serializePosition(current))
+          } catch {}
+        }, 300)
+      })
+    }
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => {
+      window.removeEventListener('scroll', onScroll)
+      cancelAnimationFrame(frame)
+      window.clearTimeout(saveTimer)
+    }
+  }, [doc, id, scrollOffset])
+
+  // Resume where reading stopped.
+  useEffect(() => {
+    if (!doc || cssWidth <= 0 || restoredRef.current) return
+    restoredRef.current = true
+    let saved = 1
+    try {
+      saved = parsePosition(localStorage.getItem(positionKey(id)), pageCount)
+    } catch {}
+    if (saved > 1) {
+      setResumedPage(saved)
+      requestAnimationFrame(() => goToPage(saved))
+    }
+  }, [doc, cssWidth, id, pageCount, goToPage])
+
+  // Zoom keeps the current page anchored under the toolbar.
+  const anchorPageRef = useRef<number | null>(null)
+  useEffect(() => {
+    if (anchorPageRef.current == null || cssWidth <= 0) return
+    const page = anchorPageRef.current
+    anchorPageRef.current = null
+    requestAnimationFrame(() => goToPage(page))
+  }, [cssWidth, goToPage])
+  const applyZoom = useCallback((next: number) => {
+    anchorPageRef.current = currentPageRef.current
+    setZoom(Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, next)))
+  }, [])
+
+  const pageTextItems = useCallback(
+    async (pageNumber: number): Promise<SearchItem[]> => {
+      const cached = textCacheRef.current.get(pageNumber)
+      if (cached) return cached
+      if (!doc) return []
+      const page = await doc.getPage(pageNumber)
+      const viewport = page.getViewport({ scale: 1 })
+      const content = await page.getTextContent()
+      const items: SearchItem[] = []
+      for (const item of content.items as any[]) {
+        if (!item.str) continue
+        const tx = pdfjs.Util.transform(viewport.transform, item.transform)
+        const fontHeight = Math.hypot(tx[2], tx[3]) || item.height || 10
+        items.push({
+          str: item.str,
+          rect: {
+            x: tx[4] / viewport.width,
+            y: (tx[5] - fontHeight) / viewport.height,
+            w: (item.width || 0) / viewport.width,
+            h: fontHeight / viewport.height,
+          },
+        })
+      }
+      textCacheRef.current.set(pageNumber, items)
+      return items
+    },
+    [doc],
+  )
+
+  // Search extracts text in background chunks; matches appear as
+  // they are found and reading never blocks.
+  const runSearch = useCallback(
+    async (query: string) => {
+      const run = ++searchRunRef.current
+      setSearchMatches([])
+      setSearchIndex(0)
+      if (query.trim().length < 2 || !doc) {
+        setSearching(false)
+        return
+      }
+      setSearching(true)
+      const found: SearchMatch[] = []
+      for (let start = 1; start <= pageCount; start += 8) {
+        const batch = await Promise.all(
+          Array.from(
+            { length: Math.min(8, pageCount - start + 1) },
+            (_, i) => pageTextItems(start + i),
+          ),
+        )
+        if (searchRunRef.current !== run) return
+        batch.forEach((items, i) => {
+          found.push(...findMatchesOnPage(start + i, items, query))
+        })
+        setSearchMatches([...found])
+        await new Promise(resolve => setTimeout(resolve, 0))
+      }
+      if (searchRunRef.current === run) setSearching(false)
+    },
+    [doc, pageCount, pageTextItems],
+  )
+
+  const jumpToMatch = useCallback(
+    (index: number) => {
+      if (!searchMatches.length) return
+      const wrapped =
+        ((index % searchMatches.length) + searchMatches.length) %
+        searchMatches.length
+      setSearchIndex(wrapped)
+      const match = searchMatches[wrapped]
+      goToPage(match.page, match.rects)
+    },
+    [searchMatches, goToPage],
+  )
+
+  const openOutlineEntry = useCallback(
+    async (entry: OutlineEntry) => {
+      if (!doc || !entry.dest) return
+      try {
+        const dest =
+          typeof entry.dest === 'string'
+            ? await doc.getDestination(entry.dest)
+            : (entry.dest as any[])
+        if (!dest?.[0]) return
+        const index =
+          typeof dest[0] === 'number'
+            ? dest[0]
+            : await doc.getPageIndex(dest[0])
+        goToPage(index + 1)
+        setPanel('none')
+      } catch {}
+    },
+    [doc, goToPage],
+  )
+
+  const addPageNote = useCallback(async () => {
+    const workId = pdf?.workRecords?.[0]?._id
+    if (!workId) return
+    try {
+      const note = await db.createNoteForWorkPage(
+        workId,
+        currentPageRef.current,
+      )
+      if (note?._id) {
+        showToast({
+          kind: 'success',
+          message: `Note created for page ${currentPageRef.current}.`,
+        })
+        window.open(`/note/${note._id}/edit`, '_blank')
+      }
+    } catch {}
+  }, [pdf])
 
   const flushTake = useCallback(async () => {
     const current = activeRef.current
@@ -540,6 +849,74 @@ function Pdf(props: any) {
     }
   }
 
+  // Paging keys. Typing in any field (take, page box, search,
+  // pill inputs) keeps its keys; Cmd/Ctrl+F is find-in-PDF here.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null
+      const typing =
+        !!target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
+        event.preventDefault()
+        setSearchOpen(true)
+        requestAnimationFrame(() => searchInputRef.current?.select())
+        return
+      }
+      if ((event.metaKey || event.ctrlKey) && ['+', '=', '-', '0'].includes(event.key)) {
+        event.preventDefault()
+        if (event.key === '0') {
+          anchorPageRef.current = currentPageRef.current
+          setFitMode('width')
+          setZoom(1)
+        } else {
+          applyZoom(zoom * (event.key === '-' ? 1 / 1.2 : 1.2))
+        }
+        return
+      }
+      if (typing || event.metaKey || event.ctrlKey || event.altKey) return
+      const page = currentPageRef.current
+      switch (event.key) {
+        case 'ArrowRight':
+        case 'PageDown':
+          event.preventDefault()
+          goToPage(page + 1)
+          break
+        case 'ArrowLeft':
+        case 'PageUp':
+          event.preventDefault()
+          goToPage(page - 1)
+          break
+        case ' ':
+          event.preventDefault()
+          goToPage(page + (event.shiftKey ? -1 : 1))
+          break
+        case 'Home':
+          event.preventDefault()
+          goToPage(1)
+          break
+        case 'End':
+          event.preventDefault()
+          goToPage(pageCountRef.current)
+          break
+        case 'j':
+          window.scrollBy({ top: window.innerHeight * 0.4 })
+          break
+        case 'k':
+          window.scrollBy({ top: -window.innerHeight * 0.4 })
+          break
+        case 'Escape':
+          setPanel('none')
+          setSearchOpen(false)
+          break
+      }
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  })
+
   if (loading && !pdf) return <p className="articles-empty">Loading…</p>
   if (loadError || !pdf) {
     return (
@@ -552,50 +929,310 @@ function Pdf(props: any) {
   const work = pdf.workRecords?.[0]
   return (
     <div className="pdf-reader">
-      <div className="pdf-header">
-        {work ? (
-          <Link className="button compact" to={`/work/${work._id}`}>
-            {work.name || 'Work'}
-          </Link>
+      <div className="pdf-toolbar" ref={toolbarRef}>
+        <div className="pdf-toolbar-row">
+          {work ? (
+            <Link
+              className="button compact"
+              to={`/work/${work._id}`}
+              title="Back to work"
+            >
+              ← Work
+            </Link>
+          ) : null}
+          <span className="pdf-toolbar-title">
+            {work ? (
+              <Link to={`/work/${work._id}`}>{work.name || pdf.filename}</Link>
+            ) : (
+              pdf.filename
+            )}
+            {authorLine ? (
+              <span className="pdf-toolbar-author"> · {authorLine}</span>
+            ) : null}
+          </span>
+          <span className="pdf-pager">
+            <button
+              className="button compact"
+              aria-label="Previous page"
+              disabled={currentPage <= 1}
+              onClick={() => goToPage(currentPage - 1)}
+            >
+              ‹
+            </button>
+            <input
+              className="pdf-page-input"
+              aria-label="Page number"
+              value={pageInput || String(currentPage)}
+              onChange={event => setPageInput(event.target.value)}
+              onFocus={event => event.target.select()}
+              onBlur={() => setPageInput('')}
+              onKeyDown={event => {
+                if (event.key === 'Enter') {
+                  const target = parsePageInput(pageInput, pageCount)
+                  if (target) goToPage(target)
+                  setPageInput('')
+                  ;(event.target as HTMLInputElement).blur()
+                }
+              }}
+            />
+            <span className="pdf-page-total">/ {pageCount || '…'}</span>
+            <button
+              className="button compact"
+              aria-label="Next page"
+              disabled={pageCount > 0 && currentPage >= pageCount}
+              onClick={() => goToPage(currentPage + 1)}
+            >
+              ›
+            </button>
+          </span>
+          <span className="pdf-zoom">
+            <button
+              className="button compact"
+              aria-label="Zoom out"
+              onClick={() => applyZoom(zoom / 1.2)}
+            >
+              −
+            </button>
+            <button
+              className="button compact"
+              title="Fit width"
+              onClick={() => {
+                anchorPageRef.current = currentPageRef.current
+                setFitMode('width')
+                setZoom(1)
+              }}
+            >
+              {Math.round(zoom * 100)}%
+            </button>
+            <button
+              className="button compact"
+              aria-label="Zoom in"
+              onClick={() => applyZoom(zoom * 1.2)}
+            >
+              +
+            </button>
+            <button
+              className={'button compact' + (fitMode === 'page' ? ' pdf-tool-on' : '')}
+              title="Fit whole page"
+              onClick={() => {
+                anchorPageRef.current = currentPageRef.current
+                setFitMode(fitMode === 'page' ? 'width' : 'page')
+                setZoom(1)
+              }}
+            >
+              Fit page
+            </button>
+          </span>
+          <span className="pdf-tools">
+            {outline.length ? (
+              <button
+                className={'button compact' + (panel === 'contents' ? ' pdf-tool-on' : '')}
+                onClick={() =>
+                  setPanel(panel === 'contents' ? 'none' : 'contents')
+                }
+              >
+                Contents
+              </button>
+            ) : null}
+            <button
+              className={'button compact' + (panel === 'highlights' ? ' pdf-tool-on' : '')}
+              onClick={() =>
+                setPanel(panel === 'highlights' ? 'none' : 'highlights')
+              }
+            >
+              Highlights ({highlights.length})
+            </button>
+            <button
+              className={'button compact' + (searchOpen ? ' pdf-tool-on' : '')}
+              onClick={() => {
+                setSearchOpen(!searchOpen)
+                if (!searchOpen) {
+                  requestAnimationFrame(() => searchInputRef.current?.focus())
+                }
+              }}
+            >
+              Find
+            </button>
+            <button
+              className="button compact"
+              title="Create a note for this page"
+              onClick={() => void addPageNote()}
+            >
+              Note on page
+            </button>
+            <a
+              className="button compact"
+              href={db.pdfFileUrl(id)}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Original
+            </a>
+          </span>
+        </div>
+        {searchOpen ? (
+          <div className="pdf-search-row">
+            <input
+              ref={searchInputRef}
+              className="pdf-search-input"
+              placeholder="Find in PDF…"
+              aria-label="Find in PDF"
+              value={searchQuery}
+              onChange={event => {
+                setSearchQuery(event.target.value)
+                void runSearch(event.target.value)
+              }}
+              onKeyDown={event => {
+                if (event.key === 'Enter') {
+                  jumpToMatch(searchIndex + (event.shiftKey ? -1 : 1))
+                } else if (event.key === 'Escape') {
+                  setSearchOpen(false)
+                }
+              }}
+            />
+            <span className="pdf-search-count">
+              {searchQuery.trim().length < 2
+                ? ''
+                : searching
+                  ? `${searchMatches.length} found, searching…`
+                  : searchMatches.length
+                    ? `${searchIndex + 1} of ${searchMatches.length}`
+                    : 'No matches'}
+            </span>
+            <button
+              className="button compact"
+              aria-label="Previous match"
+              disabled={!searchMatches.length}
+              onClick={() => jumpToMatch(searchIndex - 1)}
+            >
+              ↑
+            </button>
+            <button
+              className="button compact"
+              aria-label="Next match"
+              disabled={!searchMatches.length}
+              onClick={() => jumpToMatch(searchIndex + 1)}
+            >
+              ↓
+            </button>
+            <button
+              className="button compact"
+              onClick={() => setSearchOpen(false)}
+            >
+              Close
+            </button>
+          </div>
         ) : null}
-        <span className="pdf-filename" title={pdf.filename}>
-          {pdf.filename}
-        </span>
-        <span className="pdf-page-indicator">
-          {pageCount ? `Page ${currentPage} of ${pageCount}` : 'Opening…'}
-        </span>
-        <span className="pdf-zoom">
-          <button
-            className="button compact"
-            aria-label="Zoom out"
-            onClick={() => setZoom(z => Math.max(MIN_ZOOM, z / 1.2))}
-          >
-            −
-          </button>
-          <button
-            className="button compact"
-            aria-label="Fit width"
-            onClick={() => setZoom(1)}
-          >
-            {Math.round(zoom * 100)}%
-          </button>
-          <button
-            className="button compact"
-            aria-label="Zoom in"
-            onClick={() => setZoom(z => Math.min(MAX_ZOOM, z * 1.2))}
-          >
-            +
-          </button>
-        </span>
-        <a
-          className="button compact"
-          href={db.pdfFileUrl(id)}
-          target="_blank"
-          rel="noreferrer"
-        >
-          Original
-        </a>
+        <div
+          className="pdf-progress"
+          style={{
+            width: pageCount
+              ? `${Math.min(100, (currentPage / pageCount) * 100)}%`
+              : '0%',
+          }}
+        />
       </div>
+
+      {resumedPage > 1 ? (
+        <div className="pdf-notice">
+          Resumed at page {resumedPage}.{' '}
+          <button
+            className="articles-manage-link"
+            onClick={() => {
+              goToPage(1)
+              setResumedPage(0)
+            }}
+          >
+            Start over
+          </button>{' '}
+          <button
+            className="articles-manage-link"
+            onClick={() => setResumedPage(0)}
+          >
+            Dismiss
+          </button>
+        </div>
+      ) : null}
+      {noTextLayer ? (
+        <div className="pdf-notice">
+          This PDF has no text layer (likely a scan), so highlighting and
+          find will not work. Paging and page notes still do.
+        </div>
+      ) : null}
+
+      {panel !== 'none' ? (
+        <aside className="pdf-panel" aria-label={panel}>
+          <div className="pdf-panel-head">
+            <strong>
+              {panel === 'contents'
+                ? 'Contents'
+                : `Highlights (${highlights.length})`}
+            </strong>
+            <button
+              className="button compact"
+              aria-label="Close panel"
+              onClick={() => setPanel('none')}
+            >
+              ×
+            </button>
+          </div>
+          {panel === 'contents' ? (
+            <ul className="pdf-panel-list">
+              {outline.map((entry, i) => (
+                <li key={i}>
+                  <button
+                    className="pdf-panel-item"
+                    style={{ paddingLeft: 10 + entry.depth * 16 }}
+                    onClick={() => void openOutlineEntry(entry)}
+                  >
+                    {entry.title}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : highlights.length === 0 ? (
+            <p className="pdf-panel-empty">
+              No highlights yet. Select text in the PDF and it becomes a
+              highlight and a Note at once.
+            </p>
+          ) : (
+            <ul className="pdf-panel-list">
+              {[...highlights]
+                .sort((a, b) => a.page - b.page)
+                .map(highlight => (
+                  <li key={highlight._id} className="pdf-annotation">
+                    <button
+                      className="pdf-panel-item"
+                      onClick={() =>
+                        goToPage(highlight.page, highlight.rects)
+                      }
+                    >
+                      <span className="pdf-annotation-page">
+                        p. {highlight.page}
+                      </span>{' '}
+                      {highlight.quote.length > 160
+                        ? highlight.quote.slice(0, 160) + '…'
+                        : highlight.quote}
+                      {highlight.take ? (
+                        <span className="pdf-annotation-take">
+                          {highlight.take}
+                        </span>
+                      ) : null}
+                    </button>
+                    {highlight.note ? (
+                      <Link
+                        className="pdf-annotation-note"
+                        to={`/note/${highlight.note}`}
+                      >
+                        Note
+                      </Link>
+                    ) : null}
+                  </li>
+                ))}
+            </ul>
+          )}
+        </aside>
+      ) : null}
 
       <div
         ref={pagesRef}
@@ -613,7 +1250,15 @@ function Pdf(props: any) {
                 cssWidth={cssWidth}
                 placeholderRatio={placeholderRatio}
                 highlights={highlights.filter(h => h.page === pageNumber)}
-                onVisible={setCurrentPage}
+                flashRects={
+                  flash && flash.page === pageNumber ? flash.rects : []
+                }
+                flashKey={flash?.key || 0}
+                searchRects={
+                  searchOpen && searchMatches[searchIndex]?.page === pageNumber
+                    ? searchMatches[searchIndex].rects
+                    : []
+                }
               />
             ))
           : null}

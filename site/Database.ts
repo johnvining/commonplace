@@ -849,6 +849,16 @@ export async function deletePdfHighlight(id: string, highlightId: string) {
   return axios.delete(url_api + 'pdf/' + id + '/highlight/' + highlightId)
 }
 
+// A plain Note on a PDF page: same Note create as elsewhere, with
+// the Work and the page recorded (Note.page is a string field).
+export async function createNoteForWorkPage(workId: string, page: number) {
+  const response = await axios.post(url_api + 'note', {
+    work: workId,
+    page: String(page),
+  })
+  return response.data?._id ? response.data : response.data?.data
+}
+
 // Scoped bookmarklet save token: can save articles via
 // POST /api/article/save and nothing else. Plaintext comes back once,
 // on create/rotate; status never includes it.
