@@ -6,7 +6,7 @@ import * as constants from './constants'
 import Autocomplete from './Autocomplete'
 import NoteList from './NoteList'
 import PileListForItem from './PileListForItem'
-import YearUrlComboSpan from './YearUrlComboSpan'
+import YearSpan from './YearSpan'
 import { useState, useEffect, useRef } from 'react'
 import autosize from 'autosize'
 import WorkCitationSpan from './WorkCitationSpan'
@@ -35,7 +35,7 @@ import {
 } from './TopLevelHeadings'
 import { TopLevelStarButton } from './PinButton'
 import ReadArticleLink from './ReadArticleLink'
-import WorkPdfs from './WorkPdfs'
+import { WorkPdfsList, WorkPdfsAdd } from './WorkPdfs'
 import { togglePinned } from './pinned'
 
 function Work(props: any) {
@@ -65,6 +65,7 @@ function Work(props: any) {
   const [notesRefreshKey, setNotesRefreshKey] = useState(0)
   const [scans, setScans] = useState<any[]>([])
   const [workPdfs, setWorkPdfs] = useState<any[]>([])
+  const [outlet, setOutlet] = useState('')
   const [scansLoaded, setScansLoaded] = useState(false)
   const [searchParams, setSearchParams] = useSearchParams()
   const scanParamHandled = useRef('')
@@ -108,6 +109,7 @@ function Work(props: any) {
       })
       setPiles(work.piles)
       setIdeas(work.ideas ?? [])
+      setOutlet(work.outlet ?? '')
       setNick(nickResponse.data.data.key)
     }).catch((error: any) => {
       if (!isNotFound(error)) return console.error(error)
@@ -155,6 +157,31 @@ function Work(props: any) {
   useEffect(() => {
     if (id) db.recordOpened(db.types.work, id)
   }, [id])
+
+  const loadWorkPdfs = () => {
+    if (!id) return
+    db.listPdfsForWork(id)
+      .then(setWorkPdfs)
+      .catch(() => setWorkPdfs([]))
+  }
+
+  useEffect(loadWorkPdfs, [id])
+
+  const removeWorkPdf = async (pdf: any) => {
+    if (
+      !window.confirm(
+        `Remove ${pdf.filename} from Commonplace? Highlight notes are kept.`,
+      )
+    ) {
+      return
+    }
+    try {
+      await db.deletePdf(pdf._id)
+      setWorkPdfs((prev: any[]) => prev.filter((p: any) => p._id !== pdf._id))
+    } catch {
+      // Toasted by the Database interceptor.
+    }
+  }
 
   // Nick links in the summary are real links to /<nick>, which NickView
   // resolves. A plain click navigates in-app at once (modified clicks open
@@ -383,7 +410,7 @@ function Work(props: any) {
     onRead: () => navigate('/read/' + id),
     onImport: () => setImportMode(!importMode),
     onUploadImages: () =>
-      (document.querySelector('.top-level-toolbar input[type=file]') as HTMLInputElement | null)?.click(),
+      (document.querySelector('.work-add-row input[type=file]') as HTMLInputElement | null)?.click(),
   })
 
   // Ctrl+Enter finishes an import, even while typing in its text box.
@@ -482,210 +509,175 @@ function Work(props: any) {
         </TopLevelFormContainer>
       ) : (
         <>
-          <div className="entity-page-header">
-            <div className="entity-page-header-left">
-              <div className="entity-page-title">
-                <WorkCitationSpan
-                  workTitle={pending.name}
-                  workID={null}
-                  spaceAfter={pending.year || pending.url}
-                />
-                <YearUrlComboSpan year={pending.year} url={pending.url} />
-              </div>
-              {pending.original_name && (
-                <div className="entity-page-byline work-original-name">
-                  {pending.original_name}
-                </div>
-              )}
-              {pending.authors.length > 0 && (
-                <div className="entity-page-byline">
-                  <WorkCitationSpan authors={pending.authors} />
-                </div>
-              )}
-              {pending.editors.length > 0 && (
-                <div className="entity-page-byline work-credit">
-                  Edited by <WorkCitationSpan authors={pending.editors} />
-                </div>
-              )}
-              {pending.translators.length > 0 && (
-                <div className="entity-page-byline work-credit">
-                  Translated by <WorkCitationSpan authors={pending.translators} />
-                </div>
-              )}
-              {nick && (
-                <div className="entity-page-nick">
-                  <ClickToCopyNick nick={nick} />
-                </div>
-              )}
+          <div className="entity-page-header work-page-header">
+            <div className="entity-page-title">
+              <WorkCitationSpan workTitle={pending.name} workID={null} />
             </div>
-            <div className="entity-page-header-right">
-              {editPiles ? (
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '8px',
-                    width: '360px',
-                    maxWidth: '100%',
+            {pending.original_name && (
+              <div className="work-meta-line work-original-name">
+                {pending.original_name}
+              </div>
+            )}
+            {(pending.authors.length > 0 ||
+              pending.editors.length > 0 ||
+              pending.translators.length > 0 ||
+              pending.year ||
+              pending.url ||
+              outlet ||
+              nick) && (
+              <div className="work-meta-line">
+                {pending.authors.length > 0 && (
+                  <span className="work-meta-item">
+                    <WorkCitationSpan authors={pending.authors} />
+                  </span>
+                )}
+                {pending.editors.length > 0 && (
+                  <span className="work-meta-item">
+                    Edited by <WorkCitationSpan authors={pending.editors} />
+                  </span>
+                )}
+                {pending.translators.length > 0 && (
+                  <span className="work-meta-item">
+                    Translated by{' '}
+                    <WorkCitationSpan authors={pending.translators} />
+                  </span>
+                )}
+                {(pending.year || pending.url) && (
+                  <span className="work-meta-item">
+                    {pending.year ? (
+                      pending.url ? (
+                        <a href={pending.url}>
+                          <YearSpan year={pending.year} />
+                        </a>
+                      ) : (
+                        <YearSpan year={pending.year} />
+                      )
+                    ) : (
+                      <a href={pending.url}>link</a>
+                    )}
+                  </span>
+                )}
+                {outlet && <span className="work-meta-item">{outlet}</span>}
+                {nick && (
+                  <span className="work-meta-item work-meta-nick">
+                    <ClickToCopyNick nick={nick} />
+                  </span>
+                )}
+              </div>
+            )}
+            {editPiles ? (
+              <div className="work-pills-edit">
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <PilesPillList
+                    value={piles ?? []}
+                    onAddExisting={(pile) => handleNewPile(pile._id)}
+                    onCreateNew={(name) => handleCreatePileAndAssign(name)}
+                    onRemove={(id) => handlePileRemove(id)}
+                    onExit={() => setEditPiles(false)}
+                    inputId="work-work-pile"
+                    compact
+                  />
+                </div>
+                <TopLevelStandardButton name="Done" shortcut="Esc" onClick={handleFinishEditing} />
+              </div>
+            ) : editIdeas ? (
+              <div className="work-pills-edit">
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <IdeasPillList
+                    value={ideas}
+                    onAddExisting={(idea) => handleNewIdea(idea._id)}
+                    onCreateNew={(name) => handleCreateIdeaAndAssign(name)}
+                    onRemove={(ideaId) => handleIdeaRemove(ideaId)}
+                    onExit={() => setEditIdeas(false)}
+                    inputId="work-idea"
+                  />
+                </div>
+                <TopLevelStandardButton name="Done" shortcut="Esc" onClick={handleFinishEditing} />
+              </div>
+            ) : (
+              <div className="work-pills-line">
+                {piles && piles.length > 0 && (
+                  <PileListForItem piles={piles} allowTabbing={true} />
+                )}
+                {ideas.map((idea: any) => (
+                  <Link to={'/idea/' + idea._id} key={idea._id} tabIndex={-1}>
+                    <button className="idea label">{idea.name}</button>
+                  </Link>
+                ))}
+                <button
+                  className="work-quiet-action"
+                  title="Piles (Ctrl+P)"
+                  aria-keyshortcuts="Ctrl+P"
+                  onClick={() => {
+                    setEdit(false)
+                    setEditIdeas(false)
+                    setEditPiles(true)
                   }}
                 >
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <PilesPillList
-                      value={piles ?? []}
-                      onAddExisting={(pile) => handleNewPile(pile._id)}
-                      onCreateNew={(name) => handleCreatePileAndAssign(name)}
-                      onRemove={(id) => handlePileRemove(id)}
-                      onExit={() => setEditPiles(false)}
-                      inputId="work-work-pile"
-                      compact
-                    />
-                  </div>
-                  <TopLevelStandardButton name="Done" shortcut="Esc" onClick={handleFinishEditing} />
-                </div>
-              ) : editIdeas ? (
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '8px',
-                    width: '360px',
-                    maxWidth: '100%',
+                  Piles
+                </button>
+                <button
+                  className="work-quiet-action"
+                  title="Ideas (Ctrl+T)"
+                  aria-keyshortcuts="Ctrl+T"
+                  onClick={() => {
+                    setEdit(false)
+                    setEditPiles(false)
+                    setEditIdeas(true)
                   }}
                 >
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <IdeasPillList
-                      value={ideas}
-                      onAddExisting={(idea) => handleNewIdea(idea._id)}
-                      onCreateNew={(name) => handleCreateIdeaAndAssign(name)}
-                      onRemove={(ideaId) => handleIdeaRemove(ideaId)}
-                      onExit={() => setEditIdeas(false)}
-                      inputId="work-idea"
-                    />
-                  </div>
-                  <TopLevelStandardButton name="Done" shortcut="Esc" onClick={handleFinishEditing} />
-                </div>
-              ) : (
-                <>
-                  {/* Reading first: article text, PDFs, notes.
-                      One click each, only what exists. */}
-                  <div className="work-reading-row">
-                    <ReadArticleLink workId={id} />
-                    {workPdfs.map((pdf: any) => (
-                      <Link
-                        key={pdf._id}
-                        className="button compact"
-                        to={`/pdf/${pdf._id}`}
-                        title={pdf.filename}
-                      >
-                        {workPdfs.length > 1
-                          ? 'Read PDF: ' + pdf.filename
-                          : 'Read PDF'}
-                      </Link>
-                    ))}
-                    <TopLevelStandardButton
-                      name="Read notes"
-                      shortcut="r"
-                      onClick={() => {
-                        navigate('/read/' + id)
-                      }}
-                    />
-                  </div>
-                  <TopLevelStandardButtonContainer className="top-level-toolbar">
-                    <TopLevelStarButton
-                      type="work"
-                      id={id}
-                      label={pending.name}
-                      href={`/work/${id}`}
-                    />
-                    <TopLevelStandardButton
-                      name="Edit"
-                      shortcut="Ctrl+E"
-                      onClick={() => {
-                        setEdit(true)
-                        setEditPiles(false)
-                        setEditIdeas(false)
-                      }}
-                    />
-                    <TopLevelStandardButton
-                      name="Piles"
-                      shortcut="Ctrl+P"
-                      onClick={() => {
-                        setEdit(false)
-                        setEditIdeas(false)
-                        setEditPiles(true)
-                      }}
-                    />
-                    <TopLevelStandardButton
-                      name="Ideas"
-                      shortcut="Ctrl+T"
-                      onClick={() => {
-                        setEdit(false)
-                        setEditPiles(false)
-                        setEditIdeas(true)
-                      }}
-                    />
-                    <TopLevelStandardButton name="Delete" shortcut="#" onClick={deleteWork} />
-                  </TopLevelStandardButtonContainer>
-                  <TopLevelStandardButtonContainer className="top-level-toolbar">
-                    <TopLevelStandardButton
-                      name="Add Note"
-                      shortcut="Ctrl+N"
-                      onClick={createNoteForWork}
-                    />
-                    <ImageUploader
-                      onImagesUpload={createNotesForWorkFromImages}
-                      allowMultiple={true}
-                      buttonClassName="button left-right"
-                      shortcut="Ctrl+U"
-                    />
-                    <ImageUploader
-                      onImagesUpload={createScanFromImages}
-                      allowMultiple={true}
-                      buttonClassName="button left-right"
-                      label="Scan Pages"
-                      inputId="scanFileUploadInput"
-                    />
-                    <TopLevelStandardButton
-                      name="Import"
-                      shortcut="i"
-                      onClick={() => {
-                        setImportMode(!importMode)
-                      }}
-                    />
-                  </TopLevelStandardButtonContainer>
-                  {scans.filter((s: any) => s.status !== 'done' || s.pendingDrafts > 0)
-                    .length > 0 && (
-                    <div className="scan-batches">
-                      {scans
-                        .filter((s: any) => s.status !== 'done' || s.pendingDrafts > 0)
-                        .map((s: any) => (
-                          <Link key={s._id} to={`/work/${id}/scan/${s._id}`}>
-                            <button className="button label">
-                              Page scan — {s.pendingDrafts ?? 0} draft
-                              {s.pendingDrafts === 1 ? '' : 's'} to review, {s.pageCount ?? 0}{' '}
-                              page{s.pageCount === 1 ? '' : 's'}
-                            </button>
-                          </Link>
-                        ))}
-                    </div>
-                  )}
-                  <WorkPdfs workId={id} onLoad={setWorkPdfs} />
-                  {piles && piles.length > 0 && (
-                    <div className="entity-page-piles">
-                      <PileListForItem piles={piles} allowTabbing={true} />
-                    </div>
-                  )}
-                  {ideas.length > 0 && (
-                    <div className="entity-page-piles">
-                      {ideas.map((idea: any) => (
-                        <Link to={'/idea/' + idea._id} key={idea._id} tabIndex={-1}>
-                          <button className="idea label">{idea.name}</button>
-                        </Link>
-                      ))}
-                    </div>
-                  )}
-                </>
-              )}
+                  Ideas
+                </button>
+              </div>
+            )}
+            <div className="work-action-row">
+              <div className="work-reading-row">
+                <ReadArticleLink workId={id} />
+                {workPdfs.length === 1 && (
+                  <Link
+                    className="button compact"
+                    to={`/pdf/${workPdfs[0]._id}`}
+                    title={workPdfs[0].filename}
+                  >
+                    Read PDF
+                  </Link>
+                )}
+                <TopLevelStandardButton
+                  name="Read notes"
+                  shortcut="r"
+                  onClick={() => {
+                    navigate('/read/' + id)
+                  }}
+                />
+              </div>
+              <div className="work-quiet-actions">
+                <TopLevelStarButton
+                  type="work"
+                  id={id}
+                  label={pending.name}
+                  href={`/work/${id}`}
+                />
+                <button
+                  className="work-quiet-action"
+                  title="Edit (Ctrl+E)"
+                  aria-keyshortcuts="Ctrl+E"
+                  onClick={() => {
+                    setEdit(true)
+                    setEditPiles(false)
+                    setEditIdeas(false)
+                  }}
+                >
+                  Edit
+                </button>
+                <button
+                  className="work-quiet-action"
+                  title="Delete (#)"
+                  aria-keyshortcuts="#"
+                  onClick={deleteWork}
+                >
+                  Delete
+                </button>
+              </div>
             </div>
           </div>
           {(pending.citation_information || pending.summary) && (
@@ -713,6 +705,55 @@ function Work(props: any) {
             <TopLevelStandardButton name="Cancel" shortcut="Esc" position="right" onClick={handleFinishEditing} />
           </TopLevelStandardButtonContainer>
         </div>
+      )}
+      {!edit && (
+        <>
+          <WorkPdfsList pdfs={workPdfs} onRemove={removeWorkPdf} />
+          {scans.filter((s: any) => s.status !== 'done' || s.pendingDrafts > 0)
+            .length > 0 && (
+            <div className="scan-batches">
+              {scans
+                .filter((s: any) => s.status !== 'done' || s.pendingDrafts > 0)
+                .map((s: any) => (
+                  <Link key={s._id} to={`/work/${id}/scan/${s._id}`}>
+                    <button className="button label">
+                      Page scan — {s.pendingDrafts ?? 0} draft
+                      {s.pendingDrafts === 1 ? '' : 's'} to review, {s.pageCount ?? 0}{' '}
+                      page{s.pageCount === 1 ? '' : 's'}
+                    </button>
+                  </Link>
+                ))}
+            </div>
+          )}
+          <div className="work-add-row">
+            <TopLevelStandardButton
+              name="Add Note"
+              shortcut="Ctrl+N"
+              onClick={createNoteForWork}
+            />
+            <ImageUploader
+              onImagesUpload={createNotesForWorkFromImages}
+              allowMultiple={true}
+              buttonClassName="button left-right"
+              shortcut="Ctrl+U"
+            />
+            <ImageUploader
+              onImagesUpload={createScanFromImages}
+              allowMultiple={true}
+              buttonClassName="button left-right"
+              label="Scan Pages"
+              inputId="scanFileUploadInput"
+            />
+            <TopLevelStandardButton
+              name="Import"
+              shortcut="i"
+              onClick={() => {
+                setImportMode(!importMode)
+              }}
+            />
+            <WorkPdfsAdd workId={id} onUploaded={loadWorkPdfs} />
+          </div>
+        </>
       )}
       {importMode ? (
         <TopLevelFormContainer>

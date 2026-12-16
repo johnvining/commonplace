@@ -3242,20 +3242,80 @@ mark.search-highlight {
   font-family: $main_font; font-size: 11px; color: rgba(0, 0, 0, 0.4);
   pointer-events: none;
 }
+// Work page header: title, one meta line, pills, one action row.
+.work-page-header {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+.work-meta-line {
+  font-family: $main_font;
+  font-size: var(--font-size-md);
+  color: var(--muted);
+  line-height: 1.35;
+  .work-meta-item + .work-meta-item::before {
+    content: ' · ';
+  }
+  a { color: inherit; }
+}
+.work-meta-nick { font-size: var(--font-size-sm); }
+.work-pills-line {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  .pile.label, .idea.label { margin: 0; }
+}
+.work-pills-edit {
+  display: flex; align-items: center; gap: 8px;
+  width: 560px; max-width: 100%;
+}
+.work-action-row {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; flex-wrap: wrap; margin-top: 4px;
+  .work-reading-row { margin: 0; }
+}
+.work-quiet-actions {
+  display: flex; align-items: center; gap: 14px;
+  // Star keeps its icon + label, quiet like Edit/Delete beside it.
+  .button {
+    background: none; border: none; box-shadow: none;
+    padding: 2px 0; margin: 0; height: auto;
+    color: var(--muted); font-family: $main_font;
+    font-size: var(--font-size-md);
+    &:hover { color: var(--ink); text-decoration: underline; }
+  }
+}
+.work-quiet-action {
+  background: none; border: none; padding: 2px 0; margin: 0;
+  color: var(--muted); font-family: $main_font;
+  font-size: var(--font-size-md); cursor: pointer;
+  &:hover, &:focus-visible { color: var(--ink); text-decoration: underline; }
+}
+// Add row above the notes list.
+.work-add-row {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  margin: 10px 0;
+  .button { margin: 0; }
+}
 // Work page PDF list + upload.
 .work-pdfs { margin: 10px 0; font-family: $main_font; font-size: var(--font-size-md); }
-.work-pdfs-list { list-style: none; margin: 0 0 8px; padding: 0; }
+.work-pdfs-list { list-style: none; margin: 0; padding: 0; }
 .work-pdfs-row {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
   padding: 4px 0;
   .button { margin: 0; text-decoration: none; }
 }
+.work-pdfs-name {
+  color: var(--ink); text-decoration: none; overflow-wrap: anywhere;
+  &:hover, &:focus-visible { text-decoration: underline; }
+}
 .work-pdfs-meta { color: var(--muted); font-size: var(--font-size-sm); }
+.work-pdfs-remove { margin-left: auto; }
 .work-pdfs-drop {
+  display: inline-flex; align-items: center; gap: 8px;
   border: 1px dashed var(--hairline); border-radius: 6px;
-  padding: 10px 12px; color: var(--muted);
+  padding: 6px 10px; color: var(--muted);
+  font-family: $main_font; font-size: var(--font-size-md);
   &.dragging { border-color: var(--accent); color: var(--ink); }
-  .button { margin: 0 8px 0 0; }
+  .button { margin: 0; }
 }
 
 .pdf-panel-file {

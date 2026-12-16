@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
+import { Link } from 'react-router'
 import * as db from './Database'
 import type { PdfFileRecord } from './Database'
 import { showToast } from './Toast'
@@ -9,33 +10,63 @@ function formatSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
-// PDFs attached to this Work: list, open in the reader, upload by
-// picker or drag-and-drop. Uploading bytes already stored links the
-// existing file instead of duplicating it (server dedupes by hash).
-function WorkPdfs({ workId, onLoad }: { workId: string; onLoad?: (pdfs: PdfFileRecord[]) => void }) {
-  const [pdfs, setPdfs] = useState<PdfFileRecord[]>([])
-  const [loaded, setLoaded] = useState(false)
+// PDFs attached to this Work. The list is the reading picker: each
+// filename row opens the reader. Adding lives in the Work page Add
+// row (WorkPdfsAdd below); Work owns the list state so an upload
+// refreshes the rows.
+export function WorkPdfsList({
+  pdfs,
+  onRemove,
+}: {
+  pdfs: PdfFileRecord[]
+  onRemove: (pdf: PdfFileRecord) => void
+}) {
+  if (pdfs.length === 0) return null
+  return (
+    <div className="work-pdfs">
+      <ul className="work-pdfs-list">
+        {pdfs.map(pdf => (
+          <li key={pdf._id} className="work-pdfs-row">
+            <Link className="work-pdfs-name" to={`/pdf/${pdf._id}`}>
+              {pdf.filename}
+            </Link>
+            <span className="work-pdfs-meta">
+              {[
+                pdf.pageCount ? `${pdf.pageCount} pages` : null,
+                formatSize(pdf.size),
+                pdf.highlightCount
+                  ? `${pdf.highlightCount} highlight${pdf.highlightCount === 1 ? '' : 's'}`
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </span>
+            <button
+              className="work-quiet-action work-pdfs-remove"
+              onClick={() => onRemove(pdf)}
+            >
+              Remove
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+// Add PDF button + drop target for the Work page Add row. Uploading
+// bytes already stored links the existing file instead of
+// duplicating it (server dedupes by hash).
+export function WorkPdfsAdd({
+  workId,
+  onUploaded,
+}: {
+  workId: string
+  onUploaded: () => void
+}) {
   const [uploading, setUploading] = useState(false)
   const [dragging, setDragging] = useState(false)
   const inputRef = useRef<HTMLInputElement | null>(null)
-
-  const load = useCallback(async () => {
-    try {
-      const list = await db.listPdfsForWork(workId)
-      setPdfs(list)
-      onLoad?.(list)
-    } catch {
-      // Toasted by the Database interceptor; empty list is the
-      // failure mode, upload still works.
-      setPdfs([])
-    } finally {
-      setLoaded(true)
-    }
-  }, [workId]) // eslint-disable-line
-
-  useEffect(() => {
-    void load()
-  }, [load])
 
   const upload = async (files: FileList | File[]) => {
     const pdfFiles = Array.from(files).filter(
@@ -58,7 +89,7 @@ function WorkPdfs({ workId, onLoad }: { workId: string; onLoad?: (pdfs: PdfFileR
             : `Added ${file.name}.`,
         })
       }
-      await load()
+      onUploaded()
     } catch {
       // Toasted by the Database interceptor.
     } finally {
@@ -66,87 +97,40 @@ function WorkPdfs({ workId, onLoad }: { workId: string; onLoad?: (pdfs: PdfFileR
     }
   }
 
-  const remove = async (pdf: PdfFileRecord) => {
-    if (
-      !window.confirm(
-        `Remove ${pdf.filename} from Commonplace? Highlight notes are kept.`,
-      )
-    ) {
-      return
-    }
-    try {
-      await db.deletePdf(pdf._id)
-      setPdfs(prev => prev.filter(p => p._id !== pdf._id))
-    } catch {
-      // Toasted by the Database interceptor.
-    }
-  }
-
-  if (!loaded) return null
   return (
-    <div className="work-pdfs">
-      {pdfs.length > 0 ? (
-        <ul className="work-pdfs-list">
-          {pdfs.map(pdf => (
-            <li key={pdf._id} className="work-pdfs-row">
-              <span>{pdf.filename}</span>
-              <span className="work-pdfs-meta">
-                {[
-                  pdf.pageCount ? `${pdf.pageCount} pages` : null,
-                  formatSize(pdf.size),
-                  pdf.highlightCount
-                    ? `${pdf.highlightCount} highlight${pdf.highlightCount === 1 ? '' : 's'}`
-                    : null,
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </span>
-              <button
-                className="button compact"
-                onClick={() => void remove(pdf)}
-              >
-                Remove
-              </button>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      <div
-        className={'work-pdfs-drop' + (dragging ? ' dragging' : '')}
-        onDragOver={event => {
-          event.preventDefault()
-          setDragging(true)
-        }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={event => {
-          event.preventDefault()
-          setDragging(false)
-          void upload(event.dataTransfer.files)
-        }}
+    <span
+      className={'work-pdfs-drop' + (dragging ? ' dragging' : '')}
+      onDragOver={event => {
+        event.preventDefault()
+        setDragging(true)
+      }}
+      onDragLeave={() => setDragging(false)}
+      onDrop={event => {
+        event.preventDefault()
+        setDragging(false)
+        void upload(event.dataTransfer.files)
+      }}
+    >
+      <button
+        className="button compact"
+        disabled={uploading}
+        onClick={() => inputRef.current?.click()}
       >
-        <button
-          className="button compact"
-          disabled={uploading}
-          onClick={() => inputRef.current?.click()}
-        >
-          {uploading ? 'Uploading…' : 'Add PDF'}
-        </button>
-        <span>or drop a PDF here</span>
-        <input
-          ref={inputRef}
-          type="file"
-          accept="application/pdf,.pdf"
-          multiple
-          hidden
-          aria-label="Upload PDF"
-          onChange={event => {
-            if (event.target.files) void upload(event.target.files)
-            event.target.value = ''
-          }}
-        />
-      </div>
-    </div>
+        {uploading ? 'Uploading…' : 'Add PDF'}
+      </button>
+      <span>or drop a PDF here</span>
+      <input
+        ref={inputRef}
+        type="file"
+        accept="application/pdf,.pdf"
+        multiple
+        hidden
+        aria-label="Upload PDF"
+        onChange={event => {
+          if (event.target.files) void upload(event.target.files)
+          event.target.value = ''
+        }}
+      />
+    </span>
   )
 }
-
-export default WorkPdfs

@@ -6588,6 +6588,106 @@ a.grid-link > a {
   pointer-events: none;
 }
 
+.work-page-header {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.work-meta-line {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  font-size: var(--font-size-md);
+  color: var(--muted);
+  line-height: 1.35;
+}
+.work-meta-line .work-meta-item + .work-meta-item::before {
+  content: " · ";
+}
+.work-meta-line a {
+  color: inherit;
+}
+
+.work-meta-nick {
+  font-size: var(--font-size-sm);
+}
+
+.work-pills-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.work-pills-line .pile.label, .work-pills-line .idea.label {
+  margin: 0;
+}
+
+.work-pills-edit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 560px;
+  max-width: 100%;
+}
+
+.work-action-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+.work-action-row .work-reading-row {
+  margin: 0;
+}
+
+.work-quiet-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.work-quiet-actions .button {
+  background: none;
+  border: none;
+  box-shadow: none;
+  padding: 2px 0;
+  margin: 0;
+  height: auto;
+  color: var(--muted);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  font-size: var(--font-size-md);
+}
+.work-quiet-actions .button:hover {
+  color: var(--ink);
+  text-decoration: underline;
+}
+
+.work-quiet-action {
+  background: none;
+  border: none;
+  padding: 2px 0;
+  margin: 0;
+  color: var(--muted);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  font-size: var(--font-size-md);
+  cursor: pointer;
+}
+.work-quiet-action:hover, .work-quiet-action:focus-visible {
+  color: var(--ink);
+  text-decoration: underline;
+}
+
+.work-add-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 10px 0;
+}
+.work-add-row .button {
+  margin: 0;
+}
+
 .work-pdfs {
   margin: 10px 0;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
@@ -6596,7 +6696,7 @@ a.grid-link > a {
 
 .work-pdfs-list {
   list-style: none;
-  margin: 0 0 8px;
+  margin: 0;
   padding: 0;
 }
 
@@ -6612,23 +6712,41 @@ a.grid-link > a {
   text-decoration: none;
 }
 
+.work-pdfs-name {
+  color: var(--ink);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.work-pdfs-name:hover, .work-pdfs-name:focus-visible {
+  text-decoration: underline;
+}
+
 .work-pdfs-meta {
   color: var(--muted);
   font-size: var(--font-size-sm);
 }
 
+.work-pdfs-remove {
+  margin-left: auto;
+}
+
 .work-pdfs-drop {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   border: 1px dashed var(--hairline);
   border-radius: 6px;
-  padding: 10px 12px;
+  padding: 6px 10px;
   color: var(--muted);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  font-size: var(--font-size-md);
 }
 .work-pdfs-drop.dragging {
   border-color: var(--accent);
   color: var(--ink);
 }
 .work-pdfs-drop .button {
-  margin: 0 8px 0 0;
+  margin: 0;
 }
 
 .pdf-panel-file {
