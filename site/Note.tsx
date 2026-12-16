@@ -34,6 +34,7 @@ import { useKeyboardShortcuts, shortcuts } from './KeyboardContext'
 import { togglePinned } from './pinned'
 import PinButton from './PinButton'
 import { NoteButton } from './TopLevelStandardButton'
+import PdfNoteChip from './PdfNoteChip'
 
 // True when the key event came from a text field that isn't part of the
 // note with this id.
@@ -1195,8 +1196,14 @@ class Note extends React.Component<any, any> {
           {note.piles?.length > 0 ||
           note.ideas?.length > 0 ||
           note.people?.length > 0 ||
+          this.props.hasPdf ||
           Object.keys(this.state.linkedNotes).length > 0 ? (
             <div className={'note-full container width-100'}>
+              <PdfNoteChip
+                anchors={this.props.pdfAnchors}
+                hasPdf={this.props.hasPdf}
+                tabIndex={selected ? undefined : -1}
+              />
               {/* In edit_piles mode the PilesPillList below renders the
                   pills with their own × buttons, so we skip the inline
                   PileListForItem row to avoid duplication. */}

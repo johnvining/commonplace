@@ -4,6 +4,7 @@ import * as db from './Database'
 import ClickToCopyNick from './ClickToCopyNick'
 import { authorsWithWorkFallback, joinAuthorNames } from './authorsDisplay'
 import { CompactNoteProps, SelectToggle, imageCountLabel } from './NoteCompactParts'
+import PdfNoteChip from './PdfNoteChip'
 
 class NoteGrid extends React.Component<CompactNoteProps, any> {
   state: any = {}
@@ -50,6 +51,7 @@ class NoteGrid extends React.Component<CompactNoteProps, any> {
             </div>
           </Link>
         </div>
+        <PdfNoteChip anchors={this.props.pdfAnchors} hasPdf={this.props.hasPdf} tabIndex={-1} />
       </div>
     )
   }

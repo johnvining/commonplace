@@ -1,4 +1,5 @@
 import PileName from './PileName'
+import PdfNoteChip, { PdfNoteAnchor } from './PdfNoteChip'
 import circle from 'url:./icons/circle.svg'
 import check_circle from 'url:./icons/check_circle.svg'
 
@@ -15,6 +16,10 @@ export interface CompactNoteProps {
   tabIndex?: number
   markChecked: (index: number) => void
   markShiftChecked: (index: number) => void
+  // Work page only: this Note's PDF anchors, and whether the Work
+  // has a PDF at all (drives the page chip / "not in PDF").
+  pdfAnchors?: PdfNoteAnchor[]
+  hasPdf?: boolean
 }
 
 // The circle that selects a note for multi-select; Shift extends the
@@ -38,9 +43,10 @@ export function imageCountLabel(count: number | undefined) {
   return '[' + count + ' image' + (count == 1 ? '' : 's') + '] '
 }
 
-export function NoteTags({ note, id }: { note: any; id: string }) {
+export function NoteTags({ note, id, pdfAnchors, hasPdf }: { note: any; id: string; pdfAnchors?: PdfNoteAnchor[]; hasPdf?: boolean }) {
   return (
     <>
+      <PdfNoteChip anchors={pdfAnchors} hasPdf={hasPdf} tabIndex={-1} />
       {note.piles?.map((pile: any, idx: any) => (
         <span className="pile" key={'pile-' + id + idx}>
           <PileName name={pile.name} />

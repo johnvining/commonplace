@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import * as pdfjs from 'pdfjs-dist'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 // The worker is NOT bundled by Parcel: its optimizer mangles the
@@ -250,6 +250,8 @@ function PdfPage(props: {
 // same bar as the article reader (take / ideas / piles / undo).
 function Pdf(props: any) {
   const { id = '' } = useParams()
+  // Deep link from a Note's page chip: ?page=N&highlight=<anchorId>
+  const [searchParams] = useSearchParams()
   const [pdf, setPdf] = useState<PdfFileRecord | null>(null)
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null)
   const [pageCount, setPageCount] = useState(0)
@@ -553,10 +555,22 @@ function Pdf(props: any) {
     }
   }, [doc, id, scrollOffset])
 
-  // Resume where reading stopped.
+  // Resume where reading stopped — unless a page chip deep-linked
+  // here, which wins and flashes its mark.
   useEffect(() => {
     if (!doc || cssWidth <= 0 || restoredRef.current) return
     restoredRef.current = true
+    const linkedPage = Number(searchParams.get('page'))
+    if (Number.isFinite(linkedPage) && linkedPage >= 1) {
+      const anchorId = searchParams.get('highlight')
+      const anchor =
+        highlightsRef.current.find(h => String(h._id) === anchorId) ??
+        highlightsRef.current.find(h => h.page === linkedPage)
+      requestAnimationFrame(() =>
+        goToPage(anchor?.page ?? linkedPage, anchor?.rects),
+      )
+      return
+    }
     let saved = 1
     try {
       saved = parsePosition(localStorage.getItem(positionKey(id)), pageCount)
@@ -565,7 +579,7 @@ function Pdf(props: any) {
       setResumedPage(saved)
       requestAnimationFrame(() => goToPage(saved))
     }
-  }, [doc, cssWidth, id, pageCount, goToPage])
+  }, [doc, cssWidth, id, pageCount, goToPage, searchParams])
 
   // Zoom keeps the current page anchored under the toolbar.
   const anchorPageRef = useRef<number | null>(null)
@@ -2042,8 +2056,9 @@ function Pdf(props: any) {
                       <Link
                         className="pdf-annotation-note"
                         to={`/note/${first.note}`}
+                        title="Open this highlight's note"
                       >
-                        Note
+                        Note ↗
                       </Link>
                     ) : null}{' '}
                     <button

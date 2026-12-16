@@ -117,10 +117,10 @@ export async function getNotesPageForEntity(
   filterType: string,
   filterId: string,
   page: number = 1,
-  { reverse = false }: { reverse?: boolean } = {}
+  { reverse = false, pdf }: { reverse?: boolean; pdf?: 'linked' | 'unlinked' } = {}
 ) {
   return axios.get(url_api + filterType + '/' + filterId + '/notes', {
-    params: entityPageParams(page, reverse),
+    params: { ...entityPageParams(page, reverse), ...(pdf ? { pdf } : {}) },
   })
 }
 
