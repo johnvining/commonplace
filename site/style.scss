@@ -2855,22 +2855,176 @@ mark.search-highlight {
   &.selected { color: var(--ink); font-weight: 600; border-bottom-color: var(--accent); }
 }
 .articles-empty { color: var(--muted); font-size: var(--font-size-md); padding: 18px 0; }
-// Listen playlist: unread + audio-ready, played back to back. Bar
-// matches .article-actions; the now-playing row carries the same
-// straight square-cornered accent bar as selected rows elsewhere.
-.articles-playlist-bar {
-  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-  padding: 12px 0; border-bottom: 1px solid var(--hairline);
+// Listen playlist, copied from the iOS Reader app
+// (ReaderPlaylist.swift / ArticleListView.swift banner /
+// ArticleListenBar.swift mini-player): same sizes and tokens.
+// One deliberate deviation: the now-playing row keeps the straight
+// square-cornered accent bar (selected status rule) plus the iOS
+// accent-soft fill.
+.listen-svg { width: 1em; height: 1em; display: block; }
+.listen-svg-fill { width: 100%; height: 100%; display: block; }
+.articles-listen-banner {
+  display: flex; align-items: center; gap: 10px;
+  padding: 9px 0; border-bottom: 1px solid var(--hairline);
   font-family: $main_font;
-  .button { margin: 0; }
 }
-.articles-playlist-meta {
-  font-size: var(--font-size-sm); color: var(--muted); line-height: 1.45;
+.articles-listen-banner-main {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px;
+  background: none; border: none; padding: 0; cursor: pointer; text-align: left;
+  font: inherit; color: var(--ink);
 }
-.articles-row.now-playing {
-  box-shadow: inset 3px 0 0 var(--accent);
+.articles-listen-banner-icon {
+  width: 28px; flex: none; display: flex; justify-content: center;
+  color: var(--accent); font-size: 18px;
+}
+.articles-listen-banner-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.articles-listen-banner-title { font-size: 14px; font-weight: 600; }
+.articles-listen-banner-subtitle {
+  font-size: 12px; color: var(--muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.articles-listen-banner-play {
+  width: 28px; height: 28px; flex: none; padding: 0;
+  background: none; border: none; cursor: pointer; color: var(--accent);
+  &:disabled { color: var(--muted); cursor: default; }
+}
+.articles-listen-banner-chevron { font-size: 12px; font-weight: 600; color: var(--muted); }
+.articles-listen-empty {
+  padding: 24px; font-family: $main_font;
+  h2 {
+    font-family: $reading_font; font-size: 20px; font-weight: 600;
+    color: var(--ink); margin: 10px 0;
+  }
+  p { font-size: 13px; color: var(--muted); margin: 0; max-width: 34em; }
+}
+.articles-listen-empty-icon { font-size: 30px; color: var(--muted); display: block; }
+.articles-listen-summary {
+  display: flex; align-items: center; gap: 12px;
+  padding: 10px 0; font-family: $main_font;
+  .button { margin: 0 0 0 auto; }
+}
+.articles-listen-summary-title { font-size: 15px; font-weight: 600; color: var(--ink); }
+.articles-listen-summary-line { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.articles-listen-playall {
+  display: inline-flex; align-items: center; gap: 6px;
+  .listen-svg { width: 11px; height: 11px; }
+}
+.articles-listen-row {
+  display: flex; align-items: center; gap: 12px;
+  padding: 7px 0; border-bottom: 1px solid var(--hairline);
   border-radius: 0;
-  margin-left: -12px; padding-left: 12px;
+  &.now-playing {
+    background: var(--accent-soft);
+    box-shadow: inset 3px 0 0 var(--accent);
+    border-radius: 0;
+    margin-left: -12px; padding-left: 12px; margin-right: -12px; padding-right: 12px;
+  }
+}
+.articles-listen-row-main {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px;
+  background: none; border: none; padding: 0; cursor: pointer;
+  font: inherit; text-align: left; color: var(--ink);
+}
+.articles-listen-row-number {
+  width: 28px; flex: none; text-align: center;
+  font-family: $main_font; font-size: 13px; font-weight: 500;
+  color: var(--muted); font-variant-numeric: tabular-nums;
+  .listen-svg { width: 15px; height: 15px; margin: 0 auto; color: var(--accent); }
+}
+.articles-listen-row-text {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px;
+}
+.articles-listen-row-title {
+  font-family: $reading_font; font-size: 16px; line-height: 1.35; color: var(--ink);
+  .now-playing & { font-weight: 600; }
+}
+.articles-listen-row-meta {
+  font-family: $main_font; font-size: 12px; color: var(--muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.articles-listen-progress {
+  display: block; height: 3px; max-width: 280px; border-radius: 2px;
+  background: var(--hairline); overflow: hidden;
+  > span { display: block; height: 100%; background: var(--accent); }
+}
+.articles-listen-row-play {
+  width: 24px; height: 24px; flex: none; color: var(--muted);
+  .now-playing & { color: var(--accent); }
+}
+.articles-listen-row-open {
+  width: 32px; height: 32px; flex: none;
+  display: flex; align-items: center; justify-content: center;
+  color: var(--muted); font-size: 16px; text-decoration: none;
+  &:hover { color: var(--ink); }
+}
+// Floating playlist bar (iOS ReaderPlaylistBar): card pinned to the
+// viewport bottom while a playlist player exists.
+.articles-has-playlist-bar { padding-bottom: 190px; }
+.articles-playlist-float {
+  position: fixed; left: 50%; transform: translateX(-50%);
+  bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+  width: min(720px, calc(100vw - 24px)); z-index: 60;
+  background: var(--surface); color: var(--ink);
+  border: 1px solid var(--hairline); border-radius: 12px;
+  padding: 10px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.14);
+  font-family: $main_font;
+}
+.articles-playlist-float-head {
+  display: flex; align-items: center; gap: 8px; margin-bottom: 7px;
+}
+.articles-playlist-float-icon { color: var(--accent); font-size: 14px; flex: none; }
+.articles-playlist-float-text {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px;
+}
+.articles-playlist-float-title {
+  font-size: 13px; font-weight: 600;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.articles-playlist-float-position { font-size: 11px; color: var(--muted); }
+.articles-playlist-float-btn {
+  background: none; border: none; padding: 4px; cursor: pointer;
+  font: inherit; font-size: 15px; color: var(--ink); flex: none;
+}
+// Mini-player transport (iOS ListenMiniPlayer).
+.listen-mini { font-family: $main_font; }
+.listen-mini-status { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+.listen-mini-error { color: var(--danger, #b3261e); }
+.listen-mini-seek {
+  width: 100%; margin: 0; accent-color: var(--ink); display: block;
+}
+.listen-mini-row {
+  position: relative; display: flex; align-items: center;
+  height: 38px; margin-top: 2px;
+}
+.listen-mini-time {
+  font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums;
+}
+.listen-mini-right {
+  margin-left: auto; display: flex; align-items: center; gap: 10px;
+}
+.listen-mini-speed {
+  font-family: $main_font; font-size: 12px; font-weight: 500;
+  background: none; border: none; color: var(--ink); cursor: pointer; padding: 0;
+}
+.listen-mini-transport {
+  position: absolute; left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 12px;
+}
+.listen-mini-btn {
+  background: none; border: none; padding: 2px; cursor: pointer;
+  color: var(--ink); font-size: 16px;
+  &:disabled { opacity: 0.35; cursor: default; }
+}
+.listen-skip-icon { position: relative; display: block; font-size: 17px; }
+.listen-skip-15 {
+  position: absolute; inset: 0; display: flex; align-items: center;
+  justify-content: center; font-size: 7px; font-weight: 600; padding-top: 3px;
+}
+.listen-mini-play {
+  width: 38px; height: 38px; flex: none; border: none; border-radius: 50%;
+  background: var(--ink); color: var(--background-color, var(--surface));
+  display: flex; align-items: center; justify-content: center; cursor: pointer;
+  .listen-svg { width: 14px; height: 14px; }
 }
 .articles-list { list-style: none; margin: 0; padding: 0; }
 .articles-row {
@@ -3031,20 +3185,13 @@ mark.search-highlight {
   text-decoration: none;
 }
 
-// Listen player (server TTS): full-width row inside .article-actions.
+// Listen player (server TTS): iOS mini-player layout, full width
+// inside .article-actions until it pins to the viewport bottom.
 .article-tts-player {
-  flex-basis: 100%; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-  font-family: $main_font; font-size: var(--font-size-sm); color: var(--muted);
+  flex-basis: 100%; font-family: $main_font;
+  font-size: var(--font-size-sm); color: var(--muted);
 }
-.article-tts-seek { flex: 1; min-width: 120px; accent-color: var(--accent); }
-.article-tts-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
-.article-tts-speed {
-  font-family: $main_font; font-size: var(--font-size-sm);
-  background: var(--input-background); color: var(--ink);
-  border: 1px solid var(--hairline); border-radius: 4px; padding: 4px 6px;
-}
-.article-tts-mock, .article-tts-status, .article-tts-cost { color: var(--muted); }
-.article-tts-error { color: var(--danger, #b3261e); flex-basis: 100%; }
+.article-tts-error { color: var(--danger, #b3261e); }
 
 // While playing (or paused mid-article) the player bar pins to the
 // bottom of the viewport: highlight auto-scroll moves down the
@@ -3057,16 +3204,10 @@ mark.search-highlight {
   bottom: calc(12px + env(safe-area-inset-bottom, 0px));
   width: min(720px, calc(100vw - 24px)); z-index: 60;
   background: var(--surface); color: var(--ink);
-  border: 1px solid var(--hairline); border-radius: 10px;
-  padding: 10px 14px; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+  border: 1px solid var(--hairline); border-radius: 12px;
+  padding: 10px 14px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.14);
 }
-.article:has(.article-tts-player-sticky) { padding-bottom: 120px; }
-@media (max-width: 640px) {
-  .article-tts-player-sticky { gap: 8px; padding: 8px 10px; }
-  .article-tts-player-sticky .article-tts-seek {
-    flex-basis: 100%; order: 10; min-width: 0;
-  }
-}
+.article:has(.article-tts-player-sticky) { padding-bottom: 150px; }
 // Current spoken word. Distinct from saved-highlight marks.
 .article-body mark.tts-current {
   background: var(--accent); color: var(--background-color);

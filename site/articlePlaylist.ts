@@ -41,3 +41,66 @@ export function playlistStartSeconds(item: PlaylistItem): number {
   if (duration && position >= duration - 5) return 0
   return position
 }
+
+// iOS parity (ReaderPlaylist.swift / Article.swift): duration label,
+// listening fraction, previous/next rules, queue merge that never
+// drops the playing article.
+export function audioDurationLabel(seconds?: number | null): string | null {
+  if (!seconds || !Number.isFinite(seconds) || seconds <= 0) return null
+  const minutes = Math.max(1, Math.round(seconds / 60))
+  if (minutes < 60) return `${minutes} min`
+  const hours = Math.floor(minutes / 60)
+  const rest = minutes % 60
+  return rest ? `${hours} hr ${rest} min` : `${hours} hr`
+}
+
+export function listeningFraction(
+  item: PlaylistItem,
+  live?: { id: string | null; currentTime: number; duration: number },
+): number | null {
+  if (live && live.id === item._id && live.duration > 0) {
+    return Math.min(1, Math.max(0, live.currentTime / live.duration))
+  }
+  const duration = item.tts?.durationSeconds
+  const position = item.tts?.positionSeconds
+  if (!duration || duration <= 0 || position == null) return null
+  return Math.min(1, Math.max(0, position / duration))
+}
+
+export function playlistIndex(items: PlaylistItem[], currentId: string | null): number {
+  return items.findIndex((a) => a._id === currentId)
+}
+
+export function canGoPrevious(index: number, currentTime: number): boolean {
+  return index > 0 || currentTime > 3
+}
+
+export function canGoNext(items: PlaylistItem[], index: number): boolean {
+  return index >= 0 && index + 1 < items.length
+}
+
+// Previous: restart when more than 3s in, else previous article.
+// Returns 'restart', an index, or -1 for no-op.
+export function previousAction(
+  items: PlaylistItem[],
+  currentId: string | null,
+  currentTime: number,
+): 'restart' | number {
+  if (currentTime > 3) return 'restart'
+  const index = playlistIndex(items, currentId)
+  return index > 0 ? index - 1 : -1
+}
+
+// Fresh eligible list, but keep the playing article (at its old
+// position) if it fell out of the list.
+export function mergePlaylistQueue<T extends PlaylistItem>(
+  eligible: T[],
+  current: T | null,
+  currentIndex: number,
+): T[] {
+  if (!current) return eligible
+  if (eligible.some((a) => a._id === current._id)) return eligible
+  const merged = [...eligible]
+  merged.splice(Math.min(Math.max(currentIndex, 0), merged.length), 0, current)
+  return merged
+}
