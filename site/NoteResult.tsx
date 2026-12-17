@@ -81,9 +81,19 @@ class NoteResult extends React.PureComponent<any> {
       }
     }
 
+    // Full preview on hover (see .note-hover-preview): the row itself
+    // stays one line, so the untruncated title and text live here.
+    // The take is the reader's own comment, shown apart from the text
+    // the way the note page shows it.
+    const previewText = note.text?.length ? note.text : null
+    const previewTake =
+      note.take?.length && note.take !== previewText ? note.take : null
+    const opened = wornTitle(note.openCount)
+    const hasPreview = hasAttribution || title || previewText || previewTake
+
     return (
       <Link to={`/note/${note._id}`} key={'note-list-' + note._id} data-note-id={note._id}>
-        <div className={'result-box' + wornClass(note.openCount)} title={wornTitle(note.openCount)}>
+        <div className={'result-box' + wornClass(note.openCount)}>
           <div className="result-box header">
             <img src={note_img} />
             <span className="truncate">
@@ -120,6 +130,29 @@ class NoteResult extends React.PureComponent<any> {
               {ideas.map((i: any) => (
                 <span key={i._id} className="idea">{i.name}</span>
               ))}
+            </div>
+          ) : null}
+          {hasPreview ? (
+            <div className="note-hover-preview" aria-hidden="true">
+              {hasAttribution ? (
+                <div className="note-hover-preview-citation">
+                  <WorkCitationSpan
+                    authors={authors}
+                    workTitle={workTitle}
+                    workID={workID}
+                    spaceAfter={false}
+                    plain={true}
+                  />
+                </div>
+              ) : null}
+              {title ? <div className="note-hover-preview-title">{title}</div> : null}
+              {previewText ? (
+                <div className="note-hover-preview-text">{previewText}</div>
+              ) : null}
+              {previewTake ? (
+                <div className="note-hover-preview-take">{previewTake}</div>
+              ) : null}
+              {opened ? <div className="note-hover-preview-meta">{opened}</div> : null}
             </div>
           ) : null}
         </div>

@@ -1096,6 +1096,7 @@ div.note-slim.button {
 // ---- Result rows (search, piles list, works on a pile) -----------------------------
 
 .result-box {
+  position: relative;
   margin: 0;
   padding: 7px 8px;
   border-radius: 0;
@@ -1147,6 +1148,94 @@ div.note-slim.button {
       background: var(--accent-soft);
     }
   }
+}
+
+// Full note preview on hover over a note result row: the row stays one
+// line and the untruncated citation, title and text show in a panel
+// under it, aligned with the row text. A short delay keeps it from
+// flashing while the pointer crosses rows on the way somewhere else;
+// keyboard focus on the row shows it at once. Long text scrolls
+// inside the panel. Hovering the pin star hides it, so starring a
+// row is not done through the preview.
+.note-hover-preview {
+  position: absolute;
+  left: 25px;
+  top: calc(100% - 1px);
+  width: min(560px, calc(100vw - 64px));
+  max-height: min(60vh, 520px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 3px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
+  padding: 10px 12px;
+  z-index: 1000;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity 0.12s ease 0.35s,
+    visibility 0s linear 0.47s;
+}
+
+.result-box:hover .note-hover-preview,
+a:focus-visible .note-hover-preview {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+a:focus-visible .note-hover-preview {
+  transition-delay: 0s;
+}
+
+.result-box:has(.pin-button:hover) .note-hover-preview {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition-delay: 0s;
+}
+
+.note-hover-preview-citation {
+  font-size: var(--font-size-sm);
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+.note-hover-preview-title {
+  font-size: var(--font-size-xl);
+  font-weight: 600;
+  line-height: 1.35;
+  margin-bottom: 6px;
+}
+
+.note-hover-preview-text {
+  font-family: $reading_font;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+.note-hover-preview-take {
+  font-family: $reading_font;
+  font-size: 14px;
+  font-style: italic;
+  line-height: 1.5;
+  color: var(--muted);
+  border-left: 2px solid var(--hairline);
+  padding-left: 10px;
+  margin-top: 8px;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+.note-hover-preview-meta {
+  font-size: var(--font-size-sm);
+  color: var(--faint);
+  margin-top: 8px;
 }
 
 mark.search-highlight {
