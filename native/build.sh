@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build Commonplace with every cache and build folder inside ios/.
+# Build Commonplace with every cache and build folder inside native/.
 #
 # Why: Muse's sandbox can write inside the project without asking,
 # but the default Xcode/SwiftPM folders under ~/Library cannot. Keeping

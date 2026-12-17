@@ -21,7 +21,7 @@ First vertical slice: **notes-home, note-detail, quickbar**.
 | 0 | Existing gates | `scripts/parity-check.sh` |
 | 1 | Deterministic seed + golden fixtures | `cd server && npm run build && node scripts/parity-seed.mjs --serve` |
 | 2 | Web shots + interactions (Playwright) | `cd site && npx playwright test` |
-| 3 | Native shots + workflows (XCUITest) | `xcodebuild test -project ios/Commonplace.xcodeproj -scheme ParityMac -destination 'platform=macOS'` |
+| 3 | Native shots + workflows (XCUITest) | `xcodebuild test -project native/Commonplace.xcodeproj -scheme ParityMac -destination 'platform=macOS'` |
 | 4 | Pixel diff | `node parity/diff.mjs` |
 | 5 | Keyboard probe | `KeyboardProbeTests` (in the XCUITest run) → `keyboard-results-<platform>` attachment |
 | 6 | Result files + workflow gate | `node parity/emit-result.mjs …`, then `node scripts/check-workflows.mjs` |
@@ -49,7 +49,7 @@ every shot: the top-bar timer readout and date/elapsed text
 ## Native (XCUITest)
 
 Targets: `CommonplaceUITests` (iOS app) and
-`CommonplaceMacUITests` (Mac app), sharing `ios/UITests/`
+`CommonplaceMacUITests` (Mac app), sharing `native/UITests/`
 (ParityScreenshots / WorkflowTests / KeyboardProbeTests).
 Schemes: `ParityIOS`, `ParityMac` (shared, with
 `PARITY_API_URL` / `PARITY_PLATFORM` env). The app launches
@@ -62,8 +62,8 @@ with the U0 seams: `-UITesting -UITestServerURL <api>
 # the runner ("…is damaged"). First host run also needs TCC
 # Accessibility/Input Monitoring for the hosting terminal (or run
 # once from Xcode) — without it the runner hangs before connecting.
-xcodebuild test -project ios/Commonplace.xcodeproj -scheme ParityMac \
-  -destination 'platform=macOS' -derivedDataPath ios/DerivedData \
+xcodebuild test -project native/Commonplace.xcodeproj -scheme ParityMac \
+  -destination 'platform=macOS' -derivedDataPath native/DerivedData \
   -resultBundlePath /tmp/parity-mac.xcresult \
   CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY="-"
 

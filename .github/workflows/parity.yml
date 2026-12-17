@@ -29,10 +29,10 @@ jobs:
         run: |
           (cd server && npm run build && npm test)
           (cd site && npm run typecheck && npm test)
-          ios/build.sh test
+          native/build.sh test
 
       - name: Native builds
-        run: ios/build.sh all
+        run: native/build.sh all
 
       - name: Layer 2 — Playwright first slice (web vs seed)
         run: |
@@ -42,9 +42,9 @@ jobs:
       - name: Layer 3 — Mac UI tests compile
         run: |
           xcodebuild build-for-testing \
-            -project ios/Commonplace.xcodeproj -scheme ParityMac \
+            -project native/Commonplace.xcodeproj -scheme ParityMac \
             -destination 'platform=macOS' \
-            -derivedDataPath ios/DerivedData CODE_SIGNING_ALLOWED=NO
+            -derivedDataPath native/DerivedData CODE_SIGNING_ALLOWED=NO
 
       - name: Layer 4 — pixel diff over available shots
         run: node parity/diff.mjs

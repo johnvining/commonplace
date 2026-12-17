@@ -16,8 +16,8 @@ step() { printf '\n=== %s ===\n' "$1"; }
 step "iOS privacy declarations"
 # Camera capture (document scanner + photo notes) terminates at
 # runtime without this key, and no build or unit test catches it.
-if ! /usr/libexec/PlistBuddy -c 'Print :NSCameraUsageDescription' ios/Commonplace-Info.plist >/dev/null 2>&1; then
-  echo "FAIL: NSCameraUsageDescription missing from ios/Commonplace-Info.plist"
+if ! /usr/libexec/PlistBuddy -c 'Print :NSCameraUsageDescription' native/Commonplace-Info.plist >/dev/null 2>&1; then
+  echo "FAIL: NSCameraUsageDescription missing from native/Commonplace-Info.plist"
   exit 1
 fi
 
@@ -30,10 +30,10 @@ step "site typecheck (site/ npm run typecheck)"
 step "site tests (site/ npm test)"
 (cd site && npm test)
 
-step "ios kit tests (ios/build.sh test)"
-ios/build.sh test
+step "native kit tests (native/build.sh test)"
+native/build.sh test
 
-step "ios builds (ios/build.sh all)"
-ios/build.sh all
+step "native builds (native/build.sh all)"
+native/build.sh all
 
 printf '\nparity-check: all gates green\n'

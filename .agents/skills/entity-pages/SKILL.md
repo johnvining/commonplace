@@ -6,7 +6,7 @@ description: Build and review Commonplace pages in the iOS/macOS apps so they ma
 # Entity Pages
 
 Use this skill whenever creating or changing a page or shared control
-in `ios/Sources/CommonplaceApp/`.
+in `native/Sources/CommonplaceApp/`.
 
 The website (`site/`, especially `site/_minimal.scss`, `site/Note.tsx`,
 `site/Author.tsx`, `site/Work.tsx`, `site/Idea.tsx`, `site/Pile.tsx`,
@@ -60,7 +60,7 @@ shared components, never a per-page reinvention.
 
 ## Verify before calling it done
 
-1. Build: `ios/build.sh mac` and `ios/build.sh ios` both succeed.
+1. Build: `native/build.sh mac` and `native/build.sh ios` both succeed.
 2. Open the same item in the running Mac app and on the website and
    compare: header alignment, headings, row composition, colours,
    separators — in BOTH themes.

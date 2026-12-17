@@ -207,7 +207,7 @@ and note marks). Resume position saves every 10s, on pause, and on
 unmount; reopening resumes. Failed renders show the server error and
 a Retry button.
 
-### iOS (`ios/Sources/CommonplaceApp/ArticleListenPlayer.swift`)
+### iOS (`native/Sources/CommonplaceApp/ArticleListenPlayer.swift`)
 
 There is **no Read Later article screen in the iOS tree yet**
 (`ReadView.swift` is the work-notes page), so this is the
@@ -335,7 +335,7 @@ the ElevenLabs render (~2–4¢).
 New: `server/src/utils/tts.ts`,
 `server/src/resources/article/articleTts.controllers.ts`,
 `server/test/articleTts.test.js`, `site/ArticleListen.tsx`,
-`ios/Sources/CommonplaceApp/ArticleListenPlayer.swift`,
+`native/Sources/CommonplaceApp/ArticleListenPlayer.swift`,
 `README-TTS.md` (this file).
 
 Modified: `server/src/resources/article/article.model.ts` (tts
@@ -343,9 +343,9 @@ subdoc), `article.router.ts` (tts routes), `article.controllers.ts`
 (export helpers, sanitize tts in serialize), `site/Article.tsx`
 (Listen player replaces speechSynthesis v0), `site/Database.ts`
 (TTS API + types), `site/style.scss` + `style.css`/`style.css.map`
-(player styles), `ios/Sources/CommonplaceKit/APIClient.swift` (TTS
-client), `ios/Commonplace-Info.plist` (audio background mode),
-`ios/Commonplace.xcodeproj/project.pbxproj` (new file in both
+(player styles), `native/Sources/CommonplaceKit/APIClient.swift` (TTS
+client), `native/Commonplace-Info.plist` (audio background mode),
+`native/Commonplace.xcodeproj/project.pbxproj` (new file in both
 targets), `docker-compose.yml` (tts-cache volume + ElevenLabs env
 passthrough), `.gitignore` (tts-cache, `.env`).
 

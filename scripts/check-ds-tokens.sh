@@ -17,7 +17,7 @@
 # as their owning components are rebuilt (U2+).
 set -u
 cd "$(dirname "$0")/.." || exit 2
-SRC="ios/Sources/CommonplaceApp"
+SRC="native/Sources/CommonplaceApp"
 fail=0
 
 check() { # description, extended-regex
@@ -153,7 +153,7 @@ if [ -n "$u12_hits" ]; then
     echo "$u12_hits"
     fail=1
 fi
-u12_widget=$(grep -rn '_ = try? await URLSession.shared.data' ios/Widgets/CommonplaceWidgets.swift || true)
+u12_widget=$(grep -rn '_ = try? await URLSession.shared.data' native/Widgets/CommonplaceWidgets.swift || true)
 if [ -n "$u12_widget" ]; then
     echo "FAIL: widget shows running without checking the PUT (U12: widget honesty)"
     echo "$u12_widget"

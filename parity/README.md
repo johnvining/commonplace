@@ -24,7 +24,7 @@ cd server && node scripts/parity-seed.mjs --serve --port 3210               # ot
 Login: `commonplace` / `testpass`. The database is in-memory and vanishes
 when the process exits. Point the native apps at it with the launch
 arguments `-UITesting -UITestServerURL http://localhost:3000/api`
-(see `ios/Sources/CommonplaceApp/UITestSupport.swift`).
+(see `native/Sources/CommonplaceApp/UITestSupport.swift`).
 
 ## What's seeded (stable keys in `fixtures.json`)
 
@@ -49,7 +49,7 @@ OpenAI key is blank during seeding, so no embedding/OCR work runs.
 - `server/test/paritySeed.test.js` — seeds in-process (via `setup.js`) and
   asserts the dataset + export shapes.
 - `site/test/parityFixtures.test.tsx` — reads the committed files.
-- `ios/Tests/CommonplaceKitTests/ParityFixtureDecodingTests.swift` —
+- `native/Tests/CommonplaceKitTests/ParityFixtureDecodingTests.swift` —
   decodes every golden payload into the Kit models.
 
 If an API shape changes deliberately, regenerate and update the asserting

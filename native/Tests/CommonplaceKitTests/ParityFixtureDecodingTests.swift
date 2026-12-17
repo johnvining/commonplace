@@ -8,11 +8,11 @@ import XCTest
 /// site/test/parityFixtures.test.tsx is the web half.
 final class ParityFixtureDecodingTests: XCTestCase {
     private func goldenData(_ name: String) throws -> Data {
-        // ios/Tests/CommonplaceKitTests/<this file> -> repo root -> parity/golden
+        // native/Tests/CommonplaceKitTests/<this file> -> repo root -> parity/golden
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent() // CommonplaceKitTests
             .deletingLastPathComponent() // Tests
-            .deletingLastPathComponent() // ios
+            .deletingLastPathComponent() // native
             .deletingLastPathComponent() // repo root
         let url = root.appendingPathComponent("parity/golden/\(name)")
         return try Data(contentsOf: url)

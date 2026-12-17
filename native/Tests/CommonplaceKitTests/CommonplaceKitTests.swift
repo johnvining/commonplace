@@ -570,7 +570,7 @@ final class KeyboardResolverTests: XCTestCase {
             .deletingLastPathComponent() // drop the file name
             .deletingLastPathComponent() // CommonplaceKitTests/
             .deletingLastPathComponent() // Tests/
-            .deletingLastPathComponent() // ios/ -> repo root
+            .deletingLastPathComponent() // native/ -> repo root
         let data = try Data(contentsOf: root.appendingPathComponent("shortcuts.json"))
         let registry = try JSONDecoder().decode(RegistryFile.self, from: data)
 

@@ -22,9 +22,9 @@ only be ticked when its unit below passes its validation gate.
 - Web behavior: `site/Note.tsx`, `site/NoteList.tsx`,
   `site/KeyboardContext.tsx`, `site/App.tsx`, `site/Database.ts`,
   plus the page named in each unit.
-- Native home: `ios/Sources/CommonplaceApp/` (views),
-  `ios/Sources/CommonplaceKit/` (models, API client, time/timer).
-- Build gates that exist today: `ios/build.sh mac|ios|all|test`,
+- Native home: `native/Sources/CommonplaceApp/` (views),
+  `native/Sources/CommonplaceKit/` (models, API client, time/timer).
+- Build gates that exist today: `native/build.sh mac|ios|all|test`,
   site typecheck + vitest, server `npm test`.
 
 Already done before this plan (do not redo): DS light/dark hexes match
@@ -304,7 +304,7 @@ construction; the U4/U15 probe asserts exactly one effect per key.
 
 ## 3. Implementation units (in order; each its own small commits)
 
-Every unit ends with: builds green (`ios/build.sh all` unless noted),
+Every unit ends with: builds green (`native/build.sh all` unless noted),
 its validation gate below, and small separate commits. Server code
 is never touched; if a unit ever must read (not change) server code
 to confirm a contract, that reading is noted in the commit message.
@@ -320,7 +320,7 @@ to confirm a contract, that reading is noted in the commit message.
   Outputs `parity/fixtures.json` + `parity/golden/*.json` consumed by
   vitest and XCTest decoding tests.
 - `scripts/parity-check.sh`: server `npm test`; site typecheck +
-  test; `ios/build.sh test && ios/build.sh all`.
+  test; `native/build.sh test && native/build.sh all`.
 - Test-only app seams: launch args `-UITesting`, `-UITestServerURL`,
   `-UITestTheme`, fixed locale, animations off; accessibility
   identifiers on interactive elements (note.row, star.button,
@@ -621,7 +621,7 @@ workflow in `WORKFLOWS.md` gets artifacts: web / mac / ios /
 ipad-compact / ipad-regular × light / dark.
 
 - **Layer 0**: existing gates wired into `scripts/parity-check.sh`
-  (server tests, site typecheck+tests, `ios/build.sh test && all`).
+  (server tests, site typecheck+tests, `native/build.sh test && all`).
 - **Layer 1**: deterministic seed + golden API fixtures (U0).
 - **Layer 2**: Playwright web screenshots + one interaction spec
   per workflow (the executable spec native tests mirror).
