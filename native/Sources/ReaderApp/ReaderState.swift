@@ -104,6 +104,7 @@ final class ReaderState: ObservableObject {
     /// survive leaving the article, backgrounding, and relaunch.
     struct PendingReaderProgress: Codable, Equatable {
         var progress: Double
+        var anchorText: String?
         var savedAt: Date
         var serverURL: String
     }
@@ -117,18 +118,22 @@ final class ReaderState: ObservableObject {
         return pending
     }
 
-    func recordReaderProgress(articleId: String, progress: Double, force: Bool = false) {
+    func recordReaderProgress(
+        articleId: String, progress: Double, anchorText: String? = nil, force: Bool = false
+    ) {
         let clamped = min(1, max(0, progress))
         var all = loadPendingReaderProgress()
         if !force, let existing = all[articleId],
            existing.serverURL == serverURLString,
            abs(existing.progress - clamped) < 0.001,
+           existing.anchorText == anchorText,
            Date().timeIntervalSince(existing.savedAt) < 0.5 {
             scheduleReaderProgressSync()
             return
         }
         all[articleId] = PendingReaderProgress(
-            progress: clamped, savedAt: Date(), serverURL: serverURLString)
+            progress: clamped, anchorText: anchorText,
+            savedAt: Date(), serverURL: serverURLString)
         savePendingReaderProgress(all)
         scheduleReaderProgressSync()
     }
@@ -173,17 +178,31 @@ final class ReaderState: ObservableObject {
             for (articleId, snapshot) in pending {
                 if Task.isCancelled { return }
                 do {
-                    let updated = try await client.updateArticleProgress(
-                        id: articleId, progress: snapshot.progress)
-                    guard let saved = updated.progress,
-                          abs(saved - snapshot.progress) < 0.001 else {
-                        failed = true
-                        break
+                    do {
+                        _ = try await client.updateArticlePosition(
+                            id: articleId,
+                            .init(
+                                source: "read", updatedAt: snapshot.savedAt,
+                                anchorText: snapshot.anchorText,
+                                progress: snapshot.progress))
+                    } catch {
+                        // Older server: the legacy write still lands
+                        // through the same server-side position path
+                        // when available there.
+                        let updated = try await client.updateArticleProgress(
+                            id: articleId, progress: snapshot.progress)
+                        guard let saved = updated.progress,
+                              abs(saved - snapshot.progress) < 0.001 else {
+                            failed = true
+                            break
+                        }
                     }
                     var all = loadPendingReaderProgress()
                     // A newer scroll may have replaced this value
                     // while the request was in flight; only clear
-                    // the exact snapshot the server acknowledged.
+                    // the exact snapshot the server resolved. A
+                    // stale-write refusal is also terminal: the
+                    // server's newer spot wins on next open.
                     if all[articleId] == snapshot {
                         all[articleId] = nil
                         savePendingReaderProgress(all)

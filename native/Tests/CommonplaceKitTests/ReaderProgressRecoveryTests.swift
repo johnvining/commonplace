@@ -38,6 +38,32 @@ final class ReaderProgressRecoveryTests: XCTestCase {
             0)
     }
 
+    func testAnchorSearchNormalizesWhitespaceAndUsesNearestRepeat() {
+        let body = "Opening words.\n\nRepeated paragraph starts here.\n\nMiddle.\n\nRepeated   paragraph\nstarts here."
+        XCTAssertEqual(
+            ArticlePositionSync.findAnchorOffset(
+                in: body, anchorText: "Repeated paragraph starts here.", hintProgress: 0.9),
+            (body as NSString).range(of: "Repeated   paragraph").location)
+        XCTAssertNil(ArticlePositionSync.findAnchorOffset(
+            in: body, anchorText: "Missing text", hintProgress: 0.5))
+    }
+
+    func testTopAnchorAndFractionFromAnchor() {
+        let body = "First paragraph is here.\n\nSecond paragraph carries the reading spot onward.\n\nThird."
+        XCTAssertEqual(
+            ArticlePositionSync.topAnchorText(in: body, progress: 0.45),
+            "Second paragraph carries the reading spot onward.")
+        XCTAssertEqual(
+            ArticlePositionSync.fraction(
+                in: body, anchorText: "Second paragraph carries", fallbackProgress: 0.1),
+            Double((body as NSString).range(of: "Second").location) / Double(body.count),
+            accuracy: 0.0001)
+        XCTAssertEqual(
+            ArticlePositionSync.fraction(
+                in: body, anchorText: "Missing", fallbackProgress: 0.25),
+            0.25)
+    }
+
     func testFractionClampsToScrollableSpan() {
         XCTAssertEqual(
             ReaderProgressRecovery.fraction(

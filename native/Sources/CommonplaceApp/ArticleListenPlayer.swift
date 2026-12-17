@@ -118,6 +118,10 @@ final class ArticleListenPlayer: ObservableObject {
     private var wantPlayAt: Double?
     private var alignmentForChunksReady = -1
     private var lastPositionSave = Date.distantPast
+    /// Stamp of the last listening activity this player reported
+    /// or adopted. A canonical position newer than this is where
+    /// the next play press starts.
+    private var lastListenActivityAt: Date?
     private var remoteCommandsInstalled = false
     private var didNotifyFinished = false
     private static weak var activePlayer: ArticleListenPlayer?
@@ -154,6 +158,12 @@ final class ArticleListenPlayer: ObservableObject {
         do {
             let status = try await client.articleTts(id: articleId)
             apply(status)
+            if let position = try? await client.articlePosition(id: articleId) {
+                lastListenActivityAt = position.updatedAt
+                if let seconds = position.positionSeconds, seconds > 0 {
+                    resumePosition = seconds
+                }
+            }
             if status.status == "ready" || !chunks.isEmpty {
                 phase = .ready
                 await refreshAlignment(status)
@@ -179,16 +189,24 @@ final class ArticleListenPlayer: ObservableObject {
             togglePlayPause()
             return
         }
+        if let fresh = await freshStartSeconds() {
+            resumePosition = fresh
+            currentTime = fresh
+        }
         if phase == .ready, player != nil {
+            let start = playbackStartSeconds(currentTime > 0 ? currentTime : resumePosition)
+            if abs(start - currentTime) > 0.5 {
+                seek(to: start, report: false)
+            }
             play()
             return
         }
         if status == "queued" || status == "rendering" {
-            wantPlayAt = min(resumePosition, renderedSeconds)
+            wantPlayAt = min(playbackStartSeconds(resumePosition), renderedSeconds)
             if renderedSeconds > (wantPlayAt ?? 0) {
                 let at = wantPlayAt ?? 0
                 wantPlayAt = nil
-                seek(to: at)
+                seek(to: at, report: false)
                 play()
             } else {
                 isWaiting = true
@@ -197,7 +215,7 @@ final class ArticleListenPlayer: ObservableObject {
             return
         }
         phase = .rendering
-        wantPlayAt = resumePosition > 5 ? resumePosition : 0
+        wantPlayAt = playbackStartSeconds(resumePosition)
         isWaiting = true
         do {
             let status = try await client.startArticleTts(id: articleId)
@@ -226,15 +244,56 @@ final class ArticleListenPlayer: ObservableObject {
             isWaiting = false
             return
         }
-        guard let player else {
+        guard player != nil else {
             Task { await listen() }
             return
         }
         if isPlaying {
             pause()
         } else {
-            play()
+            resumePlayback()
         }
+    }
+
+    /// Start after adopting any canonical position stamped newer
+    /// than this player's last listening activity. Used by play
+    /// controls and remote commands; never called mid-playback.
+    func resumePlayback() {
+        guard !isPlaying else { return }
+        Task { @MainActor in
+            if phase == .ready {
+                if let fresh = await freshStartSeconds() {
+                    resumePosition = fresh
+                    if abs(fresh - currentTime) > 0.5 {
+                        seek(to: fresh, report: false)
+                    }
+                }
+                let start = playbackStartSeconds(currentTime > 0 ? currentTime : resumePosition)
+                if abs(start - currentTime) > 0.5 {
+                    seek(to: start, report: false)
+                }
+                play()
+            } else {
+                await listen()
+            }
+        }
+    }
+
+    private func freshStartSeconds() async -> Double? {
+        guard let position = try? await client.articlePosition(id: articleId),
+              let seconds = position.positionSeconds else { return nil }
+        if let lastListenActivityAt, position.updatedAt <= lastListenActivityAt {
+            return nil
+        }
+        lastListenActivityAt = position.updatedAt
+        if duration > 0, seconds >= duration - 5 { return 0 }
+        return seconds
+    }
+
+    private func playbackStartSeconds(_ candidate: Double) -> Double {
+        guard candidate > 5 else { return 0 }
+        if duration > 0, candidate >= duration - 5 { return 0 }
+        return candidate
     }
 
     func pause() {
@@ -258,7 +317,9 @@ final class ArticleListenPlayer: ObservableObject {
                 currentWordIndex = wordIndex(at: resumePosition)
             }
         } else if !chunks.isEmpty {
-            seek(to: min(resumePosition, max(0, renderedSeconds - 0.05)))
+            seek(to: min(
+                playbackStartSeconds(resumePosition),
+                max(0, renderedSeconds - 0.05)), report: false)
         }
         updateNowPlaying()
     }
@@ -299,10 +360,11 @@ final class ArticleListenPlayer: ObservableObject {
     }
 
     /// Seek in global article seconds, within the rendered portion.
-    func seek(to seconds: Double) {
+    func seek(to seconds: Double, report: Bool = true) {
         let target = min(max(0, seconds), max(0, renderedSeconds - 0.05))
         currentTime = target
         currentWordIndex = wordIndex(at: target)
+        if report, phase == .ready { savePosition(target) }
         guard !chunks.isEmpty else {
             player?.seek(to: CMTime(seconds: target, preferredTimescale: 600))
             updateNowPlaying()
@@ -388,7 +450,7 @@ final class ArticleListenPlayer: ObservableObject {
             wantPlayAt = nil
             isWaiting = false
             phase = .ready
-            seek(to: at)
+            seek(to: at, report: false)
             play()
         }
     }
@@ -517,13 +579,14 @@ final class ArticleListenPlayer: ObservableObject {
         }
         isPlaying = false
         if status == "ready" {
-            // Finished articles restart from the top (web parity:
-            // the saved position resets to 0 on ended).
-            currentTime = 0
-            resumePosition = 0
-            currentWordIndex = nil
+            // Finished audio leaves the canonical spot at the end;
+            // the next play treats near-end as start-over.
+            let end = duration > 0 ? duration : renderedSeconds
+            currentTime = end
+            resumePosition = end
+            currentWordIndex = wordIndex(at: end)
             isWaiting = false
-            savePosition(0)
+            savePosition(end)
             updateNowPlaying()
             if !didNotifyFinished {
                 didNotifyFinished = true
@@ -549,17 +612,16 @@ final class ArticleListenPlayer: ObservableObject {
         if queue.items().isEmpty {
             if legacyReady {
                 enqueueLegacyFullAudio()
-                if resumePosition > 5,
-                   duration == 0 || resumePosition < duration - 5 {
+                let start = playbackStartSeconds(resumePosition)
+                if start > 0 {
                     queue.seek(
-                        to: CMTime(
-                            seconds: resumePosition,
-                            preferredTimescale: 600))
-                    currentTime = resumePosition
+                        to: CMTime(seconds: start, preferredTimescale: 600))
                 }
+                currentTime = start
             } else if !chunks.isEmpty {
                 // Queue from the resume chunk onward.
-                seek(to: currentTime > 0 ? currentTime : resumePosition)
+                seek(to: playbackStartSeconds(
+                    currentTime > 0 ? currentTime : resumePosition), report: false)
                 return play()
             } else {
                 return
@@ -701,13 +763,25 @@ final class ArticleListenPlayer: ObservableObject {
     }
 
     private func savePosition(_ override: Double? = nil) {
-        lastPositionSave = Date()
+        let stamp = Date()
+        lastPositionSave = stamp
+        lastListenActivityAt = stamp
         let position = override ?? currentTime
         let client = self.client
         let articleId = self.articleId
         Task {
-            _ = try? await client.putArticleTtsPosition(
-                id: articleId, positionSeconds: position)
+            do {
+                _ = try await client.updateArticlePosition(
+                    id: articleId,
+                    .init(
+                        source: "listen", updatedAt: stamp,
+                        positionSeconds: position))
+            } catch {
+                // An older server without the unified endpoint
+                // still accepts the legacy listening write.
+                _ = try? await client.putArticleTtsPosition(
+                    id: articleId, positionSeconds: position)
+            }
         }
     }
 
@@ -730,7 +804,7 @@ final class ArticleListenPlayer: ObservableObject {
             }
             remoteTargets.append((command, target))
         }
-        add(center.playCommand) { $0.play() }
+        add(center.playCommand) { $0.resumePlayback() }
         add(center.pauseCommand) { $0.pause() }
         add(center.togglePlayPauseCommand) { $0.togglePlayPause() }
         center.skipForwardCommand.preferredIntervals = [15]
@@ -1076,6 +1150,7 @@ struct ListenPlaylistView: View {
     @State private var articles: [Article] = []
     @State private var loading = true
     @State private var loadError: String?
+    @State private var openedArticle: Article?
 
     private var eligible: [Article] { listenPlaylistArticles(articles) }
 
@@ -1135,6 +1210,13 @@ struct ListenPlaylistView: View {
         .task { await load() }
         .task(id: preparingKey) { await pollPreparingAudio() }
         .onDisappear { playlist.stop() }
+        .sheet(item: $openedArticle) { article in
+            MacArticleReaderView(articleId: article.id)
+                .environmentObject(state)
+                #if os(macOS)
+                .frame(minWidth: 680, minHeight: 720)
+                #endif
+        }
     }
 
     private var emptyState: some View {
@@ -1226,6 +1308,12 @@ struct ListenPlaylistView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(isCurrent ? "Pause or resume article" : "Play from this article")
+            Button { openedArticle = article } label: {
+                Image(systemName: "book.pages")
+                    .foregroundStyle(DS.muted)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Open article")
         }
         .padding(.vertical, DS.Space.md)
         .contentShape(Rectangle())
@@ -1339,6 +1427,323 @@ struct ListenPlaylistView: View {
                 playlist.updateQueue(eligible)
             }
         }
+    }
+}
+
+/// Saved-article reader for the regular-width app: the reading
+/// half of unified position sync on Mac/iPad (#497), opened from
+/// the Listen playlist.
+struct MacArticleReaderView: View {
+    @EnvironmentObject var state: AppState
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+    let articleId: String
+
+    @State private var article: Article?
+    @State private var loading = true
+    @State private var loadError: String?
+    @State private var player: ArticleListenPlayer?
+    @State private var bodyOffset: CGFloat = 0
+    @State private var bodyHeight: CGFloat = 0
+    @State private var viewportHeight: CGFloat = 0
+    @State private var restored = false
+    @State private var restoreScheduled = false
+    @State private var lastSentProgress: Double = -1
+    @State private var lastSentAt: Date = .distantPast
+    @State private var reportTask: Task<Void, Never>?
+    @State private var suppressReadReportsUntil: Date?
+    @State private var wasListening = false
+
+    private var plainText: String {
+        markdownToPlainText(article?.markdown).text
+    }
+
+    private var paragraphs: [String] {
+        markdownToPlainText(article?.markdown).paragraphs
+    }
+
+    var body: some View {
+        Group {
+            if loading {
+                ProgressView("Loading article…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let loadError {
+                VStack(alignment: .leading, spacing: DS.Space.md) {
+                    Text(loadError)
+                        .font(DS.ui(DS.FontSize.md)).foregroundStyle(DS.danger)
+                    Button("Retry") { Task { await load() } }
+                }
+                .padding(DS.Space.xl)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            } else if let article {
+                reader(article)
+            }
+        }
+        .background(DS.background)
+        .navigationTitle("Read later")
+        .toolbar {
+            ToolbarItem {
+                Button("Done") {
+                    flushReadPosition()
+                    dismiss()
+                }
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if let player {
+                ArticleListenView(player: player, loadOnAppear: false)
+                    .padding(DS.Space.lg)
+                    .background(DS.surface)
+                    .overlay(
+                        Rectangle().fill(DS.hairline).frame(height: 1),
+                        alignment: .top)
+            }
+        }
+        .task { await load() }
+        .onDisappear {
+            flushReadPosition()
+            player?.teardown()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active {
+                flushReadPosition()
+                player?.savePositionNow()
+            }
+        }
+    }
+
+    private func reader(_ article: Article) -> some View {
+        ScrollViewReader { proxy in
+            GeometryReader { outer in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: DS.Space.xl) {
+                        header(article)
+                        VStack(alignment: .leading, spacing: DS.Space.xl) {
+                            ForEach(Array(paragraphs.enumerated()), id: \.offset) { _, paragraph in
+                                Text(paragraph)
+                                    .font(DS.reading(DS.FontSize.xl))
+                                    .lineSpacing(8)
+                                    .foregroundStyle(DS.ink)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .textSelection(.enabled)
+                            }
+                        }
+                        .id("mac-article-body")
+                        .background(GeometryReader { geo in
+                            Color.clear.preference(
+                                key: MacReaderScrollKey.self,
+                                value: MacReaderScrollMetrics(
+                                    offset: geo.frame(in: .named("macReaderScroll")).minY,
+                                    height: geo.size.height))
+                        })
+                        .onAppear { restore(proxy: proxy, article: article) }
+                    }
+                    .frame(maxWidth: 760, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.horizontal, DS.Space.contentMargin)
+                    .padding(.bottom, DS.Space.shellGap)
+                }
+                .coordinateSpace(name: "macReaderScroll")
+                .onPreferenceChange(MacReaderScrollKey.self) { metrics in
+                    bodyOffset = metrics.offset
+                    bodyHeight = metrics.height
+                    viewportHeight = outer.size.height
+                    trackReadPosition()
+                }
+            }
+        }
+    }
+
+    private func header(_ article: Article) -> some View {
+        VStack(alignment: .leading, spacing: DS.Space.md) {
+            Text(article.title ?? article.url)
+                .font(DS.ui(DS.FontSize.xxl, weight: .semibold))
+                .foregroundStyle(DS.ink)
+            Text(articleMetaLine(article))
+                .font(DS.ui(DS.FontSize.sm))
+                .foregroundStyle(DS.muted)
+        }
+        .padding(.top, DS.Space.xl)
+    }
+
+    private func load() async {
+        loading = true
+        loadError = nil
+        do {
+            let loaded = try await state.client.article(id: articleId)
+            article = loaded
+            player?.teardown()
+            let authors = (loaded.workAuthors ?? []).compactMap(\.name)
+            let nextPlayer = ArticleListenPlayer(
+                client: state.client,
+                articleId: articleId,
+                title: loaded.title ?? loaded.url,
+                author: authors.isEmpty ? loaded.byline : authors.joined(separator: ", "))
+            player = nextPlayer
+            Task {
+                await nextPlayer.load()
+                nextPlayer.prepareForPlayback()
+            }
+        } catch is CancellationError {
+            // Closing the sheet mid-load is not a failure.
+        } catch {
+            loadError = "Could not load this article: \(describe(error))"
+        }
+        loading = false
+    }
+
+    private struct StoredLocalPosition: Codable {
+        var anchorText: String
+        var progress: Double
+        var updatedAt: Int64
+    }
+
+    private var localPositionKey: String { "article-position-\(articleId)" }
+
+    private func readLocalPosition() -> StoredLocalPosition? {
+        guard let data = UserDefaults.standard.data(forKey: localPositionKey)
+        else { return nil }
+        return try? JSONDecoder().decode(StoredLocalPosition.self, from: data)
+    }
+
+    private func writeLocalPosition(_ position: StoredLocalPosition) {
+        if let data = try? JSONEncoder().encode(position) {
+            UserDefaults.standard.set(data, forKey: localPositionKey)
+        }
+    }
+
+    private func restore(proxy: ScrollViewProxy, article: Article) {
+        guard !restored, !restoreScheduled else { return }
+        let server = article.position
+        let local = readLocalPosition()
+        let localWins = local != nil
+            && (server == nil || local!.updatedAt > server!.updatedAtMilliseconds)
+        let baseProgress = localWins
+            ? (local?.progress ?? 0)
+            : (server?.progress ?? article.progress ?? 0)
+        let anchorText = localWins ? local?.anchorText : server?.anchorText
+        let progress = ArticlePositionSync.fraction(
+            in: plainText, anchorText: anchorText, fallbackProgress: baseProgress)
+        if localWins, let local {
+            let client = state.client
+            Task {
+                let stamp = Date(timeIntervalSince1970: Double(local.updatedAt) / 1_000)
+                _ = try? await client.updateArticlePosition(
+                    id: articleId,
+                    .init(
+                        source: "read", updatedAt: stamp,
+                        anchorText: local.anchorText, progress: local.progress))
+            }
+        }
+        lastSentProgress = progress
+        suppressReadReportsUntil = Date().addingTimeInterval(1.5)
+        let hasAnchor = !(anchorText ?? "").isEmpty
+        guard hasAnchor || (progress > 0.01 && progress < 0.99) else {
+            restored = true
+            return
+        }
+        restoreScheduled = true
+        for (index, delay) in [0.08, 0.35].enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                guard !restored else { return }
+                proxy.scrollTo(
+                    "mac-article-body",
+                    anchor: UnitPoint(x: 0, y: min(max(progress, 0), 1)))
+                if index == 1 {
+                    restored = true
+                    restoreScheduled = false
+                    lastSentProgress = currentProgress()
+                }
+            }
+        }
+    }
+
+    private func currentProgress() -> Double {
+        ReaderProgressRecovery.fraction(
+            scrollOffset: Double(bodyOffset),
+            contentHeight: Double(bodyHeight),
+            viewportHeight: Double(viewportHeight))
+    }
+
+    private func trackReadPosition() {
+        guard restored else { return }
+        let progress = currentProgress()
+        if player?.isPlaying == true {
+            wasListening = true
+            suppressReadReportsUntil = Date().addingTimeInterval(1)
+            lastSentProgress = progress
+            return
+        }
+        if wasListening {
+            wasListening = false
+            suppressReadReportsUntil = Date().addingTimeInterval(1)
+            lastSentProgress = progress
+            return
+        }
+        if let suppressReadReportsUntil, Date() < suppressReadReportsUntil {
+            lastSentProgress = progress
+            return
+        }
+        if abs(progress - lastSentProgress) < 0.01 { return }
+        let wait = 2 - Date().timeIntervalSince(lastSentAt)
+        if wait <= 0 {
+            reportReadPosition(progress)
+        } else if reportTask == nil {
+            reportTask = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+                reportTask = nil
+                let latest = currentProgress()
+                if abs(latest - lastSentProgress) >= 0.01 {
+                    reportReadPosition(latest)
+                }
+            }
+        }
+    }
+
+    private func reportReadPosition(_ progress: Double) {
+        let stamp = Date()
+        let anchorText = ArticlePositionSync.topAnchorText(
+            in: plainText, progress: progress)
+        lastSentProgress = progress
+        lastSentAt = stamp
+        let stored = StoredLocalPosition(
+            anchorText: anchorText, progress: progress,
+            updatedAt: Int64((stamp.timeIntervalSince1970 * 1_000).rounded()))
+        writeLocalPosition(stored)
+        let client = state.client
+        Task {
+            _ = try? await client.updateArticlePosition(
+                id: articleId,
+                .init(
+                    source: "read", updatedAt: stamp,
+                    anchorText: anchorText, progress: progress))
+        }
+    }
+
+    private func flushReadPosition() {
+        guard restored else { return }
+        if player?.isPlaying == true
+            || (suppressReadReportsUntil.map { Date() < $0 } ?? false) {
+            return
+        }
+        let progress = currentProgress()
+        if abs(progress - lastSentProgress) >= 0.01 {
+            reportReadPosition(progress)
+        }
+    }
+}
+
+private struct MacReaderScrollMetrics: Equatable {
+    var offset: CGFloat = 0
+    var height: CGFloat = 0
+}
+
+private struct MacReaderScrollKey: PreferenceKey {
+    static var defaultValue = MacReaderScrollMetrics()
+    static func reduce(
+        value: inout MacReaderScrollMetrics, nextValue: () -> MacReaderScrollMetrics
+    ) {
+        value = nextValue()
     }
 }
 #endif

@@ -67,6 +67,8 @@ struct ArticleReaderView: View {
     @State private var restored = false
     @State private var restoreScheduled = false
     @State private var progressTimer: Task<Void, Never>?
+    @State private var suppressReadReportsUntil: Date?
+    @State private var wasListening = false
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -274,13 +276,29 @@ struct ArticleReaderView: View {
             restored = true
             return
         }
-        let progress = ReaderProgressRecovery.restoreProgress(
-            serverProgress: article.progress,
-            localProgress: localCachedProgress(),
-            localSavedAt: localCachedProgressSavedAt(),
-            articleUpdatedAt: article.updatedAt)
+        let pending = state.pendingReaderProgress(for: articleId)
+        let serverPosition = article.position
+        let serverStamp = serverPosition?.updatedAt ?? article.updatedAt
+        let localWins = pending != nil
+            && (serverStamp == nil || pending!.savedAt > serverStamp!)
+        let baseProgress = ReaderProgressRecovery.restoreProgress(
+            serverProgress: serverPosition?.progress ?? article.progress,
+            localProgress: pending?.progress,
+            localSavedAt: pending?.savedAt,
+            articleUpdatedAt: serverStamp)
+        let anchorText = localWins ? pending?.anchorText : serverPosition?.anchorText
+        let progress = builtBody.map {
+            ArticlePositionSync.fraction(
+                in: $0.plain, anchorText: anchorText, fallbackProgress: baseProgress)
+        } ?? baseProgress
+        if localWins {
+            // The pending copy is already the local fallback; push
+            // it with its original activity stamp.
+            state.syncReaderProgressNow()
+        }
         lastSentProgress = progress
-        guard progress > 0.01 && progress < 0.99 else {
+        let hasAnchor = !(anchorText ?? "").isEmpty
+        guard hasAnchor || (progress > 0.01 && progress < 0.99) else {
             restored = true
             return
         }
@@ -306,16 +324,14 @@ struct ArticleReaderView: View {
         }
     }
 
-    private func localCachedProgress() -> Double? {
-        state.pendingReaderProgress(for: articleId)?.progress
-    }
-
-    private func localCachedProgressSavedAt() -> Date? {
-        state.pendingReaderProgress(for: articleId)?.savedAt
-    }
-
     private func cacheProgressLocally(_ progress: Double, force: Bool = false) {
-        state.recordReaderProgress(articleId: articleId, progress: progress, force: force)
+        let anchorText = builtBody.map {
+            ArticlePositionSync.topAnchorText(in: $0.plain, progress: progress)
+        }
+        state.recordReaderProgress(
+            articleId: articleId, progress: progress,
+            anchorText: anchorText?.isEmpty == false ? anchorText : nil,
+            force: force)
     }
 
     private func header(_ article: Article) -> some View {
@@ -656,6 +672,22 @@ struct ArticleReaderView: View {
     private func trackProgress() {
         if !restored { return }
         let progress = currentProgress()
+        if listenPlayer?.isPlaying == true {
+            wasListening = true
+            suppressReadReportsUntil = Date().addingTimeInterval(1)
+            lastSentProgress = progress
+            return
+        }
+        if wasListening {
+            wasListening = false
+            suppressReadReportsUntil = Date().addingTimeInterval(1)
+            lastSentProgress = progress
+            return
+        }
+        if let suppressReadReportsUntil, Date() < suppressReadReportsUntil {
+            lastSentProgress = progress
+            return
+        }
         // The same-device cache is synchronous and exact, even
         // when the server write below is throttled.
         cacheProgressLocally(progress)
@@ -675,6 +707,11 @@ struct ArticleReaderView: View {
 
     private func flushProgress() {
         if !restored { return }
+        if listenPlayer?.isPlaying == true
+            || (suppressReadReportsUntil.map { Date() < $0 } ?? false) {
+            state.syncReaderProgressNow()
+            return
+        }
         let progress = currentProgress()
         cacheProgressLocally(progress, force: true)
         if abs(progress - lastSentProgress) >= 0.01 { sendProgress(progress) }

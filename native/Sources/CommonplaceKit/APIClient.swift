@@ -871,6 +871,57 @@ public final class APIClient: Sendable {
         try await put("article/\(id)", body: ArticleUpdateBody(progress: progress), quiet: true)
     }
 
+    public struct ArticlePositionUpdate: Decodable, Equatable, Sendable {
+        public var position: ArticlePosition?
+        public var applied: Bool
+    }
+
+    private struct ArticlePositionResponse: Decodable {
+        var position: ArticlePosition?
+    }
+
+    public struct ArticlePositionReport: Encodable, Equatable, Sendable {
+        public var source: String
+        public var updatedAt: Int64
+        public var anchorText: String?
+        public var progress: Double?
+        public var positionSeconds: Double?
+        public var charOffset: Int?
+
+        public init(
+            source: String,
+            updatedAt: Date,
+            anchorText: String? = nil,
+            progress: Double? = nil,
+            positionSeconds: Double? = nil,
+            charOffset: Int? = nil
+        ) {
+            self.source = source
+            self.updatedAt = Int64((updatedAt.timeIntervalSince1970 * 1_000).rounded())
+            self.anchorText = anchorText
+            self.progress = progress
+            self.positionSeconds = positionSeconds
+            self.charOffset = charOffset
+        }
+    }
+
+    /// Current canonical reading/listening position. Quiet: a
+    /// failed adoption check simply keeps the player's spot.
+    public func articlePosition(id: String) async throws -> ArticlePosition? {
+        let response: ArticlePositionResponse = try await perform(
+            try request(path: "article/\(id)/position", method: "GET"), quiet: true)
+        return response.position
+    }
+
+    /// Report one stamped read/listen activity through the
+    /// unified endpoint. Quiet: local copies own retries.
+    @discardableResult
+    public func updateArticlePosition(
+        id: String, _ report: ArticlePositionReport
+    ) async throws -> ArticlePositionUpdate {
+        try await put("article/\(id)/position", body: report, quiet: true)
+    }
+
     public func refetchArticle(id: String) async throws -> Article {
         try await post("article/\(id)/refetch", body: EmptyBody())
     }
@@ -1230,6 +1281,9 @@ public final class APIClient: Sendable {
         public var end: Double
         public var charStart: Int
         public var charEnd: Int
+        /// Non-body spoken words: the generated intro and image
+        /// descriptions. They never map into the article body.
+        public var imageDescription: Bool? = nil
     }
 
     public struct ArticleTtsAlignment: Codable, Sendable {

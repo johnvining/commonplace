@@ -509,7 +509,7 @@ final class ArticleDecodingTests: XCTestCase {
     func testFullShapeWithPopulatedWorkAndHighlight() throws {
         let json = """
         {"data":{"_id":"a1","work":{"_id":"w1","name":"T"},"url":"https://e.com",
-        "markdown":"# Hi","highlights":[{"_id":"h1","note":"n1","text":"Hi",
+        "markdown":"# Hi","position":{"charOffset":42,"anchorText":"Opening words","source":"listen","updatedAt":"2026-12-15T12:00:00.000Z","progress":0.4,"positionSeconds":83,"derived":false},"highlights":[{"_id":"h1","note":"n1","text":"Hi",
         "createdAt":"2026-12-15T12:00:00.000Z"}],
         "workAuthors":[{"_id":"au1","name":"Jane"}],"state":null}}
         """
@@ -518,6 +518,10 @@ final class ArticleDecodingTests: XCTestCase {
         XCTAssertEqual(a.workId, "w1")
         XCTAssertEqual(a.highlights?.first?.noteId, "n1")
         XCTAssertEqual(a.workAuthors?.first?.name, "Jane")
+        XCTAssertEqual(a.position?.charOffset, 42)
+        XCTAssertEqual(a.position?.anchorText, "Opening words")
+        XCTAssertEqual(a.position?.source, "listen")
+        XCTAssertEqual(a.position?.positionSeconds, 83)
         XCTAssertNil(a.state)
         XCTAssertFalse(a.isArchived)
     }

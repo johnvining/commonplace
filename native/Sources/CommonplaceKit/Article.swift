@@ -50,6 +50,8 @@ public struct Article: Codable, Sendable, Equatable, Identifiable {
     /// Server sends whole minutes; the web rounds again at display.
     public var readingMinutes: Double?
     public var progress: Double?
+    /// Unified reading/listening position (full payload only).
+    public var position: ArticlePosition?
     public var savedAt: Date?
     public var publishedAt: Date?
     public var fetchedAt: Date?
@@ -201,6 +203,137 @@ public func listenPlaylistArticles(
 
 public func listenPlaylistDurationSeconds(_ articles: [Article]) -> Double {
     articles.reduce(0) { $0 + max(0, $1.tts?.durationSeconds ?? 0) }
+}
+
+/// Unified reading/listening position: one canonical spot in the
+/// body plain text, stamped by whichever activity happened last.
+public struct ArticlePosition: Codable, Sendable, Equatable {
+    public var charOffset: Int
+    public var anchorText: String?
+    public var source: String
+    public var updatedAt: Date
+    public var progress: Double?
+    public var positionSeconds: Double?
+    public var derived: Bool?
+
+    public init(
+        charOffset: Int,
+        anchorText: String? = nil,
+        source: String,
+        updatedAt: Date,
+        progress: Double? = nil,
+        positionSeconds: Double? = nil,
+        derived: Bool? = nil
+    ) {
+        self.charOffset = charOffset
+        self.anchorText = anchorText
+        self.source = source
+        self.updatedAt = updatedAt
+        self.progress = progress
+        self.positionSeconds = positionSeconds
+        self.derived = derived
+    }
+
+    public var updatedAtMilliseconds: Int64 {
+        Int64((updatedAt.timeIntervalSince1970 * 1_000).rounded())
+    }
+}
+
+/// Pure anchor helpers mirroring site/articlePosition.ts.
+public enum ArticlePositionSync {
+    public static func findAnchorOffset(
+        in text: String, anchorText: String?, hintProgress: Double? = nil
+    ) -> Int? {
+        guard let anchorText else { return nil }
+        let snippet = String(normalizedWhitespace(anchorText).prefix(120))
+        guard !snippet.isEmpty, !text.isEmpty else { return nil }
+        let normalized = normalizedWithMap(text)
+        let hint = hintProgress.map {
+            Int((min(1, max(0, $0)) * Double(text.count)).rounded())
+        }
+        var searchRange = normalized.text.startIndex..<normalized.text.endIndex
+        var best: Int?
+        var bestDistance = Int.max
+        while let range = normalized.text.range(of: snippet, range: searchRange) {
+            let normalizedIndex = normalized.text.distance(
+                from: normalized.text.startIndex, to: range.lowerBound)
+            let offset = normalizedIndex < normalized.map.count
+                ? normalized.map[normalizedIndex] : normalizedIndex
+            guard let hint else { return offset }
+            let distance = abs(offset - hint)
+            if distance < bestDistance {
+                bestDistance = distance
+                best = offset
+            }
+            guard range.upperBound < normalized.text.endIndex else { break }
+            searchRange = range.upperBound..<normalized.text.endIndex
+        }
+        return best
+    }
+
+    public static func fraction(
+        in text: String, anchorText: String?, fallbackProgress: Double
+    ) -> Double {
+        let fallback = min(1, max(0, fallbackProgress))
+        guard !text.isEmpty,
+              let offset = findAnchorOffset(
+                in: text, anchorText: anchorText, hintProgress: fallback)
+        else { return fallback }
+        return min(1, max(0, Double(offset) / Double(text.count)))
+    }
+
+    /// Paragraph containing the scroll fraction, normalized and
+    /// capped like the web's top-block anchor.
+    public static func topAnchorText(in text: String, progress: Double) -> String {
+        guard !text.isEmpty else { return "" }
+        let target = min(text.count - 1, max(0, Int(
+            (min(1, max(0, progress)) * Double(text.count)).rounded())))
+        var start = 0
+        var chosen = ""
+        for paragraph in text.components(separatedBy: "\n\n") {
+            let end = start + paragraph.count
+            if target <= end {
+                chosen = paragraph
+                break
+            }
+            start = end + 2
+            chosen = paragraph
+        }
+        return String(normalizedWhitespace(chosen).prefix(160))
+    }
+
+    public static func anchorText(in text: String, at charOffset: Int) -> String {
+        guard !text.isEmpty else { return "" }
+        let chars = Array(text)
+        let start = min(max(charOffset, 0), chars.count)
+        return String(normalizedWhitespace(String(chars[start...])).prefix(120))
+    }
+
+    private static func normalizedWhitespace(_ text: String) -> String {
+        text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+    }
+
+    private static func normalizedWithMap(_ text: String) -> (text: String, map: [Int]) {
+        var normalized = ""
+        var map: [Int] = []
+        var pendingSpaceAt: Int?
+        for (index, character) in text.enumerated() {
+            if character.isWhitespace {
+                if !normalized.isEmpty, pendingSpaceAt == nil {
+                    pendingSpaceAt = index
+                }
+                continue
+            }
+            if let pendingSpaceAt {
+                normalized.append(" ")
+                map.append(pendingSpaceAt)
+            }
+            pendingSpaceAt = nil
+            normalized.append(character)
+            map.append(index)
+        }
+        return (normalized, map)
+    }
 }
 
 /// Reading-progress restore choice. A pending same-device write
@@ -646,6 +779,7 @@ public func mapTtsWordsToBody(words: [APIClient.ArticleTtsWord],
     var firstPieceOfWord: [Int] = []
     for (index, word) in words.enumerated() {
         firstPieceOfWord.append(spokenPieces.count)
+        if word.imageDescription == true { continue }
         for piece in ttsPieces(of: word.w) {
             spokenPieces.append((index, piece))
         }
