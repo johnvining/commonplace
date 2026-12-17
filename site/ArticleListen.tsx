@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as db from './Database'
 import type { ArticleTts, ArticleTtsWord } from './Database'
+import ListenMiniPlayer, { LISTEN_SPEEDS } from './ListenMiniPlayer'
 
 // Listen to a saved article: server-rendered TTS audio (ElevenLabs,
 // cached on the server; mock placeholder tones until a key is set —
@@ -10,19 +11,9 @@ import type { ArticleTts, ArticleTtsWord } from './Database'
 // word seeks there; highlight-note marks keep their own click
 // behaviour, and text selection is untouched.
 
-const SPEEDS = [0.75, 1, 1.25, 1.5, 1.75, 2]
+const SPEEDS = LISTEN_SPEEDS
 const POLL_MS = 1500
 const POSITION_SAVE_MS = 10000
-
-function formatTime(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds < 0) seconds = 0
-  const total = Math.floor(seconds)
-  const h = Math.floor(total / 3600)
-  const m = Math.floor((total % 3600) / 60)
-  const s = total % 60
-  const mm = h > 0 ? String(m).padStart(2, '0') : String(m)
-  return `${h > 0 ? h + ':' : ''}${mm}:${String(s).padStart(2, '0')}`
-}
 
 // --- DOM word mapping -------------------------------------------------
 // Alignment words index the normalized spoken text (title first,
@@ -796,10 +787,6 @@ export default function ArticleListen({
     }
   }
 
-  const renderedPercent =
-    totalSeconds > 0
-      ? Math.min(100, (renderedSeconds / totalSeconds) * 100)
-      : 100
 
   return (
     <>
@@ -888,108 +875,61 @@ export default function ArticleListen({
               onTimeUpdate={() => onTimeUpdate(slot)}
             />
           ))}
-          <button className="button compact" onClick={togglePlayPause}>
-            {playing ? 'Pause' : 'Play'}
-          </button>
-          <button
-            className="button compact"
-            onClick={() => seekTo(currentTime - 15)}
-            aria-label="Back 15 seconds"
-          >
-            −15s
-          </button>
-          <button
-            className="button compact"
-            onClick={() => seekTo(currentTime + 15)}
-            aria-label="Forward 15 seconds"
-          >
-            +15s
-          </button>
-          <span className="article-tts-time">
-            {formatTime(currentTime)} / {ready ? '' : '~'}
-            {formatTime(totalSeconds)}
-          </span>
-          <input
-            type="range"
-            className="article-tts-seek"
-            aria-label="Seek"
-            min={0}
-            max={totalSeconds || renderedSeconds || 0}
-            step={0.1}
-            value={Math.min(currentTime, totalSeconds || currentTime)}
-            style={
-              ready
-                ? undefined
-                : {
-                    background: `linear-gradient(to right, var(--accent) ${renderedPercent}%, var(--hairline) ${renderedPercent}%)`,
-                  }
+          <ListenMiniPlayer
+            playing={playing}
+            currentTime={currentTime}
+            duration={totalSeconds}
+            seekMax={rendering ? Math.max(renderedSeconds, 1) : Math.max(totalSeconds, renderedSeconds, 1)}
+            speed={speed}
+            status={
+              waiting ? (
+                <div className="listen-mini-status" role="status">
+                  {rendering ? 'Preparing the next chunk…' : 'Preparing audio…'}
+                </div>
+              ) : rendering ? (
+                <div className="listen-mini-status" role="status">
+                  Preparing audio… {tts?.chunksReady ?? chunks.length}/
+                  {tts?.chunksTotal ?? tts?.chunks ?? '?'}
+                </div>
+              ) : tts?.status === 'failed' ? (
+                <div className="listen-mini-status listen-mini-error" role="status">
+                  Render failed — playing the part that finished.{' '}
+                  <button
+                    type="button"
+                    className="button compact"
+                    onClick={async () => {
+                      wantPlayAtRef.current = renderedSeconds
+                      setWaiting(true)
+                      try {
+                        const status = await db.startArticleTts(articleId)
+                        applyStatus(status)
+                        if (status.status !== 'ready' && status.status !== 'failed') poll()
+                      } catch {
+                        setWaiting(false)
+                        wantPlayAtRef.current = null
+                      }
+                    }}
+                  >
+                    Retry render
+                  </button>
+                </div>
+              ) : tts?.mock ? (
+                <div className="listen-mini-status" role="status">
+                  Mock audio — no API key on server
+                </div>
+              ) : null
             }
-            onChange={event => seekTo(Number(event.target.value))}
-          />
-          <select
-            className="article-tts-speed"
-            aria-label="Playback speed"
-            value={speed}
-            onChange={event => {
-              const value = Number(event.target.value)
+            onToggle={togglePlayPause}
+            onSeek={seekTo}
+            onSkip={(delta) => seekTo(currentTime + delta)}
+            onSpeed={(value) => {
               setSpeed(value)
               localStorage.setItem('article-tts-speed', String(value))
-              audioRefs.current.forEach(audio => {
+              audioRefs.current.forEach((audio) => {
                 if (audio) audio.playbackRate = value
               })
             }}
-          >
-            {SPEEDS.map(value => (
-              <option key={value} value={value}>
-                {value}×
-              </option>
-            ))}
-          </select>
-          {waiting ? (
-            <span className="article-tts-status" role="status">
-              Preparing audio…
-            </span>
-          ) : rendering ? (
-            <span className="article-tts-status" role="status">
-              Preparing audio… {tts?.chunksReady ?? chunks.length}/
-              {tts?.chunksTotal ?? tts?.chunks ?? '?'}
-            </span>
-          ) : tts?.status === 'failed' ? (
-            <>
-              <span className="article-tts-error" role="status">
-                Render failed — playing the part that finished.
-              </span>
-              <button
-                className="button compact"
-                onClick={async () => {
-                  // Retry reuses finished chunks server-side; only
-                  // the missing tail re-renders (and re-bills).
-                  wantPlayAtRef.current = renderedSeconds
-                  setWaiting(true)
-                  try {
-                    const status = await db.startArticleTts(articleId)
-                    applyStatus(status)
-                    if (status.status !== 'ready' && status.status !== 'failed') {
-                      poll()
-                    }
-                  } catch {
-                    setWaiting(false)
-                    wantPlayAtRef.current = null
-                  }
-                }}
-              >
-                Retry render
-              </button>
-            </>
-          ) : tts?.mock ? (
-            <span className="article-tts-mock">
-              Mock audio — no API key on server
-            </span>
-          ) : tts?.estCostUsd != null ? (
-            <span className="article-tts-cost">
-              {tts.modelId} · ${tts.estCostUsd.toFixed(2)}
-            </span>
-          ) : null}
+          />
         </div>
       ) : null}
     </>

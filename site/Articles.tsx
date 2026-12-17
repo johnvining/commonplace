@@ -10,11 +10,27 @@ import {
 import { showToast } from './Toast'
 import { articleAudioView, audioIsPreparing } from './articleAudioStatus'
 import {
+  audioDurationLabel,
+  canGoNext,
+  canGoPrevious,
+  listeningFraction,
+  mergePlaylistQueue,
   nextPlaylistIndex,
+  playlistIndex,
   playlistItems,
   playlistStartSeconds,
   playlistTotalSeconds,
+  previousAction,
 } from './articlePlaylist'
+import ListenMiniPlayer, {
+  BookIcon,
+  LISTEN_SPEEDS,
+  MusicListIcon,
+  PauseIcon,
+  PlayCircleIcon,
+  PlayIcon,
+  WaveformIcon,
+} from './ListenMiniPlayer'
 
 type Tab = 'unread' | 'listen' | 'archived' | 'all'
 
@@ -47,6 +63,26 @@ function metaLine(article: Article): string {
   if (article.state === 'archived') parts.push('archived')
   if (article.tts?.status === 'ready' && article.tts.voiceName) {
     parts.push(`voice ${article.tts.voiceName}`)
+  }
+  return parts.join(' · ')
+}
+
+// iOS playlist row meta: byline · outlet · audio duration · N% listened.
+function listenMetaLine(
+  article: Article,
+  live: { id: string | null; currentTime: number; duration: number },
+): string {
+  const parts: string[] = []
+  const authorNames = (article.workAuthors ?? []).map((a) => a.name).filter(Boolean)
+  if (authorNames.length) parts.push(authorNames.join(', '))
+  else if (article.byline) parts.push(article.byline)
+  const outlet = article.workOutlet || article.siteName
+  if (outlet) parts.push(outlet)
+  const duration = audioDurationLabel(article.tts?.durationSeconds)
+  if (duration) parts.push(duration)
+  const fraction = listeningFraction(article, live)
+  if (fraction != null && fraction > 0 && fraction < 1) {
+    parts.push(`${Math.round(fraction * 100)}% listened`)
   }
   return parts.join(' · ')
 }
@@ -136,6 +172,20 @@ function Articles(props: any) {
   // highlighted and scrolled into view as playback moves.
   const [playingId, setPlayingId] = useState<string | null>(null)
   const [isPlaying, setIsPlaying] = useState(false)
+  const [queue, setQueue] = useState<Article[]>([])
+  const [currentTime, setCurrentTime] = useState(0)
+  const [duration, setDuration] = useState(0)
+  const [buffering, setBuffering] = useState(false)
+  const [playlistError, setPlaylistError] = useState('')
+  const [speed, setSpeed] = useState(() => {
+    const saved = Number(localStorage.getItem('article-tts-speed'))
+    return LISTEN_SPEEDS.includes(saved) ? saved : 1
+  })
+  const skipOnFailureRef = useRef(false)
+  const queueRef = useRef<Article[]>([])
+  queueRef.current = queue
+  const playingIdRef = useRef<string | null>(null)
+  playingIdRef.current = playingId
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const rowRefs = useRef(new Map<string, HTMLLIElement>())
   const lastPositionSaveRef = useRef(0)
@@ -182,63 +232,167 @@ function Articles(props: any) {
     [],
   )
 
-  const playPlaylistArticle = useCallback(
-    (article: Article) => {
+  const startPlaylistArticle = useCallback(
+    (article: Article, items: Article[], skipOnFailure: boolean) => {
       const audio = audioRef.current
       if (!audio) return
-      if (playingId === article._id && audio.src) {
+      const prevId = playingIdRef.current
+      if (prevId && prevId !== article._id && audio.currentTime > 0) {
+        savePlaylistPosition(prevId, audio.currentTime)
+      }
+      skipOnFailureRef.current = skipOnFailure
+      setPlaylistError('')
+      setQueue(items)
+      setPlayingId(article._id)
+      setCurrentTime(playlistStartSeconds(article))
+      setDuration(article.tts?.durationSeconds ?? 0)
+      audio.src = db.articleTtsAudioUrl(article._id)
+      audio.playbackRate = speed
+      const startAt = playlistStartSeconds(article)
+      const seek = () => {
+        if (startAt > 0) audio.currentTime = startAt
+        audio.removeEventListener('loadedmetadata', seek)
+      }
+      audio.addEventListener('loadedmetadata', seek)
+      void audio.play().catch(() => {})
+    },
+    [savePlaylistPosition, speed],
+  )
+
+  const playPlaylistArticle = useCallback(
+    (article: Article, items: Article[]) => {
+      const audio = audioRef.current
+      if (!audio) return
+      if (playingIdRef.current === article._id && audio.src) {
+        setQueue(items)
         if (audio.paused) void audio.play().catch(() => {})
         else audio.pause()
         return
       }
-      if (playingId && playingId !== article._id && !audio.paused) {
-        savePlaylistPosition(playingId, audio.currentTime)
-      }
-      audio.src = db.articleTtsAudioUrl(article._id)
-      const start = playlistStartSeconds(article)
-      const seek = () => {
-        if (start > 0) audio.currentTime = start
-        audio.removeEventListener('loadedmetadata', seek)
-      }
-      audio.addEventListener('loadedmetadata', seek)
-      setPlayingId(article._id)
-      void audio.play().catch(() => {})
-      rowRefs.current
-        .get(article._id)
-        ?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      startPlaylistArticle(article, items, false)
     },
-    [playingId, savePlaylistPosition],
+    [startPlaylistArticle],
   )
 
+  // iOS playAll: toggles the current player, else starts at the top
+  // and skips past failures.
+  const playAll = useCallback(
+    (items: Article[]) => {
+      const audio = audioRef.current
+      if (playingIdRef.current && audio?.src) {
+        if (audio.paused) void audio.play().catch(() => {})
+        else audio.pause()
+        return
+      }
+      if (items.length) startPlaylistArticle(items[0], items, true)
+    },
+    [startPlaylistArticle],
+  )
+
+  const stopPlaylist = useCallback(() => {
+    const audio = audioRef.current
+    if (playingIdRef.current && audio && audio.currentTime > 0) {
+      savePlaylistPosition(playingIdRef.current, audio.currentTime)
+    }
+    audio?.pause()
+    if (audio) audio.removeAttribute('src')
+    setPlayingId(null)
+    setIsPlaying(false)
+    setCurrentTime(0)
+    setBuffering(false)
+  }, [savePlaylistPosition])
+
+  const nextArticle = useCallback(() => {
+    const items = queueRef.current
+    const idx = playlistIndex(items, playingIdRef.current)
+    if (canGoNext(items, idx)) startPlaylistArticle(items[idx + 1], items, true)
+  }, [startPlaylistArticle])
+
+  const previousArticle = useCallback(() => {
+    const audio = audioRef.current
+    const items = queueRef.current
+    const action = previousAction(items, playingIdRef.current, audio?.currentTime ?? 0)
+    if (action === 'restart') {
+      if (audio) audio.currentTime = 0
+      setCurrentTime(0)
+    } else if (action >= 0) {
+      startPlaylistArticle(items[action], items, false)
+    }
+  }, [startPlaylistArticle])
+
   const onPlaylistEnded = useCallback(() => {
-    const items = playlistItems(articles)
-    const finished = items.find(a => a._id === playingId)
+    const items = queueRef.current
+    const finished = items.find((a) => a._id === playingIdRef.current)
     if (finished?.tts?.durationSeconds) {
       savePlaylistPosition(finished._id, finished.tts.durationSeconds)
     }
-    const nextIndex = nextPlaylistIndex(items, playingId)
+    const nextIndex = nextPlaylistIndex(items, playingIdRef.current)
     if (nextIndex === -1) {
-      setIsPlaying(false)
-      return
-    }
-    playPlaylistArticle(items[nextIndex])
-  }, [articles, playingId, playPlaylistArticle, savePlaylistPosition])
-
-  // Leaving the Listen tab stops the playlist.
-  useEffect(() => {
-    if (tab !== 'listen') {
-      audioRef.current?.pause()
-      setIsPlaying(false)
-    }
-  }, [tab])
-
-  useEffect(() => {
-    if (playingId && !articles.some(a => a._id === playingId)) {
-      audioRef.current?.pause()
       setPlayingId(null)
       setIsPlaying(false)
+      setCurrentTime(0)
+      return
     }
-  }, [articles, playingId])
+    startPlaylistArticle(items[nextIndex], items, true)
+  }, [savePlaylistPosition, startPlaylistArticle])
+
+  const onPlaylistError = useCallback(() => {
+    setBuffering(false)
+    setPlaylistError('Could not play this audio.')
+    if (skipOnFailureRef.current) {
+      const items = queueRef.current
+      const idx = playlistIndex(items, playingIdRef.current)
+      if (canGoNext(items, idx)) startPlaylistArticle(items[idx + 1], items, true)
+    }
+  }, [startPlaylistArticle])
+
+  // Queue updates keep the playing article (iOS updateQueue).
+  useEffect(() => {
+    if (tab !== 'unread' && tab !== 'listen') return
+    const eligible = playlistItems(articles)
+    setQueue((prev) => {
+      const current = prev.find((a) => a._id === playingIdRef.current) ?? null
+      return mergePlaylistQueue(
+        eligible,
+        current,
+        playlistIndex(prev, playingIdRef.current),
+      )
+    })
+  }, [articles, tab])
+
+  // Jump to the now-playing row as playback moves.
+  useEffect(() => {
+    if (tab === 'listen' && playingId) {
+      rowRefs.current
+        .get(playingId)
+        ?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    }
+  }, [tab, playingId])
+
+  // Media Session: lock-screen / hardware-key transport, the web
+  // equivalent of the iOS lock-screen controls.
+  const currentArticle = queue.find((a) => a._id === playingId) ?? null
+  useEffect(() => {
+    if (!currentArticle || !('mediaSession' in navigator)) return
+    const authors = (currentArticle.workAuthors ?? []).map((a) => a.name).filter(Boolean)
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: currentArticle.title || currentArticle.url,
+      artist: authors.join(', ') || currentArticle.byline || undefined,
+      album: 'Listen playlist',
+    })
+    navigator.mediaSession.setActionHandler('play', () => audioRef.current?.play())
+    navigator.mediaSession.setActionHandler('pause', () => audioRef.current?.pause())
+    navigator.mediaSession.setActionHandler('previoustrack', previousArticle)
+    navigator.mediaSession.setActionHandler('nexttrack', nextArticle)
+    navigator.mediaSession.setActionHandler('seekbackward', () => {
+      const a = audioRef.current
+      if (a) a.currentTime = Math.max(0, a.currentTime - 15)
+    })
+    navigator.mediaSession.setActionHandler('seekforward', () => {
+      const a = audioRef.current
+      if (a) a.currentTime = a.currentTime + 15
+    })
+  }, [currentArticle, nextArticle, previousArticle])
 
   // Rows with a render in flight poll until ready/failed; settled
   // rows never poll.
@@ -413,8 +567,13 @@ function Articles(props: any) {
     }
   }
 
+  const listenItems = tab === 'listen' ? playlistItems(articles) : queue
+  const bannerItems = playlistItems(articles)
+  const currentIndex = playlistIndex(queue, playingId)
+  const live = { id: playingId, currentTime, duration }
+
   return (
-    <div className="articles">
+    <div className={'articles' + (playingId ? ' articles-has-playlist-bar' : '')}>
       <h1 className="articles-title">Read later</h1>
 
       <div className="articles-tabs" role="tablist" aria-label="Queue">
@@ -587,6 +746,43 @@ function Articles(props: any) {
         )
       })()}
 
+      {tab === 'unread' && !loading && !loadError ? (
+        <div className="articles-listen-banner">
+          <button
+            type="button"
+            className="articles-listen-banner-main"
+            onClick={() => setTab('listen')}
+            aria-label="Open listen playlist"
+          >
+            <span className="articles-listen-banner-icon"><MusicListIcon /></span>
+            <span className="articles-listen-banner-text">
+              <span className="articles-listen-banner-title">Listen playlist</span>
+              <span className="articles-listen-banner-subtitle">
+                {currentArticle
+                  ? `Now: ${currentArticle.title || currentArticle.url}`
+                  : bannerItems.length === 0
+                    ? 'Prepare audio on an article to add it here'
+                    : `${bannerItems.length} ready article${bannerItems.length === 1 ? '' : 's'}${
+                        audioDurationLabel(playlistTotalSeconds(bannerItems))
+                          ? ` · ${audioDurationLabel(playlistTotalSeconds(bannerItems))}`
+                          : ''
+                      }`}
+              </span>
+            </span>
+          </button>
+          <button
+            type="button"
+            className="articles-listen-banner-play"
+            disabled={bannerItems.length === 0}
+            onClick={() => playAll(bannerItems)}
+            aria-label={isPlaying ? 'Pause playlist' : 'Play playlist'}
+          >
+            <PlayCircleIcon pause={isPlaying} />
+          </button>
+          <span className="articles-listen-banner-chevron" aria-hidden="true">›</span>
+        </div>
+      ) : null}
+
       {loading ? (
         <p className="articles-empty">Loading…</p>
       ) : loadError ? (
@@ -597,69 +793,101 @@ function Articles(props: any) {
           </button>
         </p>
       ) : articles.length === 0 ? (
-        <p className="articles-empty">
-          {tab === 'archived'
-            ? 'Nothing archived yet.'
-            : tab === 'listen'
-              ? 'No unread articles with audio prepared yet. Prepare audio from the Unread tab.'
+        tab === 'listen' ? (
+          <div className="articles-listen-empty">
+            <span className="articles-listen-empty-icon"><MusicListIcon /></span>
+            <h2>No ready audio yet</h2>
+            <p>
+              Prepare audio from an unread article's menu. Once it says Audio
+              ready, the article appears here automatically.
+            </p>
+          </div>
+        ) : (
+          <p className="articles-empty">
+            {tab === 'archived'
+              ? 'Nothing archived yet.'
               : 'Nothing to read. Save a URL above.'}
-        </p>
+          </p>
+        )
       ) : (
         <>
           {tab === 'listen' ? (
-            <div className="articles-playlist-bar">
+            <div className="articles-listen-summary">
+              <div>
+                <div className="articles-listen-summary-title">Unread with audio</div>
+                <div className="articles-listen-summary-line">
+                  {listenItems.length} article{listenItems.length === 1 ? '' : 's'}
+                  {audioDurationLabel(playlistTotalSeconds(listenItems))
+                    ? ` · ${audioDurationLabel(playlistTotalSeconds(listenItems))}`
+                    : ''}
+                </div>
+              </div>
               <button
                 type="button"
-                className="button compact"
-                onClick={() => {
-                  const items = playlistItems(articles)
-                  const current =
-                    items.find(a => a._id === playingId) ?? items[0]
-                  if (current) playPlaylistArticle(current)
-                }}
+                className="button compact articles-listen-playall"
+                onClick={() => playAll(listenItems)}
               >
-                {isPlaying ? 'Pause' : playingId ? 'Resume' : 'Play all'}
+                {isPlaying ? <PauseIcon /> : <PlayIcon />}
+                {isPlaying ? 'Pause' : 'Play all'}
               </button>
-              <span className="articles-playlist-meta">
-                {playlistItems(articles).length} article
-                {playlistItems(articles).length === 1 ? '' : 's'} with audio
-                {playlistTotalSeconds(playlistItems(articles)) > 0
-                  ? ` · ${Math.max(1, Math.round(playlistTotalSeconds(playlistItems(articles)) / 60))} min total`
-                  : ''}
-                {playingId
-                  ? ` · now playing: ${
-                      articles.find(a => a._id === playingId)?.title ?? ''
-                    }`
-                  : ''}
-              </span>
-              <audio
-                ref={audioRef}
-                preload="none"
-                onPlay={() => setIsPlaying(true)}
-                onPause={() => {
-                  setIsPlaying(false)
-                  const audio = audioRef.current
-                  if (playingId && audio && audio.currentTime > 0) {
-                    savePlaylistPosition(playingId, audio.currentTime)
-                  }
-                }}
-                onEnded={onPlaylistEnded}
-                onTimeUpdate={() => {
-                  const audio = audioRef.current
-                  if (!playingId || !audio) return
-                  const now = Date.now()
-                  if (now - lastPositionSaveRef.current > 10000) {
-                    lastPositionSaveRef.current = now
-                    savePlaylistPosition(playingId, audio.currentTime)
-                  }
-                }}
-              />
             </div>
           ) : null}
           <ul className="articles-list">
-          {articles.map(article => {
+          {(tab === 'listen' ? listenItems : articles).map((article, index) => {
             const progress = Math.min(1, Math.max(0, article.progress || 0))
             const failed = article.fetchStatus === 'failed'
+            if (tab === 'listen') {
+              const isCurrent = playingId === article._id
+              const fraction = listeningFraction(article, live)
+              return (
+                <li
+                  key={article._id}
+                  ref={el => {
+                    if (el) rowRefs.current.set(article._id, el)
+                    else rowRefs.current.delete(article._id)
+                  }}
+                  className={'articles-listen-row' + (isCurrent ? ' now-playing' : '')}
+                >
+                  <button
+                    type="button"
+                    className="articles-listen-row-main"
+                    onClick={() => playPlaylistArticle(article, listenItems)}
+                    aria-label={
+                      isCurrent
+                        ? `Pause or resume ${article.title || 'article'}`
+                        : `Play from ${article.title || 'article'}`
+                    }
+                  >
+                    <span className="articles-listen-row-number">
+                      {isCurrent ? <WaveformIcon /> : index + 1}
+                    </span>
+                    <span className="articles-listen-row-text">
+                      <span className="articles-listen-row-title">
+                        {article.title || article.url}
+                      </span>
+                      <span className="articles-listen-row-meta">
+                        {listenMetaLine(article, live)}
+                      </span>
+                      {fraction != null && fraction > 0 && fraction < 1 ? (
+                        <span className="articles-listen-progress" aria-hidden="true">
+                          <span style={{ width: `${fraction * 100}%` }} />
+                        </span>
+                      ) : null}
+                    </span>
+                    <span className="articles-listen-row-play">
+                      <PlayCircleIcon pause={isCurrent && isPlaying} />
+                    </span>
+                  </button>
+                  <Link
+                    to={`/article/${article._id}`}
+                    className="articles-listen-row-open"
+                    aria-label="Open article"
+                  >
+                    <BookIcon />
+                  </Link>
+                </li>
+              )
+            }
             return (
               <li
                 key={article._id}
@@ -667,12 +895,7 @@ function Articles(props: any) {
                   if (el) rowRefs.current.set(article._id, el)
                   else rowRefs.current.delete(article._id)
                 }}
-                className={
-                  'articles-row' +
-                  (tab === 'listen' && playingId === article._id
-                    ? ' now-playing'
-                    : '')
-                }
+                className="articles-row"
               >
                 <div className="articles-row-main">
                   <Link to={`/article/${article._id}`} className="articles-row-title">
@@ -711,17 +934,6 @@ function Articles(props: any) {
                   ) : null}
                 </div>
                 <div className="articles-row-actions">
-                  {tab === 'listen' ? (
-                    <button
-                      type="button"
-                      className="button compact"
-                      onClick={() => playPlaylistArticle(article)}
-                    >
-                      {playingId === article._id && isPlaying
-                        ? 'Pause'
-                        : 'Play'}
-                    </button>
-                  ) : null}
                   {article.state === 'archived' ? (
                     <button
                       type="button"
@@ -753,6 +965,110 @@ function Articles(props: any) {
           </ul>
         </>
       )}
+
+      <audio
+        ref={audioRef}
+        preload="none"
+        onPlay={() => { setIsPlaying(true); setBuffering(false) }}
+        onPause={() => {
+          setIsPlaying(false)
+          const audio = audioRef.current
+          if (playingIdRef.current && audio && audio.currentTime > 0) {
+            savePlaylistPosition(playingIdRef.current, audio.currentTime)
+          }
+        }}
+        onEnded={onPlaylistEnded}
+        onError={onPlaylistError}
+        onWaiting={() => setBuffering(true)}
+        onPlaying={() => setBuffering(false)}
+        onLoadedMetadata={() => {
+          const audio = audioRef.current
+          if (audio && Number.isFinite(audio.duration)) setDuration(audio.duration)
+        }}
+        onTimeUpdate={() => {
+          const audio = audioRef.current
+          if (!playingIdRef.current || !audio) return
+          setCurrentTime(audio.currentTime)
+          const now = Date.now()
+          if (now - lastPositionSaveRef.current > 10000) {
+            lastPositionSaveRef.current = now
+            savePlaylistPosition(playingIdRef.current, audio.currentTime)
+          }
+        }}
+      />
+      {currentArticle ? (
+        <div className="articles-playlist-float" role="region" aria-label="Listen playlist">
+          <div className="articles-playlist-float-head">
+            <span className="articles-playlist-float-icon"><MusicListIcon /></span>
+            <span className="articles-playlist-float-text">
+              <span className="articles-playlist-float-title">
+                {currentArticle.title || currentArticle.url}
+              </span>
+              {currentIndex >= 0 ? (
+                <span className="articles-playlist-float-position">
+                  Article {currentIndex + 1} of {queue.length}
+                </span>
+              ) : null}
+            </span>
+            {tab !== 'listen' ? (
+              <button
+                type="button"
+                className="articles-playlist-float-btn"
+                onClick={() => setTab('listen')}
+                aria-label="Open playlist"
+              >
+                ☰
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="articles-playlist-float-btn"
+              onClick={stopPlaylist}
+              aria-label="Stop playlist"
+            >
+              ×
+            </button>
+          </div>
+          <ListenMiniPlayer
+            playing={isPlaying}
+            currentTime={currentTime}
+            duration={duration}
+            seekMax={duration}
+            speed={speed}
+            status={
+              playlistError ? (
+                <div className="listen-mini-status listen-mini-error" role="status">{playlistError}</div>
+              ) : buffering ? (
+                <div className="listen-mini-status" role="status">Buffering…</div>
+              ) : null
+            }
+            onToggle={() => {
+              const audio = audioRef.current
+              if (!audio) return
+              if (audio.paused) void audio.play().catch(() => {})
+              else audio.pause()
+            }}
+            onSeek={(seconds) => {
+              const audio = audioRef.current
+              if (audio) audio.currentTime = seconds
+              setCurrentTime(seconds)
+            }}
+            onSkip={(delta) => {
+              const audio = audioRef.current
+              if (audio) audio.currentTime = Math.max(0, audio.currentTime + delta)
+            }}
+            onSpeed={(value) => {
+              setSpeed(value)
+              localStorage.setItem('article-tts-speed', String(value))
+              if (audioRef.current) audioRef.current.playbackRate = value
+            }}
+            onPrevious={previousArticle}
+            onNext={nextArticle}
+            canPrevious={canGoPrevious(currentIndex, currentTime)}
+            canNext={canGoNext(queue, currentIndex)}
+          />
+        </div>
+      ) : null}
     </div>
   )
 }
