@@ -33,7 +33,9 @@ import {
   parseByteRange,
   pdfPathForHash,
   sha256OfFile,
+  shouldApplyReadingPosition,
   validateHighlightInput,
+  validateReadingPositionInput,
 } from '../../utils/pdfStorage.js'
 
 // PDFs attached to Works (see pdf.model.ts). Bytes on disk under
@@ -218,6 +220,48 @@ export const reqUpdatePdf = async (req: Request) => {
   }
   await PdfFile.updateOne({ _id: pdf._id }, { $set: { pageCount } })
   return { ...serialize(pdf), pageCount }
+}
+
+// GET /pdf/:id/position — where reading stopped, for resume on
+// any device. Also carried on the PDF record itself (GET /pdf/:id),
+// so a client that already fetched the record need not call this.
+export const reqGetPdfPosition = async (req: Request) => {
+  const pdf = await getPdfOr404(req.params.id)
+  return { position: pdf.readingPosition ?? null }
+}
+
+// PUT /pdf/:id/position {page, updatedAt?} — report where reading
+// stopped. updatedAt is the client's stamp (epoch ms or ISO;
+// omitted = server now, 0 = age unknown). Latest stamp wins: a
+// stale write is refused and the winning position returned with
+// applied:false, so the caller can adopt it on next open instead
+// of yanking a reader mid-session. The conditional update keeps
+// two devices racing from letting the older stamp land last.
+export const reqUpdatePdfPosition = async (req: Request) => {
+  const pdf = await getPdfOr404(req.params.id)
+  const input = validateReadingPositionInput(req.body, {
+    pageCount: pdf.pageCount,
+  })
+  if (typeof input === 'string') throw httpError(400, input)
+  if (!shouldApplyReadingPosition(pdf.readingPosition, input)) {
+    return { position: pdf.readingPosition ?? null, applied: false }
+  }
+  const result = await PdfFile.updateOne(
+    {
+      _id: pdf._id,
+      $or: [
+        { readingPosition: null },
+        { readingPosition: { $exists: false } },
+        { 'readingPosition.updatedAt': { $lte: input.updatedAt } },
+      ],
+    },
+    { $set: { readingPosition: input } }
+  )
+  if (result.matchedCount === 0) {
+    const winner = await getPdfOr404(req.params.id)
+    return { position: winner.readingPosition ?? null, applied: false }
+  }
+  return { position: input, applied: true }
 }
 
 // GET /pdf/:id/file — the bytes, with Range + ETag. PDF.js fetches

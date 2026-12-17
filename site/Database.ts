@@ -18,6 +18,9 @@ axios.interceptors.response.use(
     if (axios.isCancel(error) || error?.code === 'ERR_CANCELED') {
       return Promise.reject(error)
     }
+    // Background syncs (reading position) fail quietly: the local
+    // copy stands and the next save retries.
+    if ((error?.config as any)?.silent) return Promise.reject(error)
     const status = error?.response?.status
     if (status && status !== 401) {
       const message =
@@ -798,6 +801,9 @@ export interface PdfFileRecord {
   works?: string[]
   workRecords?: Array<{ _id: string; name?: string }>
   highlightCount?: number
+  // Where reading stopped, synced across devices; updatedAt is the
+  // saving client's stamp (ISO). Latest stamp wins server-side.
+  readingPosition?: { page: number; updatedAt: string } | null
   createdAt?: string
 }
 
@@ -842,6 +848,52 @@ export function pdfFileUrl(id: string): string {
 
 export async function updatePdfPageCount(id: string, pageCount: number) {
   return axios.put(url_api + 'pdf/' + id, { pageCount })
+}
+
+// Report where reading stopped. updatedAt is this client's stamp
+// in epoch ms (0 = age unknown, a pre-sync local position being
+// seeded). A stale stamp comes back applied:false with the
+// winning position; failures are silent — localStorage holds the
+// position and the next save retries.
+export async function updatePdfReadingPosition(
+  id: string,
+  page: number,
+  updatedAt: number,
+): Promise<{
+  position: { page: number; updatedAt: string } | null
+  applied: boolean
+}> {
+  const response = await axios.put(
+    url_api + 'pdf/' + id + '/position',
+    { page, updatedAt },
+    { silent: true } as any,
+  )
+  const body = response.data?.data ?? response.data
+  return {
+    position: body?.position ?? null,
+    applied: !!body?.applied,
+  }
+}
+
+// Same write on page hide/unload, where axios cannot promise
+// delivery: fetch keepalive lets the request outlive the page.
+export function flushPdfReadingPosition(
+  id: string,
+  page: number,
+  updatedAt: number,
+) {
+  try {
+    void fetch(url_api + 'pdf/' + id + '/position', {
+      method: 'PUT',
+      credentials: 'include',
+      keepalive: true,
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+      body: JSON.stringify({ page, updatedAt }),
+    }).catch(() => {})
+  } catch {}
 }
 
 export async function listPdfHighlights(id: string): Promise<PdfHighlight[]> {

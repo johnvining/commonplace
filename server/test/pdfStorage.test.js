@@ -7,7 +7,9 @@ import {
   parseByteRange,
   pdfPathForHash,
   sha256OfBuffer,
+  shouldApplyReadingPosition,
   validateHighlightInput,
+  validateReadingPositionInput,
   validateRect,
 } from '../src/utils/pdfStorage.js'
 
@@ -128,5 +130,80 @@ describe('pdf highlight anchor validation', () => {
     expect(validateHighlightInput({ ...good, piece: 2 }).piece).toBe(2)
     expect(validateHighlightInput({ ...good, piece: -1 }).piece).toBeUndefined()
     expect(validateHighlightInput(good).piece).toBeUndefined()
+  })
+})
+
+describe('pdf reading position', () => {
+  const now = 1_700_000_000_000
+
+  it('accepts a page with a client stamp, ms or ISO', () => {
+    const a = validateReadingPositionInput(
+      { page: 37, updatedAt: now - 1000 },
+      { pageCount: 240, now }
+    )
+    expect(a.page).toBe(37)
+    expect(a.updatedAt.getTime()).toBe(now - 1000)
+    const b = validateReadingPositionInput(
+      { page: 37, updatedAt: new Date(now - 1000).toISOString() },
+      { pageCount: 240, now }
+    )
+    expect(b.updatedAt.getTime()).toBe(now - 1000)
+  })
+
+  it('defaults the stamp to now and clamps page and future stamps', () => {
+    const a = validateReadingPositionInput({ page: 999 }, { pageCount: 240, now })
+    expect(a.page).toBe(240)
+    expect(a.updatedAt.getTime()).toBe(now)
+    const skewed = validateReadingPositionInput(
+      { page: 5, updatedAt: now + 60_000 },
+      { pageCount: 240, now }
+    )
+    expect(skewed.updatedAt.getTime()).toBe(now)
+    // Unknown page count: no clamp beyond the sanity bound.
+    expect(validateReadingPositionInput({ page: 999 }, { now }).page).toBe(999)
+  })
+
+  it('accepts updatedAt 0 (age unknown, pre-sync seed)', () => {
+    const a = validateReadingPositionInput(
+      { page: 37, updatedAt: 0 },
+      { pageCount: 240, now }
+    )
+    expect(a.updatedAt.getTime()).toBe(0)
+  })
+
+  it('rejects junk', () => {
+    expect(typeof validateReadingPositionInput(null, { now })).toBe('string')
+    expect(typeof validateReadingPositionInput({ page: 0 }, { now })).toBe('string')
+    expect(typeof validateReadingPositionInput({ page: 1.5 }, { now })).toBe('string')
+    expect(typeof validateReadingPositionInput({ page: '37' }, { now })).toBe('string')
+    expect(
+      typeof validateReadingPositionInput({ page: 37, updatedAt: 'junk' }, { now })
+    ).toBe('string')
+    expect(
+      typeof validateReadingPositionInput({ page: 37, updatedAt: -5 }, { now })
+    ).toBe('string')
+  })
+
+  it('latest stamp wins; stale writes are refused', () => {
+    const existing = { page: 50, updatedAt: new Date(now) }
+    expect(
+      shouldApplyReadingPosition(existing, { page: 30, updatedAt: new Date(now - 1) })
+    ).toBe(false)
+    expect(
+      shouldApplyReadingPosition(existing, { page: 55, updatedAt: new Date(now + 1) })
+    ).toBe(true)
+    // Tie: the incoming write lands (same reader paging fast).
+    expect(
+      shouldApplyReadingPosition(existing, { page: 51, updatedAt: new Date(now) })
+    ).toBe(true)
+    // A pre-sync seed never outranks a stamped position, but fills
+    // an empty one.
+    expect(
+      shouldApplyReadingPosition(existing, { page: 37, updatedAt: new Date(0) })
+    ).toBe(false)
+    expect(
+      shouldApplyReadingPosition(null, { page: 37, updatedAt: new Date(0) })
+    ).toBe(true)
+    expect(shouldApplyReadingPosition(undefined, existing)).toBe(true)
   })
 })

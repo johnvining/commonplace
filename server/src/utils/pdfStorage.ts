@@ -200,6 +200,68 @@ export function validateHighlightInput(
   return { page, rects, quote, color, kind, piece }
 }
 
+// Reading position, synced across devices: the page last read and
+// when. Clients stamp each save with their own clock; the latest
+// stamp wins, so a device that merely opens the PDF (and re-sends
+// the position it resumed at, with its original stamp) never
+// outranks a device that is actively reading. updatedAt is epoch
+// milliseconds on the wire (an ISO string is also accepted); 0
+// means "age unknown" — a position carried over from a client that
+// kept it locally before sync existed — and loses to any stamped
+// position.
+export interface PdfReadingPosition {
+  page: number
+  updatedAt: Date
+}
+
+// Returns the cleaned input, or an error message string. The page
+// is clamped to the known page count; a stamp from the future
+// (client clock skew) is clamped to now so it cannot win forever.
+export function validateReadingPositionInput(
+  body: unknown,
+  { pageCount, now = Date.now() }: { pageCount?: number | null; now?: number } = {}
+): PdfReadingPosition | string {
+  if (!body || typeof body !== 'object') return 'Position body is required'
+  const b = body as Record<string, unknown>
+  const page = b.page
+  if (
+    !isFiniteNumber(page) ||
+    !Number.isInteger(page) ||
+    page < 1 ||
+    page > 100000
+  ) {
+    return 'page must be an integer >= 1'
+  }
+  let updatedAtMs = now
+  if (b.updatedAt !== undefined && b.updatedAt !== null) {
+    const parsed =
+      typeof b.updatedAt === 'number'
+        ? b.updatedAt
+        : typeof b.updatedAt === 'string'
+          ? Date.parse(b.updatedAt)
+          : NaN
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      return 'updatedAt must be epoch milliseconds or an ISO date string'
+    }
+    updatedAtMs = Math.min(parsed, now)
+  }
+  return {
+    page:
+      pageCount && pageCount >= 1 ? Math.min(page, pageCount) : page,
+    updatedAt: new Date(updatedAtMs),
+  }
+}
+
+// Latest stamp wins; ties go to the incoming write (two saves in
+// the same millisecond are the same reader paging fast).
+export function shouldApplyReadingPosition(
+  existing: PdfReadingPosition | null | undefined,
+  incoming: PdfReadingPosition
+): boolean {
+  if (!existing) return true
+  return incoming.updatedAt.getTime() >= new Date(existing.updatedAt).getTime()
+}
+
 // Same page, same quote, near-identical rects = the same highlight
 // selected twice; the create endpoint returns the existing one.
 export function isSameHighlight(

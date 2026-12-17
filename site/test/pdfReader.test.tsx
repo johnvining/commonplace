@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
+  chooseResumePosition,
   clampPage,
   findMatchesOnPage,
   flattenOutline,
   parsePageInput,
   parsePosition,
+  parseStoredPosition,
   serializePosition,
 } from '../pdfReader'
 
@@ -31,6 +33,80 @@ describe('reading position store', () => {
     expect(parsePosition(null, 240)).toBe(1)
     expect(parsePosition('junk', 240)).toBe(1)
     expect(parsePosition('42', 240)).toBe(42)
+  })
+  it('keeps the stamp, and reads pre-sync entries as age unknown', () => {
+    expect(parseStoredPosition(serializePosition(37, 123456), 240)).toEqual({
+      page: 37,
+      updatedAt: 123456,
+    })
+    expect(parseStoredPosition('{"page":37}', 240)).toEqual({
+      page: 37,
+      updatedAt: 0,
+    })
+    expect(parseStoredPosition('42', 240)).toEqual({ page: 42, updatedAt: 0 })
+    expect(parseStoredPosition(null, 240)).toBeNull()
+    expect(parseStoredPosition('junk', 240)).toBeNull()
+  })
+})
+
+describe('chooseResumePosition', () => {
+  const iso = (ms: number) => new Date(ms).toISOString()
+  it('resumes from the server when this browser has nothing', () => {
+    expect(
+      chooseResumePosition(null, { page: 50, updatedAt: iso(2000) }, 240),
+    ).toEqual({ page: 50, updatedAt: 2000, source: 'server', pushLocal: false })
+    expect(chooseResumePosition(null, null, 240)).toEqual({
+      page: 1,
+      updatedAt: 0,
+      source: 'none',
+      pushLocal: false,
+    })
+  })
+  it('latest stamp wins, either way', () => {
+    // Read further on another device since this browser last saved.
+    expect(
+      chooseResumePosition(
+        { page: 30, updatedAt: 1000 },
+        { page: 50, updatedAt: iso(2000) },
+        240,
+      ),
+    ).toEqual({ page: 50, updatedAt: 2000, source: 'server', pushLocal: false })
+    // This browser saved later (server write failed): local wins
+    // and is pushed up with its own stamp.
+    expect(
+      chooseResumePosition(
+        { page: 55, updatedAt: 3000 },
+        { page: 50, updatedAt: iso(2000) },
+        240,
+      ),
+    ).toEqual({ page: 55, updatedAt: 3000, source: 'local', pushLocal: true })
+  })
+  it('seeds a pre-sync local position the server has never seen', () => {
+    expect(
+      chooseResumePosition({ page: 37, updatedAt: 0 }, null, 240),
+    ).toEqual({ page: 37, updatedAt: 0, source: 'local', pushLocal: true })
+    // But it loses to any stamped server position.
+    expect(
+      chooseResumePosition(
+        { page: 37, updatedAt: 0 },
+        { page: 12, updatedAt: iso(2000) },
+        240,
+      ).source,
+    ).toBe('server')
+  })
+  it('a newer start-over on another device wins over a deep local page', () => {
+    expect(
+      chooseResumePosition(
+        { page: 200, updatedAt: 1000 },
+        { page: 1, updatedAt: iso(2000) },
+        240,
+      ).page,
+    ).toBe(1)
+  })
+  it('clamps both copies to the page count', () => {
+    expect(
+      chooseResumePosition(null, { page: 999, updatedAt: iso(2000) }, 240).page,
+    ).toBe(240)
   })
 })
 

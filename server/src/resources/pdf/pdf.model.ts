@@ -1,5 +1,10 @@
 import mongoose, { Schema, Types } from 'mongoose'
-import type { PdfRect } from '../../utils/pdfStorage.js'
+import type {
+  PdfReadingPosition,
+  PdfRect,
+} from '../../utils/pdfStorage.js'
+
+export type { PdfReadingPosition }
 
 // A PDF attached to one or more Works, like Article text is attached
 // to a Work — there is no separate PDF library. The bytes live on
@@ -37,6 +42,10 @@ export interface PdfFileDoc {
   works: Types.ObjectId[]
   user?: Types.ObjectId
   highlights: PdfHighlight[]
+  // Where reading stopped, synced across devices (see
+  // validateReadingPositionInput in utils/pdfStorage.ts). Null
+  // until a client first reports a position.
+  readingPosition?: PdfReadingPosition | null
   // Set when baked-in annotations have been imported once (upload
   // auto-import); explicit reruns stay available and idempotent.
   highlightsImportedAt?: Date | null
@@ -76,6 +85,14 @@ const highlightSchema = new Schema<PdfHighlight>(
   { _id: true }
 )
 
+const readingPositionSchema = new Schema<PdfReadingPosition>(
+  {
+    page: { type: Number, required: true, min: 1 },
+    updatedAt: { type: Date, required: true },
+  },
+  { _id: false }
+)
+
 const pdfFileSchema = new Schema<PdfFileDoc>(
   {
     sha256: { type: String, required: true },
@@ -85,6 +102,7 @@ const pdfFileSchema = new Schema<PdfFileDoc>(
     works: [{ type: Schema.Types.ObjectId, ref: 'work' }],
     user: { type: Schema.Types.ObjectId, ref: 'user' },
     highlights: [highlightSchema],
+    readingPosition: { type: readingPositionSchema, default: null },
     highlightsImportedAt: { type: Date, default: null },
     textIndexedAt: { type: Date, default: null },
     textChunkCount: { type: Number, default: 0 },
