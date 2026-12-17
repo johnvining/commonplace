@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react'
 import * as db from './Database'
 import { yearsLabel, NO_AUTOFILL } from './utils'
+import { isExactAuthorLabel, matchedSynonym } from './authorSynonyms'
 
 // The shared pill-input multi-select behind AuthorsChipList,
 // IdeasPillList and PilesPillList: chips for the current items, one
@@ -16,6 +17,9 @@ import { yearsLabel, NO_AUTOFILL } from './utils'
 export interface PillItem {
   _id?: string
   name?: string | null
+  // Authors only: extra lookup names. An exact synonym suppresses
+  // the Create row, and a matched synonym shows beside the name.
+  synonyms?: string[]
 }
 
 // Extra dropdown entries after the search matches (e.g. AI suggestions),
@@ -67,12 +71,13 @@ export default function PillInput(props: Props) {
   // Always offer creating the exact typed name when it is not
   // already an exact match (or already chosen), even when it is a
   // substring of an existing name (#445: "cat" with "cats" present).
+  // An exact author synonym counts as an exact match: creating it
+  // would duplicate the author under their other name.
   const trimmedQuery = query.trim()
-  const queryKey = trimmedQuery.toLowerCase()
   const hasExact =
-    queryKey.length > 0 &&
-    [...matches, ...value, ...extraSuggestions.map((s) => s.item)].some(
-      (i) => (i.name ?? '').trim().toLowerCase() === queryKey
+    trimmedQuery.length > 0 &&
+    [...matches, ...value, ...extraSuggestions.map((s) => s.item)].some((i) =>
+      isExactAuthorLabel(i, trimmedQuery)
     )
   const createEntry: Entry[] =
     trimmedQuery && !hasExact
@@ -241,6 +246,9 @@ export default function PillInput(props: Props) {
                 onMouseEnter={() => setHighlighted(i)}
               >
                 {entry.create ? `Create “${entry.item.name}”` : name(entry.item)}
+                {!entry.create && matchedSynonym(entry.item, trimmedQuery) && (
+                  <span className="pill-input-years">also: {matchedSynonym(entry.item, trimmedQuery)}</span>
+                )}
                 {props.showYears && !entry.create && yearsLabel(entry.item) && (
                   <span className="pill-input-years">{yearsLabel(entry.item)}</span>
                 )}

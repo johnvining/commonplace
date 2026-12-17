@@ -30,6 +30,9 @@ function Author(props: any) {
     death_year: '' as number | string,
     // Edited as "a, b"; sent as a list.
     usernames: '',
+    // Edited as "a; b"; sent as a list. Lookup only, never displayed
+    // in place of the name.
+    synonyms: '',
   })
   const { editing: edit, setEditing: setEdit, values: pending } = editor
   const [works, setWorks] = useState<any>(null)
@@ -60,6 +63,7 @@ function Author(props: any) {
           birth_year: author.birth_year ?? '',
           death_year: author.death_year ?? '',
           usernames: (author.usernames ?? []).join(', '),
+          synonyms: (author.synonyms ?? []).join('; '),
         })
       })
       .catch((error: any) => {
@@ -139,6 +143,7 @@ function Author(props: any) {
     editor.save((v) => ({
       ...v,
       usernames: v.usernames.split(',').map((u) => u.trim()).filter(Boolean),
+      synonyms: v.synonyms.split(';').map((u) => u.trim()).filter(Boolean),
     }))
 
   useEntityKeyboardShortcuts({
@@ -198,6 +203,14 @@ function Author(props: any) {
               }}
             />
             <TopLevelFormInput
+              id="synonyms"
+              name="Synonyms (; separated)"
+              defaultValue={pending.synonyms}
+              onChange={(e: any) => {
+                editor.set('synonyms', e.target.value)
+              }}
+            />
+            <TopLevelFormInput
               id="usernames"
               name="Usernames"
               defaultValue={pending.usernames}
@@ -225,6 +238,11 @@ function Author(props: any) {
                   ) : null}
                 </div>
               )}
+              {pending.synonyms ? (
+                <div className="entity-page-byline-secondary">
+                  Also: {pending.synonyms.split(';').map(u => u.trim()).filter(Boolean).join('; ')}
+                </div>
+              ) : null}
               {pending.usernames ? (
                 <div className="entity-page-byline-secondary">
                   {pending.usernames.split(',').map(u => u.trim()).filter(Boolean).map(u => `@${u}`).join(', ')}

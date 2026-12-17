@@ -12,6 +12,8 @@ export interface AuthDoc {
   yearsSource?: string
   yearsBasis?: string
   usernames: string[]
+  // Extra names for lookup only; the display name stays `name`.
+  synonyms: string[]
   createdAt: Date
   updatedAt: Date
 }
@@ -27,12 +29,14 @@ const authSchema = new Schema<AuthDoc>(
     yearsSource: String,
     yearsBasis: String,
     usernames: [{ type: String }],
+    synonyms: [{ type: String }],
   },
   { timestamps: true }
 )
 
 authSchema.index({ name: 1 })
 authSchema.index({ usernames: 1 })
+authSchema.index({ synonyms: 1 })
 
 // Its name is part of its notes' embeddings (#373)
 markNotesStaleOnRename(authSchema, ['authors', 'people'])

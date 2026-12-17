@@ -62,6 +62,30 @@ describe('PillInput create row (#445)', () => {
     expect(await screen.findByText('Cats')).toBeTruthy()
     expect(screen.queryByText(/Create “/)).toBeNull()
   })
+
+  it('hides the create row on an exact author synonym and shows it beside the name', async () => {
+    getSuggestions.mockResolvedValue({
+      data: {
+        data: [{ _id: 'a1', name: 'C. S. Peirce', synonyms: ['Charles Sanders Peirce'] }],
+      },
+    })
+    render(
+      <PillInput
+        type="auth"
+        value={[]}
+        onAdd={() => {}}
+        onCreate={() => {}}
+        onRemove={() => {}}
+        inputId="author-input"
+      />
+    )
+    const input = document.getElementById('author-input') as HTMLInputElement
+    fireEvent.change(input, { target: { value: 'Charles Sanders Peirce' } })
+
+    expect(await screen.findByText('C. S. Peirce')).toBeTruthy()
+    expect(await screen.findByText('also: Charles Sanders Peirce')).toBeTruthy()
+    expect(screen.queryByText(/Create “/)).toBeNull()
+  })
 })
 
 describe('rankAutocompleteMatches (#461)', () => {
@@ -83,6 +107,16 @@ describe('rankAutocompleteMatches (#461)', () => {
       'Bob Johnson',
       'Mary Banjo',
     ])
+  })
+
+  it('ranks an exact author synonym just behind an exact name', () => {
+    const input = [
+      { name: 'Charlesworth, Ann' },
+      { name: 'C. S. Peirce', synonyms: ['Charles Sanders Peirce'] },
+      { name: 'Charles Sanders Peirce' },
+    ]
+    const ranked = rankAutocompleteMatches(input, 'Charles Sanders Peirce').map((i) => i.name)
+    expect(ranked).toEqual(['Charles Sanders Peirce', 'C. S. Peirce', 'Charlesworth, Ann'])
   })
 })
 

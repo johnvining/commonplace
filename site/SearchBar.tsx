@@ -5,6 +5,7 @@ import * as db from './Database'
 import * as constants from './constants'
 import { useKeyboardShortcuts, shortcuts } from './KeyboardContext'
 import { NO_AUTOFILL, retiredNickMessage } from './utils'
+import { normalizeAuthorName } from './authorSynonyms'
 
 // A nick is a type letter (note, work, idea, pile) and six digits.
 const NICK_PATTERN = /^[nwipa]\d{6}$/
@@ -19,8 +20,9 @@ export function entityDestinationForModifier(modifier: string, id: string): stri
 const normalizedTitlePart = (value: string) =>
   value.trim().toLowerCase().replace(/[?.!"']+$/, '')
 
-// Full-title exact match first; then a unique exact subtitle
-// after a colon ("what went wrong" → "Israel: What Went
+// Full-title exact match first; then an exact author synonym (the
+// author's other name opens the same record); then a unique exact
+// subtitle after a colon ("what went wrong" → "Israel: What Went
 // Wrong?"), which is how the work is naturally named. An
 // ambiguous subtitle never guesses.
 export function quickBarExactMatch(options: any[], text: string) {
@@ -30,6 +32,13 @@ export function quickBarExactMatch(options: any[], text: string) {
     (item: any) => normalizedTitlePart(item?.name ?? '') === wanted
   )
   if (fullMatch) return fullMatch._id || fullMatch.id
+
+  const synonymMatch = options.find((item: any) =>
+    (item?.synonyms ?? []).some(
+      (s: string) => normalizeAuthorName(s) === normalizeAuthorName(text || '')
+    )
+  )
+  if (synonymMatch) return synonymMatch._id || synonymMatch.id
 
   const subtitleMatches = options.filter((item: any) => {
     const name = item?.name ?? ''

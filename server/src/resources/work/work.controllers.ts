@@ -2,7 +2,7 @@ import { isValidObjectId } from 'mongoose'
 import Work from '../work/work.model.js'
 import Pile from '../pile/pile.model.js'
 import Idea from '../idea/idea.model.js'
-import { createAuthor } from '../auth/auth.controllers.js'
+import { findOrCreateAuthor } from '../auth/auth.controllers.js'
 import { fillFromUrl } from '../../utils/inference.js'
 import { createIdea } from '../idea/idea.controllers.js'
 import { defaultControllers } from '../../utils/default.controllers.js'
@@ -85,7 +85,10 @@ export const reqUpdateWork = async (req: Request, res: Response) => {
 }
 
 export const reqCreateAndAddAuth = async (req: Request, res: Response) => {
-  const newAuth = await createAuthor(req.body.name)
+  // Reuse an author found by exact name or synonym rather than
+  // creating a duplicate under the other spelling.
+  const newAuth = await findOrCreateAuthor(req.body.name)
+  if (!newAuth) return res.status(400).json({ message: 'Could not create the author' })
   // Append to existing authors rather than overwrite — matches the
   // multi-author model.
   const doc = await Work.findOneAndUpdate(

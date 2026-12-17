@@ -63,6 +63,13 @@ cplace capture "<title>" [--text "body"] [--author "Name"] [--work "Title"] [--i
 ```
 Creates a note and links author, work, ideas, and/or pile in one step. Every name is looked up first and reused on an exact match (case-insensitive); a new entity is created only when there is no exact match, so tagging an existing idea or pile never duplicates it. `--force-create` skips the lookup for a deliberate same-name-different-thing entity. Multiple ideas are comma-separated. Add `--json` for machine-readable output.
 
+### Author synonyms
+```bash
+cplace auth add-synonym <author> "<synonym>"
+cplace auth rm-synonym <author> "<synonym>"
+```
+An author can carry extra names used only for lookup (e.g. "Charles Sanders Peirce" as a synonym of "C. S. Peirce"); the display name stays the canonical one. Searching, capture/set `--author`, and other name lookups match a synonym exactly and reuse that author instead of creating a duplicate. The author argument accepts a nick, ObjectId, or exact name-or-synonym.
+
 ### Stats
 ```bash
 cplace stats
