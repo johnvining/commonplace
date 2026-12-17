@@ -48,6 +48,7 @@ struct MacRootView: View {
         // After the digit-shortcut first ten, so adding Timeline
         // doesn't renumber existing section shortcuts.
         (.timeline, "Timeline", "chart.bar.xaxis"),
+        (.listen, "Listen", "headphones"),
         (.files, "Notes to file", "tray"),
         (.importLoad, "Import", "square.and.arrow.down"),
         (.maintenance, "Maintenance", "wrench"),
@@ -429,6 +430,7 @@ struct MacRootView: View {
         case .search: SearchView()
         case .flip: FlipView()
         case .starred: PinsView()
+        case .listen: ListenPlaylistView()
         case .files: FileListView()
         case .importLoad: ImportView()
         case .maintenance: MaintenanceView()

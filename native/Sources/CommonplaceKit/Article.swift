@@ -92,6 +92,13 @@ public struct Article: Codable, Sendable, Equatable, Identifiable {
 public struct ArticleTtsSummary: Codable, Sendable, Equatable {
     public var status: String?
     public var mock: Bool?
+    public var voiceId: String?
+    public var voiceName: String?
+    public var voiceAge: Int?
+    public var authorGender: String?
+    public var authorAge: Int?
+    public var ageBasis: String?
+    public var introText: String?
     public var durationSeconds: Double?
     public var positionSeconds: Double?
     public var error: String?
@@ -99,10 +106,21 @@ public struct ArticleTtsSummary: Codable, Sendable, Equatable {
     public var chunksTotal: Int?
 
     public init(status: String? = nil, mock: Bool? = nil,
+                voiceId: String? = nil, voiceName: String? = nil,
+                voiceAge: Int? = nil, authorGender: String? = nil,
+                authorAge: Int? = nil, ageBasis: String? = nil,
+                introText: String? = nil,
                 durationSeconds: Double? = nil, positionSeconds: Double? = nil,
                 error: String? = nil, chunksReady: Int? = nil, chunksTotal: Int? = nil) {
         self.status = status
         self.mock = mock
+        self.voiceId = voiceId
+        self.voiceName = voiceName
+        self.voiceAge = voiceAge
+        self.authorGender = authorGender
+        self.authorAge = authorAge
+        self.ageBasis = ageBasis
+        self.introText = introText
         self.durationSeconds = durationSeconds
         self.positionSeconds = positionSeconds
         self.error = error
@@ -297,6 +315,9 @@ public func articleMetaLine(_ article: Article) -> String {
         parts.append("\(highlights) highlight\(highlights == 1 ? "" : "s")")
     }
     if article.state == "archived" { parts.append("archived") }
+    if article.tts?.status == "ready", let voice = article.tts?.voiceName, !voice.isEmpty {
+        parts.append("voice \(voice)")
+    }
     return parts.joined(separator: " · ")
 }
 
@@ -316,6 +337,9 @@ public func articleQueueMetaLine(_ article: Article) -> String {
         parts.append("\(highlights) highlight\(highlights == 1 ? "" : "s")")
     }
     if article.state == "archived" { parts.append("archived") }
+    if article.tts?.status == "ready", let voice = article.tts?.voiceName, !voice.isEmpty {
+        parts.append("voice \(voice)")
+    }
     return parts.joined(separator: " · ")
 }
 
@@ -581,7 +605,8 @@ private func ttsPieces(of word: String) -> [String] {
 }
 
 public func mapTtsWordsToBody(words: [APIClient.ArticleTtsWord],
-                              bodyText: String) -> [HighlightRange?] {
+                              bodyText: String,
+                              introText: String? = nil) -> [HighlightRange?] {
     // Body pieces with Character-offset ranges into the body.
     // A piece's range stretches to its whitespace token's edges
     // (first piece from the token start, last to the token end)
@@ -630,6 +655,23 @@ public func mapTtsWordsToBody(words: [APIClient.ArticleTtsWord],
     var mapping: [HighlightRange?] = Array(repeating: nil, count: words.count)
     guard !spokenPieces.isEmpty, !bodyPieces.isEmpty else { return mapping }
 
+    // A new render opens with spoken metadata ("By …, published
+    // …") that has no body text. Skip that exact leading piece
+    // run so the author/outlet header cannot catch the highlight
+    // before the title/body starts. Legacy renders have no
+    // introText and keep the old opening walk.
+    var firstSpokenPiece = 0
+    if let introText, !introText.isEmpty {
+        let introPieces = introText
+            .split(whereSeparator: { $0.isWhitespace })
+            .flatMap { ttsPieces(of: String($0)) }
+        if !introPieces.isEmpty, introPieces.count <= spokenPieces.count,
+           zip(introPieces, spokenPieces).allSatisfy({ $0 == $1.norm }) {
+            firstSpokenPiece = introPieces.count
+        }
+    }
+    guard firstSpokenPiece < spokenPieces.count else { return mapping }
+
     func forwardRun(_ s: Int, _ b: Int) -> Int {
         var run = 0
         while run < 24, s + run < spokenPieces.count, b + run < bodyPieces.count,
@@ -664,7 +706,7 @@ public func mapTtsWordsToBody(words: [APIClient.ArticleTtsWord],
     var anchorS = -1
     var anchorB = -1
     for minRun in [5, 3] where anchorS < 0 {
-        for s in 0..<min(spokenPieces.count, 80) where anchorS < 0 {
+        for s in firstSpokenPiece..<min(spokenPieces.count, firstSpokenPiece + 80) where anchorS < 0 {
             var best: (b: Int, score: Int)?
             for b in 0..<bodyPieces.count where bodyPieces[b].norm == spokenPieces[s].norm {
                 let run = forwardRun(s, b)

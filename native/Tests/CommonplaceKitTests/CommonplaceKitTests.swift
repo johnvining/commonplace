@@ -796,6 +796,7 @@ final class RouteTests: XCTestCase {
         XCTAssertEqual(Route(url: URL(string: "commonplace://time")!), .time(subject: nil))
         XCTAssertEqual(Route(url: URL(string: "commonplace://piles")!), .piles)
         XCTAssertEqual(Route(url: URL(string: "commonplace://flip")!), .flip)
+        XCTAssertEqual(Route(url: URL(string: "commonplace://articles?listen=1")!), .listen)
         XCTAssertNil(Route(url: URL(string: "commonplace://bogus/x")!))
     }
 
@@ -826,6 +827,8 @@ final class RouteTests: XCTestCase {
         XCTAssertEqual(Route(path: "/time"), .time(subject: nil))
         XCTAssertEqual(Route(path: "/timeline"), .timeline(pileId: nil))
         XCTAssertEqual(Route(path: "/timeline?pile=p9"), .timeline(pileId: "p9"))
+        XCTAssertEqual(Route(path: "/articles?listen=1"), .listen)
+        XCTAssertNil(Route(path: "/articles"))
         XCTAssertNil(Route(path: "/nope/deep/path"))
     }
 
@@ -844,7 +847,7 @@ final class RouteTests: XCTestCase {
             .filter(pileIds: ["p1"], ideaIds: ["i1", "i2"]), .recent(type: "notes"),
             .time(subject: nil), .time(subject: "title:my book"),
             .timeline(pileId: nil), .timeline(pileId: "p9"),
-            .flip, .files, .load, .maintenance, .starred, .search, .settings,
+            .flip, .files, .load, .maintenance, .starred, .search, .settings, .listen,
         ]
         for route in routes {
             XCTAssertEqual(Route(path: route.path), route, "round trip failed for \(route.path)")
@@ -869,6 +872,7 @@ final class RouteTests: XCTestCase {
         XCTAssertEqual(Route.filter(pileIds: [], ideaIds: []).section, .filter)
         XCTAssertEqual(Route.recent(type: "ideas").section, .ideas)
         XCTAssertEqual(Route.load.section, .importLoad)
+        XCTAssertEqual(Route.listen.section, .listen)
     }
 }
 

@@ -283,6 +283,23 @@ final class ArticleAudioStatusTests: XCTestCase {
         XCTAssertFalse(ArticleTtsSummary(status: "ready").isPreparing)
     }
 
+    func testWordMappingSkipsSpokenIntro() {
+        func word(_ w: String, _ start: Double) -> APIClient.ArticleTtsWord {
+            APIClient.ArticleTtsWord(w: w, start: start, end: start + 0.4, charStart: 0, charEnd: 0)
+        }
+        let spoken = ["By", "Jane", "Doe", "published", "in", "The", "Daily",
+                      "Opening", "words", "start", "the", "article", "here", "now"]
+        let words = spoken.enumerated().map { word($0.element, Double($0.offset)) }
+        let body = "Jane Doe · The Daily\n\nOpening words start the article here now."
+        let map = mapTtsWordsToBody(
+            words: words,
+            bodyText: body,
+            introText: "By Jane Doe, published in The Daily.")
+        XCTAssertTrue(map[0..<7].allSatisfy { $0 == nil })
+        XCTAssertEqual(map[7]?.start, (body as NSString).range(of: "Opening").location)
+        XCTAssertEqual(map[13]?.start, (body as NSString).range(of: "now").location)
+    }
+
     func testWordMappingAndIndex() {
         func word(_ w: String, _ start: Double) -> APIClient.ArticleTtsWord {
             APIClient.ArticleTtsWord(w: w, start: start, end: start + 0.4, charStart: 0, charEnd: 0)
@@ -472,6 +489,7 @@ final class ArticleDecodingTests: XCTestCase {
         "siteName":"example.com","workOutlet":"Very Sane AI Newsletter",
         "readingMinutes":8,"wordCount":1600,"progress":0.25,
         "savedAt":"2026-12-15T12:00:00.000Z","fetchStatus":"ok",
+        "tts":{"status":"ready","mock":false,"voiceId":"voice-1","voiceName":"Liam","voiceAge":30,"introText":"By SE Gyges.","durationSeconds":600,"positionSeconds":12},
         "highlightCount":2,"state":"unread","workName":"T","workYear":2026,
         "createdAt":"2026-12-15T12:00:00.000Z","updatedAt":"2026-12-15T12:00:00.000Z"}]}
         """
@@ -480,10 +498,12 @@ final class ArticleDecodingTests: XCTestCase {
         XCTAssertEqual(articles.count, 1)
         let a = articles[0]
         XCTAssertEqual(a.workId, "w1")
+        XCTAssertEqual(a.tts?.voiceName, "Liam")
+        XCTAssertEqual(a.tts?.introText, "By SE Gyges.")
         XCTAssertEqual(articleMetaLine(a),
-                       "SE Gyges · Very Sane AI Newsletter · 8 min · saved Dec 15, 2026 · published 2026 · 2 highlights")
+                       "SE Gyges · Very Sane AI Newsletter · 8 min · saved Dec 15, 2026 · published 2026 · 2 highlights · voice Liam")
         XCTAssertEqual(articleQueueMetaLine(a),
-                       "SE Gyges · Very Sane AI Newsletter · 8 min · 2 highlights")
+                       "SE Gyges · Very Sane AI Newsletter · 8 min · 2 highlights · voice Liam")
     }
 
     func testFullShapeWithPopulatedWorkAndHighlight() throws {

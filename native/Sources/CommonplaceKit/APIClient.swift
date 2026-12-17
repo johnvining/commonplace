@@ -1199,6 +1199,13 @@ public final class APIClient: Sendable {
         public var mock: Bool
         public var modelId: String?
         public var voiceId: String?
+        public var voiceName: String?
+        public var voiceAge: Int?
+        public var authorGender: String?
+        public var voiceBasis: String?
+        public var authorAge: Int?
+        public var ageBasis: String?
+        public var introText: String?
         public var chars: Int?
         public var chunks: Int?
         // Progressive playback: chunks ready so far (empty on legacy

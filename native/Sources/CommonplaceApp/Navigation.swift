@@ -81,6 +81,7 @@ final class AppRouter: ObservableObject {
         case .importLoad: return .load
         case .maintenance: return .maintenance
         case .settings: return .settings
+        case .listen: return .listen
         default: return .notes
         }
     }
@@ -94,7 +95,7 @@ final class AppRouter: ObservableObject {
     private func isSectionRoot(_ route: Route) -> Bool {
         switch route {
         case .notes, .piles, .search, .flip, .files, .load,
-             .maintenance, .starred, .settings, .find, .filter, .time:
+             .maintenance, .starred, .settings, .find, .filter, .time, .listen:
             return true
         default:
             return false
@@ -244,6 +245,8 @@ struct RouteDestination: View {
             SearchView()
         case .settings:
             SettingsView()
+        case .listen:
+            ListenPlaylistView()
         }
     }
 }

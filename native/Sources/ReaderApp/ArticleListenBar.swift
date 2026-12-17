@@ -245,7 +245,9 @@ struct ListeningBodyView: View {
     @State private var scrollSyncSignal = 0
     @State private var lastSyncedOffset: CGFloat?
 
-    private var currentMappingKey: String { "\(bodyKey)|\(player.words.count)" }
+    private var currentMappingKey: String {
+        "\(bodyKey)|\(player.words.count)|\(player.lastStatus?.introText ?? "")"
+    }
 
     private var currentRange: NSRange? {
         guard mappingKey == currentMappingKey,
@@ -278,8 +280,9 @@ struct ListeningBodyView: View {
             let key = currentMappingKey
             let words = player.words
             let text = built.plain
+            let introText = player.lastStatus?.introText
             let built = await Task.detached(priority: .userInitiated) {
-                mapTtsWordsToBody(words: words, bodyText: text)
+                mapTtsWordsToBody(words: words, bodyText: text, introText: introText)
             }.value
             if !Task.isCancelled {
                 mapping = built

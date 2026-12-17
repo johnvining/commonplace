@@ -445,6 +445,9 @@ struct ReaderPlaylistView: View {
         if let duration = audioDurationLabel(seconds: article.tts?.durationSeconds) {
             parts.append(duration)
         }
+        if let voice = article.tts?.voiceName, !voice.isEmpty {
+            parts.append("voice \(voice)")
+        }
         if let fraction = listeningProgress(article), fraction > 0, fraction < 1 {
             parts.append("\(Int((fraction * 100).rounded()))% listened")
         }

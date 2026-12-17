@@ -746,11 +746,12 @@ struct ArticleReaderView: View {
         let at = player.currentTime
         let words = player.words
         let plain = builtBody.plain
+        let introText = player.lastStatus?.introText
         Task {
             defer { marking = false }
             let anchor = await Task.detached(priority: .userInitiated) { () -> HighlightAnchor? in
                 guard let wordRange = listenMarkWordRange(words: words, at: at) else { return nil }
-                let mapping = mapTtsWordsToBody(words: words, bodyText: plain)
+                let mapping = mapTtsWordsToBody(words: words, bodyText: plain, introText: introText)
                 guard let bodyRange = listenMarkBodyRange(mapping: mapping, wordRange: wordRange)
                 else { return nil }
                 return makeSelectionAnchor(fullText: plain, range: bodyRange, overlapsMark: false)

@@ -401,6 +401,10 @@ struct ArticleListView: View {
     private func summary(from full: APIClient.ArticleTts) -> ArticleTtsSummary {
         ArticleTtsSummary(
             status: full.status, mock: full.mock,
+            voiceId: full.voiceId, voiceName: full.voiceName,
+            voiceAge: full.voiceAge, authorGender: full.authorGender,
+            authorAge: full.authorAge, ageBasis: full.ageBasis,
+            introText: full.introText,
             durationSeconds: full.durationSeconds,
             positionSeconds: full.positionSeconds,
             error: full.error,

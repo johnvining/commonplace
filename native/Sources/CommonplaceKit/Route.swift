@@ -8,7 +8,7 @@ import Foundation
 
 public enum SectionID: String, CaseIterable, Hashable, Sendable {
     case notes, time, timeline, piles, works, authors, ideas, filter, search
-    case flip, starred, files
+    case flip, starred, files, listen
     case importLoad = "import"
     case maintenance, settings, more
 }
@@ -38,7 +38,7 @@ public enum Route: Hashable, Sendable {
     case time(subject: String?)
     /// The timeline; a pile id scopes it (web `/timeline?pile=`).
     case timeline(pileId: String? = nil)
-    case flip, files, load, maintenance, starred, search, settings
+    case flip, files, load, maintenance, starred, search, settings, listen
 
     /// The shell section whose stack shows this route.
     public var section: SectionID {
@@ -66,6 +66,7 @@ public enum Route: Hashable, Sendable {
         case .maintenance: return .maintenance
         case .starred: return .starred
         case .settings: return .settings
+        case .listen: return .listen
         }
     }
 
@@ -109,6 +110,7 @@ public enum Route: Hashable, Sendable {
         case .starred: return "/starred"
         case .search: return "/search"
         case .settings: return "/settings"
+        case .listen: return "/articles?listen=1"
         }
     }
 
@@ -171,6 +173,7 @@ public enum Route: Hashable, Sendable {
             case "starred": self = .starred
             case "search": self = .search
             case "settings": self = .settings
+            case "articles" where queryValue("listen") == "1": self = .listen
             case "filter": self = .filter(pileIds: idList("piles"), ideaIds: idList("ideas"))
             case "time": self = .time(subject: queryValue("subject"))
             case "timeline": self = .timeline(pileId: queryValue("pile"))

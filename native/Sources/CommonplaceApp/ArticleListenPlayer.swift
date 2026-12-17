@@ -808,6 +808,7 @@ final class ArticleListenPlayer: ObservableObject {
 /// design tokens; restyle freely when the reader screen lands.
 struct ArticleListenView: View {
     @ObservedObject var player: ArticleListenPlayer
+    var loadOnAppear = true
     @State private var scrubbing: Double?
 
     var body: some View {
@@ -868,7 +869,9 @@ struct ArticleListenView: View {
                     .foregroundStyle(DS.danger)
             }
         }
-        .task { await player.load() }
+        .task {
+            if loadOnAppear { await player.load() }
+        }
     }
 
     private var listenLabel: String {
@@ -890,6 +893,452 @@ struct ArticleListenView: View {
         return h > 0
             ? String(format: "%d:%02d:%02d", h, m, s)
             : String(format: "%d:%02d", m, s)
+    }
+}
+
+/// Mac/iPad listen-playlist transport (#490): one current
+/// single-article player, continuous advance, and skip-on-error
+/// when the user started from Play all. Finishing never archives.
+@MainActor
+final class ListenPlaylistController: ObservableObject {
+    @Published private(set) var items: [Article] = []
+    @Published private(set) var currentIndex: Int?
+    @Published private(set) var currentArticle: Article?
+    @Published private(set) var currentPlayer: ArticleListenPlayer?
+    @Published private(set) var isStarting = false
+    @Published private(set) var errorMessage: String?
+
+    private var client: APIClient?
+    private var generation = 0
+
+    var canGoPrevious: Bool {
+        guard let currentIndex else { return false }
+        return currentIndex > 0 || (currentPlayer?.currentTime ?? 0) > 3
+    }
+
+    var canGoNext: Bool {
+        guard let currentIndex else { return false }
+        return currentIndex + 1 < items.count
+    }
+
+    func updateQueue(_ eligible: [Article]) {
+        guard let currentId = currentArticle?._id else {
+            items = eligible
+            if currentPlayer == nil {
+                currentIndex = nil
+                currentArticle = nil
+            }
+            return
+        }
+        if let index = eligible.firstIndex(where: { $0._id == currentId }) {
+            items = eligible
+            currentIndex = index
+            currentArticle = eligible[index]
+            currentPlayer?.queuePosition = (index: index, count: eligible.count)
+            return
+        }
+        guard let currentArticle else {
+            items = eligible
+            return
+        }
+        var merged = eligible
+        let insertion = min(currentIndex ?? merged.count, merged.count)
+        merged.insert(currentArticle, at: insertion)
+        items = merged
+        currentIndex = insertion
+        currentPlayer?.queuePosition = (index: insertion, count: merged.count)
+    }
+
+    func playAll(client: APIClient) {
+        if let currentPlayer, currentIndex != nil {
+            currentPlayer.togglePlayPause()
+            return
+        }
+        guard !items.isEmpty else { return }
+        start(at: 0, client: client, skipOnFailure: true)
+    }
+
+    func play(at index: Int, client: APIClient) {
+        guard items.indices.contains(index) else { return }
+        if index == currentIndex, let currentPlayer {
+            currentPlayer.togglePlayPause()
+            return
+        }
+        start(at: index, client: client, skipOnFailure: false)
+    }
+
+    func next() {
+        guard let client, let currentIndex, currentIndex + 1 < items.count else { return }
+        start(at: currentIndex + 1, client: client, skipOnFailure: true)
+    }
+
+    func previous() {
+        guard let currentPlayer else { return }
+        if currentPlayer.currentTime > 3 {
+            currentPlayer.seek(to: 0)
+            return
+        }
+        guard let client, let currentIndex, currentIndex > 0 else { return }
+        start(at: currentIndex - 1, client: client, skipOnFailure: false)
+    }
+
+    func stop() {
+        generation += 1
+        teardownPlayer()
+        currentIndex = nil
+        currentArticle = nil
+        isStarting = false
+    }
+
+    private func teardownPlayer() {
+        let player = currentPlayer
+        player?.onFinished = nil
+        player?.onNextTrack = nil
+        player?.onPreviousTrack = nil
+        player?.teardown()
+        currentPlayer = nil
+    }
+
+    private func start(at index: Int, client: APIClient, skipOnFailure: Bool) {
+        guard items.indices.contains(index), let articleId = items[index]._id else { return }
+        self.client = client
+        generation += 1
+        let generation = self.generation
+        let article = items[index]
+        teardownPlayer()
+        currentIndex = index
+        currentArticle = article
+        errorMessage = nil
+        isStarting = true
+
+        let authors = (article.workAuthors ?? []).compactMap(\.name)
+        let player = ArticleListenPlayer(
+            client: client,
+            articleId: articleId,
+            title: article.title ?? article.url,
+            author: authors.isEmpty ? article.byline : authors.joined(separator: ", "))
+        currentPlayer = player
+        player.queuePosition = (index: index, count: items.count)
+        player.onNextTrack = { [weak self] in self?.next() }
+        player.onPreviousTrack = { [weak self] in self?.previous() }
+        player.onFinished = { [weak self, weak player] in
+            guard let self, let player, self.currentPlayer === player else { return }
+            self.advanceAfterFinish()
+        }
+
+        Task { @MainActor in
+            await player.load()
+            guard generation == self.generation, self.currentPlayer === player else { return }
+            if case .failed(let message) = player.phase {
+                self.handleStartFailure(
+                    message: message, at: index, client: client, skip: skipOnFailure)
+                return
+            }
+            await player.listen()
+            guard generation == self.generation, self.currentPlayer === player else { return }
+            self.isStarting = false
+            if case .failed(let message) = player.phase {
+                self.handleStartFailure(
+                    message: message, at: index, client: client, skip: skipOnFailure)
+            }
+        }
+    }
+
+    private func handleStartFailure(
+        message: String, at index: Int, client: APIClient, skip: Bool
+    ) {
+        isStarting = false
+        errorMessage = message
+        if skip, index + 1 < items.count {
+            start(at: index + 1, client: client, skipOnFailure: true)
+        }
+    }
+
+    private func advanceAfterFinish() {
+        guard let client, let currentIndex else { return }
+        if currentIndex + 1 < items.count {
+            start(at: currentIndex + 1, client: client, skipOnFailure: true)
+        } else {
+            teardownPlayer()
+            self.currentIndex = nil
+            currentArticle = nil
+            isStarting = false
+        }
+    }
+}
+
+/// Listen-playlist screen for the regular-width app (#490):
+/// unread articles with fully prepared audio, newest first as
+/// the server returns the queue.
+struct ListenPlaylistView: View {
+    @EnvironmentObject var state: AppState
+    @StateObject private var playlist = ListenPlaylistController()
+    @State private var articles: [Article] = []
+    @State private var loading = true
+    @State private var loadError: String?
+
+    private var eligible: [Article] { listenPlaylistArticles(articles) }
+
+    private var preparingKey: String {
+        articles.compactMap { article -> String? in
+            guard let id = article._id, article.tts?.isPreparing == true else { return nil }
+            return id
+        }.sorted().joined(separator: ",")
+    }
+
+    var body: some View {
+        Group {
+            if loading && articles.isEmpty {
+                ProgressView("Loading saved articles…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let loadError, articles.isEmpty {
+                VStack(alignment: .leading, spacing: DS.Space.md) {
+                    Text(loadError)
+                        .font(DS.ui(DS.FontSize.md)).foregroundStyle(DS.danger)
+                    Button("Retry") { Task { await load() } }
+                }
+                .padding(DS.Space.xl)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            } else if playlist.items.isEmpty {
+                emptyState
+            } else {
+                List {
+                    summary
+                        .listRowSeparator(.hidden)
+                    ForEach(Array(playlist.items.enumerated()), id: \.element.id) { index, article in
+                        playlistRow(index: index, article: article)
+                            .listRowBackground(
+                                index == playlist.currentIndex ? DS.accentSoft : Color.clear)
+                            .listRowSeparator(.hidden)
+                    }
+                }
+                .listStyle(.plain)
+            }
+        }
+        .background(DS.background)
+        .navigationTitle("Listen playlist")
+        .toolbar {
+            ToolbarItem {
+                Button {
+                    Task { await load() }
+                } label: {
+                    Label("Refresh", systemImage: "arrow.clockwise")
+                }
+                .help("Refresh the playlist")
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if playlist.currentArticle != nil {
+                playerBar
+            }
+        }
+        .task { await load() }
+        .task(id: preparingKey) { await pollPreparingAudio() }
+        .onDisappear { playlist.stop() }
+    }
+
+    private var emptyState: some View {
+        VStack(alignment: .leading, spacing: DS.Space.md) {
+            Image(systemName: "headphones")
+                .font(.system(size: 30, weight: .light))
+                .foregroundStyle(DS.muted)
+            Text("No ready audio yet")
+                .font(DS.ui(DS.FontSize.xxl, weight: .semibold))
+                .foregroundStyle(DS.ink)
+            Text("Prepare audio from a saved article. Once it is ready, the article appears here automatically.")
+                .font(DS.ui(DS.FontSize.md))
+                .foregroundStyle(DS.muted)
+                .frame(maxWidth: 520, alignment: .leading)
+        }
+        .padding(DS.Space.xl)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private var summary: some View {
+        HStack(spacing: DS.Space.lg) {
+            VStack(alignment: .leading, spacing: DS.Space.xs) {
+                Text("Unread with audio")
+                    .font(DS.ui(DS.FontSize.lg, weight: .semibold))
+                    .foregroundStyle(DS.ink)
+                Text(summaryLine)
+                    .font(DS.ui(DS.FontSize.sm))
+                    .foregroundStyle(DS.muted)
+            }
+            Spacer()
+            Button {
+                playlist.playAll(client: state.client)
+            } label: {
+                Label(
+                    playlist.currentPlayer?.isPlaying == true ? "Pause" : "Play all",
+                    systemImage: playlist.currentPlayer?.isPlaying == true
+                        ? "pause.fill" : "play.fill")
+            }
+        }
+        .padding(.vertical, DS.Space.md)
+    }
+
+    private var summaryLine: String {
+        let count = "\(playlist.items.count) article\(playlist.items.count == 1 ? "" : "s")"
+        if let duration = audioDurationLabel(
+            seconds: listenPlaylistDurationSeconds(playlist.items)) {
+            return "\(count) · \(duration)"
+        }
+        return count
+    }
+
+    private func playlistRow(index: Int, article: Article) -> some View {
+        let isCurrent = index == playlist.currentIndex
+        return HStack(spacing: DS.Space.lg) {
+            Group {
+                if isCurrent {
+                    Image(systemName: "waveform")
+                        .foregroundStyle(DS.accent)
+                } else {
+                    Text("\(index + 1)")
+                        .font(DS.ui(DS.FontSize.sm))
+                        .foregroundStyle(DS.muted)
+                        .monospacedDigit()
+                }
+            }
+            .frame(width: 28)
+            VStack(alignment: .leading, spacing: DS.Space.xs) {
+                Text(article.title ?? article.url)
+                    .font(DS.ui(DS.FontSize.lg, weight: isCurrent ? .semibold : .regular))
+                    .foregroundStyle(DS.ink)
+                    .lineLimit(2)
+                Text(rowMeta(article))
+                    .font(DS.ui(DS.FontSize.sm))
+                    .foregroundStyle(DS.muted)
+                    .lineLimit(1)
+                if let fraction = listeningProgress(article), fraction > 0, fraction < 1 {
+                    ProgressView(value: fraction)
+                        .frame(maxWidth: 280)
+                }
+            }
+            Spacer(minLength: DS.Space.sm)
+            Button {
+                playlist.play(at: index, client: state.client)
+            } label: {
+                Image(systemName: isCurrent && playlist.currentPlayer?.isPlaying == true
+                      ? "pause.circle.fill" : "play.circle.fill")
+                    .font(.system(size: 24))
+                    .foregroundStyle(isCurrent ? DS.accent : DS.muted)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isCurrent ? "Pause or resume article" : "Play from this article")
+        }
+        .padding(.vertical, DS.Space.md)
+        .contentShape(Rectangle())
+        .onTapGesture { playlist.play(at: index, client: state.client) }
+    }
+
+    private func rowMeta(_ article: Article) -> String {
+        var parts: [String] = []
+        let authors = (article.workAuthors ?? []).compactMap(\.name)
+        if !authors.isEmpty {
+            parts.append(authors.joined(separator: ", "))
+        } else if let byline = article.byline, !byline.isEmpty {
+            parts.append(byline)
+        }
+        let outlet = article.workOutlet ?? article.siteName
+        if let outlet, !outlet.isEmpty { parts.append(outlet) }
+        if let duration = audioDurationLabel(seconds: article.tts?.durationSeconds) {
+            parts.append(duration)
+        }
+        if let voice = article.tts?.voiceName, !voice.isEmpty {
+            parts.append("voice \(voice)")
+        }
+        if let fraction = listeningProgress(article), fraction > 0, fraction < 1 {
+            parts.append("\(Int((fraction * 100).rounded()))% listened")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func listeningProgress(_ article: Article) -> Double? {
+        if playlist.currentArticle?._id == article._id,
+           let player = playlist.currentPlayer, player.duration > 0 {
+            return min(1, max(0, player.currentTime / player.duration))
+        }
+        guard let duration = article.tts?.durationSeconds, duration > 0,
+              let position = article.tts?.positionSeconds else { return nil }
+        return min(1, max(0, position / duration))
+    }
+
+    private var playerBar: some View {
+        VStack(alignment: .leading, spacing: DS.Space.sm) {
+            HStack(spacing: DS.Space.md) {
+                Image(systemName: "headphones").foregroundStyle(DS.accent)
+                VStack(alignment: .leading, spacing: DS.Space.xs) {
+                    Text(playlist.currentArticle?.title ?? "")
+                        .font(DS.ui(DS.FontSize.md, weight: .semibold))
+                        .foregroundStyle(DS.ink)
+                        .lineLimit(1)
+                    if let index = playlist.currentIndex {
+                        Text("Article \(index + 1) of \(playlist.items.count)")
+                            .font(DS.ui(DS.FontSize.sm))
+                            .foregroundStyle(DS.muted)
+                    }
+                }
+                Spacer()
+                Button { playlist.previous() } label: {
+                    Image(systemName: "backward.end.fill")
+                }
+                .buttonStyle(.plain)
+                .disabled(!playlist.canGoPrevious)
+                .accessibilityLabel("Previous article")
+                Button { playlist.next() } label: {
+                    Image(systemName: "forward.end.fill")
+                }
+                .buttonStyle(.plain)
+                .disabled(!playlist.canGoNext)
+                .accessibilityLabel("Next article")
+                Button { playlist.stop() } label: {
+                    Image(systemName: "xmark")
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Stop playlist")
+            }
+            if let error = playlist.errorMessage {
+                Text(error).font(DS.ui(DS.FontSize.sm)).foregroundStyle(DS.danger)
+            }
+            if let player = playlist.currentPlayer {
+                ArticleListenView(player: player, loadOnAppear: false)
+            } else if playlist.isStarting {
+                HStack(spacing: DS.Space.sm) {
+                    ProgressView().controlSize(.small)
+                    Text("Preparing audio…")
+                        .font(DS.ui(DS.FontSize.sm)).foregroundStyle(DS.muted)
+                }
+            }
+        }
+        .padding(DS.Space.lg)
+        .background(DS.surface)
+        .overlay(Rectangle().fill(DS.hairline).frame(height: 1), alignment: .top)
+    }
+
+    private func load() async {
+        loading = true
+        defer { loading = false }
+        do {
+            articles = try await state.client.articles(state: "unread")
+            loadError = nil
+            playlist.updateQueue(eligible)
+        } catch is CancellationError {
+            // Leaving the screen is not a failure.
+        } catch {
+            loadError = "Could not load saved articles: \(describe(error))"
+        }
+    }
+
+    private func pollPreparingAudio() async {
+        while !Task.isCancelled, !preparingKey.isEmpty {
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            guard !Task.isCancelled, !preparingKey.isEmpty else { break }
+            if let fresh = try? await state.client.articles(state: "unread") {
+                articles = fresh
+                playlist.updateQueue(eligible)
+            }
+        }
     }
 }
 #endif
