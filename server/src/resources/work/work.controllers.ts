@@ -10,6 +10,7 @@ import { deleteEntity } from '../../utils/deleteEntity.js'
 import { rankByName, wordPrefixFilter } from '../../utils/searchInput.js'
 import { findEntityNotesPage } from '../../utils/pagination.js'
 import { pickAllowed } from '../../utils/pickAllowed.js'
+import { planYearProvenance } from '../../utils/yearProvenance.js'
 import { withNoteCounts } from '../../utils/noteCounts.js'
 import { mergeWorks, planOptionsFrom, respondWithPlan } from '../../utils/merge.js'
 import PdfFile from '../pdf/pdf.model.js'
@@ -19,6 +20,8 @@ import type { Request, Response } from 'express'
 
 const WORK_WRITABLE = [
   'name', 'original_name', 'authors', 'editors', 'translators', 'url', 'year',
+  // Year provenance, validated in planYearProvenance
+  'yearsSource', 'yearsBasis', 'yearsCheckedAt',
   'citation_information', 'summary', 'outlet',
   'piles', 'ideas',
 ] as const
@@ -66,7 +69,12 @@ export const reqCreateWork = async (req: Request, res: Response) => {
 }
 
 export const reqUpdateWork = async (req: Request, res: Response) => {
-  const updates: Record<string, unknown> = pickAllowed(req.body, WORK_WRITABLE)
+  const picked: Record<string, unknown> = pickAllowed(req.body, WORK_WRITABLE)
+  const current = await Work.findById(req.params.id).select('year').lean()
+
+  // Validate year provenance; a manual year change without it clears
+  // the stale source/basis that described the old year.
+  const updates = planYearProvenance(picked, current?.year)
 
   // An empty year and authors are filled from the URL, by the shared rule (#377)
   if (typeof updates.url === 'string') await fillFromUrl(await Work.findById(req.params.id).lean(), updates)
