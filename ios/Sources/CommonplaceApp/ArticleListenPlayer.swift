@@ -86,7 +86,15 @@ final class ArticleListenPlayer: ObservableObject {
     private var remoteTargets: [(MPRemoteCommand, Any)] = []
     #endif
     private var chunks: [APIClient.ArticleTtsChunk] = []
-    private var queuedChunkIndices: Set<Int> = []
+    /// Chunks handed to the current queue generation, whether
+    /// still queued or already played (#472). Reset only when the
+    /// queue is rebuilt (seek / failed-item rebuild), never when
+    /// a chunk finishes — otherwise the next status poll would
+    /// re-append the finished chunk at the end of the queue.
+    private var queuedOrPlayedIndices: Set<Int> = []
+    /// First chunk index of the current queue generation; polls
+    /// never append chunks before it (seek-forward guard).
+    private var queueStartIndex = 0
     private var itemChunks: [AVPlayerItem: APIClient.ArticleTtsChunk] = [:]
     private var legacyReady = false
     private var status = "none"
@@ -292,7 +300,8 @@ final class ArticleListenPlayer: ObservableObject {
         let queue = ensurePlayer()
         queue.pause()
         queue.removeAllItems()
-        queuedChunkIndices = []
+        queuedOrPlayedIndices = []
+        queueStartIndex = chunk.index
         itemChunks = [:]
         for later in chunks where later.index >= chunk.index {
             enqueue(later)
@@ -336,10 +345,19 @@ final class ArticleListenPlayer: ObservableObject {
         let newChunks = (status.chunkList ?? []).sorted { $0.index < $1.index }
         if !newChunks.isEmpty {
             chunks = newChunks
-            // Append newly rendered chunks to a live queue.
+            // Append newly rendered chunks to a live queue. The
+            // plan never re-appends a chunk this generation already
+            // handed off (queued or played) and never appends
+            // chunks before the generation start (#472).
             if player != nil {
-                for chunk in chunks where !queuedChunkIndices.contains(chunk.index) {
-                    enqueue(chunk)
+                let byIndex = Dictionary(
+                    uniqueKeysWithValues: chunks.map { ($0.index, $0) })
+                for index in ListenQueuePlan.chunksToAppend(
+                    readyIndices: chunks.map(\.index),
+                    queuedOrPlayed: queuedOrPlayedIndices,
+                    queueStartIndex: queueStartIndex)
+                {
+                    if let chunk = byIndex[index] { enqueue(chunk) }
                 }
             }
         }
@@ -445,7 +463,7 @@ final class ArticleListenPlayer: ObservableObject {
             cookies: client.articleTtsChunkAudioCookies(
                 id: articleId, index: chunk.index))
         itemChunks[item] = chunk
-        queuedChunkIndices.insert(chunk.index)
+        queuedOrPlayedIndices.insert(chunk.index)
         queue.insert(item, after: nil)
     }
 
@@ -460,11 +478,10 @@ final class ArticleListenPlayer: ObservableObject {
 
     private func itemDidFinish(_ item: AVPlayerItem) {
         guard let queue = player else { return }
-        let finishedChunk = itemChunks[item]
         itemChunks[item] = nil
-        if let finishedChunk {
-            queuedChunkIndices.remove(finishedChunk.index)
-        }
+        // The finished chunk stays in queuedOrPlayedIndices for
+        // the rest of this queue generation, so a later status
+        // poll cannot re-append and replay it (#472).
         // AVQueuePlayer advances on its own when a next item exists.
         if !queue.items().isEmpty {
             return
@@ -499,7 +516,8 @@ final class ArticleListenPlayer: ObservableObject {
             // mid-playback): rebuild the queue at the same time.
             resumePosition = currentTime
             queue.removeAllItems()
-            queuedChunkIndices = []
+            queuedOrPlayedIndices = []
+            queueStartIndex = 0
             itemChunks = [:]
             playbackError = nil
         }
