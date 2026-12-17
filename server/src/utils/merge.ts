@@ -14,7 +14,7 @@ import Note from '../resources/note/note.model.js'
 import Pin from '../resources/pin/pin.model.js'
 import { Auth } from '../resources/auth/auth.model.js'
 import { repointNick, retireNick } from '../resources/nick/nickLifecycle.js'
-import { escapeRegexInput } from './searchInput.js'
+import { exactAuthorLabelRegex, mergedSynonyms, normalizeAuthorName } from './authorSynonyms.js'
 
 function httpError(status: number, message: string) {
   return Object.assign(new Error(message), { status })
@@ -198,19 +198,29 @@ export async function mergeAuthors(from: string, into: string, options: PlanOpti
   if (intoAuth.birth_year == null && fromAuth.birth_year != null) fill.birth_year = fromAuth.birth_year
   if (intoAuth.death_year == null && fromAuth.death_year != null) fill.death_year = fromAuth.death_year
   const usernames = (fromAuth.usernames ?? []).filter((u) => !(intoAuth.usernames ?? []).includes(u))
+  // The kept author also gains the merged author's name and synonyms
+  // as synonyms, so the old spelling still finds it.
+  const synonyms = mergedSynonyms(intoAuth, fromAuth)
+  const hadSynonyms = new Set((intoAuth.synonyms ?? []).map(normalizeAuthorName))
+  const addedSynonyms = synonyms.filter((s) => !hadSynonyms.has(normalizeAuthorName(s)))
 
   const affected = await affectedByAuthor(from)
   const plan = {
     from: { _id: from, name: fromAuth.name },
     into: { _id: into, name: intoAuth.name },
     ...countsOf(affected),
-    fields: [...Object.keys(fill), ...(usernames.length ? ['usernames'] : [])],
-    fingerprint: fingerprintOf({ from, into, affected, fill, usernames }),
+    fields: [
+      ...Object.keys(fill),
+      ...(usernames.length ? ['usernames'] : []),
+      ...(addedSynonyms.length ? ['synonyms'] : []),
+    ],
+    synonyms: addedSynonyms,
+    fingerprint: fingerprintOf({ from, into, affected, fill, usernames, synonyms }),
   }
   if (checkPlan(plan, options)) return plan
 
   for (const [Model, field] of AUTHOR_FIELDS) await replaceInArrays(Model, field, from, into)
-  await Auth.updateOne({ _id: into }, { $set: fill, $push: { usernames: { $each: usernames } } }).exec()
+  await Auth.updateOne({ _id: into }, { $set: { ...fill, synonyms }, $push: { usernames: { $each: usernames } } }).exec()
   await movePin('auth', from, into)
   await repointNick('auth', from, into)
   await Auth.deleteOne({ _id: from }).exec()
@@ -219,9 +229,10 @@ export async function mergeAuthors(from: string, into: string, options: PlanOpti
 
 
 // Split a combined author ("A, B & C" as one record) into one author per
-// name: existing authors are reused by exact name (ignoring case), the
-// rest are created, and every reference to the old author becomes the new
-// list in its place. The old author is deleted unless `keep` is set or it
+// name: existing authors are reused by exact name or exact synonym
+// (ignoring case and whitespace; the combined author itself is not
+// reused through its own synonym), the rest are created, and every
+// reference to the old author becomes the new list in its place. The old author is deleted unless `keep` is set or it
 // is one of the names.
 export async function splitAuthor(id: string, rawNames: unknown, { keep = false, ...options }: PlanOptions & { keep?: boolean } = {}) {
   const old = await Auth.findById(id).lean().exec()
@@ -232,8 +243,11 @@ export async function splitAuthor(id: string, rawNames: unknown, { keep = false,
   if (names.length < 1) throw httpError(400, 'Give at least one name to split into')
 
   const targets = await Promise.all(names.map(async (name) => {
-    if (name.toLowerCase() === (old.name ?? '').toLowerCase()) return { name, _id: String(old._id), existing: true }
-    const found = await Auth.findOne({ name: new RegExp(`^${escapeRegexInput(name)}$`, 'i') }).lean().exec()
+    if (normalizeAuthorName(name) === normalizeAuthorName(old.name)) return { name, _id: String(old._id), existing: true }
+    const exact = exactAuthorLabelRegex(name)
+    const found =
+      (await Auth.findOne({ name: exact }).sort({ createdAt: 1, _id: 1 }).lean().exec()) ??
+      (await Auth.findOne({ _id: { $ne: old._id }, synonyms: exact }).sort({ createdAt: 1, _id: 1 }).lean().exec())
     return found ? { name: found.name, _id: String(found._id), existing: true } : { name, _id: null, existing: false }
   }))
   const affected = await affectedByAuthor(id)

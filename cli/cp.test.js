@@ -110,6 +110,11 @@ async function runCliWithApi(entities, args) {
         created += 1
         return send({ _id: ID(String(created)), name: body.name })
       }
+      const getAuth = req.url.match(/^\/api\/auth\/([0-9a-f]{24})$/)
+      if (req.method === 'GET' && getAuth) {
+        const found = (entities.auth || []).find((a) => a._id === getAuth[1])
+        return send({ data: found || {} })
+      }
       if (req.url.startsWith('/api/nick/')) return send({ data: { key: 'n123456' } })
       return send({ data: {} })
     })
@@ -245,4 +250,45 @@ test('update --name refuses renaming onto an existing exact name', async () => {
   const own = await runCliWithApi(entities, ['update', 'idea', ID('a'), '--name=wyeth'])
   assert.equal(own.status, 0)
   assert.equal(putsTo(own.requests, `/api/idea/${ID('a')}`).length, 1)
+})
+
+// ── Author synonyms ─────────────────────────────────────────────────────────
+// One canonical author, extra names for lookup only: an exact synonym
+// reuses the author everywhere an exact name would.
+const peirce = { _id: ID('a'), name: 'C. S. Peirce', synonyms: ['Charles Sanders Peirce'] }
+
+test('capture --author reuses an author found by exact synonym', async () => {
+  const { status, requests } = await runCliWithApi(
+    { auth: [peirce] },
+    ['capture', 'A note', '--author', 'Charles Sanders Peirce']
+  )
+  assert.equal(status, 0)
+  assert.equal(postsTo(requests, '/api/auth').length, 0)
+  assert.deepEqual(
+    putsTo(requests, `/api/note/${ID('9')}`).map((r) => r.body.authors),
+    [[ID('a')]]
+  )
+})
+
+test('new auth refuses a name that is an existing author’s synonym', async () => {
+  const { status, out, requests } = await runCliWithApi(
+    { auth: [peirce] },
+    ['new', 'auth', 'Charles Sanders Peirce']
+  )
+  assert.equal(status, 1)
+  assert.match(out, /already exists as C\. S\. Peirce \(synonym\)/)
+  assert.equal(postsTo(requests, '/api/auth').length, 0)
+})
+
+test('auth add-synonym PUTs the merged synonym list', async () => {
+  const { status, out, requests } = await runCliWithApi(
+    { auth: [{ _id: ID('a'), name: 'C. S. Peirce', synonyms: ['CSP'] }] },
+    ['auth', 'add-synonym', 'C. S. Peirce', 'Charles Sanders Peirce']
+  )
+  assert.equal(status, 0)
+  assert.match(out, /Added.*synonym "Charles Sanders Peirce" to C\. S\. Peirce/)
+  assert.deepEqual(
+    putsTo(requests, `/api/auth/${ID('a')}`).map((r) => r.body.synonyms),
+    [['CSP', 'Charles Sanders Peirce']]
+  )
 })

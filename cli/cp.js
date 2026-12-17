@@ -166,6 +166,11 @@ function formatNote(note, { full = false } = {}) {
   return out
 }
 
+// Dim "also: X; Y" for an author's synonyms, or '' when none.
+function synonymSuffix(item) {
+  return item?.synonyms?.length ? ` ${DIM}also: ${item.synonyms.join('; ')}${RESET}` : ''
+}
+
 function formatEntity(type, item) {
   const color = typeColor(type)
   const label = typeLabel(type)
@@ -181,6 +186,7 @@ function formatEntity(type, item) {
     if (translators) meta += ` ${DIM}tr. ${translators}${RESET}`
     if (item.year) meta += ` ${DIM}(${item.year < 0 ? `${-item.year} BC` : item.year})${RESET}`
   }
+  if (type === 'auth') meta += synonymSuffix(item)
   return `${BOLD}${color}[${label}]${RESET} ${name}${nickSuffix(item.nick)}${meta}\n  ${DIM}${item._id}${RESET}`
 }
 
@@ -261,7 +267,7 @@ async function resolveTarget(input, hintedType, config) {
       if (exact.length === 1) return { type: t, id: exact[0]._id }
       if (exact.length > 1) {
         console.error(`"${input}" matches ${exact.length} ${typeLabel(t)}s exactly:`)
-        exact.forEach(i => console.error(`  ${i.name}  ${DIM}${i._id}${RESET}`))
+        exact.forEach(i => console.error(`  ${i.name}${synonymSuffix(i)}  ${DIM}${i._id}${RESET}`))
         console.error('Use a nick or ObjectId to say which one.')
         return null
       }
@@ -545,19 +551,33 @@ function parseFlags(args) {
 // Names compare whole, ignoring case and runs of whitespace, so
 // "wyeth", " Wyeth " and "Wyeth" are the same name and "Wyeth
 // Family" is not. Works also match on original_name, which the
-// work autocomplete searches alongside name.
+// work autocomplete searches alongside name. Authors also match on
+// a synonym — their other name for lookup — so capture, set, new
+// and rename reuse the canonical author instead of duplicating it
+// under the other spelling ("Charles Sanders Peirce" finds
+// "C. S. Peirce").
 function normalizeName(name) {
   return (name || '').trim().replace(/\s+/g, ' ').toLowerCase()
 }
 
 function exactNameMatches(items, name, type) {
   const wanted = normalizeName(name)
+  // 0: the name itself (or a work's original_name); 1: an author
+  // synonym. Exact canonical names sort before exact synonyms.
+  const rank = (i) =>
+    normalizeName(i.name) === wanted ||
+    (type === 'work' && normalizeName(i.original_name) === wanted)
+      ? 0
+      : type === 'auth' && (i.synonyms || []).some(syn => normalizeName(syn) === wanted)
+        ? 1
+        : -1
   return items
-    .filter(i => normalizeName(i.name) === wanted ||
-      (type === 'work' && normalizeName(i.original_name) === wanted))
-    // Oldest first, so a name with duplicates already in the data
-    // resolves to the original, not whichever copy came back first.
+    .filter(i => rank(i) >= 0)
+    // Then oldest first, so a name with duplicates already in the
+    // data resolves to the original, not whichever copy came back
+    // first.
     .sort((a, b) =>
+      rank(a) - rank(b) ||
       String(a.createdAt || '').localeCompare(String(b.createdAt || '')) ||
       String(a._id).localeCompare(String(b._id)))
 }
@@ -876,7 +896,7 @@ async function cmdAuthors(args, config) {
   if (args.includes('--show')) return showMatches('auth', authors, args, config)
   if (jsonFlag) { console.log(JSON.stringify(authors)); return }
   if (!authors.length) { console.log('No authors found.'); return }
-  authors.forEach(a => console.log(`${GREEN}${a.name}${RESET}  ${DIM}${a._id}${RESET}`))
+  authors.forEach(a => console.log(`${GREEN}${a.name}${RESET}${synonymSuffix(a)}  ${DIM}${a._id}${RESET}`))
 }
 
 async function cmdIdeas(args, config) {
@@ -1247,13 +1267,19 @@ async function cmdAuthor(args, config) {
       else console.log('No match.')
       return
     }
-    if (matches.length > 1) {
+    // One exact name or synonym among several word-prefix hits is
+    // not ambiguous: that is the author meant.
+    const exact = exactNameMatches(matches, input, 'auth')
+    if (exact.length === 1) {
+      id = exact[0]._id
+    } else if (matches.length > 1) {
       if (jsonFlag) { console.log(JSON.stringify({ ambiguous: true, matches })); return }
       console.log(`Multiple matches — be more specific or pass the ObjectId:`)
-      matches.forEach(a => console.log(`  ${a.name}  ${DIM}${a._id}${RESET}`))
+      matches.forEach(a => console.log(`  ${a.name}${synonymSuffix(a)}  ${DIM}${a._id}${RESET}`))
       return
+    } else {
+      id = matches[0]._id
     }
-    id = matches[0]._id
   }
   const info = (await api('GET', `auth/${id}`, null, config))?.data
   if (!info) {
@@ -1532,8 +1558,14 @@ async function createStandalone(type, name, config, { jsonFlag = false, force = 
       }
       if (jsonFlag) console.log(JSON.stringify({ exists: true, matches: same }))
       else {
-        console.error(`A${label === 'author' || label === 'idea' ? 'n' : ''} ${label} named "${name}" already exists:`)
-        same.forEach(a => console.error(`  ${a.name}  ${DIM}${a._id}${RESET}`))
+        const viaSynonym =
+          type === 'auth' && same.every(a => normalizeName(a.name) !== normalizeName(name))
+        if (viaSynonym) {
+          console.error(`An author named "${name}" already exists as ${same[0].name} (synonym):`)
+        } else {
+          console.error(`A${label === 'author' || label === 'idea' ? 'n' : ''} ${label} named "${name}" already exists:`)
+        }
+        same.forEach(a => console.error(`  ${a.name}${synonymSuffix(a)}  ${DIM}${a._id}${RESET}`))
         console.error('Pass --force to create another anyway.')
       }
       process.exitCode = 1
@@ -1920,13 +1952,58 @@ function printDuplicateGroups(groups, color, describe = () => '') {
   console.log(`\n${groups.length} groups`)
 }
 
+// `cp auth add-synonym <author> "<synonym>"` and the rm- form: extra
+// lookup names on the one canonical author record. The author
+// resolves by nick, ObjectId, or exact name-or-synonym; the synonym
+// list is read, changed, and written back whole.
+async function synonymCommand(op, args, config) {
+  const [authorInput, ...synonymWords] = args
+  const synonym = synonymWords.join(' ').trim().replace(/\s+/g, ' ')
+  if (!authorInput || !synonym) {
+    console.error(`Usage: cp auth ${op}-synonym <author> "<synonym>"`)
+    return
+  }
+  const target = await resolveTarget(authorInput, 'auth', config)
+  if (!target) { console.error(`Could not resolve author "${authorInput}".`); return }
+  const info = (await api('GET', `auth/${target.id}`, null, config))?.data
+  if (!info) { console.error('Not found.'); return }
+  const current = info.synonyms || []
+  const list = (synonyms) => synonyms.length ? synonyms.join('; ') : '(none)'
+  const existing = current.find(syn => normalizeName(syn) === normalizeName(synonym))
+
+  if (op === 'add') {
+    if (normalizeName(info.name) === normalizeName(synonym)) {
+      console.log(`"${synonym}" is already the author's name; no synonym needed.`)
+      return
+    }
+    if (existing) {
+      console.log(`"${existing}" is already a synonym of ${info.name}. Synonyms: ${list(current)}`)
+      return
+    }
+    const next = [...current, synonym]
+    await api('PUT', `auth/${target.id}`, { synonyms: next }, config)
+    console.log(`${GREEN}Added${RESET} synonym "${synonym}" to ${info.name}. Synonyms: ${list(next)}`)
+    return
+  }
+
+  if (!existing) {
+    console.log(`${info.name} has no synonym "${synonym}". Synonyms: ${list(current)}`)
+    return
+  }
+  const next = current.filter(syn => syn !== existing)
+  await api('PUT', `auth/${target.id}`, { synonyms: next }, config)
+  console.log(`${GREEN}Removed${RESET} synonym "${existing}" from ${info.name}. Synonyms: ${list(next)}`)
+}
+
 async function cmdAuth(args, config) {
-  // `cp auth <rm|merge> ...` — author maintenance (#359, #360). Showing an
-  // author is `cp author`.
+  // `cp auth <rm|merge|split|add-synonym|rm-synonym> ...` — author
+  // maintenance (#359, #360). Showing an author is `cp author`.
   const sub = args[0]
   const rest = args.slice(1)
   if (sub === 'merge') return mergeCommand('auth', rest, config)
   if (sub === 'split') return splitCommand(rest, config)
+  if (sub === 'add-synonym') return synonymCommand('add', rest, config)
+  if (sub === 'rm-synonym') return synonymCommand('rm', rest, config)
   if (sub === 'rm') {
     const flagYes = rest.includes('--yes') || rest.includes('-y')
     const input = rest.filter(a => a !== '--yes' && a !== '-y').join(' ').trim()
@@ -1964,6 +2041,8 @@ async function cmdAuth(args, config) {
   console.error('Usage: cp auth rm <author> [--yes]')
   console.error('       cp auth merge <fromAuthor> [<fromAuthor>...] <intoAuthor> [--yes]')
   console.error('       cp auth split <author> --into "Name A" --into "Name B" [--keep] [--yes]')
+  console.error('       cp auth add-synonym <author> "<synonym>"')
+  console.error('       cp auth rm-synonym <author> "<synonym>"')
 }
 
 async function cmdAllPiles(args, config) {
@@ -2055,6 +2134,11 @@ async function cmdUpdate(args, config) {
     }
     const key = a.slice(2, eq)
     let value = a.slice(eq + 1)
+    // --synonyms="A; B" on an author sends the list, split on ;
+    if (type === 'auth' && key === 'synonyms') {
+      body[key] = value.split(';').map(v => v.trim()).filter(Boolean)
+      continue
+    }
     if (/^-?\d+$/.test(value)) value = parseInt(value, 10)
     body[key] = value
   }
@@ -2069,7 +2153,7 @@ async function cmdUpdate(args, config) {
       .filter(i => String(i._id) !== String(id))
     if (same.length) {
       console.error(`A ${typeLabel(type)} named "${body.name}" already exists:`)
-      same.forEach(i => console.error(`  ${i.name}  ${DIM}${i._id}${RESET}`))
+      same.forEach(i => console.error(`  ${i.name}${synonymSuffix(i)}  ${DIM}${i._id}${RESET}`))
       console.error('Pass --force to rename anyway, or merge instead.')
       process.exitCode = 1
       return
@@ -2079,7 +2163,7 @@ async function cmdUpdate(args, config) {
   await api('PUT', `${type}/${id}`, body, config)
   console.log(`${GREEN}Updated${RESET} ${type} ${id}`)
   for (const [k, v] of Object.entries(body)) {
-    console.log(`  ${DIM}${k} → ${v}${RESET}`)
+    console.log(`  ${DIM}${k} → ${Array.isArray(v) ? v.join('; ') : v}${RESET}`)
   }
 }
 
@@ -2342,6 +2426,12 @@ ${BOLD}Authors${RESET}
   auth split <author> --into "A" --into "B" [--keep] [--yes]
                                    Replace a combined author with one per
                                    name everywhere it's used
+  auth add-synonym <author> "<synonym>"
+  auth rm-synonym <author> "<synonym>"
+                                   Extra lookup names for one author
+                                   (e.g. "Charles Sanders Peirce" for
+                                   "C. S. Peirce"); lookup by synonym
+                                   reuses the canonical author
 
 ${BOLD}Cleanup queries${RESET} (--json for JSON; notes queries take --ids)
   notes --group-by title [--min-count N]  Titles shared by several notes

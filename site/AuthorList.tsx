@@ -43,6 +43,11 @@ class AuthorList extends React.Component<any, any> {
                       />
                     </div>
 
+                    {author.synonyms?.length ? (
+                      <div className="result-box content">
+                        Also: {author.synonyms.join('; ')}
+                      </div>
+                    ) : null}
                     {author.note_count || author.note_count ? (
                       <div className="result-box content">
                         {author.note_count ? (

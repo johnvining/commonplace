@@ -62,13 +62,16 @@ describe('merge (#360)', () => {
       const note = await createNote(agent, { title: 'N', authors: [drop._id] })
 
       const res = await agent.post(`/api/auth/${drop._id}/merge`).send({ into: keep._id }).expect(200)
-      expect(res.body.data).toMatchObject({ works: 1, notes: 1, fields: ['birth_year'] })
+      expect(res.body.data).toMatchObject({ works: 1, notes: 1, fields: ['birth_year', 'synonyms'], synonyms: ['Drop'] })
 
       const w = (await agent.get(`/api/work/${work._id}`).expect(200)).body.data
       expect(w.authors.map(a => a._id ?? a)).toEqual([keep._id, first._id])
       const n = (await agent.get(`/api/note/${note._id}`).expect(200)).body.data
       expect((Array.isArray(n) ? n[0] : n).authors.map(a => a._id ?? a)).toEqual([keep._id])
-      expect((await agent.get(`/api/auth/${keep._id}`).expect(200)).body.data.birth_year).toBe(1900)
+      const kept = (await agent.get(`/api/auth/${keep._id}`).expect(200)).body.data
+      expect(kept.birth_year).toBe(1900)
+      // The merged author's name stays findable as a synonym
+      expect(kept.synonyms).toEqual(['Drop'])
       const gone = await agent.get(`/api/auth/${drop._id}`)
       expect(gone.body.data ?? null).toBeFalsy()
     })

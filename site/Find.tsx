@@ -79,6 +79,9 @@ function UnifiedResult({ entry, query }: any) {
             <span className="truncate">{highlight(item.name, query)}</span>
             <PinButton type="auth" id={item._id} label={item.name} href={`/auth/${item._id}`} compact={true} className="pin-button-inline" />
           </div>
+          {item.synonyms?.length ? (
+            <div className="result-box content">Also: {item.synonyms.join('; ')}</div>
+          ) : null}
         </div>
       </Link>
     )

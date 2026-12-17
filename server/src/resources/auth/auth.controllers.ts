@@ -2,7 +2,16 @@ import Note from '../note/note.model.js'
 import { Auth } from './auth.model.js'
 import Work from '../work/work.model.js'
 import { defaultControllers } from '../../utils/default.controllers.js'
-import { rankByName, wordPrefixFilter } from '../../utils/searchInput.js'
+import { wordPrefixFilter } from '../../utils/searchInput.js'
+import { pickAllowed } from '../../utils/pickAllowed.js'
+import {
+  authorMatchesQuery,
+  cleanSynonyms,
+  exactAuthorLabelRegex,
+  normalizeAuthorName,
+  rankAuthors,
+  synonymConflict,
+} from '../../utils/authorSynonyms.js'
 import { findEntityNotesPage } from '../../utils/pagination.js'
 import { withNoteCounts } from '../../utils/noteCounts.js'
 import { deleteEntity } from '../../utils/deleteEntity.js'
@@ -71,8 +80,17 @@ export const findAuthorByUrl = async function (url: string) {
 }
 
 export const findAuthorsByString = async function (str: string, withCounts: boolean) {
-  const authors = rankByName(
-    await Auth.find(wordPrefixFilter('name', str)).lean().exec(),
+  // Candidates by name or by any synonym, then re-checked in JS: the
+  // Mongo filter on the synonyms array can match different query
+  // words in different synonyms, which is not a match. Ranked exact
+  // name, exact synonym, name prefix, synonym prefix, then the rest.
+  const candidates = await Auth.find({
+    $or: [wordPrefixFilter('name', str), wordPrefixFilter('synonyms', str)],
+  })
+    .lean()
+    .exec()
+  const authors = rankAuthors(
+    candidates.filter((a) => authorMatchesQuery(a, str)),
     str
   )
   if (!withCounts || !authors.length) return authors
@@ -155,8 +173,16 @@ export const createAuthor = async function (name: string) {
   return await Auth.create({ name: name })
 }
 
+// The author a whole name refers to: an exact canonical name wins,
+// then an exact synonym, both ignoring case and whitespace. Several
+// authors sharing one synonym (older data) resolve to the oldest.
+// This is what byline, import and capture-by-name reuse instead of
+// creating a duplicate under the other spelling.
 export const findAuthorByString = async function (str: string) {
-  return await Auth.findOne({ name: str }).exec()
+  const exact = exactAuthorLabelRegex(str)
+  const byName = await Auth.findOne({ name: exact }).sort({ createdAt: 1, _id: 1 }).exec()
+  if (byName) return byName
+  return await Auth.findOne({ synonyms: exact }).sort({ createdAt: 1, _id: 1 }).exec()
 }
 
 export const findOrCreateAuthor = async function (name: string) {
@@ -173,5 +199,71 @@ export const findOrCreateAuthor = async function (name: string) {
 
 export const deleteAuthor = (id: string) => deleteEntity('auth', id)
 
-const AUTH_WRITABLE = ['name', 'birth_year', 'death_year', 'usernames'] as const
-export default defaultControllers(Auth, { writable: AUTH_WRITABLE })
+const AUTH_WRITABLE = ['name', 'birth_year', 'death_year', 'usernames', 'synonyms'] as const
+
+function conflictError(message: string) {
+  return Object.assign(new Error(message), { status: 409 })
+}
+
+// PUT /auth/:id, like the default update but for synonyms: cleaned on
+// the way in (array or semicolon-separated string), and a new synonym
+// another author already answers to — by name or by synonym — is
+// refused with 409, since a shared lookup name is ambiguous. A rename
+// onto another author's synonym is refused the same way; renaming
+// onto another author's name stays as allowed as it always was.
+export const reqUpdateAuthor = async (req: Request) => {
+  const body = pickAllowed<Record<string, unknown>>(req.body, AUTH_WRITABLE)
+  const id = String(req.params.id)
+  const current = await Auth.findById(id).lean().exec().catch(() => null)
+  if (current && ('synonyms' in body || 'name' in body)) {
+    const effectiveName = typeof body.name === 'string' ? body.name : current.name
+    if ('synonyms' in body) {
+      body.synonyms = cleanSynonyms(body.synonyms, effectiveName)
+    } else if (typeof body.name === 'string') {
+      // A rename can turn an existing synonym into the author's own
+      // name; drop it rather than keep a redundant lookup entry.
+      body.synonyms = cleanSynonyms(current.synonyms ?? [], effectiveName)
+    }
+    const alreadyHad = new Set((current.synonyms ?? []).map(normalizeAuthorName))
+    const added = (body.synonyms as string[]).filter((s) => !alreadyHad.has(normalizeAuthorName(s)))
+    const renamed =
+      typeof body.name === 'string' &&
+      normalizeAuthorName(body.name) !== normalizeAuthorName(current.name)
+    const labels = [...added, ...(renamed ? [body.name as string] : [])]
+    if (labels.length) {
+      const others = await Auth.find({
+        _id: { $ne: id },
+        $or: labels.flatMap((label) => {
+          const exact = exactAuthorLabelRegex(label)
+          return [{ name: exact }, { synonyms: exact }]
+        }),
+      })
+        .lean()
+        .exec()
+      const conflict = synonymConflict(added, others)
+      if (conflict) {
+        throw conflictError(
+          `Synonym "${conflict.synonym}" already belongs to author "${conflict.other.name}"`
+        )
+      }
+      if (renamed) {
+        const nameOwner = others.find((o) =>
+          (o.synonyms ?? []).some(
+            (s) => normalizeAuthorName(s) === normalizeAuthorName(body.name as string)
+          )
+        )
+        if (nameOwner) {
+          throw conflictError(
+            `"${body.name}" is already a synonym of author "${nameOwner.name}"`
+          )
+        }
+      }
+    }
+  } else if ('synonyms' in body) {
+    body.synonyms = cleanSynonyms(body.synonyms, typeof body.name === 'string' ? body.name : undefined)
+  }
+  await Auth.findOneAndUpdate({ _id: id }, { $set: body })
+  return null
+}
+
+export default { ...defaultControllers(Auth, { writable: AUTH_WRITABLE }), updateOne: reqUpdateAuthor }

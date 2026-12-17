@@ -3,6 +3,7 @@ import lightbulb from 'url:./icons/lightbulb.svg'
 import loader from 'url:./icons/loader.svg'
 import * as constants from './constants'
 import { yearsLabel, NO_AUTOFILL } from './utils'
+import { isExactAuthorLabel, matchedSynonym, normalizeAuthorName } from './authorSynonyms'
 import { useKeyboardShortcuts, shortcuts } from './KeyboardContext'
 
 // Bound the rendered matches so a short common prefix cannot fill
@@ -11,18 +12,33 @@ export const MAX_VISIBLE_MATCHES = 25
 
 // Rank matches for display: exact name first, then names starting
 // with the query, then names whose last word (surname) starts with
-// it, then the rest — stable within each rank (#461).
+// it, then the rest — stable within each rank (#461). Author
+// synonyms slot in just behind the name they stand for: exact
+// synonym after exact name, synonym prefix after name prefix, and
+// so on, so a known other name still ranks near the top.
 export function rankAutocompleteMatches(options: any[], query: string) {
-  const q = query.trim().toLowerCase()
+  const q = normalizeAuthorName(query)
   if (!q) return options
   const rank = (item: any) => {
-    const name = String(item?.name ?? '').trim().toLowerCase()
+    const name = normalizeAuthorName(item?.name)
+    const synonyms = (item?.synonyms ?? []).map(normalizeAuthorName)
     if (name === q) return 0
-    if (name.startsWith(q)) return 1
-    const words = name.split(/\s+/).filter(Boolean)
-    if (words.length && words[words.length - 1].startsWith(q)) return 2
-    if (words.some((w: string) => w.startsWith(q))) return 3
-    return 4
+    if (synonyms.includes(q)) return 1
+    if (name.startsWith(q)) return 2
+    if (synonyms.some((s: string) => s.startsWith(q))) return 3
+    const surnameRank = (label: string, rank: number) => {
+      const words = label.split(/\s+/).filter(Boolean)
+      return words.length && words[words.length - 1].startsWith(q) ? rank : null
+    }
+    const wordRank = (label: string, rank: number) =>
+      label.split(/\s+/).filter(Boolean).some((w: string) => w.startsWith(q)) ? rank : null
+    return (
+      surnameRank(name, 4) ??
+      synonyms.map((s: string) => surnameRank(s, 5)).find((r: number | null) => r !== null) ??
+      wordRank(name, 6) ??
+      synonyms.map((s: string) => wordRank(s, 7)).find((r: number | null) => r !== null) ??
+      8
+    )
   }
   return options
     .map((item, i) => ({ item, i, r: rank(item) }))
@@ -188,11 +204,10 @@ class Autocomplete extends React.Component<any, any> {
         let options = response.data.data
         // Exact means the same name, ignoring case and surrounding
         // space; a substring of an existing name is not exact, so
-        // the create row still offers the typed name (#445).
-        const queryKey = query.toLowerCase()
-        let hasExact = options.some(
-          (o: any) => String(o?.name ?? '').trim().toLowerCase() === queryKey
-        )
+        // the create row still offers the typed name (#445). An exact
+        // author synonym is exact too: no creating a duplicate under
+        // the author's other name.
+        let hasExact = options.some((o: any) => isExactAuthorLabel(o, query))
         if (this.props.excludeIds) {
           options = options.filter(
             (item: any) => !this.props.excludeIds.includes(item._id)
@@ -392,6 +407,11 @@ class Autocomplete extends React.Component<any, any> {
                       onKeyDown={this.handleOptionKeyDown}
                     >
                       <span className="option-label">{res.name}</span>
+                      {matchedSynonym(res, this.state.currentTypedText ?? '') && (
+                        <span className="pill-input-years">
+                          also: {matchedSynonym(res, this.state.currentTypedText ?? '')}
+                        </span>
+                      )}
                       {yearsLabel(res) && <span className="pill-input-years">{yearsLabel(res)}</span>}
                     </button>
                   </li>

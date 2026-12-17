@@ -19,6 +19,8 @@ export interface Author {
   birth_year?: number | null
   death_year?: number | null
   usernames?: string[]
+  // Extra names for lookup only; display stays `name`.
+  synonyms?: string[]
   createdAt?: string
   updatedAt?: string
   // Annotated by /autocomplete/with-counts:

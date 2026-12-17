@@ -26,6 +26,7 @@ import { nickFor, nickKeysFor, resolveNick } from '../nick/nickLifecycle.js'
 import { deleteEntity } from '../../utils/deleteEntity.js'
 import { sanitizeSearchInput, escapeRegexInput, wordPrefixFilter } from '../../utils/searchInput.js'
 import { pickAllowed } from '../../utils/pickAllowed.js'
+import { authorMatchesQuery, bestAuthorLabel } from '../../utils/authorSynonyms.js'
 import { autoOcrNote, isOcrConfigured } from '../../utils/autoOcr.js'
 import { sdrDisplayJpeg } from '../../utils/imageDisplay.js'
 import type { Request, Response } from 'express'
@@ -834,7 +835,9 @@ export const reqUnifiedSearch = async (req: Request, res: Response) => {
 
   const [notes, authors, works, ideas, piles, pdfPassages] = await Promise.all([
     hybridSearch(query, limit, queryEmbedding),
-    Auth.find(byName).lean().exec(),
+    // Authors also match by synonym; re-checked in JS below so query
+    // words cannot combine across different synonyms.
+    Auth.find({ $or: [byName, wordPrefixFilter('synonyms', query)] }).lean().exec(),
     Work.find({ $or: [byName, wordPrefixFilter('original_name', query)] }).populate('authors').lean().exec(),
     Idea.find(byName).lean().exec(),
     Pile.find(byName).lean().exec(),
@@ -885,7 +888,12 @@ export const reqUnifiedSearch = async (req: Request, res: Response) => {
       ),
     })
   }
-  for (const a of authors)    results.push({ type: 'auth', item: a, score: scoreEntityName(a.name, query) })
+  // Scored by the best-matching label, so an exact synonym scores
+  // like an exact name; the item still displays the canonical name.
+  for (const a of authors) {
+    if (!authorMatchesQuery(a, query)) continue
+    results.push({ type: 'auth', item: a, score: scoreEntityName(bestAuthorLabel(a, query), query) })
+  }
   for (const w of works)      results.push({ type: 'work', item: w, score: scoreEntityName(w.name, query) })
   for (const i of ideas)      results.push({ type: 'idea', item: i, score: scoreEntityName(i.name, query) })
   for (const p of piles)      results.push({ type: 'pile', item: p, score: scoreEntityName(p.name, query) })
