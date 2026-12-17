@@ -377,8 +377,9 @@ public enum ShortcutTable {
     ] + macGlobalExtras
 
     /// Mac platform extras (registry `commonplace-mac`): Cmd+R
-    /// reloads, bound on the sidebar Refresh button, not the
-    /// router — listed so no live Mac binding is unregistered
+    /// reloads, bound through the router's global actions in the
+    /// regular shell (the sidebar Refresh row is iPad-only since
+    /// #469) — listed so no live Mac binding is unregistered
     /// (#458). Empty on iOS, where the registry does not bind it
     /// and Help must not promise it (#459).
     static let macGlobalExtras: [ShortcutBinding] = {

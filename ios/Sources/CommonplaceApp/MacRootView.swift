@@ -221,6 +221,12 @@ struct MacRootView: View {
             .navigationSplitViewColumnWidth(min: 215, ideal: 240, max: 300)
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 0) {
+                    // No New Note / Refresh entries on Mac (#469):
+                    // Cmd+N (menu) and Cmd+R (nav.reload, wired in
+                    // the global shortcut actions below) cover both,
+                    // and the rows crowded the starred/timer lines
+                    // above them. iPad keeps the visible buttons.
+                    #if !os(macOS)
                     Button {
                         router.requestNewNote()
                     } label: {
@@ -241,17 +247,11 @@ struct MacRootView: View {
                     .padding(.horizontal, DS.Space.lg)
                     .padding(.vertical, DS.Space.sm)
                     // Visible refresh (#431): pull-to-refresh has
-                    // no Mac affordance, and the web's button lives
-                    // in its top bar. Rebuilding the detail stack
-                    // (below) re-fetches the current view; while a
-                    // field is being edited it asks first, like
-                    // the web's reload guard.
+                    // no touch affordance here, and the web's button
+                    // lives in its top bar. Rebuilding the detail
+                    // stack (below) re-fetches the current view.
                     Button {
-                        if keyboardRouter?.inTextInput == true {
-                            confirmingRefresh = true
-                        } else {
-                            state.requestRefresh()
-                        }
+                        attemptRefresh()
                     } label: {
                         HStack(spacing: 6) {
                             Image(systemName: "arrow.clockwise")
@@ -264,22 +264,25 @@ struct MacRootView: View {
                     }
                     .buttonStyle(.plain)
                     .dsHandCursor()
-                    .keyboardShortcut("r", modifiers: .command)
-                    .help("Reload the current view from the server (Cmd+R)")
+                    .help("Reload the current view from the server")
                     .accessibilityLabel("Refresh")
                     .accessibilityIdentifier("sidebar.refresh")
                     .padding(.horizontal, DS.Space.lg)
                     .padding(.vertical, DS.Space.sm)
-                    .confirmationDialog(
-                        "Reload? Anything you are editing will be lost.",
-                        isPresented: $confirmingRefresh
-                    ) {
-                        Button("Refresh") { state.requestRefresh() }
-                        Button("Cancel", role: .cancel) {}
-                    }
+                    #endif
                     if state.timerIsRunning {
                         SidebarTimerView()
                     }
+                }
+                // The reload guard, shared by the iPad button and
+                // Mac Cmd+R: while a field is being edited it asks
+                // first, like the web's reload guard.
+                .confirmationDialog(
+                    "Reload? Anything you are editing will be lost.",
+                    isPresented: $confirmingRefresh
+                ) {
+                    Button("Refresh") { state.requestRefresh() }
+                    Button("Cancel", role: .cancel) {}
                 }
             }
         } detail: {
@@ -316,7 +319,20 @@ struct MacRootView: View {
         .keyboardShortcuts(.global, actions: [
             ShortcutID.globalHome: { router.navigate(to: .notes) },
             ShortcutID.globalCreateNote: { router.requestNewNote() },
+            // Cmd+R reload (registry nav.reload) resolves only
+            // on Mac, where the sidebar Refresh row is gone (#469).
+            ShortcutID.nativeRefresh: { attemptRefresh() },
         ])
+    }
+
+    /// Reload the current view, asking first while a field is
+    /// being edited (the web's reload guard).
+    private func attemptRefresh() {
+        if keyboardRouter?.inTextInput == true {
+            confirmingRefresh = true
+        } else {
+            state.requestRefresh()
+        }
     }
 
     /// Starred clicks open the item itself, in this window — not a new
