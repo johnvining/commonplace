@@ -6325,6 +6325,16 @@ a.grid-link > a {
   pointer-events: none;
 }
 
+.pdf-pages-ink {
+  touch-action: none;
+}
+.pdf-pages-ink .pdf-page {
+  cursor: crosshair;
+}
+.pdf-pages-ink .pdf-text-layer {
+  pointer-events: none;
+}
+
 .pdf-ocr-select-rect {
   position: absolute;
   z-index: 4;
@@ -6379,6 +6389,31 @@ a.grid-link > a {
 
 .pdf-highlight-pending {
   background: rgba(246, 226, 122, 0.85);
+}
+
+.pdf-ink-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.pdf-ink-stroke {
+  fill: none;
+  stroke: rgba(246, 226, 122, 0.65);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  mix-blend-mode: multiply;
+}
+
+.pdf-ink-pending {
+  stroke: rgba(246, 226, 122, 0.9);
+}
+
+.pdf-ink-preview {
+  stroke: rgba(246, 226, 122, 0.85);
 }
 
 .pdf-text-layer {

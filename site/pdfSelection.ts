@@ -5,7 +5,7 @@
 // rect per text run; this module normalizes them against the page
 // element and merges runs that sit on the same line.
 
-import type { PdfHighlight, PdfRect } from './Database'
+import type { PdfHighlight, PdfPoint, PdfRect, PdfStroke } from './Database'
 
 export interface ClientRectLike {
   left: number
@@ -110,8 +110,111 @@ export function mergeLineRects(rects: PdfRect[]): PdfRect[] {
   return lines.sort((a, b) => a.y - b.y || a.x - b.x)
 }
 
+// --- Freehand ink ----------------------------------------------------
+// A stroke is normalized points plus a width (fraction of page
+// width). The anchor's rects hold the strokes' bounding box for
+// panel/chip code, but painting and hit-testing use the strokes
+// themselves: a box hit area would swallow clicks meant for the
+// text under a big scribble.
+
+export const INK_STROKE_WIDTH = 0.006
+
+// Pointer events fire far denser than a mark needs. Keep the first
+// and last point and any point at least minDistance (page fraction)
+// from the last kept one.
+export function simplifyStroke(
+  points: PdfPoint[],
+  minDistance = 0.0015,
+): PdfPoint[] {
+  if (points.length <= 2) return [...points]
+  const kept: PdfPoint[] = [points[0]]
+  for (let i = 1; i < points.length - 1; i++) {
+    const last = kept[kept.length - 1]
+    if (Math.hypot(points[i].x - last.x, points[i].y - last.y) >= minDistance) {
+      kept.push(points[i])
+    }
+  }
+  kept.push(points[points.length - 1])
+  return kept
+}
+
+export function strokeLength(points: PdfPoint[]): number {
+  let length = 0
+  for (let i = 1; i < points.length; i++) {
+    length += Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y)
+  }
+  return length
+}
+
+// Bounding box, padded by half the widest stroke. Mirrors the
+// server's derivation so the optimistic mark matches the saved one.
+export function strokeBoundsRect(strokes: PdfStroke[]): PdfRect {
+  let minX = 1
+  let minY = 1
+  let maxX = 0
+  let maxY = 0
+  let pad = 0
+  for (const stroke of strokes) {
+    pad = Math.max(pad, stroke.width / 2)
+    for (const point of stroke.points) {
+      minX = Math.min(minX, point.x)
+      minY = Math.min(minY, point.y)
+      maxX = Math.max(maxX, point.x)
+      maxY = Math.max(maxY, point.y)
+    }
+  }
+  const x = Math.max(0, minX - pad)
+  const y = Math.max(0, minY - pad)
+  return {
+    x,
+    y,
+    w: Math.max(0.002, Math.min(1 - x, maxX + pad - x)),
+    h: Math.max(0.002, Math.min(1 - y, maxY + pad - y)),
+  }
+}
+
+function distanceToSegment(
+  x: number,
+  y: number,
+  a: PdfPoint,
+  b: PdfPoint,
+): number {
+  const dx = b.x - a.x
+  const dy = b.y - a.y
+  const lengthSq = dx * dx + dy * dy
+  const t =
+    lengthSq === 0
+      ? 0
+      : Math.min(1, Math.max(0, ((x - a.x) * dx + (y - a.y) * dy) / lengthSq))
+  return Math.hypot(x - (a.x + t * dx), y - (a.y + t * dy))
+}
+
+// Is the point on (or near enough to tap) one of the strokes?
+export function pointNearStrokes(
+  strokes: PdfStroke[],
+  x: number,
+  y: number,
+): boolean {
+  for (const stroke of strokes) {
+    // Generous tap target around a thin painted line.
+    const threshold = Math.max(0.012, stroke.width)
+    const points = stroke.points
+    if (points.length === 1) {
+      if (Math.hypot(x - points[0].x, y - points[0].y) <= threshold) return true
+      continue
+    }
+    for (let i = 1; i < points.length; i++) {
+      if (distanceToSegment(x, y, points[i - 1], points[i]) <= threshold) {
+        return true
+      }
+    }
+  }
+  return false
+}
+
 // The highlight under a point (normalized page coordinates), or null.
-// Later highlights win overlaps, matching draw order.
+// Later highlights win overlaps, matching draw order. Ink marks hit
+// on their strokes, not their bounding box.
 export function highlightAtPoint(
   highlights: PdfHighlight[],
   page: number,
@@ -121,6 +224,10 @@ export function highlightAtPoint(
   for (let i = highlights.length - 1; i >= 0; i--) {
     const highlight = highlights[i]
     if (highlight.page !== page) continue
+    if (highlight.kind === 'ink' && highlight.strokes?.length) {
+      if (pointNearStrokes(highlight.strokes, x, y)) return highlight
+      continue
+    }
     if (
       highlight.rects.some(
         r => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h,
@@ -214,7 +321,7 @@ export interface PinPiece {
   highlightId: string
   page: number
   quote: string
-  kind?: 'text' | 'ocr'
+  kind?: 'text' | 'ocr' | 'ink'
   // Exact text this piece added to the note (separator included).
   // Empty for the first piece, whose text is the note itself.
   appended: string
