@@ -312,7 +312,7 @@ export const shortcuts = {
     toggleFields: (e: KeyboardEvent) => isKey(e, constants.keyCodes.more, { ctrl: true }),
     prevImageKey: (e: KeyboardEvent) => isKey(e, constants.keyCodes.arrowLeft),
     nextImageKey: (e: KeyboardEvent) => isKey(e, constants.keyCodes.arrowRight),
-    editLinks: (e: KeyboardEvent) => isKey(e, constants.keyCodes.link, { ctrl: true }),
+    editLinks: (e: KeyboardEvent) => isKey(e, constants.keyCodes.link, { ctrl: true, shift: true }), // Ctrl+L is Loose Ends capture
     addLink: (e: KeyboardEvent) => isKey(e, constants.keyCodes.enter),
     star: (e: KeyboardEvent) => isKey(e, constants.keyCodes.suggest, { ctrl: true }),
   },
