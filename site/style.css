@@ -2054,8 +2054,12 @@ mark.search-highlight {
   padding: 0px;
   margin: 0px;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 10px;
+}
+.result-box.header > img,
+.result-box.header .semantic-badge {
+  margin-top: 3px;
 }
 .result-box.header > div, .result-box.header > span {
   flex: 0 1 auto;
