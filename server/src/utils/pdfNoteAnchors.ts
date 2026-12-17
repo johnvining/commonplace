@@ -1,6 +1,6 @@
-// Per-Note PDF anchor pages for a Work: which Notes are linked back
-// into an attached PDF, and where. Pure: callers pass lean PdfFile
-// docs (only _id + highlights are read).
+// Per-Note PDF anchor pages: which Notes are linked back into an
+// attached PDF, and where. Pure: callers pass lean PdfFile docs
+// (only _id + highlights are read).
 
 export interface PdfNoteAnchor {
   pdfId: string
@@ -21,22 +21,20 @@ interface PdfLike {
 }
 
 // noteId -> anchors, page order, one entry per (pdf, page): several
-// pieces of one Note on the same page still read as one page chip.
-// Anchors filed under a different Work are skipped (a file can link
-// several Works); anchors with no Work recorded count, as older
-// imports did not always set it.
-export function buildPdfNoteAnchors(
+// pieces of one Note on the same page still read as one chip entry.
+function collectAnchors(
   pdfs: PdfLike[],
-  workId: string
+  include: (anchor: AnchorLike, noteId: string) => boolean
 ): Record<string, PdfNoteAnchor[]> {
   const byNote = new Map<string, Map<string, PdfNoteAnchor>>()
   for (const pdf of pdfs ?? []) {
     const pdfId = String(pdf._id)
     for (const anchor of pdf.highlights ?? []) {
-      if (anchor.work != null && String(anchor.work) !== workId) continue
+      if (anchor.note == null) continue
+      const noteId = String(anchor.note)
+      if (!include(anchor, noteId)) continue
       const page = Number(anchor.page)
       if (!Number.isFinite(page) || page < 1) continue
-      const noteId = String(anchor.note)
       let perNote = byNote.get(noteId)
       if (!perNote) {
         perNote = new Map()
@@ -55,4 +53,29 @@ export function buildPdfNoteAnchors(
     )
   }
   return out
+}
+
+// Anchors for one Work's page chips. Anchors filed under a different
+// Work are skipped (a file can link several Works); anchors with no
+// Work recorded count, as older imports did not always set it.
+export function buildPdfNoteAnchors(
+  pdfs: PdfLike[],
+  workId: string
+): Record<string, PdfNoteAnchor[]> {
+  return collectAnchors(
+    pdfs,
+    (anchor) => anchor.work == null || String(anchor.work) === workId
+  )
+}
+
+// Anchors for a batch of Notes, wherever they are shown. An anchor
+// pointing at the Note counts even if its recorded Work is stale
+// (the Note may have moved since the highlight was made). When
+// noteIds is given, only those Notes are included.
+export function buildPdfAnchorsByNote(
+  pdfs: PdfLike[],
+  noteIds?: Iterable<unknown>
+): Record<string, PdfNoteAnchor[]> {
+  const wanted = noteIds ? new Set([...noteIds].map(String)) : null
+  return collectAnchors(pdfs, (_anchor, noteId) => !wanted || wanted.has(noteId))
 }

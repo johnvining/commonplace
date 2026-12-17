@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildPdfNoteAnchors } from '../src/utils/pdfNoteAnchors.js'
+import { buildPdfNoteAnchors, buildPdfAnchorsByNote } from '../src/utils/pdfNoteAnchors.js'
 
 // Pure: no setup.js, no database.
 describe('pdf note anchors for a work', () => {
@@ -45,5 +45,29 @@ describe('pdf note anchors for a work', () => {
   it('handles no pdfs and missing highlights', () => {
     expect(buildPdfNoteAnchors([], 'w1')).toEqual({})
     expect(buildPdfNoteAnchors([{ _id: 'p' }], 'w1')).toEqual({})
+  })
+
+  it('note-scoped: counts anchors whatever work they were filed under', () => {
+    const map = buildPdfAnchorsByNote(pdfs, ['n1', 'n3'])
+    expect(map.n1).toEqual([
+      { pdfId: 'pdf1', anchorId: 'a1', page: 46 },
+      { pdfId: 'pdf2', anchorId: 'a7', page: 46 },
+      { pdfId: 'pdf1', anchorId: 'a2', page: 112 },
+    ])
+    // Filed under w2, but the anchor points at n3, so it counts.
+    expect(map.n3).toEqual([{ pdfId: 'pdf1', anchorId: 'a5', page: 9 }])
+    // Notes not asked for are left out.
+    expect(map.n2).toBeUndefined()
+    expect(map.n4).toBeUndefined()
+  })
+
+  it('note-scoped: no ids means every anchored note; junk pages skipped', () => {
+    const map = buildPdfAnchorsByNote([
+      ...pdfs,
+      { _id: 'pdf3', highlights: [{ _id: 'a8', note: 'n5', page: 0 }, { _id: 'a9', note: null, page: 2 }] },
+    ])
+    expect(Object.keys(map).sort()).toEqual(['n1', 'n2', 'n3', 'n4'])
+    expect(buildPdfAnchorsByNote([], ['n1'])).toEqual({})
+    expect(buildPdfAnchorsByNote([{ _id: 'p' }], ['n1'])).toEqual({})
   })
 })

@@ -16,8 +16,9 @@ export interface CompactNoteProps {
   tabIndex?: number
   markChecked: (index: number) => void
   markShiftChecked: (index: number) => void
-  // Work page only: this Note's PDF anchors, and whether the Work
-  // has a PDF at all (drives the page chip / "not in PDF").
+  // This Note's PDF anchors (Work page passes them per Note; other
+  // lists fall back to note.pdfAnchors), and whether the Work has a
+  // PDF at all (Work page only; drives "not in PDF").
   pdfAnchors?: PdfNoteAnchor[]
   hasPdf?: boolean
 }
@@ -43,6 +44,9 @@ export function imageCountLabel(count: number | undefined) {
   return '[' + count + ' image' + (count == 1 ? '' : 's') + '] '
 }
 
+// The chip renders only when the caller passes anchors: tile does
+// (its tags sit outside the tile links), slim does not (its tags are
+// inside the row link, and it renders its own chip outside it).
 export function NoteTags({ note, id, pdfAnchors, hasPdf }: { note: any; id: string; pdfAnchors?: PdfNoteAnchor[]; hasPdf?: boolean }) {
   return (
     <>

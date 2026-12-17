@@ -1197,10 +1197,12 @@ class Note extends React.Component<any, any> {
           note.ideas?.length > 0 ||
           note.people?.length > 0 ||
           this.props.hasPdf ||
+          this.props.pdfAnchors?.length > 0 ||
+          note.pdfAnchors?.length > 0 ||
           Object.keys(this.state.linkedNotes).length > 0 ? (
             <div className={'note-full container width-100'}>
               <PdfNoteChip
-                anchors={this.props.pdfAnchors}
+                anchors={this.props.pdfAnchors ?? note.pdfAnchors}
                 hasPdf={this.props.hasPdf}
                 tabIndex={selected ? undefined : -1}
               />

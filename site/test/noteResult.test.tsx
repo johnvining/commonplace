@@ -1,50 +1,41 @@
-import { describe, it, expect } from 'vitest'
-import { render } from '@testing-library/react'
+import { describe, it, expect, afterEach } from 'vitest'
+import { render, screen, cleanup } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import NoteResult from '../NoteResult'
 
-const note = {
-  _id: 'note1',
-  title: 'A long title that the one-line row truncates',
-  text: 'The full text of the note, shown whole in the hover preview.',
-  take: 'My own comment on it.',
-  openCount: 3,
-  authors: [{ _id: 'auth1', name: 'An Author' }],
-  work: { _id: 'work1', name: 'A Work', authors: [] },
-  ideas: [],
+// Pure render: no database, no network.
+const anchored = {
+  _id: 'n1',
+  title: 'A note',
+  text: 'Some text',
+  pdfAnchors: [{ pdfId: 'pdf1', anchorId: 'a1', page: 46 }],
 }
+const unanchored = { _id: 'n2', title: 'Other note', text: 'More text', pdfAnchors: [] }
 
-describe('note result hover preview', () => {
-  it('carries the full title, text and take for the hover panel', () => {
+afterEach(cleanup)
+
+describe('note result row', () => {
+  it('shows Show in PDF beside the note link when anchored', () => {
     const { container } = render(
       <MemoryRouter>
-        <NoteResult note={note} />
+        <NoteResult note={anchored} />
       </MemoryRouter>,
     )
-    const preview = container.querySelector('.note-hover-preview')
-    expect(preview).toBeTruthy()
-    expect(preview?.querySelector('.note-hover-preview-citation')?.textContent).toContain(
-      'An Author',
-    )
-    expect(preview?.querySelector('.note-hover-preview-title')?.textContent).toBe(note.title)
-    expect(preview?.querySelector('.note-hover-preview-text')?.textContent).toBe(note.text)
-    expect(preview?.querySelector('.note-hover-preview-take')?.textContent).toBe(note.take)
-    expect(preview?.querySelector('.note-hover-preview-meta')?.textContent).toBe(
-      'Opened 3 times',
-    )
-    // The row itself stays the one-line truncating form, with no
-    // competing native tooltip on it.
-    expect(container.querySelector('.truncate')).toBeTruthy()
-    expect(container.querySelector('.result-box')?.getAttribute('title')).toBeNull()
+    const chip = screen.getByRole('link', { name: 'Show in PDF · p. 46' })
+    expect(chip.getAttribute('href')).toBe('/pdf/pdf1?page=46&highlight=a1')
+    // No nested anchors: the chip is not inside the note link.
+    const noteLink = container.querySelector('[data-note-id="n1"]')
+    expect(noteLink?.getAttribute('href')).toBe('/note/n1')
+    expect(noteLink?.contains(chip)).toBe(false)
   })
 
-  it('omits the preview when there is nothing to preview', () => {
-    const { container } = render(
+  it('shows no PDF option when unanchored', () => {
+    render(
       <MemoryRouter>
-        <NoteResult note={{ _id: 'note2', images: [{}] }} />
+        <NoteResult note={unanchored} />
       </MemoryRouter>,
     )
-    expect(container.querySelector('.note-hover-preview')).toBeNull()
-    expect(container.textContent).toContain('Image note')
+    expect(screen.queryByRole('link', { name: /Show in PDF/ })).toBeNull()
+    expect(screen.queryByText('not in PDF')).toBeNull()
   })
 })

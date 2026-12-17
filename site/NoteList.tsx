@@ -961,7 +961,7 @@ class NoteList extends React.Component<any, any> {
                 >
                   {CompactView ? (
                     <CompactView
-                      pdfAnchors={this.props.pdfAnchors?.[note._id]}
+                      pdfAnchors={this.props.pdfAnchors?.[note._id] ?? note.pdfAnchors}
                       hasPdf={this.props.hasPdf}
                       note={note}
                       id={note._id}
@@ -976,7 +976,7 @@ class NoteList extends React.Component<any, any> {
                     <NoteResult note={note} id={note._id} key={note._id} />
                   ) : (
                     <Note
-                      pdfAnchors={this.props.pdfAnchors?.[note._id]}
+                      pdfAnchors={this.props.pdfAnchors?.[note._id] ?? note.pdfAnchors}
                       hasPdf={this.props.hasPdf}
                       note={note}
                       id={note._id}
