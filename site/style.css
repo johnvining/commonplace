@@ -2063,9 +2063,13 @@ mark.search-highlight {
   text-align: left;
 }
 .result-box .truncate {
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
   overflow: hidden;
   text-overflow: ellipsis;
+  overflow-wrap: break-word;
   flex: 1;
   min-width: 0;
 }
