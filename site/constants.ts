@@ -82,6 +82,7 @@ export const keyCodes = {
   home: 72, // h
   create: 67, // c
   theme: 68, // d
+  quickSearch: 75, // k (Cmd/Ctrl+K, registry search.quick)
   // On a selected note: copy nick, show more, zoom (delete is Shift+3, #)
   copyNick: 89, // y
   more: 77, // m (Ctrl+M in edit mode: fewer/more fields)

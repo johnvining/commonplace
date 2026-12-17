@@ -618,6 +618,14 @@ final class KeyboardResolverTests: XCTestCase {
             "form.submit": ShortcutID.entityImportDone,
             "jump.container": ShortcutID.noteSelectedJumpPile,
             "nav.reload": ShortcutID.nativeRefresh,
+            "review.fast": ShortcutID.flipFast,
+            "review.med": ShortcutID.flipMed,
+            "review.slow": ShortcutID.flipSlow,
+            "review.next": ShortcutID.flipNext,
+            "review.prev": ShortcutID.flipPrev,
+            "review.dealAgain": ShortcutID.flipDealAgain,
+            "maintenance.dryRun": ShortcutID.maintenanceDryRun,
+            "maintenance.run": ShortcutID.maintenanceRun,
         ]
         let byConceptChord: [String: String] = [
             "help.toggle|shift+/": ShortcutID.globalHelpQuestion,

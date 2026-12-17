@@ -1,5 +1,5 @@
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
-import { useKeyboardShortcuts } from './KeyboardContext'
+import { useKeyboardShortcuts, shortcuts } from './KeyboardContext'
 import * as db from './Database'
 import { titleWithNick } from './utils'
 import * as constants from './constants'
@@ -416,6 +416,9 @@ function Work(props: any) {
       setEditIdeas(false)
       setEditPiles(true)
     },
+    onJumpPile: () => {
+      if (piles?.length) navigate('/pile/' + piles[0]._id)
+    },
     onToggleStar: toggleStar,
     onEditIdeas: () => {
       setEdit(false)
@@ -431,7 +434,7 @@ function Work(props: any) {
 
   // Ctrl+Enter finishes an import, even while typing in its text box.
   useKeyboardShortcuts(constants.keyboardScopes.ENTITY_EDIT, (event: any) => {
-    if (!importMode || !(event.ctrlKey && event.keyCode === constants.keyCodes.enter)) return false
+    if (!importMode || !shortcuts.form.submit(event)) return false
     handleImport()
     return true
   })

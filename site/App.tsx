@@ -555,6 +555,12 @@ function AppWithKeyboard() {
         return true
       }
 
+      // Cmd/Ctrl+K: quick search (registry search.quick, #457)
+      if (shortcuts.global.quickSearch(event)) {
+        appRef.current.setState({ barOpen: true })
+        return true
+      }
+
       // 1.2 View Mode Switching
       if (shortcuts.global.viewFull(event)) {
         appRef.current.setView(constants.view_modes.FULL)

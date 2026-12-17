@@ -100,7 +100,7 @@ function FlipList(props: any) {
   useKeyboardShortcuts(constants.keyboardScopes.FLIP, (event: any) => {
     if (editing) return false
     // Deck finished (or empty): Enter deals another.
-    if (deck && !current && event.keyCode === constants.keyCodes.enter) {
+    if (deck && !current && shortcuts.flip.dealAgain(event)) {
       deal()
       return true
     }

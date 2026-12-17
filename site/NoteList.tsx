@@ -168,9 +168,19 @@ class NoteList extends React.Component<any, any> {
         case constants.keyCodes.ideas:
           this.setNoteMode(activeNoteId, constants.note_modes.EDIT_IDEAS)
           return true
-        case constants.keyCodes.piles:
-          this.setNoteMode(activeNoteId, constants.note_modes.EDIT_PILES)
-          return true
+        case constants.keyCodes.piles: {
+          // Ctrl+P jumps to the note's first pile (plain p edits
+          // piles — SHORTCUT_SYSTEM §6, #457)
+          const note = (this.state.notes ?? []).find(
+            (n: any) => n._id === activeNoteId
+          )
+          const pileId = note?.piles?.[0]?._id ?? note?.piles?.[0]?.id
+          if (pileId && this.props.navigate) {
+            this.props.navigate('/pile/' + pileId)
+            return true
+          }
+          return false
+        }
       }
     }
 
@@ -186,6 +196,11 @@ class NoteList extends React.Component<any, any> {
     }
     if (shortcuts.noteList.editKey(event) && currentId) {
       this.setNoteMode(currentId, constants.note_modes.EDIT)
+      return true
+    }
+    // Plain p edits the focused note's piles (#457)
+    if (shortcuts.noteList.editPiles(event) && currentId) {
+      this.setNoteMode(currentId, constants.note_modes.EDIT_PILES)
       return true
     }
 
@@ -230,7 +245,7 @@ class NoteList extends React.Component<any, any> {
 
   // x toggles the focused note, * selects all or none; with notes
   // selected, the bar's actions: # delete, Ctrl+T idea, w work, @ author,
-  // Ctrl+P pile, Ctrl+R OCR, Ctrl+S suggest titles, y copy list, Esc clear.
+  // p pile, Ctrl+R OCR, Ctrl+S suggest titles, y copy list, Esc clear.
   handleSelectionShortcut(event: any) {
     if (this.state.addSomething) return false
     const anySelected = this.state.selectedArray.some((x: any) => x)

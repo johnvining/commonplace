@@ -104,13 +104,21 @@ export function KeyboardProvider({ children }: any) {
     const isInput =
       target.tagName === 'INPUT' ||
       target.tagName === 'TEXTAREA' ||
-      target.isContentEditable
+      target.isContentEditable ||
+      // Engines (and jsdom) where isContentEditable reads false
+      // for a plain contenteditable host: the attribute counts.
+      (target.getAttribute?.('contenteditable') != null &&
+        target.getAttribute('contenteditable') !== 'false')
     const allowInputShortcuts = target.dataset?.allowShortcuts === 'true'
 
-    // For inputs, only process Escape, Enter, and Ctrl+key combinations
+    // For inputs, only process Escape, Enter, and Ctrl/Cmd+key
+    // combinations (input shield, SHORTCUT_SYSTEM §4: Cmd chords
+    // pass only where the registry binds them — Cmd+K today;
+    // other Cmd combos match no handler and stay the browser's)
     if (
       isInput &&
       !event.ctrlKey &&
+      !event.metaKey &&
       event.keyCode !== constants.keyCodes.esc &&
       event.keyCode !== constants.keyCodes.enter &&
       !(event.keyCode === constants.keyCodes.delete && allowInputShortcuts)
@@ -178,8 +186,9 @@ export function useKeyboardScopes() {
   return context?.activeScopes || new Set<string>()
 }
 
-// Helper to check key combinations. No shortcut uses Cmd, so Cmd+key is
-// left to the browser (Cmd+C was creating a note as plain c).
+// Helper to check key combinations. Only registered Cmd chords
+// (Cmd+K quick search) use Cmd; generic Cmd+key is left to the
+// browser (Cmd+C was creating a note as plain c).
 function isKey(event: KeyboardEvent, keyCode: number, { ctrl = false, shift = false, alt = false }: { ctrl?: boolean; shift?: boolean; alt?: boolean } = {}) {
   return (
     event.keyCode === keyCode &&
@@ -202,6 +211,13 @@ export const shortcuts = {
   // 1. Global
   global: {
     toggleSearchBar: (e: KeyboardEvent) => isKey(e, constants.keyCodes.open, { ctrl: true }),
+    // Cmd/Ctrl+K quick search (registry search.quick, #457):
+    // either modifier alone, never with Shift/Alt.
+    quickSearch: (e: KeyboardEvent) =>
+      e.keyCode === constants.keyCodes.quickSearch &&
+      (e.ctrlKey !== e.metaKey) &&
+      !e.shiftKey &&
+      !e.altKey,
     toggleHelp: (e: KeyboardEvent) => isHelpToggle(e),
     viewFull: (e: KeyboardEvent) => isKey(e, constants.keyCodes.full, { ctrl: true, shift: true }),
     viewSlim: (e: KeyboardEvent) => isKey(e, constants.keyCodes.slim, { ctrl: true, shift: true }),
@@ -228,7 +244,10 @@ export const shortcuts = {
     save: (e: KeyboardEvent) => isKey(e, constants.keyCodes.accept, { ctrl: true }),
     exitEdit: (e: KeyboardEvent) => isKey(e, constants.keyCodes.esc),
     newNote: (e: KeyboardEvent) => isKey(e, constants.keyCodes.new, { ctrl: true }),
-    editPiles: (e: KeyboardEvent) => isKey(e, constants.keyCodes.piles, { ctrl: true }),
+    // Plain key edits the assignment, Ctrl+key jumps to it
+    // (SHORTCUT_SYSTEM §6 ruling, #457 — native already does this).
+    editPiles: (e: KeyboardEvent) => isKey(e, constants.keyCodes.piles),
+    jumpPile: (e: KeyboardEvent) => isKey(e, constants.keyCodes.piles, { ctrl: true }),
     star: (e: KeyboardEvent) => isKey(e, constants.keyCodes.suggest, { ctrl: true }),
     editIdeas: (e: KeyboardEvent) => isKey(e, constants.keyCodes.ideas, { ctrl: true }),
     delete: (e: KeyboardEvent) => isKey(e, constants.keyCodes.deleteKey, { shift: true }),
@@ -238,6 +257,14 @@ export const shortcuts = {
     importNotes: (e: KeyboardEvent) => isKey(e, constants.keyCodes.importNotes),
     uploadImages: (e: KeyboardEvent) => isKey(e, constants.keyCodes.upload, { ctrl: true }),
     back: (e: KeyboardEvent) => isKey(e, constants.keyCodes.back),
+    // Maintenance page (registered, deliberately not in help)
+    maintenanceDryRun: (e: KeyboardEvent) => isKey(e, constants.keyCodes.theme, { shift: true }),
+    maintenanceRun: (e: KeyboardEvent) => isKey(e, constants.keyCodes.read, { shift: true }),
+  },
+
+  // Forms: Ctrl+Enter submits multi-line/import forms (registry form.submit)
+  form: {
+    submit: (e: KeyboardEvent) => isKey(e, constants.keyCodes.enter, { ctrl: true }),
   },
 
   // 4. Note List
@@ -246,7 +273,8 @@ export const shortcuts = {
     deselect: (e: KeyboardEvent) => isKey(e, constants.keyCodes.esc),
     edit: (e: KeyboardEvent) => isKey(e, constants.keyCodes.edit, { ctrl: true }),
     editIdeas: (e: KeyboardEvent) => isKey(e, constants.keyCodes.ideas, { ctrl: true }),
-    editPiles: (e: KeyboardEvent) => isKey(e, constants.keyCodes.piles, { ctrl: true }),
+    editPiles: (e: KeyboardEvent) => isKey(e, constants.keyCodes.piles),
+    jumpPile: (e: KeyboardEvent) => isKey(e, constants.keyCodes.piles, { ctrl: true }),
     next: (e: KeyboardEvent) => isKey(e, constants.keyCodes.listNext),
     prev: (e: KeyboardEvent) => isKey(e, constants.keyCodes.listPrev),
     open: (e: KeyboardEvent) => isKey(e, constants.keyCodes.listOpen),
@@ -258,7 +286,7 @@ export const shortcuts = {
     addIdea: (e: KeyboardEvent) => isKey(e, constants.keyCodes.ideas, { ctrl: true }),
     addWork: (e: KeyboardEvent) => isKey(e, constants.keyCodes.addWork),
     addAuthor: (e: KeyboardEvent) => isKey(e, constants.keyCodes.addAuthor, { shift: true }),
-    addPile: (e: KeyboardEvent) => isKey(e, constants.keyCodes.piles, { ctrl: true }),
+    addPile: (e: KeyboardEvent) => isKey(e, constants.keyCodes.piles),
     ocrSelected: (e: KeyboardEvent) => isKey(e, constants.keyCodes.ocr, { ctrl: true }),
     suggestSelected: (e: KeyboardEvent) => isKey(e, constants.keyCodes.suggest, { ctrl: true }),
     copySelected: (e: KeyboardEvent) => isKey(e, constants.keyCodes.copyNick),
@@ -303,6 +331,7 @@ export const shortcuts = {
     slow: (e: KeyboardEvent) => isKey(e, constants.keyCodes.reviewSlow),
     next: (e: KeyboardEvent) => isKey(e, constants.keyCodes.flipNext),
     prev: (e: KeyboardEvent) => isKey(e, constants.keyCodes.flipPrev),
+    dealAgain: (e: KeyboardEvent) => isKey(e, constants.keyCodes.enter),
   },
 }
 

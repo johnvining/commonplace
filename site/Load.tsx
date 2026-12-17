@@ -8,7 +8,7 @@ import {
   TopLevelStandardButton,
 } from './TopLevelStandardButton'
 import { TopLevelFormTextArea } from './TopLevelFormItems'
-import { useKeyboardShortcuts } from './KeyboardContext'
+import { useKeyboardShortcuts, shortcuts } from './KeyboardContext'
 import * as constants from './constants'
 
 function Load(props: any) {
@@ -151,7 +151,7 @@ function Load(props: any) {
 
   // Ctrl+Enter submits (even from the text box); Esc cancels a running import.
   useKeyboardShortcuts(constants.keyboardScopes.ENTITY_EDIT, (event: any) => {
-    if (event.ctrlKey && event.keyCode === constants.keyCodes.enter && !importing) {
+    if (shortcuts.form.submit(event) && !importing) {
       handleImport()
       return true
     }

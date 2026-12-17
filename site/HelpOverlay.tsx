@@ -24,6 +24,7 @@ function HelpOverlay({ isVisible, onClose, currentContext }: any) {
       title: 'Global',
       shortcuts: [
         { key: '/ or Ctrl+O', action: 'Search' },
+        { key: 'Cmd+K or Ctrl+K', action: 'Quick search' },
         { key: '? or Ctrl+/', action: 'Toggle this help' },
         { key: 'h', action: 'Home' },
         { key: 'c', action: 'Create a note' },
@@ -57,7 +58,8 @@ function HelpOverlay({ isVisible, onClose, currentContext }: any) {
           { key: 'Ctrl+A', action: 'Save changes' },
           { key: 'Ctrl+S', action: 'Star / unstar' },
           { key: 'Ctrl+N', action: 'Create new note' },
-          { key: 'Ctrl+P', action: 'Edit piles' },
+          { key: 'p', action: 'Edit piles' },
+          { key: 'Ctrl+P', action: 'Jump to first pile' },
           { key: 'Ctrl+T', action: 'Edit ideas (work)' },
           { key: 'v', action: 'View notes / all' },
           { key: 'f', action: 'Narrow (filter)' },
@@ -82,7 +84,7 @@ function HelpOverlay({ isVisible, onClose, currentContext }: any) {
           { key: 'x', action: 'Select focused note' },
           { key: '*', action: 'Select all / none' },
           { key: '#', action: 'Delete selected' },
-          { key: 'Ctrl+T / w / @ / Ctrl+P', action: 'Add idea / work / author / pile' },
+          { key: 'Ctrl+T / w / @ / p', action: 'Add idea / work / author / pile' },
           { key: 'Ctrl+R / Ctrl+S', action: 'OCR / suggest titles' },
           { key: 'y', action: 'Copy as list' },
           { key: '[ / ]', action: 'Previous / next page' },
@@ -107,7 +109,8 @@ function HelpOverlay({ isVisible, onClose, currentContext }: any) {
           { key: '[ / ]', action: 'Previous / next page' },
           { key: 'Ctrl+E', action: 'Edit note' },
           { key: 'Ctrl+T', action: 'Edit tags/ideas' },
-          { key: 'Ctrl+P', action: 'Edit piles' },
+          { key: 'p', action: 'Edit piles' },
+          { key: 'Ctrl+P', action: 'Jump to first pile' },
         ],
       })
     }

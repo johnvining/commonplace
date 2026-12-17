@@ -135,8 +135,10 @@ every surface (verified present: Commonplace web, Mac, iOS, Todo).
 
 1. Cmd/Ctrl+K = quick search everywhere. Todo clean-up moves off
    the chord (quick-bar command; key TBD in Todo).
-2. `d` theme stays on web surfaces (Commonplace web, Todo).
-   Native follows the OS; documented platform exception.
+2. `d` theme stays on Commonplace web (updated 2026-12-13:
+   Todo dropped its theme chord — button only — and `d` is the
+   deadline overlay there). Native follows the OS; documented
+   platform exception.
 3. Plain key edits the assignment, Ctrl+key jumps to it:
    `p` edit piles/project, Ctrl+P jump; `l` edit zones, Ctrl+L
    jump. Commonplace Ctrl+P changes from edit-piles to jump;

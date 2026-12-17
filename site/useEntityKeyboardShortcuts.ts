@@ -8,6 +8,7 @@ interface EntityKeyboardShortcutsOptions {
   onExitEdit?: () => void
   onNewNote?: () => unknown
   onEditPiles?: () => void
+  onJumpPile?: () => void
   onToggleStar?: () => void
   // Single keys for the rest of an entity page's buttons (Section 3.1)
   onEditIdeas?: () => void
@@ -74,9 +75,14 @@ export function useEntityKeyboardShortcuts({
         return true
       }
 
-      // Ctrl+P: Edit piles
+      // p: Edit piles; Ctrl+P: jump to the first pile
+      // (plain edits, Ctrl jumps — SHORTCUT_SYSTEM §6, #457)
       if (shortcuts.entity.editPiles(event) && onEditPiles) {
         onEditPiles()
+        return true
+      }
+      if (shortcuts.entity.jumpPile(event) && more.onJumpPile) {
+        more.onJumpPile()
         return true
       }
 

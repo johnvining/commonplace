@@ -9,7 +9,7 @@ import {
   TopLevelTitle,
   TopLevelSubTitle,
 } from './TopLevelHeadings'
-import { useKeyboardShortcuts } from './KeyboardContext'
+import { useKeyboardShortcuts, shortcuts } from './KeyboardContext'
 import * as constants from './constants'
 
 // One-off data fixes to run after deploying an update (listed in
@@ -102,12 +102,12 @@ function Maintenance(props: any) {
       }
       return false
     }
-    if (!nextTask || jobs[nextTask.id]?.status === 'running' || !event.shiftKey || event.ctrlKey) return false
-    if (event.keyCode === constants.keyCodes.theme) {
+    if (!nextTask || jobs[nextTask.id]?.status === 'running') return false
+    if (shortcuts.entity.maintenanceDryRun(event)) {
       start(nextTask.id, true)
       return true
     }
-    if (event.keyCode === constants.keyCodes.read) {
+    if (shortcuts.entity.maintenanceRun(event)) {
       setConfirming(nextTask.id)
       return true
     }
