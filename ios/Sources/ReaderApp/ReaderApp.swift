@@ -9,6 +9,7 @@ import SwiftUI
 @main
 struct ReaderApp: App {
     @StateObject private var state = ReaderState()
+    @StateObject private var playlist = ReaderPlaylistController()
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
@@ -29,12 +30,24 @@ struct ReaderApp: App {
                 ReaderToastHost()
             }
             .environmentObject(state)
+            .environmentObject(playlist)
+            .onChange(of: state.isSignedIn) { _, signedIn in
+                if !signedIn { playlist.stop() }
+            }
+            .onChange(of: state.serverURLString) { _, _ in
+                playlist.stop()
+            }
             .task {
                 await state.validateSession()
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active && state.isSignedIn {
                     state.publishShareSnapshot()
+                    state.syncReaderProgressNow()
+                } else if phase == .background {
+                    // Best effort while the process still has time;
+                    // anything unacknowledged stays in the outbox.
+                    state.syncReaderProgressNow()
                 }
             }
             .onOpenURL { url in

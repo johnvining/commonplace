@@ -69,6 +69,11 @@ struct ListenMiniPlayer: View {
     /// Mark this moment (#482): the reader turns it into a note
     /// with the surrounding spoken words. Nil hides the button.
     var onMark: (() -> Void)? = nil
+    /// Playlist track controls. Nil hides them for single-article playback.
+    var onPrevious: (() -> Void)? = nil
+    var onNext: (() -> Void)? = nil
+    var canPrevious: Bool = true
+    var canNext: Bool = true
     @State private var scrubbing: Double?
 
     private var seekMax: Double {
@@ -118,7 +123,18 @@ struct ListenMiniPlayer: View {
                         Text(remainingLabel)
                             .font(RDS.ui(12)).foregroundStyle(RDS.muted).monospacedDigit()
                     }
-                    HStack(spacing: 18) {
+                    HStack(spacing: onPrevious == nil && onNext == nil ? 18 : 12) {
+                        if let onPrevious {
+                            Button(action: onPrevious) {
+                                Image(systemName: "backward.end.fill")
+                                    .font(.system(size: 16))
+                                    .foregroundStyle(RDS.ink)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!canPrevious)
+                            .opacity(canPrevious ? 1 : 0.35)
+                            .accessibilityLabel("Previous article")
+                        }
                         Button { player.skip(by: -15) } label: {
                             Image(systemName: "gobackward.15")
                                 .font(.system(size: 17))
@@ -142,6 +158,17 @@ struct ListenMiniPlayer: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Forward 15 seconds")
+                        if let onNext {
+                            Button(action: onNext) {
+                                Image(systemName: "forward.end.fill")
+                                    .font(.system(size: 16))
+                                    .foregroundStyle(RDS.ink)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!canNext)
+                            .opacity(canNext ? 1 : 0.35)
+                            .accessibilityLabel("Next article")
+                        }
                         if let onMark {
                             Button { onMark() } label: {
                                 Image(systemName: "bookmark")

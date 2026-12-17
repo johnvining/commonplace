@@ -161,6 +161,60 @@ public func articleAudioView(_ tts: ArticleTtsSummary?) -> ArticleAudioView {
     }
 }
 
+/// Unread articles whose audio is ready, in queue order: the
+/// Reader listen playlist. List-payload summaries can be replaced
+/// by fresher polled summaries through `audioOverrides`.
+public func listenPlaylistArticles(
+    _ articles: [Article],
+    audioOverrides: [String: ArticleTtsSummary] = [:]
+) -> [Article] {
+    var seen: Set<String> = []
+    return articles.compactMap { article in
+        guard let id = article._id, !id.isEmpty, !seen.contains(id) else { return nil }
+        guard article.fetchStatus != "failed", article.state != "archived" else { return nil }
+        let summary = audioOverrides[id] ?? article.tts
+        guard summary?.status == "ready" else { return nil }
+        seen.insert(id)
+        var copy = article
+        copy.tts = summary
+        return copy
+    }
+}
+
+public func listenPlaylistDurationSeconds(_ articles: [Article]) -> Double {
+    articles.reduce(0) { $0 + max(0, $1.tts?.durationSeconds ?? 0) }
+}
+
+/// Reading-progress restore choice. A pending same-device write
+/// recorded after the server payload was updated is newer than
+/// that payload and wins (the caller then pushes it to the
+/// server). Otherwise the server value is authoritative. The
+/// local fallback also rescues a payload with no progress.
+public enum ReaderProgressRecovery {
+    public static func restoreProgress(
+        serverProgress: Double?,
+        localProgress: Double?,
+        localSavedAt: Date?,
+        articleUpdatedAt: Date?
+    ) -> Double {
+        let server = min(1, max(0, serverProgress ?? 0))
+        guard let localProgress else { return server }
+        let local = min(1, max(0, localProgress))
+        if let localSavedAt, let articleUpdatedAt {
+            return localSavedAt > articleUpdatedAt ? local : server
+        }
+        return server > 0.01 ? server : local
+    }
+
+    public static func fraction(
+        scrollOffset: Double, contentHeight: Double, viewportHeight: Double
+    ) -> Double {
+        let span = contentHeight - viewportHeight
+        guard span > 0 else { return 0 }
+        return min(1, max(0, -scrollOffset / span))
+    }
+}
+
 /// Highlight creation answers `{ highlight, existed }` in the envelope.
 public struct ArticleHighlightResult: Codable, Sendable {
     public var highlight: ArticleHighlight?

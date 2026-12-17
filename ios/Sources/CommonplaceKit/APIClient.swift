@@ -231,8 +231,9 @@ public final class APIClient: Sendable {
     }
 
     private func put<T: Decodable, B: Encodable>(_ path: String, body: B? = nil,
-                                                query: [String: String] = [:]) async throws -> T {
-        try await perform(try request(path: path, method: "PUT", query: query, body: body))
+                                                query: [String: String] = [:],
+                                                quiet: Bool = false) async throws -> T {
+        try await perform(try request(path: path, method: "PUT", query: query, body: body), quiet: quiet)
     }
 
     private func delete<T: Decodable>(_ path: String) async throws -> T {
@@ -823,6 +824,12 @@ public final class APIClient: Sendable {
 
     public func updateArticle(id: String, _ body: ArticleUpdateBody) async throws -> Article {
         try await put("article/\(id)", body: body)
+    }
+
+    /// Quiet progress write for the Reader's durable outbox: the
+    /// caller owns retries and must not toast on every attempt.
+    public func updateArticleProgress(id: String, progress: Double) async throws -> Article {
+        try await put("article/\(id)", body: ArticleUpdateBody(progress: progress), quiet: true)
     }
 
     public func refetchArticle(id: String) async throws -> Article {

@@ -7,6 +7,7 @@ import UIKit
 /// queue state is the Work's Read Later piles, derived server-side.
 struct ArticleListView: View {
     @EnvironmentObject var state: ReaderState
+    @EnvironmentObject var playlist: ReaderPlaylistController
     @Environment(\.openURL) private var openURL
 
     private enum Tab: String, CaseIterable {
@@ -29,6 +30,7 @@ struct ArticleListView: View {
     @State private var loadError = ""
     @State private var saving = false
     @State private var showSaveSheet = false
+    @State private var showPlaylist = false
     @State private var confirmingDelete: Article?
     @State private var path: [String] = []
     /// Audio status polled locally while a row is rendering, so
@@ -46,6 +48,9 @@ struct ArticleListView: View {
                         .padding(.top, 12)
                         .padding(.bottom, 8)
                     tabs
+                    if tab == .unread && hasLoaded {
+                        playlistBanner
+                    }
                 }
                 .frame(maxWidth: RDS.listMaxWidth, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .center)
@@ -81,6 +86,19 @@ struct ArticleListView: View {
                     if await save(url) { showSaveSheet = false }
                 }
             }
+            .sheet(isPresented: $showPlaylist) {
+                ReaderPlaylistView { id in
+                    showPlaylist = false
+                    if path.last != id { path.append(id) }
+                }
+                .environmentObject(state)
+                .environmentObject(playlist)
+            }
+            .safeAreaInset(edge: .bottom) {
+                ReaderPlaylistBar { showPlaylist = true }
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 10)
+            }
             .navigationDestination(for: String.self) { id in
                 ArticleReaderView(articleId: id)
             }
@@ -91,6 +109,16 @@ struct ArticleListView: View {
         }
         .onChange(of: state.pendingArticleId) { _, _ in
             consumePendingArticle()
+        }
+        .onChange(of: playlist.currentArticleId) { oldId, newId in
+            // If the just-finished article is on screen, follow the
+            // playlist into the next article instead of stranding
+            // the reader on silent text.
+            guard let oldId, let newId, path.last == oldId else { return }
+            path[path.count - 1] = newId
+        }
+        .onChange(of: audioOverrides) { _, _ in
+            if tab == .unread { playlist.updateQueue(playlistArticles) }
         }
         .task(id: preparingAudioKey) {
             await pollPreparingAudio()
@@ -140,6 +168,77 @@ struct ArticleListView: View {
         .padding(.top, 2)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Queue")
+    }
+
+    // MARK: Playlist
+
+    private var playlistArticles: [Article] {
+        listenPlaylistArticles(articles, audioOverrides: audioOverrides)
+    }
+
+    private var playlistBanner: some View {
+        HStack(spacing: 10) {
+            Button { showPlaylist = true } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "music.note.list")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(RDS.accent)
+                        .frame(width: 28)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Listen playlist")
+                            .font(RDS.ui(14, weight: .semibold))
+                            .foregroundStyle(RDS.ink)
+                        Text(playlistBannerSubtitle)
+                            .font(RDS.ui(12))
+                            .foregroundStyle(RDS.muted)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Open listen playlist")
+
+            Button {
+                playlist.updateQueue(playlistArticles)
+                playlist.playAll(client: state.client)
+            } label: {
+                Image(systemName: playlist.currentPlayer?.isPlaying == true ? "pause.circle.fill" : "play.circle.fill")
+                    .font(.system(size: 28))
+                    .foregroundStyle(playlistArticles.isEmpty ? RDS.muted : RDS.accent)
+            }
+            .buttonStyle(.plain)
+            .disabled(playlistArticles.isEmpty)
+            .accessibilityLabel(playlist.currentPlayer?.isPlaying == true ? "Pause playlist" : "Play playlist")
+            Image(systemName: "chevron.right")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(RDS.muted)
+        }
+        .padding(.vertical, 9)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(RDS.hairline).frame(height: 1)
+        }
+    }
+
+    private var playlistBannerSubtitle: String {
+        if let current = playlist.currentArticle {
+            return "Now: \(current.title ?? current.url)"
+        }
+        if playlistArticles.isEmpty {
+            return "Prepare audio on an article to add it here"
+        }
+        let count = "\(playlistArticles.count) ready article\(playlistArticles.count == 1 ? "" : "s")"
+        if let duration = audioDurationLabel(
+            seconds: listenPlaylistDurationSeconds(playlistArticles)) {
+            return "\(count) · \(duration)"
+        }
+        return count
+    }
+
+    private func playFromPlaylist(_ article: Article) {
+        playlist.updateQueue(playlistArticles)
+        playlist.play(article: article, in: playlistArticles, client: state.client)
     }
 
     // MARK: List
@@ -202,8 +301,12 @@ struct ArticleListView: View {
                                         Task { await startAudio(article) }
                                     }
                                     .disabled(article._id.map { startingAudio.contains($0) } ?? false)
-                                case .preparing, .ready:
+                                case .preparing:
                                     EmptyView()
+                                case .ready:
+                                    Button("Play from here", systemImage: "play.fill") {
+                                        playFromPlaylist(article)
+                                    }
                                 }
                             }
                             if article.state == "archived" {
@@ -316,9 +419,14 @@ struct ArticleListView: View {
                 ProgressView().controlSize(.small)
                 Text(label).font(RDS.ui(12)).foregroundStyle(RDS.muted)
             case .ready(let label):
-                Image(systemName: "waveform")
-                    .font(.system(size: 11))
-                    .foregroundStyle(RDS.muted)
+                Button { playFromPlaylist(article) } label: {
+                    Image(systemName: playlist.currentArticleId == article._id && playlist.currentPlayer?.isPlaying == true
+                          ? "pause.circle.fill" : "play.circle.fill")
+                        .font(.system(size: 18))
+                        .foregroundStyle(RDS.accent)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Play from here")
                 Text(label).font(RDS.ui(12)).foregroundStyle(RDS.muted)
             case .failed(_, let error):
                 Image(systemName: "exclamationmark.triangle")
@@ -402,7 +510,10 @@ struct ArticleListView: View {
             articles = try await state.client.articles(state: which.apiValue)
             hasLoaded = true
             loadError = ""
-            if which == .unread { state.publishQueueSnapshot(articles) }
+            if which == .unread {
+                state.publishQueueSnapshot(articles)
+                playlist.updateQueue(playlistArticles)
+            }
         } catch is CancellationError {
             // An interrupted load is not a failed queue.
         } catch {

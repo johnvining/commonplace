@@ -10,6 +10,7 @@ import SwiftUI
 /// highlight-as-it-reads.
 struct ArticleReaderView: View {
     @EnvironmentObject var state: ReaderState
+    @EnvironmentObject var playlist: ReaderPlaylistController
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
@@ -50,6 +51,7 @@ struct ArticleReaderView: View {
     /// Created once the article (and its author line) is known;
     /// reset when pasted/refetched text replaces the article.
     @State private var listenPlayer: ArticleListenPlayer?
+    @State private var usesPlaylistPlayer = false
     /// Last spoken-word position as a fraction of the body, and
     /// a tick bumped on foreground return so the reader can put
     /// the highlighted passage back on screen (#467).
@@ -63,6 +65,7 @@ struct ArticleReaderView: View {
     @State private var lastSentProgress: Double = -1
     @State private var lastSentAt: Date = .distantPast
     @State private var restored = false
+    @State private var restoreScheduled = false
     @State private var progressTimer: Task<Void, Never>?
 
     var body: some View {
@@ -93,7 +96,13 @@ struct ArticleReaderView: View {
             VStack(spacing: 8) {
                 highlightBar
                 if let listenPlayer {
-                    ListenMiniPlayer(player: listenPlayer, onMark: { markTimestamp() })
+                    ListenMiniPlayer(
+                        player: listenPlayer,
+                        onMark: { markTimestamp() },
+                        onPrevious: usesPlaylistPlayer ? { playlist.previous() } : nil,
+                        onNext: usesPlaylistPlayer ? { playlist.next() } : nil,
+                        canPrevious: playlist.canGoPrevious,
+                        canNext: playlist.canGoNext)
                         .padding(.horizontal, 12)
                 }
             }
@@ -109,7 +118,11 @@ struct ArticleReaderView: View {
         .task { await load() }
         .onDisappear {
             flushProgress()
-            listenPlayer?.teardown()
+            if usesPlaylistPlayer {
+                listenPlayer?.savePositionNow()
+            } else {
+                listenPlayer?.teardown()
+            }
             barIdleTask?.cancel()
             let pendingTake = (created?.noteId, take, savedTake)
             if let noteId = pendingTake.0, pendingTake.1.trimmingCharacters(in: .whitespaces) != pendingTake.2 {
@@ -164,9 +177,10 @@ struct ArticleReaderView: View {
     }
 
     private func currentProgress() -> Double {
-        let span = contentHeight - viewportHeight
-        if span <= 0 { return 0 }
-        return min(1, max(0, Double(-scrollOffset / span)))
+        ReaderProgressRecovery.fraction(
+            scrollOffset: Double(scrollOffset),
+            contentHeight: Double(contentHeight),
+            viewportHeight: Double(viewportHeight))
     }
 
     // MARK: Reader page
@@ -255,16 +269,53 @@ struct ArticleReaderView: View {
     }
 
     private func restoreScroll(proxy: ScrollViewProxy) {
-        guard !restored, let progress = article?.progress else { return }
-        restored = true
+        guard !restored, !restoreScheduled else { return }
+        guard let article else {
+            restored = true
+            return
+        }
+        let progress = ReaderProgressRecovery.restoreProgress(
+            serverProgress: article.progress,
+            localProgress: localCachedProgress(),
+            localSavedAt: localCachedProgressSavedAt(),
+            articleUpdatedAt: article.updatedAt)
         lastSentProgress = progress
-        if progress > 0.01 && progress < 0.99 {
-            // Approximate the web's pixel restore: align that
-            // fraction of the body to the top of the viewport.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                proxy.scrollTo("article-body", anchor: UnitPoint(x: 0, y: progress))
+        guard progress > 0.01 && progress < 0.99 else {
+            restored = true
+            return
+        }
+
+        // Apply only after the text body has had a chance to lay
+        // out, and do not enable progress tracking until then:
+        // the initial top-of-page metric must not overwrite the
+        // saved fraction before the restore scroll lands. Two
+        // attempts cover a body that expands after first layout.
+        restoreScheduled = true
+        let delays: [Double] = [0.08, 0.35]
+        for (index, delay) in delays.enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                guard !restored else { return }
+                if builtBody != nil || (article.markdown ?? "").isEmpty {
+                    proxy.scrollTo("article-body", anchor: UnitPoint(x: 0, y: progress))
+                }
+                if index == delays.count - 1 {
+                    restored = true
+                    restoreScheduled = false
+                }
             }
         }
+    }
+
+    private func localCachedProgress() -> Double? {
+        state.pendingReaderProgress(for: articleId)?.progress
+    }
+
+    private func localCachedProgressSavedAt() -> Date? {
+        state.pendingReaderProgress(for: articleId)?.savedAt
+    }
+
+    private func cacheProgressLocally(_ progress: Double, force: Bool = false) {
+        state.recordReaderProgress(articleId: articleId, progress: progress, force: force)
     }
 
     private func header(_ article: Article) -> some View {
@@ -415,7 +466,16 @@ struct ArticleReaderView: View {
     /// can change the markdown, because the server resets the
     /// render when the text hash changes.
     private func resetListenPlayer(for loaded: Article) {
-        listenPlayer?.teardown()
+        if let shared = playlist.currentPlayer,
+           playlist.currentArticleId == articleId {
+            listenPlayer = shared
+            usesPlaylistPlayer = true
+            return
+        }
+        if !usesPlaylistPlayer {
+            listenPlayer?.teardown()
+        }
+        usesPlaylistPlayer = false
         let authors = (loaded.workAuthors ?? []).compactMap(\.name)
         let player = ArticleListenPlayer(
             client: state.client,
@@ -549,8 +609,7 @@ struct ArticleReaderView: View {
                 article = updated
                 pasteText = updated.markdown ?? ""
                 resetListenPlayer(for: updated)
-                resetListenPlayer(for: updated)
-            loadImages(markdown: updated.markdown, base: updated.url)
+                loadImages(markdown: updated.markdown, base: updated.url)
                 builtSource = BodySource(markdown: "", highlights: [])
                 rebuild()
                 state.showToast(.success, "Refetched.")
@@ -587,15 +646,19 @@ struct ArticleReaderView: View {
     // MARK: Progress
 
     private func sendProgress(_ progress: Double) {
+        // Recording is the send: ReaderState persists it first,
+        // then pushes until the server acknowledges the fraction.
+        cacheProgressLocally(progress, force: true)
         lastSentProgress = progress
         lastSentAt = Date()
-        let client = state.client
-        Task { _ = try? await client.updateArticle(id: articleId, .init(progress: progress)) }
     }
 
     private func trackProgress() {
         if !restored { return }
         let progress = currentProgress()
+        // The same-device cache is synchronous and exact, even
+        // when the server write below is throttled.
+        cacheProgressLocally(progress)
         if abs(progress - lastSentProgress) < 0.01 { return }
         let wait = 2 - Date().timeIntervalSince(lastSentAt)
         if wait <= 0 {
@@ -613,7 +676,9 @@ struct ArticleReaderView: View {
     private func flushProgress() {
         if !restored { return }
         let progress = currentProgress()
+        cacheProgressLocally(progress, force: true)
         if abs(progress - lastSentProgress) >= 0.01 { sendProgress(progress) }
+        state.syncReaderProgressNow()
     }
 
     // MARK: Highlight on select

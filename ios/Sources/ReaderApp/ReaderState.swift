@@ -96,6 +96,136 @@ final class ReaderState: ObservableObject {
         }
     }
 
+    // MARK: Reading-progress outbox
+
+    /// A progress value is not considered saved when the view
+    /// records it: it is saved when this outbox gets the server's
+    /// updated article back with the same fraction. Pending values
+    /// survive leaving the article, backgrounding, and relaunch.
+    struct PendingReaderProgress: Codable, Equatable {
+        var progress: Double
+        var savedAt: Date
+        var serverURL: String
+    }
+
+    private let pendingProgressDefaultsKey = "reader.pendingProgress.v1"
+    private var pendingProgressSyncTask: Task<Void, Never>?
+
+    func pendingReaderProgress(for articleId: String) -> PendingReaderProgress? {
+        guard let pending = loadPendingReaderProgress()[articleId],
+              pending.serverURL == serverURLString else { return nil }
+        return pending
+    }
+
+    func recordReaderProgress(articleId: String, progress: Double, force: Bool = false) {
+        let clamped = min(1, max(0, progress))
+        var all = loadPendingReaderProgress()
+        if !force, let existing = all[articleId],
+           existing.serverURL == serverURLString,
+           abs(existing.progress - clamped) < 0.001,
+           Date().timeIntervalSince(existing.savedAt) < 0.5 {
+            scheduleReaderProgressSync()
+            return
+        }
+        all[articleId] = PendingReaderProgress(
+            progress: clamped, savedAt: Date(), serverURL: serverURLString)
+        savePendingReaderProgress(all)
+        scheduleReaderProgressSync()
+    }
+
+    func syncReaderProgressNow() {
+        pendingProgressSyncTask?.cancel()
+        pendingProgressSyncTask = nil
+        scheduleReaderProgressSync(delay: 0)
+    }
+
+    private func scheduleReaderProgressSync(delay: UInt64 = 250_000_000) {
+        guard pendingProgressSyncTask == nil else { return }
+        pendingProgressSyncTask = Task { @MainActor in
+            if delay > 0 {
+                try? await Task.sleep(nanoseconds: delay)
+            }
+            if Task.isCancelled {
+                pendingProgressSyncTask = nil
+                return
+            }
+            await runReaderProgressSync()
+            pendingProgressSyncTask = nil
+            // A value recorded while the loop was finishing still
+            // deserves its own pass.
+            if !loadPendingReaderProgress().values
+                .filter({ $0.serverURL == serverURLString }).isEmpty {
+                scheduleReaderProgressSync()
+            }
+        }
+    }
+
+    private func runReaderProgressSync() async {
+        guard isSignedIn else { return }
+        var attempt = 0
+        while attempt < 3 && !Task.isCancelled {
+            let pending = loadPendingReaderProgress()
+                .filter { $0.value.serverURL == serverURLString }
+                .sorted { $0.value.savedAt < $1.value.savedAt }
+            if pending.isEmpty { return }
+
+            var failed = false
+            for (articleId, snapshot) in pending {
+                if Task.isCancelled { return }
+                do {
+                    let updated = try await client.updateArticleProgress(
+                        id: articleId, progress: snapshot.progress)
+                    guard let saved = updated.progress,
+                          abs(saved - snapshot.progress) < 0.001 else {
+                        failed = true
+                        break
+                    }
+                    var all = loadPendingReaderProgress()
+                    // A newer scroll may have replaced this value
+                    // while the request was in flight; only clear
+                    // the exact snapshot the server acknowledged.
+                    if all[articleId] == snapshot {
+                        all[articleId] = nil
+                        savePendingReaderProgress(all)
+                    }
+                } catch {
+                    failed = true
+                    break
+                }
+            }
+            if !failed {
+                // Values recorded during the pass are handled by
+                // the reschedule in scheduleReaderProgressSync.
+                return
+            }
+            attempt += 1
+            if attempt < 3 {
+                try? await Task.sleep(nanoseconds: UInt64(attempt) * 2_000_000_000)
+            }
+        }
+    }
+
+    private func loadPendingReaderProgress() -> [String: PendingReaderProgress] {
+        guard let data = UserDefaults.standard.data(forKey: pendingProgressDefaultsKey),
+              let decoded = try? JSONDecoder().decode(
+                [String: PendingReaderProgress].self, from: data) else {
+            return [:]
+        }
+        return decoded
+    }
+
+    private func savePendingReaderProgress(_ all: [String: PendingReaderProgress]) {
+        if all.isEmpty {
+            UserDefaults.standard.removeObject(forKey: pendingProgressDefaultsKey)
+        } else if let data = try? JSONEncoder().encode(all) {
+            UserDefaults.standard.set(data, forKey: pendingProgressDefaultsKey)
+        }
+        // UserDefaults on current OS versions persists without an
+        // explicit synchronize; leaving the article right after a
+        // record is the normal path and these bytes are already
+        // committed to the app's defaults database by set().
+    }
+
     // MARK: Session
 
     /// Web validateAuth: 401 signs out, transport failure keeps
@@ -119,10 +249,15 @@ final class ReaderState: ObservableObject {
             if !isSignedIn { unreachable = true }
         }
         authChecking = false
-        if isSignedIn { publishShareSnapshot() }
+        if isSignedIn {
+            publishShareSnapshot()
+            syncReaderProgressNow()
+        }
     }
 
     func signOut() async {
+        pendingProgressSyncTask?.cancel()
+        pendingProgressSyncTask = nil
         try? await client.logout()
         isSignedIn = false
         publishShareSnapshot()
@@ -134,6 +269,8 @@ final class ReaderState: ObservableObject {
         let old = oldURLString.trimmingCharacters(in: .whitespacesAndNewlines)
         let submitted = serverURLString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard old != submitted else { return }
+        pendingProgressSyncTask?.cancel()
+        pendingProgressSyncTask = nil
         if let url = URL(string: old) { APIClient.purgeCookies(for: url) }
         isSignedIn = false
         unreachable = false

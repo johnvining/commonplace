@@ -64,6 +64,22 @@ final class ArticleListenPlayer: ObservableObject {
     @Published private(set) var words: [APIClient.ArticleTtsWord] = []
     @Published private(set) var currentWordIndex: Int?
 
+    /// Playlist hooks, set by Reader's playlist controller. The
+    /// finish hook fires once when a ready render plays to its end.
+    var onFinished: (() -> Void)?
+    var onNextTrack: (() -> Void)? {
+        didSet { updateRemoteTrackCommands() }
+    }
+    var onPreviousTrack: (() -> Void)? {
+        didSet { updateRemoteTrackCommands() }
+    }
+    var queuePosition: (index: Int, count: Int)? {
+        didSet { updateNowPlaying() }
+    }
+
+    var nowPlayingArticleId: String { articleId }
+    var nowPlayingTitle: String { title }
+
     static let speeds: [Float] = [0.75, 1, 1.25, 1.5, 1.75, 2]
     private static let speedDefaultsKey = "article-tts-speed"
 
@@ -103,6 +119,8 @@ final class ArticleListenPlayer: ObservableObject {
     private var alignmentForChunksReady = -1
     private var lastPositionSave = Date.distantPast
     private var remoteCommandsInstalled = false
+    private var didNotifyFinished = false
+    private static weak var activePlayer: ArticleListenPlayer?
 
     init(client: APIClient, articleId: String, title: String, author: String? = nil) {
         self.client = client
@@ -259,6 +277,7 @@ final class ArticleListenPlayer: ObservableObject {
         pollTask?.cancel()
         if isPlaying || currentTime > 0 { savePosition() }
         player?.pause()
+        if Self.activePlayer === self { Self.activePlayer = nil }
         isPlaying = false
         if let timeObserver, let player {
             player.removeTimeObserver(timeObserver)
@@ -505,6 +524,12 @@ final class ArticleListenPlayer: ObservableObject {
             currentWordIndex = nil
             isWaiting = false
             savePosition(0)
+            updateNowPlaying()
+            if !didNotifyFinished {
+                didNotifyFinished = true
+                onFinished?()
+            }
+            return
         }
         updateNowPlaying()
     }
@@ -545,6 +570,11 @@ final class ArticleListenPlayer: ObservableObject {
         try? session.setCategory(.playback, mode: .spokenAudio)
         try? session.setActive(true)
         #endif
+        if let active = Self.activePlayer, active !== self {
+            active.pause()
+        }
+        Self.activePlayer = self
+        didNotifyFinished = false
         queue.playImmediately(atRate: rate)
         isPlaying = true
         isWaiting = false
@@ -734,8 +764,17 @@ final class ArticleListenPlayer: ObservableObject {
             }
         }
         remoteTargets.append((center.changePlaybackRateCommand, rateTarget))
-        center.nextTrackCommand.isEnabled = false
-        center.previousTrackCommand.isEnabled = false
+        add(center.nextTrackCommand) { $0.onNextTrack?() }
+        add(center.previousTrackCommand) { $0.onPreviousTrack?() }
+        updateRemoteTrackCommands()
+        #endif
+    }
+
+    private func updateRemoteTrackCommands() {
+        #if os(iOS)
+        let center = MPRemoteCommandCenter.shared()
+        center.nextTrackCommand.isEnabled = onNextTrack != nil
+        center.previousTrackCommand.isEnabled = onPreviousTrack != nil
         #endif
     }
 
@@ -754,6 +793,10 @@ final class ArticleListenPlayer: ObservableObject {
         }
         if duration > 0 {
             info[MPMediaItemPropertyPlaybackDuration] = duration
+        }
+        if let queuePosition {
+            info[MPNowPlayingInfoPropertyPlaybackQueueIndex] = queuePosition.index
+            info[MPNowPlayingInfoPropertyPlaybackQueueCount] = queuePosition.count
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         #endif
