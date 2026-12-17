@@ -7,86 +7,9 @@
 // - Selected status is a straight line: rows carrying the accent
 //   bar are square-cornered, never rounded (radius bends the bar).
 
-:root {
-  --font-size-xs: 11px;
-  --font-size-sm: 12px;
-  --font-size-md: 13px;
-  --font-size-lg: 14px;
-  --font-size-xl: 16px;
-  --font-size-xxl: 20px;
-
-  --ink: #1b1b1a;
-  --muted: #6e6e6b;
-  --faint: #a3a39f;
-  --hairline: #e7e7e3;
-  --surface: #ffffff;
-  --hover: #f2f2ef;
-  --accent: #2557c9;
-  --accent-soft: #eef3fd;
-  --idea: #2557c9;
-  --pile: #7b3fa3;
-
-  // Re-map the base palette onto the new tokens so existing rules follow.
-  --background-color: #fbfbfa;
-  --font-color: var(--ink);
-  --link-color: var(--ink);
-  // Opaque: dropdowns, the login box and search boxes paint with this.
-  // Note rows set their own transparent background below.
-  --note-background: var(--surface);
-  // Only note rows use this (the others while one is selected): flat.
-  --note-background-not-selected: transparent;
-  --note-background-edit: var(--surface);
-  --note-border: var(--hairline);
-  --note-border-focused: var(--hairline);
-  --note-border-selected: var(--accent);
-  --note-border-edit: var(--hairline);
-  --low-intensity-border: var(--hairline);
-  --high-intensity-border: var(--ink);
-  --button-background: transparent;
-  --button-border: var(--accent);
-  --button-selected: var(--hover);
-  --button-input-background-selected: var(--hover);
-  --button-shadow-color: var(--accent-soft);
-  --input-background: var(--hover);
-  --semantic-idea: var(--accent-soft);
-  --semantic-pile: #f5eef9;
-  --semantic-selection: var(--hover);
-  --semantic-removal: #fbe9e7;
-  --inverse-background-color: var(--ink);
-  --inverse-font-color: var(--background-color);
-  --icon-filter: none;
-  color-scheme: light;
-}
-
-@mixin dark-tokens {
-  --ink: #e4e4e0;
-  --muted: #9b9b96;
-  --faint: #6b6b67;
-  --hairline: #26272a;
-  --surface: #17181b;
-  --hover: #1d1f23;
-  --accent: #7ea4ff;
-  --accent-soft: #1a2338;
-  --idea: #7ea4ff;
-  --pile: #c69ae6;
-
-  --background-color: #111214;
-  --semantic-pile: #241a2c;
-  --semantic-removal: #3a1d1b;
-  --icon-filter: invert(1);
-  color-scheme: dark;
-}
-
-// Night follows the system unless the theme toggle forces day or night.
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) {
-    @include dark-tokens;
-  }
-}
-
-:root[data-theme='dark'] {
-  @include dark-tokens;
-}
+// Design tokens (the :root block and the dark values) live in tokens.css,
+// the single source of truth, linked before style.css and synced to
+// todo-v0 by its sync-design.sh. Edit tokens there, not here.
 
 // The icons are black SVGs. The base styles invert them in scattered
 // prefers-color-scheme rules; one token here covers forced themes too.
