@@ -2,6 +2,7 @@ import mongoose, { Schema, Types } from 'mongoose'
 import type {
   PdfReadingPosition,
   PdfRect,
+  PdfStroke,
 } from '../../utils/pdfStorage.js'
 
 export type { PdfReadingPosition }
@@ -26,7 +27,10 @@ export interface PdfHighlight {
   rects: PdfRect[]
   quote: string
   color: string
-  kind?: 'text' | 'ocr'
+  kind?: 'text' | 'ocr' | 'ink'
+  // Ink only: freehand strokes, normalized. rects holds their
+  // bounding box; clients paint the strokes.
+  strokes?: PdfStroke[]
   piece?: number
   createdAt: Date
 }
@@ -70,6 +74,22 @@ const rectSchema = new Schema<PdfRect>(
   { _id: false }
 )
 
+const pointSchema = new Schema(
+  {
+    x: { type: Number, required: true, min: 0, max: 1 },
+    y: { type: Number, required: true, min: 0, max: 1 },
+  },
+  { _id: false }
+)
+
+const strokeSchema = new Schema<PdfStroke>(
+  {
+    points: { type: [pointSchema], required: true },
+    width: { type: Number, required: true },
+  },
+  { _id: false }
+)
+
 const highlightSchema = new Schema<PdfHighlight>(
   {
     note: { type: Schema.Types.ObjectId, ref: 'note', required: true },
@@ -78,7 +98,8 @@ const highlightSchema = new Schema<PdfHighlight>(
     rects: { type: [rectSchema], required: true },
     quote: { type: String, default: '' },
     color: { type: String, default: 'yellow' },
-    kind: { type: String, enum: ['text', 'ocr'], default: 'text' },
+    kind: { type: String, enum: ['text', 'ocr', 'ink'], default: 'text' },
+    strokes: { type: [strokeSchema], default: undefined },
     piece: { type: Number, min: 0 },
     createdAt: { type: Date, default: Date.now },
   },

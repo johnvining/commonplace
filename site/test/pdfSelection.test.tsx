@@ -9,6 +9,10 @@ import {
   isSelectionDuplicate,
   mergeLineRects,
   normalizeRects,
+  pointNearStrokes,
+  simplifyStroke,
+  strokeBoundsRect,
+  strokeLength,
 } from '../pdfSelection'
 
 const page = { left: 100, top: 200, width: 800, height: 1000 }
@@ -187,5 +191,55 @@ describe('pin-to-append', () => {
     expect(groups).toHaveLength(2)
     expect(groups[0].pieces.map(p => p._id)).toEqual(['a', 'b'])
     expect(groups[1].pieces).toHaveLength(1)
+  })
+})
+
+describe('freehand ink', () => {
+  const stroke = {
+    points: [
+      { x: 0.1, y: 0.2 },
+      { x: 0.3, y: 0.21 },
+      { x: 0.5, y: 0.2 },
+    ],
+    width: 0.006,
+  }
+
+  it('simplifies dense pointer points, keeping first and last', () => {
+    const dense = Array.from({ length: 101 }, (_, i) => ({
+      x: 0.1 + i * 0.001,
+      y: 0.2,
+    }))
+    const simplified = simplifyStroke(dense)
+    expect(simplified.length).toBeLessThan(dense.length)
+    expect(simplified[0]).toEqual(dense[0])
+    expect(simplified[simplified.length - 1]).toEqual(dense[100])
+    expect(strokeLength(stroke.points)).toBeGreaterThan(0.39)
+  })
+
+  it('derives the bounding rect from the strokes', () => {
+    const rect = strokeBoundsRect([stroke])
+    expect(rect.x).toBeCloseTo(0.097)
+    expect(rect.w).toBeCloseTo(0.406)
+    expect(rect.h).toBeGreaterThan(0.01)
+  })
+
+  it('hits on the stroke, not the bounding box', () => {
+    expect(pointNearStrokes([stroke], 0.3, 0.21)).toBe(true)
+    // Inside the bounding box but well off the line: no hit.
+    expect(pointNearStrokes([stroke], 0.3, 0.3)).toBe(false)
+    const highlights: any[] = [
+      {
+        _id: 'ink1',
+        note: 'n1',
+        page: 1,
+        kind: 'ink',
+        quote: '',
+        rects: [strokeBoundsRect([stroke])],
+        strokes: [stroke],
+      },
+    ]
+    expect(highlightAtPoint(highlights, 1, 0.3, 0.21)?._id).toBe('ink1')
+    expect(highlightAtPoint(highlights, 1, 0.3, 0.3)).toBeNull()
+    expect(highlightAtPoint(highlights, 2, 0.3, 0.21)).toBeNull()
   })
 })

@@ -34,8 +34,10 @@ import {
   pdfPathForHash,
   sha256OfFile,
   shouldApplyReadingPosition,
+  strokeBoundsRect,
   validateHighlightInput,
   validateReadingPositionInput,
+  validateStrokes,
 } from '../../utils/pdfStorage.js'
 
 // PDFs attached to Works (see pdf.model.ts). Bytes on disk under
@@ -388,7 +390,8 @@ export const reqListPdfHighlights = async (req: Request) => {
     })
 }
 
-// POST /pdf/:id/highlight {page, rects, quote, color?, kind?, workId?,
+// POST /pdf/:id/highlight {page, rects, quote, color?, kind?, strokes?,
+// workId?,
 // noteId?, take?, ideaIds?, newIdeaNames?, pileIds?, newPileNames?}
 // Creates the Note (quote as text, filed under the Work, page kept
 // in Note.page) and the anchor, like read-later highlight creation.
@@ -403,7 +406,7 @@ export const reqCreatePdfHighlight = async (req: Request, res: Response) => {
   if (typeof input === 'string') throw httpError(400, input)
 
   const existing =
-    input.kind === 'ocr' || req.body?.noteId
+    input.kind === 'ocr' || input.kind === 'ink' || req.body?.noteId
       ? undefined
       : (pdf.highlights ?? []).find((h) => isSameHighlight(h, input))
   if (existing) {
@@ -412,7 +415,7 @@ export const reqCreatePdfHighlight = async (req: Request, res: Response) => {
   }
 
   const body = pickAllowed(req.body, [
-    'page', 'rects', 'quote', 'color', 'kind', 'noteId', 'piece',
+    'page', 'rects', 'quote', 'color', 'kind', 'strokes', 'noteId', 'piece',
     'workId', 'take', 'ideaIds', 'newIdeaNames', 'pileIds', 'newPileNames',
   ])
   const linkedWorkIds = (pdf.works ?? []).map(String)
@@ -473,6 +476,7 @@ export const reqCreatePdfHighlight = async (req: Request, res: Response) => {
     quote: input.quote,
     color: input.color,
     kind: input.kind,
+    ...(input.kind === 'ink' ? { strokes: input.strokes } : {}),
     piece: input.piece,
     createdAt: new Date(),
   }
@@ -483,13 +487,15 @@ export const reqCreatePdfHighlight = async (req: Request, res: Response) => {
   return { highlight, note: { _id: note._id }, existed: false }
 }
 
-// PUT /pdf/:id/highlight/:highlightId { quote?, noteId? } — OCR
+// PUT /pdf/:id/highlight/:highlightId { quote?, noteId?, strokes? } — OCR
 // anchors are created before the text is read; quote fills in when
 // it arrives (or when he edits it in the bar). noteId repoints the
 // anchor at a different Note on a Work this PDF is attached to
 // (reverse attach: a baked-in highlight matched to a Note that
 // already exists, instead of the duplicate the import created).
 // The old Note is not touched; deleting it is a separate act.
+// strokes grows an ink anchor: the client sends the full stroke
+// list as more strokes join the same mark; rects is re-derived.
 export const reqUpdatePdfHighlight = async (req: Request) => {
   const pdf = await getPdfOr404(req.params.id)
   const highlight = (pdf.highlights ?? []).find(
@@ -502,6 +508,16 @@ export const reqUpdatePdfHighlight = async (req: Request) => {
       throw httpError(400, 'quote must be a string')
     }
     set['highlights.$.quote'] = req.body.quote
+  }
+  let strokes: ReturnType<typeof validateStrokes> | undefined
+  if (req.body?.strokes !== undefined) {
+    if (highlight.kind !== 'ink') {
+      throw httpError(400, 'strokes only belong on an ink highlight')
+    }
+    strokes = validateStrokes(req.body.strokes)
+    if (typeof strokes === 'string') throw httpError(400, strokes)
+    set['highlights.$.strokes'] = strokes
+    set['highlights.$.rects'] = [strokeBoundsRect(strokes)]
   }
   let noteId: string | undefined
   if (req.body?.noteId !== undefined) {
@@ -519,7 +535,7 @@ export const reqUpdatePdfHighlight = async (req: Request) => {
     set['highlights.$.work'] = note.work
   }
   if (Object.keys(set).length === 0) {
-    throw httpError(400, 'quote or noteId required')
+    throw httpError(400, 'quote, noteId, or strokes required')
   }
   await PdfFile.updateOne(
     { _id: pdf._id, 'highlights._id': highlight._id },
@@ -532,6 +548,9 @@ export const reqUpdatePdfHighlight = async (req: Request) => {
         ? { quote: set['highlights.$.quote'] }
         : {}),
       ...(noteId ? { note: noteId } : {}),
+      ...(Array.isArray(strokes)
+        ? { strokes, rects: [strokeBoundsRect(strokes)] }
+        : {}),
     },
   }
 }

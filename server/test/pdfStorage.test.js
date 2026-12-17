@@ -8,9 +8,11 @@ import {
   pdfPathForHash,
   sha256OfBuffer,
   shouldApplyReadingPosition,
+  strokeBoundsRect,
   validateHighlightInput,
   validateReadingPositionInput,
   validateRect,
+  validateStrokes,
 } from '../src/utils/pdfStorage.js'
 
 // Pure: no setup.js, no database. Storage addressing, range parsing,
@@ -205,5 +207,83 @@ describe('pdf reading position', () => {
       shouldApplyReadingPosition(null, { page: 37, updatedAt: new Date(0) })
     ).toBe(true)
     expect(shouldApplyReadingPosition(undefined, existing)).toBe(true)
+  })
+})
+
+describe('pdf ink anchor validation', () => {
+  const stroke = {
+    points: [
+      { x: 0.1, y: 0.2 },
+      { x: 0.3, y: 0.21 },
+      { x: 0.5, y: 0.2 },
+    ],
+    width: 0.006,
+  }
+
+  it('accepts ink with no quote and derives the bounding rect', () => {
+    const input = validateHighlightInput({
+      page: 2,
+      kind: 'ink',
+      quote: '',
+      strokes: [stroke],
+    })
+    expect(input.kind).toBe('ink')
+    expect(input.quote).toBe('')
+    expect(input.strokes).toHaveLength(1)
+    expect(input.rects).toHaveLength(1)
+    expect(input.rects[0].x).toBeCloseTo(0.097)
+    expect(input.rects[0].w).toBeCloseTo(0.406)
+    // Client-sent rects are ignored for ink: the box is derived.
+    const forged = validateHighlightInput({
+      page: 2,
+      kind: 'ink',
+      rects: [{ x: 0, y: 0, w: 1, h: 1 }],
+      strokes: [stroke],
+    })
+    expect(forged.rects[0].w).toBeCloseTo(0.406)
+  })
+
+  it('rejects ink without strokes or with off-page points', () => {
+    expect(
+      typeof validateHighlightInput({ page: 2, kind: 'ink', quote: '' })
+    ).toBe('string')
+    expect(
+      typeof validateHighlightInput({
+        page: 2,
+        kind: 'ink',
+        strokes: [{ points: [{ x: 1.5, y: 0.2 }], width: 0.006 }],
+      })
+    ).toBe('string')
+    expect(typeof validateStrokes([])).toBe('string')
+    expect(typeof validateStrokes([{ points: [] }])).toBe('string')
+    expect(
+      typeof validateStrokes(
+        Array.from({ length: 129 }, () => stroke)
+      )
+    ).toBe('string')
+  })
+
+  it('defaults a missing or absurd stroke width', () => {
+    const cleaned = validateStrokes([
+      { points: stroke.points },
+      { points: stroke.points, width: 5 },
+    ])
+    expect(cleaned[0].width).toBeGreaterThan(0)
+    expect(cleaned[1].width).toBe(cleaned[0].width)
+  })
+
+  it('never treats two ink marks as duplicates', () => {
+    const a = validateHighlightInput({ page: 2, kind: 'ink', strokes: [stroke] })
+    const b = validateHighlightInput({ page: 2, kind: 'ink', strokes: [stroke] })
+    expect(isSameHighlight(a, b)).toBe(false)
+  })
+
+  it('bounds a dot stroke with a positive box', () => {
+    const rect = strokeBoundsRect([
+      { points: [{ x: 0.5, y: 0.5 }], width: 0.006 },
+    ])
+    expect(rect.w).toBeGreaterThan(0)
+    expect(rect.h).toBeGreaterThan(0)
+    expect(rect.x).toBeLessThan(0.5)
   })
 })

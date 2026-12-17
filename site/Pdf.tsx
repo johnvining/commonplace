@@ -10,6 +10,7 @@ import { version as pdfjsVersion } from 'pdfjs-dist/package.json'
 import * as db from './Database'
 import type { PdfFileRecord, PdfHighlight } from './Database'
 import {
+  INK_STROKE_WIDTH,
   appendPieceText,
   cleanQuote,
   exciseAppended,
@@ -17,6 +18,9 @@ import {
   highlightAtPoint,
   isSelectionDuplicate,
   normalizeRects,
+  simplifyStroke,
+  strokeBoundsRect,
+  strokeLength,
 } from './pdfSelection'
 import type { PinPiece } from './pdfSelection'
 import {
@@ -72,6 +76,8 @@ function PdfPage(props: {
   searchRects: db.PdfRect[]
   flashKey: number
   ocrRect: db.PdfRect | null
+  // The stroke being drawn right now, painted live.
+  inkPreview: db.PdfStroke | null
 }) {
   const { doc, pageNumber, cssWidth, highlights } = props
   const rootRef = useRef<HTMLDivElement | null>(null)
@@ -172,8 +178,10 @@ function PdfPage(props: {
     >
       <canvas ref={canvasRef} className="pdf-page-canvas" />
       <div className="pdf-highlight-layer" aria-hidden="true">
-        {highlights.map(highlight =>
-          highlight.rects.map((rect, i) => (
+        {highlights
+          .filter(highlight => highlight.kind !== 'ink')
+          .map(highlight =>
+            highlight.rects.map((rect, i) => (
             <div
               key={`${highlight._id}-${i}`}
               className={
@@ -190,9 +198,50 @@ function PdfPage(props: {
                 height: `${rect.h * 100}%`,
               }}
             />
-          )),
-        )}
+            )),
+          )}
       </div>
+      {highlights.some(h => h.kind === 'ink' && h.strokes?.length) ||
+      props.inkPreview ? (
+        <svg
+          className="pdf-ink-layer"
+          aria-hidden="true"
+          viewBox={`0 0 1000 ${Math.round(1000 * ratio)}`}
+          preserveAspectRatio="none"
+        >
+          {highlights
+            .filter(h => h.kind === 'ink' && h.strokes?.length)
+            .flatMap(highlight =>
+              (highlight.strokes || []).map((stroke, i) => (
+                <polyline
+                  key={`${highlight._id}-${i}`}
+                  className={
+                    'pdf-ink-stroke' +
+                    (String(highlight._id).startsWith('temp-')
+                      ? ' pdf-ink-pending'
+                      : '')
+                  }
+                  points={stroke.points
+                    .map(
+                      point =>
+                        `${point.x * 1000},${point.y * 1000 * ratio}`,
+                    )
+                    .join(' ')}
+                  strokeWidth={stroke.width * 1000}
+                />
+              )),
+            )}
+          {props.inkPreview ? (
+            <polyline
+              className="pdf-ink-stroke pdf-ink-preview"
+              points={props.inkPreview.points
+                .map(point => `${point.x * 1000},${point.y * 1000 * ratio}`)
+                .join(' ')}
+              strokeWidth={props.inkPreview.width * 1000}
+            />
+          ) : null}
+        </svg>
+      ) : null}
       {props.searchRects.length ? (
         <div className="pdf-highlight-layer" aria-hidden="true">
           {props.searchRects.map((rect, i) => (
@@ -301,6 +350,14 @@ function Pdf(props: any) {
   } | null>(null)
   const [ocrText, setOcrText] = useState('')
   const [ocrPreview, setOcrPreview] = useState('')
+  // Freehand ink: Draw mode turns page drags into strokes. Strokes
+  // on one page join a single mark (one Note) until Done, Draw off,
+  // or a stroke on another page starts the next mark.
+  const [inkMode, setInkMode] = useState(false)
+  const [inkPreview, setInkPreview] = useState<{
+    page: number
+    stroke: db.PdfStroke
+  } | null>(null)
   const [workPdfs, setWorkPdfs] = useState<PdfFileRecord[]>([])
   const [workNick, setWorkNick] = useState('')
   const navigate = useNavigate()
@@ -355,6 +412,18 @@ function Pdf(props: any) {
     // re-found from event.target during the drag.
     bounds: { left: number; top: number; width: number; height: number }
   } | null>(null)
+  const inkDragRef = useRef<{
+    page: number
+    points: db.PdfPoint[]
+    bounds: { left: number; top: number; width: number; height: number }
+  } | null>(null)
+  // The mark further strokes join, once its anchor exists.
+  const inkSessionRef = useRef<{ highlightId: string; page: number } | null>(
+    null,
+  )
+  // Strokes drawn while the first stroke's create is in flight.
+  const inkQueuedRef = useRef<db.PdfStroke[]>([])
+  const inkCreatingRef = useRef(false)
   const ocrBlobRef = useRef<Blob | null>(null)
   const ocrTokenRef = useRef(0)
   const ocrTextRef = useRef('')
@@ -837,6 +906,20 @@ function Pdf(props: any) {
     const value = takeRef.current.trim()
     if (value === savedTakeRef.current) return
     savedTakeRef.current = value
+    // Keep the panel/active copy in step, so typed marginalia shows
+    // under the mark without a reload.
+    setHighlights(prev =>
+      prev.map(h =>
+        String(h.note) === String(current.highlight.note)
+          ? { ...h, take: value }
+          : h,
+      ),
+    )
+    setActive(prev =>
+      prev && String(prev.highlight.note) === String(current.highlight.note)
+        ? { ...prev, highlight: { ...prev.highlight, take: value } }
+        : prev,
+    )
     try {
       await db.updateRecord(db.types.note, current.highlight.note, {
         take: value,
@@ -863,6 +946,7 @@ function Pdf(props: any) {
   }, [])
 
   const dismissBar = useCallback(() => {
+    inkSessionRef.current = null
     void flushTake()
     setOcrPreview('')
     setPinned(null)
@@ -926,7 +1010,7 @@ function Pdf(props: any) {
     showToast({
       kind: 'info',
       message:
-        'Pinned. Selections and OCR captures now append to this note, on any page.',
+        'Pinned. Selections, OCR captures, and freehand marks now append to this note, on any page.',
     })
   }, [])
 
@@ -1360,10 +1444,140 @@ function Pdf(props: any) {
     [id, flushTake, openBar],
   )
 
+  // --- Freehand ink --------------------------------------------------
+  // First stroke on a page creates the mark + Note at once (quote
+  // empty; marginalia goes in the bar's take, as with any highlight).
+  // Further strokes on that page join the same anchor until Done,
+  // Draw off, or a stroke on another page. No handwriting
+  // recognition: the strokes are the record.
+  const appendInkStrokes = useCallback(
+    async (highlightId: string, added: db.PdfStroke[]) => {
+      const current = highlightsRef.current.find(h => h._id === highlightId)
+      if (!current) return
+      const strokes = [...(current.strokes || []), ...added]
+      const rects = [strokeBoundsRect(strokes)]
+      setHighlights(prev =>
+        prev.map(h => (h._id === highlightId ? { ...h, strokes, rects } : h)),
+      )
+      setActive(prev =>
+        prev && prev.highlight._id === highlightId
+          ? { ...prev, highlight: { ...prev.highlight, strokes, rects } }
+          : prev,
+      )
+      try {
+        await db.updatePdfHighlightStrokes(id, highlightId, strokes)
+      } catch {
+        // Toasted by the Database interceptor; put the mark back.
+        setHighlights(prev =>
+          prev.map(h =>
+            h._id === highlightId
+              ? { ...h, strokes: current.strokes, rects: current.rects }
+              : h,
+          ),
+        )
+      }
+    },
+    [id],
+  )
+
+  const finishInkStroke = useCallback(
+    async (page: number, rawPoints: db.PdfPoint[]) => {
+      const points = simplifyStroke(rawPoints)
+      // A tap or a sliver is not a mark.
+      if (points.length < 2 || strokeLength(points) < 0.008) return
+      const stroke: db.PdfStroke = { points, width: INK_STROKE_WIDTH }
+      if (inkCreatingRef.current) {
+        inkQueuedRef.current.push(stroke)
+        setHighlights(prev =>
+          prev.map(h => {
+            if (!String(h._id).startsWith('temp-ink')) return h
+            const strokes = [...(h.strokes || []), stroke]
+            return { ...h, strokes, rects: [strokeBoundsRect(strokes)] }
+          }),
+        )
+        return
+      }
+      const session = inkSessionRef.current
+      if (session && session.page === page) {
+        await appendInkStrokes(session.highlightId, [stroke])
+        return
+      }
+      inkCreatingRef.current = true
+      inkQueuedRef.current = []
+      if (activeRef.current) await flushTake()
+      const temp: PdfHighlight = {
+        _id: `temp-ink-${Date.now()}`,
+        note: '',
+        page,
+        rects: [strokeBoundsRect([stroke])],
+        quote: '',
+        kind: 'ink',
+        strokes: [stroke],
+      }
+      setHighlights(prev => [...prev, temp])
+      const pin = pinnedRef.current
+      try {
+        const result = await db.createPdfHighlight(id, {
+          page,
+          rects: temp.rects,
+          quote: '',
+          kind: 'ink',
+          strokes: [stroke],
+          ...(pin
+            ? { noteId: pin.noteId, piece: pin.pieces.length }
+            : {}),
+        })
+        const highlight = result.highlight
+        if (!highlight) throw new Error('Freehand mark was not saved.')
+        const queued = inkQueuedRef.current
+        inkQueuedRef.current = []
+        const strokes = [...(highlight.strokes || [stroke]), ...queued]
+        const merged: PdfHighlight = {
+          ...highlight,
+          strokes,
+          rects: [strokeBoundsRect(strokes)],
+        }
+        setHighlights(prev => [
+          ...prev.filter(h => h._id !== temp._id && h._id !== highlight._id),
+          merged,
+        ])
+        inkSessionRef.current = { highlightId: highlight._id, page }
+        if (pin) {
+          setPinned({
+            noteId: pin.noteId,
+            text: pin.text,
+            pieces: [
+              ...pin.pieces,
+              {
+                highlightId: highlight._id,
+                page,
+                quote: '',
+                kind: 'ink',
+                appended: '',
+              },
+            ],
+          })
+        }
+        openBar(merged, true)
+        if (queued.length) {
+          await db.updatePdfHighlightStrokes(id, highlight._id, strokes)
+        }
+      } catch {
+        // Toasted by the Database interceptor.
+        inkQueuedRef.current = []
+        setHighlights(prev => prev.filter(h => h._id !== temp._id))
+      } finally {
+        inkCreatingRef.current = false
+      }
+    },
+    [id, appendInkStrokes, flushTake, openBar],
+  )
+
   // A settled selection inside one page becomes a highlight at once.
   // (Cross-page selections anchor to the start page only — a v1
   // limit; the quote still carries the full selected text.)
   const settleSelection = useCallback(() => {
+    if (inkMode) return
     const activeElement = document.activeElement
     if (activeElement?.closest('.article-selection-bar')) return
     const selection = window.getSelection()
@@ -1415,7 +1629,7 @@ function Pdf(props: any) {
       return
     }
     void createHighlight({ page, rects, quote })
-  }, [createHighlight, openBar])
+  }, [createHighlight, openBar, inkMode])
 
   const scheduleSettle = useCallback(
     (delay: number) => {
@@ -1509,6 +1723,9 @@ function Pdf(props: any) {
     }
     setHighlights(prev => prev.filter(h => h._id !== current.highlight._id))
     handledKeyRef.current = null
+    if (inkSessionRef.current?.highlightId === current.highlight._id) {
+      inkSessionRef.current = null
+    }
     if (pin && String(current.highlight.note) === pin.noteId) {
       setPinned(null)
     }
@@ -1553,12 +1770,12 @@ function Pdf(props: any) {
   }, [active, failed, deleteActive, dismissBar])
 
   useEffect(() => {
-    if (!active || pinned) return
+    if (!active || pinned || inkMode) return
     const timer = window.setTimeout(() => {
       if (!barTouchedRef.current) dismissBar()
     }, BAR_IDLE_MS)
     return () => window.clearTimeout(timer)
-  }, [active, pinned, dismissBar])
+  }, [active, pinned, inkMode, dismissBar])
 
   // Ideas/piles on the highlight's Note, same pill ops as the
   // article reader. Optimistic; reverted if the server refuses.
@@ -1643,6 +1860,31 @@ function Pdf(props: any) {
   }
 
   const onPagesPointerDown = (event: React.PointerEvent) => {
+    if (inkMode) {
+      const point = pagePoint(event)
+      if (!point?.page) return
+      event.preventDefault()
+      ;(event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId)
+      const bounds = point.pageElement.getBoundingClientRect()
+      inkDragRef.current = {
+        page: point.page,
+        points: [{ x: point.x, y: point.y }],
+        bounds: {
+          left: bounds.left,
+          top: bounds.top,
+          width: bounds.width,
+          height: bounds.height,
+        },
+      }
+      setInkPreview({
+        page: point.page,
+        stroke: {
+          points: [{ x: point.x, y: point.y }],
+          width: INK_STROKE_WIDTH,
+        },
+      })
+      return
+    }
     if (ocrMode) {
       const point = pagePoint(event)
       if (!point?.page) return
@@ -1673,6 +1915,28 @@ function Pdf(props: any) {
   }
 
   const onPagesPointerMove = (event: React.PointerEvent) => {
+    const inkDrag = inkDragRef.current
+    if (inkMode && inkDrag) {
+      const point = {
+        x: Math.min(
+          1,
+          Math.max(0, (event.clientX - inkDrag.bounds.left) / inkDrag.bounds.width),
+        ),
+        y: Math.min(
+          1,
+          Math.max(0, (event.clientY - inkDrag.bounds.top) / inkDrag.bounds.height),
+        ),
+      }
+      const last = inkDrag.points[inkDrag.points.length - 1]
+      if (Math.hypot(point.x - last.x, point.y - last.y) >= 0.0015) {
+        inkDrag.points.push(point)
+        setInkPreview({
+          page: inkDrag.page,
+          stroke: { points: [...inkDrag.points], width: INK_STROKE_WIDTH },
+        })
+      }
+      return
+    }
     const drag = ocrDragRef.current
     if (!ocrMode || !drag) return
     const point = {
@@ -1699,6 +1963,13 @@ function Pdf(props: any) {
     document
       .querySelectorAll('.pdf-text-layer.selecting')
       .forEach(layer => layer.classList.remove('selecting'))
+    const inkDrag = inkDragRef.current
+    if (inkMode && inkDrag) {
+      inkDragRef.current = null
+      setInkPreview(null)
+      void finishInkStroke(inkDrag.page, inkDrag.points)
+      return
+    }
     const drag = ocrDragRef.current
     if (!ocrMode || !drag) return
     ocrDragRef.current = null
@@ -1711,7 +1982,7 @@ function Pdf(props: any) {
   }
 
   const onPagesClick = (event: React.MouseEvent) => {
-    if (ocrMode) return
+    if (ocrMode || inkMode) return
     if (window.getSelection()?.isCollapsed === false) return
     const pageElement = (event.target as Element).closest?.(
       '.pdf-page',
@@ -1794,6 +2065,12 @@ function Pdf(props: any) {
             setOcrMode(false)
             ocrDragRef.current = null
             setOcrDrag(null)
+          }
+          if (inkMode) {
+            setInkMode(false)
+            inkDragRef.current = null
+            inkSessionRef.current = null
+            setInkPreview(null)
           }
           setPanel('none')
           setSearchOpen(false)
@@ -1969,9 +2246,27 @@ function Pdf(props: any) {
               className={'button compact' + (ocrMode ? ' pdf-tool-on' : '')}
               title="Drag a rectangle on a page; it is sent for OCR right away and becomes a note"
               aria-pressed={ocrMode}
-              onClick={() => setOcrMode(!ocrMode)}
+              onClick={() => {
+                setOcrMode(!ocrMode)
+                if (!ocrMode) {
+                  setInkMode(false)
+                  inkSessionRef.current = null
+                }
+              }}
             >
               Select image for OCR
+            </button>
+            <button
+              className={'button compact' + (inkMode ? ' pdf-tool-on' : '')}
+              title="Draw a freehand highlight on a page; it becomes a note, and typed marginalia goes in the take"
+              aria-pressed={inkMode}
+              onClick={() => {
+                if (inkMode) inkSessionRef.current = null
+                setInkMode(!inkMode)
+                if (!inkMode) setOcrMode(false)
+              }}
+            >
+              Draw
             </button>
             <button
               className="button compact"
@@ -2092,6 +2387,13 @@ function Pdf(props: any) {
           away and becomes a note. Esc cancels.
         </div>
       ) : null}
+      {inkMode ? (
+        <div className="pdf-notice">
+          Draw on a page to highlight freehand. Strokes on one page join
+          one mark and note; type marginalia in the take below. Done or
+          Draw off starts the next mark. Esc cancels.
+        </div>
+      ) : null}
 
       {panel !== 'none' ? (
         <aside className="pdf-panel" aria-label={panel}>
@@ -2165,12 +2467,16 @@ function Pdf(props: any) {
                       </span>{' '}
                       {first.kind === 'ocr' && group.pieces.length === 1
                         ? 'OCR · '
-                        : ''}
+                        : first.kind === 'ink' && group.pieces.length === 1
+                          ? 'Freehand · '
+                          : ''}
                       {joined
                         ? joined.length > 160
                           ? joined.slice(0, 160) + '…'
                           : joined
-                        : 'OCR image — no text read'}
+                        : first.kind === 'ink'
+                          ? 'Freehand mark'
+                          : 'OCR image — no text read'}
                       {first.take ? (
                         <span className="pdf-annotation-take">
                           {first.take}
@@ -2212,7 +2518,11 @@ function Pdf(props: any) {
 
       <div
         ref={pagesRef}
-        className={'pdf-pages' + (ocrMode ? ' pdf-pages-ocr' : '')}
+        className={
+          'pdf-pages' +
+          (ocrMode ? ' pdf-pages-ocr' : '') +
+          (inkMode ? ' pdf-pages-ink' : '')
+        }
         onMouseUp={() => scheduleSettle(50)}
         onTouchEnd={() => scheduleSettle(300)}
         onClick={onPagesClick}
@@ -2241,6 +2551,11 @@ function Pdf(props: any) {
                 }
                 ocrRect={
                   ocrDrag && ocrDrag.page === pageNumber ? ocrDrag.rect : null
+                }
+                inkPreview={
+                  inkPreview && inkPreview.page === pageNumber
+                    ? inkPreview.stroke
+                    : null
                 }
               />
             ))
@@ -2321,7 +2636,9 @@ function Pdf(props: any) {
               ? ocrBusy
                 ? 'OCR…'
                 : 'OCR'
-              : 'Highlighted'}{' '}
+              : active.highlight.kind === 'ink'
+                ? 'Freehand mark'
+                : 'Highlighted'}{' '}
             · p. {active.highlight.page}
           </span>
           {active.highlight.kind === 'ocr' && ocrPreview ? (
@@ -2339,7 +2656,7 @@ function Pdf(props: any) {
             <button
               className="button compact pdf-tool-on"
               aria-pressed={true}
-              title="Selections and OCR captures append to this note. Click to unpin."
+              title="Selections, OCR captures, and freehand marks append to this note. Click to unpin."
               onClick={unpin}
             >
               Pinned
@@ -2387,16 +2704,26 @@ function Pdf(props: any) {
             </>
           ) : (
             <span className="article-selection-text">
-              {active.highlight.quote.length > 90
-                ? active.highlight.quote.slice(0, 90) + '…'
-                : active.highlight.quote}
+              {active.highlight.kind === 'ink'
+                ? inkMode
+                  ? 'Draw more strokes on this page to add to the mark.'
+                  : 'Freehand mark. Marginalia goes in the take below.'
+                : active.highlight.quote.length > 90
+                  ? active.highlight.quote.slice(0, 90) + '…'
+                  : active.highlight.quote}
             </span>
           )}
           <input
             type="text"
             className="article-take-input"
-            placeholder="Add a take…"
-            aria-label="Take"
+            placeholder={
+              active.highlight.kind === 'ink'
+                ? 'Add marginalia…'
+                : 'Add a take…'
+            }
+            aria-label={
+              active.highlight.kind === 'ink' ? 'Marginalia (take)' : 'Take'
+            }
             value={take}
             onChange={event => {
               barTouchedRef.current = true

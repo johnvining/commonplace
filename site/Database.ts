@@ -787,6 +787,18 @@ export interface PdfRect {
   h: number
 }
 
+// One freehand stroke on a PDF page: normalized points (0-1,
+// origin top-left), width as a fraction of page width.
+export interface PdfPoint {
+  x: number
+  y: number
+}
+
+export interface PdfStroke {
+  points: PdfPoint[]
+  width: number
+}
+
 export interface PdfHighlight {
   _id: string
   note: string
@@ -795,7 +807,9 @@ export interface PdfHighlight {
   rects: PdfRect[]
   quote: string
   color?: string
-  kind?: 'text' | 'ocr'
+  kind?: 'text' | 'ocr' | 'ink'
+  // Ink only; rects holds the strokes' bounding box.
+  strokes?: PdfStroke[]
   piece?: number
   createdAt?: string
   // From the Note, for the reader bar.
@@ -921,7 +935,8 @@ export async function createPdfHighlight(
     rects: PdfRect[]
     quote: string
     workId?: string
-    kind?: 'text' | 'ocr'
+    kind?: 'text' | 'ocr' | 'ink'
+    strokes?: PdfStroke[]
     noteId?: string
     piece?: number
   },
@@ -932,6 +947,18 @@ export async function createPdfHighlight(
     highlight: body?.highlight ?? null,
     existed: !!body?.existed,
   }
+}
+
+// Grow an ink mark: send the full stroke list; the server
+// re-derives the bounding rect.
+export async function updatePdfHighlightStrokes(
+  id: string,
+  highlightId: string,
+  strokes: PdfStroke[],
+) {
+  return axios.put(url_api + 'pdf/' + id + '/highlight/' + highlightId, {
+    strokes,
+  })
 }
 
 export async function updatePdfHighlightQuote(
