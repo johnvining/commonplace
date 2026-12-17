@@ -691,7 +691,10 @@ struct NoteListView: View {
                 isChecked: selectedIds.contains(n._id ?? ""),
                 selectionStyle: mode == .full || mode == .result ? .standard : .slim,
                 verticalPadding: mode == .full ? DS.Space.lg
-                    : mode == .result ? DS.Space.buttonPadH : DS.Space.md
+                    : mode == .result ? DS.Space.buttonPadH : DS.Space.md,
+                // Slim: worn stripe at the row edge, full height,
+                // not jammed between the select circle and text.
+                wornOpenCount: mode == .slim ? n.openCount : nil
             ) {
                 focusedIndex = idx
                 open(n)
@@ -804,7 +807,8 @@ struct NoteListView: View {
                     note: note,
                     pdfAnchors: pdfAnchors[note._id ?? ""] ?? [],
                     hasPdf: hasPdf,
-                    onOpenPdf: onOpenPdf)
+                    onOpenPdf: onOpenPdf,
+                    showsWornStripe: false)
             }
         case .grid:
             NoteGridRow(
@@ -2154,6 +2158,9 @@ struct NoteRow: View {
     var pdfAnchors: [PdfNoteAnchor] = []
     var hasPdf: Bool = false
     var onOpenPdf: ((PdfNoteAnchor) -> Void)? = nil
+    /// False in the slim list, where HairlineRow draws the worn
+    /// stripe at the row edge instead of in the text gutter.
+    var showsWornStripe: Bool = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -2163,7 +2170,7 @@ struct NoteRow: View {
             }
         }
         .padding(.vertical, 2)
-        .wornBackground(openCount: note.openCount)
+        .wornBackground(openCount: note.openCount, showsStripe: showsWornStripe)
     }
 }
 

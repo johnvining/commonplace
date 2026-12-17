@@ -1497,6 +1497,18 @@ mark.search-highlight {
   }
 }
 
+// Worn stripe on a slim row: at the row's leading edge, full row
+// height (hairline to hairline), like the full and result views.
+// Re-asserted here because the hover/selected `background`
+// shorthands above would otherwise reset the gradient from
+// style.scss; a checked row keeps its 2px accent bar over the
+// stripe's left half, so both signals stay visible.
+.note-slim.outer:not(.tile).worn-1,
+.note-slim.outer:not(.tile).worn-2,
+.note-slim.outer:not(.tile).worn-3 {
+  background-image: linear-gradient(to right, var(--worn-color) 4px, transparent 4px);
+}
+
 // Page number sits beside the arrows, not floating mid-bar.
 .multi-select-top-bar > div:not(.top-level-button-container) {
   margin-left: auto;
