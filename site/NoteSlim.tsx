@@ -50,7 +50,7 @@ class NoteSlim extends React.PureComponent<CompactNoteProps> {
             </div>
           </Link>
         </div>
-        <PdfNoteChip anchors={this.props.pdfAnchors} hasPdf={this.props.hasPdf} tabIndex={-1} />
+        <PdfNoteChip anchors={this.props.pdfAnchors ?? note.pdfAnchors} hasPdf={this.props.hasPdf} tabIndex={-1} />
       </div>
     )
   }

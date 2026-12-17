@@ -2,6 +2,7 @@ import Link from '../link/link.model.js'
 import { nickKeysFor, resolveNick } from '../nick/nickLifecycle.js'
 import Note from '../note/note.model.js'
 import { isValidObjectId } from 'mongoose'
+import { attachPdfAnchors } from '../../utils/attachPdfAnchors.js'
 import type { Request, Response } from 'express'
 
 // A link joins two notes with no direction. It's stored with the smaller
@@ -112,5 +113,6 @@ export const reqGetLinksForNote = async (req: Request, res: Response) => {
     nickKeysFor('note', linkedIds),
   ])
   notes.forEach((n: any) => { n.nick = keys.get(String(n._id)) ?? null })
+  await attachPdfAnchors(notes as any)
   return notes
 }

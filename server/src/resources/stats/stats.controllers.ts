@@ -6,6 +6,7 @@ import Pile from '../pile/pile.model'
 import type { Request, Response } from 'express'
 import type { Types } from 'mongoose'
 import { getTimelineData } from '../../utils/timeline.js'
+import { attachPdfAnchors } from '../../utils/attachPdfAnchors.js'
 
 export const getStats = async (_req: Request, res: Response) => {
   try {
@@ -46,7 +47,7 @@ function buildCountMap(
 }
 
 async function recentNotes() {
-  return Note.find({})
+  const notes = await Note.find({})
     .sort({ createdAt: -1 })
     .limit(RECENT_LIMIT)
     .select('-embedding -ocrText -embeddingHash')
@@ -57,6 +58,8 @@ async function recentNotes() {
     .populate({ path: 'work', populate: { path: 'authors' } })
     .lean()
     .exec()
+  await attachPdfAnchors(notes as any)
+  return notes
 }
 
 async function recentAuthors() {

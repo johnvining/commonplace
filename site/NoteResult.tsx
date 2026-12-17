@@ -3,6 +3,7 @@ import { Link } from 'react-router'
 import note_img from 'url:./icons/write.svg'
 import WorkCitationSpan from './WorkCitationSpan'
 import PinButton from './PinButton'
+import PdfNoteChip from './PdfNoteChip'
 import { authorsWithWorkFallback } from './authorsDisplay'
 import { wornClass, wornTitle } from './utils'
 
@@ -91,10 +92,14 @@ class NoteResult extends React.PureComponent<any> {
     const opened = wornTitle(note.openCount)
     const hasPreview = hasAttribution || title || previewText || previewTake
 
+    // The row is not one big link: Show in PDF is its own link beside
+    // the note link (nested anchors are invalid), the way the pin
+    // button already sits beside it. Snippet and ideas keep linking
+    // to the note, out of the tab order.
     return (
-      <Link to={`/note/${note._id}`} key={'note-list-' + note._id} data-note-id={note._id}>
-        <div className={'result-box' + wornClass(note.openCount)}>
-          <div className="result-box header">
+      <div className={'result-box' + wornClass(note.openCount)} key={'note-list-' + note._id}>
+        <div className="result-box header">
+          <Link to={`/note/${note._id}`} className="note-result-main" data-note-id={note._id}>
             <img src={note_img} />
             <span className="truncate">
               {hasAttribution ? (
@@ -112,51 +117,56 @@ class NoteResult extends React.PureComponent<any> {
               {primaryContent}
               {fallback}
             </span>
-            {this.props.semantic ? <span className="semantic-badge">~</span> : null}
-            <PinButton
-              type="note"
-              id={note._id}
-              label={labelText}
-              href={`/note/${note._id}`}
-              compact={true}
-              className="pin-button-inline"
-            />
-          </div>
-          {secondaryContent ? (
-            <div className="result-box-snippet">{secondaryContent}</div>
-          ) : null}
-          {ideas ? (
-            <div className="result-box-ideas">
-              {ideas.map((i: any) => (
-                <span key={i._id} className="idea">{i.name}</span>
-              ))}
-            </div>
-          ) : null}
-          {hasPreview ? (
-            <div className="note-hover-preview" aria-hidden="true">
-              {hasAttribution ? (
-                <div className="note-hover-preview-citation">
-                  <WorkCitationSpan
-                    authors={authors}
-                    workTitle={workTitle}
-                    workID={workID}
-                    spaceAfter={false}
-                    plain={true}
-                  />
-                </div>
-              ) : null}
-              {title ? <div className="note-hover-preview-title">{title}</div> : null}
-              {previewText ? (
-                <div className="note-hover-preview-text">{previewText}</div>
-              ) : null}
-              {previewTake ? (
-                <div className="note-hover-preview-take">{previewTake}</div>
-              ) : null}
-              {opened ? <div className="note-hover-preview-meta">{opened}</div> : null}
-            </div>
-          ) : null}
+          </Link>
+          {this.props.semantic ? <span className="semantic-badge">~</span> : null}
+          <PdfNoteChip anchors={note.pdfAnchors} />
+          <PinButton
+            type="note"
+            id={note._id}
+            label={labelText}
+            href={`/note/${note._id}`}
+            compact={true}
+            className="pin-button-inline"
+          />
         </div>
-      </Link>
+        {secondaryContent || ideas ? (
+          <Link to={`/note/${note._id}`} className="note-result-more" tabIndex={-1}>
+            {secondaryContent ? (
+              <div className="result-box-snippet">{secondaryContent}</div>
+            ) : null}
+            {ideas ? (
+              <div className="result-box-ideas">
+                {ideas.map((i: any) => (
+                  <span key={i._id} className="idea">{i.name}</span>
+                ))}
+              </div>
+            ) : null}
+          </Link>
+        ) : null}
+        {hasPreview ? (
+          <div className="note-hover-preview" aria-hidden="true">
+            {hasAttribution ? (
+              <div className="note-hover-preview-citation">
+                <WorkCitationSpan
+                  authors={authors}
+                  workTitle={workTitle}
+                  workID={workID}
+                  spaceAfter={false}
+                  plain={true}
+                />
+              </div>
+            ) : null}
+            {title ? <div className="note-hover-preview-title">{title}</div> : null}
+            {previewText ? (
+              <div className="note-hover-preview-text">{previewText}</div>
+            ) : null}
+            {previewTake ? (
+              <div className="note-hover-preview-take">{previewTake}</div>
+            ) : null}
+            {opened ? <div className="note-hover-preview-meta">{opened}</div> : null}
+          </div>
+        ) : null}
+      </div>
     )
   }
 }

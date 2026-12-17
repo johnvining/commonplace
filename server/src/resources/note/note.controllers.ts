@@ -16,8 +16,9 @@ import fs from 'fs'
 import { fillFromUrl, fillWorkUrl } from '../../utils/inference.js'
 import { embedNoteIfStale, generateEmbedding, cosineSimilarity } from '../../utils/embeddings.js'
 import { searchPdfChunks } from '../pdf/pdfSearch.js'
-import PdfFile from '../pdf/pdf.model.js'
 import { weightedSearchScore } from '../../utils/pdfText.js'
+import { attachPdfAnchors } from '../../utils/attachPdfAnchors.js'
+import type { PdfNoteAnchor } from '../../utils/pdfNoteAnchors.js'
 import { getEmbeddingCache } from '../../utils/embeddingCache.js'
 import { saveEmbedding } from '../../utils/embeddingRefresh.js'
 import { ocrMayWrite } from '../../utils/noteText.js'
@@ -67,6 +68,7 @@ type PopulatedNote = Record<string, unknown> & {
   _hybridScore?: number
   _semantic?: boolean
   _similarity?: number
+  pdfAnchors?: PdfNoteAnchor[]
 }
 
 // Keyword search over notes (#297), used by unified search and
@@ -133,7 +135,7 @@ async function attachNicks(notes: PopulatedNote[]) {
 
 export const reqFindNotesByString = async (req: Request, res: Response) => {
   const notes = await keywordSearchNotes(req.body.searchString, 200)
-  await attachNicks(notes)
+  await Promise.all([attachNicks(notes), attachPdfAnchors(notes)])
   return notes
 }
 
@@ -739,7 +741,7 @@ async function hybridSearch(
   scored.sort((a, b) => (b._hybridScore ?? 0) - (a._hybridScore ?? 0))
   const top = scored.filter((n) => (n._hybridScore ?? 0) >= 0.15).slice(0, limit)
 
-  await attachNicks(top)
+  await Promise.all([attachNicks(top), attachPdfAnchors(top)])
 
   return top
 }
@@ -818,7 +820,7 @@ export const reqGetRelatedNotes = async (req: Request, res: Response) => {
       if (ranked.length >= limit) break
     }
   }
-  await attachNicks(ranked)
+  await Promise.all([attachNicks(ranked), attachPdfAnchors(ranked)])
   return ranked
 }
 
@@ -852,20 +854,11 @@ export const reqUnifiedSearch = async (req: Request, res: Response) => {
   ])
 
   // Which of these notes are active PDF highlights? Highlighted
-  // material carries extra weight in the ranking below.
-  const highlightedNoteIds = new Set<string>()
-  if (notes.length) {
-    const anchored = await PdfFile.find({
-      'highlights.note': { $in: notes.map((n) => n._id) },
-    })
-      .select('highlights.note')
-      .lean()
-      .exec()
-      .catch(() => [])
-    for (const pdf of anchored) {
-      for (const h of pdf.highlights ?? []) highlightedNoteIds.add(String(h.note))
-    }
-  }
+  // material carries extra weight in the ranking below. hybridSearch
+  // already stamped pdfAnchors on each note.
+  const highlightedNoteIds = new Set<string>(
+    notes.filter((n) => n.pdfAnchors?.length).map((n) => String(n._id))
+  )
 
   interface SearchResult {
     type: 'note' | 'auth' | 'work' | 'idea' | 'pile' | 'pdf'
@@ -993,7 +986,7 @@ export const findNotesAndPopulate = async function (
       .exec()) as PopulatedNote[]
   }
 
-  await attachNicks(notes)
+  await Promise.all([attachNicks(notes), attachPdfAnchors(notes)])
   // Where each note stands for review, worked out once, here (#380)
   const now = new Date()
   notes.forEach((note: any) => { note.reviewState = reviewState(note, now) })
