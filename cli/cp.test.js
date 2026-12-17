@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
+import { createServer } from 'node:http'
 import { chmodSync, existsSync, mkdtempSync, statSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -78,4 +79,170 @@ test('no config file is not an invalid-token error', () => {
   // It got past validation and tried the request; the exact
   // unreachable-server wording depends on the network sandbox.
   assert.match(out, /Error:/)
+})
+
+// ── Duplicate lookups ────────────────────────────────────────────────────────
+// A stub API holding the given entities. Autocomplete returns every
+// entity of the type (a superset of the server's word-prefix hits);
+// the CLI must filter those candidates down to exact names itself.
+const ID = (c) => c.repeat(24)
+
+async function runCliWithApi(entities, args) {
+  const requests = []
+  let created = 0
+  const server = createServer((req, res) => {
+    let raw = ''
+    req.on('data', (chunk) => { raw += chunk })
+    req.on('end', () => {
+      const body = raw ? JSON.parse(raw) : null
+      requests.push({ method: req.method, path: req.url, body })
+      const send = (obj) => {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify(obj))
+      }
+      const ac = req.url.match(/^\/api\/(auth|work|idea|pile)\/autocomplete$/)
+      if (ac) return send({ data: entities[ac[1]] || [] })
+      if (req.method === 'POST' && req.url === '/api/note') {
+        return send({ _id: ID('9'), title: body.title })
+      }
+      const create = req.url.match(/^\/api\/(auth|work|idea|pile)$/)
+      if (req.method === 'POST' && create) {
+        created += 1
+        return send({ _id: ID(String(created)), name: body.name })
+      }
+      if (req.url.startsWith('/api/nick/')) return send({ data: { key: 'n123456' } })
+      return send({ data: {} })
+    })
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const home = mkdtempSync(join(tmpdir(), 'cplace-test-'))
+  try {
+    writeFileSync(
+      join(home, '.commonplace.json'),
+      JSON.stringify({ token: 'x', url: `http://127.0.0.1:${server.address().port}/api/` })
+    )
+    const { status, out } = await new Promise((resolve) => {
+      const child = spawn(process.execPath, [CP, ...args], {
+        env: { ...process.env, HOME: home },
+        encoding: 'utf8',
+      })
+      let out = ''
+      child.stdout.on('data', (d) => { out += d })
+      child.stderr.on('data', (d) => { out += d })
+      child.on('close', (status) => resolve({ status, out }))
+    })
+    return { status, out, requests }
+  } finally {
+    server.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+}
+
+const postsTo = (requests, path) =>
+  requests.filter((r) => r.method === 'POST' && r.path === path)
+const putsTo = (requests, path) =>
+  requests.filter((r) => r.method === 'PUT' && r.path === path)
+
+test('capture --idea reuses an existing exact idea instead of duplicating it', async () => {
+  const { status, requests } = await runCliWithApi(
+    { idea: [{ _id: ID('a'), name: 'Wyeth' }, { _id: ID('b'), name: 'Wyeth Family' }] },
+    ['capture', 'Ship study', '--idea', 'wyeth']
+  )
+  assert.equal(status, 0)
+  assert.equal(postsTo(requests, '/api/idea').length, 0)
+  assert.deepEqual(putsTo(requests, `/api/note/${ID('9')}/idea`).map((r) => r.body.id), [ID('a')])
+})
+
+test('capture --idea creates when only a partial match exists', async () => {
+  const { status, requests } = await runCliWithApi(
+    { idea: [{ _id: ID('a'), name: 'prices' }] },
+    ['capture', 'On price', '--idea', 'price']
+  )
+  assert.equal(status, 0)
+  assert.deepEqual(postsTo(requests, '/api/idea').map((r) => r.body.name), ['price'])
+})
+
+test('capture reuses existing author, work and pile by exact name', async () => {
+  const { status, requests } = await runCliWithApi(
+    {
+      auth: [{ _id: ID('a'), name: 'Andrew Wyeth' }],
+      work: [{ _id: ID('b'), name: 'Selected Poems' }],
+      pile: [{ _id: ID('c'), name: 'Art' }],
+    },
+    ['capture', 'A note', '--author', 'andrew wyeth', '--work', 'Selected Poems', '--pile', 'Art']
+  )
+  assert.equal(status, 0)
+  assert.equal(postsTo(requests, '/api/auth').length, 0)
+  assert.equal(postsTo(requests, '/api/work').length, 0)
+  assert.equal(postsTo(requests, '/api/pile').length, 0)
+  assert.deepEqual(putsTo(requests, `/api/note/${ID('9')}/pile`).map((r) => r.body.id), [ID('c')])
+})
+
+test('capture --force-create skips the lookup on purpose', async () => {
+  const { status, requests } = await runCliWithApi(
+    { idea: [{ _id: ID('a'), name: 'Wyeth' }] },
+    ['capture', 'Another Wyeth', '--force-create', '--idea', 'Wyeth']
+  )
+  assert.equal(status, 0)
+  assert.deepEqual(postsTo(requests, '/api/idea').map((r) => r.body.name), ['Wyeth'])
+})
+
+test('set --idea reuses an existing exact idea', async () => {
+  const { status, requests } = await runCliWithApi(
+    { idea: [{ _id: ID('a'), name: 'Wyeth' }] },
+    ['set', ID('9'), '--idea', 'Wyeth']
+  )
+  assert.equal(status, 0)
+  assert.equal(postsTo(requests, '/api/idea').length, 0)
+  assert.deepEqual(putsTo(requests, `/api/note/${ID('9')}/idea`).map((r) => r.body.id), [ID('a')])
+})
+
+test('new refuses an existing exact name for every type, --force overrides', async () => {
+  for (const type of ['idea', 'work', 'auth']) {
+    const refused = await runCliWithApi(
+      { [type]: [{ _id: ID('a'), name: 'Wyeth' }] },
+      ['new', type, 'Wyeth']
+    )
+    assert.equal(refused.status, 1, type)
+    assert.match(refused.out, /already exists/, type)
+    assert.equal(postsTo(refused.requests, `/api/${type}`).length, 0, type)
+
+    const forced = await runCliWithApi(
+      { [type]: [{ _id: ID('a'), name: 'Wyeth' }] },
+      ['new', type, 'Wyeth', '--force']
+    )
+    assert.equal(forced.status, 0, type)
+    assert.equal(postsTo(forced.requests, `/api/${type}`).length, 1, type)
+  }
+})
+
+test('pile new reports an existing pile instead of duplicating it', async () => {
+  const existing = await runCliWithApi(
+    { pile: [{ _id: ID('c'), name: 'Art' }] },
+    ['pile', 'new', 'Art']
+  )
+  assert.equal(existing.status, 0)
+  assert.match(existing.out, /already exists/)
+  assert.equal(postsTo(existing.requests, '/api/pile').length, 0)
+
+  const fresh = await runCliWithApi({ pile: [] }, ['pile', 'new', 'Reading: 2027-01'])
+  assert.equal(fresh.status, 0)
+  assert.equal(postsTo(fresh.requests, '/api/pile').length, 1)
+})
+
+test('update --name refuses renaming onto an existing exact name', async () => {
+  const entities = { idea: [{ _id: ID('a'), name: 'Wyeth' }, { _id: ID('b'), name: 'Wyeths' }] }
+  const refused = await runCliWithApi(entities, ['update', 'idea', ID('b'), '--name=Wyeth'])
+  assert.equal(refused.status, 1)
+  assert.match(refused.out, /already exists/)
+  assert.equal(putsTo(refused.requests, `/api/idea/${ID('b')}`).length, 0)
+
+  const forced = await runCliWithApi(entities, ['update', 'idea', ID('b'), '--name=Wyeth', '--force'])
+  assert.equal(forced.status, 0)
+  assert.equal(putsTo(forced.requests, `/api/idea/${ID('b')}`).length, 1)
+
+  // Renaming to its own name (a case fix) is not a duplicate.
+  const own = await runCliWithApi(entities, ['update', 'idea', ID('a'), '--name=wyeth'])
+  assert.equal(own.status, 0)
+  assert.equal(putsTo(own.requests, `/api/idea/${ID('a')}`).length, 1)
 })

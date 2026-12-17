@@ -250,13 +250,21 @@ async function resolveTarget(input, hintedType, config) {
   // Name: try the hinted type, else search all "named" types in priority.
   // Note titles aren't autocomplete-indexed the same way, so notes are
   // excluded from the auto-probe (use the nick or ObjectId for those).
+  // Exact means the whole name, ignoring case and extra spaces; a
+  // partial autocomplete hit never resolves. Several exact matches are
+  // ambiguous — refuse and name them rather than picking one silently.
   const types = hintedType ? [hintedType] : ['pile', 'work', 'idea', 'auth']
   for (const t of types) {
     try {
       const ac = await api('POST', `${t}/autocomplete`, { string: input }, config)
-      const items = ac?.data || []
-      const exact = items.find(i => (i.name || '') === input)
-      if (exact) return { type: t, id: exact._id }
+      const exact = exactNameMatches(ac?.data || [], input, t)
+      if (exact.length === 1) return { type: t, id: exact[0]._id }
+      if (exact.length > 1) {
+        console.error(`"${input}" matches ${exact.length} ${typeLabel(t)}s exactly:`)
+        exact.forEach(i => console.error(`  ${i.name}  ${DIM}${i._id}${RESET}`))
+        console.error('Use a nick or ObjectId to say which one.')
+        return null
+      }
     } catch {}
   }
   return null
@@ -513,11 +521,18 @@ async function cmdStats(args, config) {
   console.log(`${BOLD}Piles${RESET}   ${d.piles}`)
 }
 
+// Flags that take no value; without this list parseFlags would eat
+// the next argument as the flag's value (`--force-create --idea X`
+// would lose the idea, `capture T --json` would put --json in the title).
+const BOOLEAN_FLAGS = new Set(['json', 'force', 'force-create', 'yes', 'keep', 'all', 'ids', 'no-work', 'title-is-work'])
+
 function parseFlags(args) {
   const flags = {}
   let title = []
   for (let i = 0; i < args.length; i++) {
-    if (args[i].startsWith('--') && i + 1 < args.length) {
+    if (args[i].startsWith('--') && BOOLEAN_FLAGS.has(args[i].slice(2))) {
+      flags[args[i].slice(2)] = true
+    } else if (args[i].startsWith('--') && i + 1 < args.length) {
       const key = args[i].slice(2)
       flags[key] = args[++i]
     } else {
@@ -527,10 +542,43 @@ function parseFlags(args) {
   return { title: title.join(' '), flags }
 }
 
-async function resolveOrCreate(type, input, config) {
+// Names compare whole, ignoring case and runs of whitespace, so
+// "wyeth", " Wyeth " and "Wyeth" are the same name and "Wyeth
+// Family" is not. Works also match on original_name, which the
+// work autocomplete searches alongside name.
+function normalizeName(name) {
+  return (name || '').trim().replace(/\s+/g, ' ').toLowerCase()
+}
+
+function exactNameMatches(items, name, type) {
+  const wanted = normalizeName(name)
+  return items
+    .filter(i => normalizeName(i.name) === wanted ||
+      (type === 'work' && normalizeName(i.original_name) === wanted))
+    // Oldest first, so a name with duplicates already in the data
+    // resolves to the original, not whichever copy came back first.
+    .sort((a, b) =>
+      String(a.createdAt || '').localeCompare(String(b.createdAt || '')) ||
+      String(a._id).localeCompare(String(b._id)))
+}
+
+// Every entity with exactly this name (usually zero or one).
+// Autocomplete is a word-prefix search, so its hits are candidates
+// to filter, never matches by themselves: "price" must not resolve
+// to an existing "prices", and "Wyeth" must find the existing Wyeth.
+async function findExactByName(type, name, config) {
+  const ac = await api('POST', `${type}/autocomplete`, { string: name }, config)
+  return exactNameMatches(ac?.data || [], name, type)
+}
+
+async function resolveOrCreate(type, input, config, { forceCreate = false } = {}) {
   // Accepts nick, ObjectId, or name. Nicks/ObjectIds skip the autocomplete
-  // path so an exact ref never gets ambiguity-matched. Only name input
-  // creates a new entity when nothing matches.
+  // path so an exact ref never gets ambiguity-matched. A name is looked
+  // up first and reused on an exact match; only a name with no exact
+  // match creates a new entity. forceCreate skips the lookup for the
+  // rare same-name-different-thing case (two books called "Selected
+  // Poems"); piles are the exception, since POST /pile is find-or-create
+  // on the server and cannot make a second pile with the same name.
   if (/^[nwipa]\d+$/i.test(input)) {
     const resolved = await resolveByNick(input, config)
     if (resolved && (type === 'auth' ? resolved.type === 'auth' : resolved.type === type)) {
@@ -539,15 +587,23 @@ async function resolveOrCreate(type, input, config) {
     return null
   }
   if (/^[0-9a-f]{24}$/i.test(input)) return input
-  const ac = await api('POST', `${type}/autocomplete`, { string: input }, config)
-  const items = ac?.data || []
-  if (items.length) return items[0]._id
-  const created = await api('POST', type, { name: input }, config)
+  if (!forceCreate) {
+    const exact = await findExactByName(type, input, config)
+    if (exact.length) {
+      if (exact.length > 1) {
+        console.error(`${DIM}note: ${exact.length} ${typeLabel(type)}s are named "${input}"; using the oldest (${exact[0]._id}). Pass a nick or ObjectId to pick another.${RESET}`)
+      }
+      return exact[0]._id
+    }
+  }
+  const created = await api('POST', type, { name: input.trim() }, config)
   return created?._id || created?.data?._id
 }
 
 // Like resolveOrCreate but never creates. Used on the rm path where we
 // need to identify an existing relationship to detach, not invent one.
+// Exact name only: a partial hit detaching the wrong entity is worse
+// than reporting no match.
 async function resolveExisting(type, input, config) {
   if (/^[nwipa]\d+$/i.test(input)) {
     const resolved = await resolveByNick(input, config)
@@ -557,17 +613,14 @@ async function resolveExisting(type, input, config) {
     return null
   }
   if (/^[0-9a-f]{24}$/i.test(input)) return { id: input }
-  const ac = await api('POST', `${type}/autocomplete`, { string: input }, config)
-  const items = ac?.data || []
-  if (!items.length) return null
-  const exact = items.find(i => (i.name || '') === input)
-  const pick = exact || items[0]
-  return { id: pick._id, name: pick.name }
+  const exact = await findExactByName(type, input, config)
+  if (!exact.length) return null
+  return { id: exact[0]._id, name: exact[0].name }
 }
 
 async function cmdCapture(args, config) {
   const { title, flags } = parseFlags(args)
-  if (!title) { console.error('Usage: cplace capture <title> [--text BODY] [--author NAME] [--work NAME] [--idea TAG] [--pile NAME]'); return }
+  if (!title) { console.error('Usage: cplace capture <title> [--text BODY] [--author NAME] [--work NAME] [--idea TAG] [--pile NAME] [--force-create] [--json]'); return }
   const isJson = flags.json !== undefined
 
   const createBody = { title }
@@ -587,7 +640,7 @@ async function cmdCapture(args, config) {
   if (flags.author) {
     const authorIds = []
     for (const ref of flags.author.split(',').map(s => s.trim()).filter(Boolean)) {
-      const aid = await resolveOrCreate('auth', ref, config)
+      const aid = await resolveOrCreate('auth', ref, config, { forceCreate: !!flags['force-create'] })
       if (aid) authorIds.push(aid)
     }
     if (authorIds.length) {
@@ -597,7 +650,7 @@ async function cmdCapture(args, config) {
   }
 
   if (flags.work) {
-    const workId = await resolveOrCreate('work', flags.work, config)
+    const workId = await resolveOrCreate('work', flags.work, config, { forceCreate: !!flags['force-create'] })
     if (workId) {
       await api('PUT', `note/${id}/work`, { newWork: workId }, config)
       if (!isJson) console.log(`${DIM}  work → ${flags.work}${RESET}`)
@@ -606,14 +659,14 @@ async function cmdCapture(args, config) {
 
   if (flags.idea) {
     for (const ref of flags.idea.split(',').map(s => s.trim()).filter(Boolean)) {
-      await attachIdeaToNote(id, ref, config)
+      await attachIdeaToNote(id, ref, config, { forceCreate: !!flags['force-create'] })
       if (!isJson) console.log(`${DIM}  idea → ${ref}${RESET}`)
     }
   }
 
   if (flags.pile) {
     for (const ref of flags.pile.split(',').map(s => s.trim()).filter(Boolean)) {
-      await attachPileToNote(id, ref, config)
+      await attachPileToNote(id, ref, config, { forceCreate: !!flags['force-create'] })
       if (!isJson) console.log(`${DIM}  pile → ${ref}${RESET}`)
     }
   }
@@ -655,7 +708,7 @@ async function bulkSet(idArg, flags, config) {
   const resolveAll = async (type, value) => {
     const out = []
     for (const ref of refs(value)) {
-      const rid = await resolveOrCreate(type, ref, config)
+      const rid = await resolveOrCreate(type, ref, config, { forceCreate: !!flags['force-create'] })
       if (!rid) throw new Error(`Could not resolve ${type} "${ref}"`)
       out.push(rid)
     }
@@ -676,8 +729,8 @@ async function cmdSet(args, config) {
   const id = args[0]
   const { flags } = parseFlags(args.slice(1))
   if (!id) {
-    console.error('Usage: cplace set <id> [--author REF] [--work REF] [--idea REF] [--pile REF] [--title TEXT] [--text TEXT]')
-    console.error('       cplace set <id,id,...|-> [--author REF] [--work REF] [--idea REF] [--pile REF]')
+    console.error('Usage: cplace set <id> [--author REF] [--work REF] [--idea REF] [--pile REF] [--title TEXT] [--text TEXT] [--force-create]')
+    console.error('       cplace set <id,id,...|-> [--author REF] [--work REF] [--idea REF] [--pile REF] [--force-create]')
     console.error('  A comma list, or - to read ids from stdin, updates every note in one request.')
     return
   }
@@ -695,7 +748,7 @@ async function cmdSet(args, config) {
   if (flags.author) {
     const authorIds = []
     for (const ref of flags.author.split(',').map(s => s.trim()).filter(Boolean)) {
-      const aid = await resolveOrCreate('auth', ref, config)
+      const aid = await resolveOrCreate('auth', ref, config, { forceCreate: !!flags['force-create'] })
       if (aid) authorIds.push(aid)
     }
     if (authorIds.length) {
@@ -705,7 +758,7 @@ async function cmdSet(args, config) {
   }
 
   if (flags.work) {
-    const workId = await resolveOrCreate('work', flags.work, config)
+    const workId = await resolveOrCreate('work', flags.work, config, { forceCreate: !!flags['force-create'] })
     if (workId) {
       await api('PUT', `note/${id}/work`, { newWork: workId }, config)
       console.log(`${DIM}  work → ${flags.work}${RESET}`)
@@ -714,14 +767,14 @@ async function cmdSet(args, config) {
 
   if (flags.idea) {
     for (const ref of flags.idea.split(',').map(s => s.trim()).filter(Boolean)) {
-      await attachIdeaToNote(id, ref, config)
+      await attachIdeaToNote(id, ref, config, { forceCreate: !!flags['force-create'] })
       console.log(`${DIM}  idea → ${ref}${RESET}`)
     }
   }
 
   if (flags.pile) {
     for (const ref of flags.pile.split(',').map(s => s.trim()).filter(Boolean)) {
-      await attachPileToNote(id, ref, config)
+      await attachPileToNote(id, ref, config, { forceCreate: !!flags['force-create'] })
       console.log(`${DIM}  pile → ${ref}${RESET}`)
     }
   }
@@ -729,30 +782,21 @@ async function cmdSet(args, config) {
   console.log(`${GREEN}Done.${RESET}`)
 }
 
-// Attach an existing idea (nick/ObjectId) or create-and-attach by name.
-// Hits PUT /note/:id/idea for refs, PUT /note/:id/idea/create for names.
-async function attachIdeaToNote(noteId, ref, config) {
-  if (/^[ip]\d+$/i.test(ref) || /^[0-9a-f]{24}$/i.test(ref)) {
-    const id = /^i\d+$/i.test(ref)
-      ? (await resolveByNick(ref, config))?.id
-      : ref
-    if (!id) throw new Error(`Could not resolve idea ref ${ref}`)
-    await api('PUT', `note/${noteId}/idea`, { id }, config)
-    return
-  }
-  await api('PUT', `note/${noteId}/idea/create`, { name: ref }, config)
+// Attach an idea or pile by nick, ObjectId, or name. A name goes
+// through resolveOrCreate, which reuses an exact match and creates
+// only when there is none. Never the server's /idea/create or
+// /pile/create endpoints: those create unconditionally, which is how
+// tagging "Wyeth" a second time made a second Wyeth idea.
+async function attachIdeaToNote(noteId, ref, config, opts) {
+  const id = await resolveOrCreate('idea', ref, config, opts)
+  if (!id) throw new Error(`Could not resolve idea ref ${ref}`)
+  await api('PUT', `note/${noteId}/idea`, { id }, config)
 }
 
-async function attachPileToNote(noteId, ref, config) {
-  if (/^p\d+$/i.test(ref) || /^[0-9a-f]{24}$/i.test(ref)) {
-    const id = /^p\d+$/i.test(ref)
-      ? (await resolveByNick(ref, config))?.id
-      : ref
-    if (!id) throw new Error(`Could not resolve pile ref ${ref}`)
-    await api('PUT', `note/${noteId}/pile`, { id }, config)
-    return
-  }
-  await api('PUT', `note/${noteId}/pile/create`, { name: ref }, config)
+async function attachPileToNote(noteId, ref, config, opts) {
+  const id = await resolveOrCreate('pile', ref, config, opts)
+  if (!id) throw new Error(`Could not resolve pile ref ${ref}`)
+  await api('PUT', `note/${noteId}/pile`, { id }, config)
 }
 
 async function cmdOpen(args, config) {
@@ -1466,6 +1510,48 @@ async function cmdExport(args, config) {
   console.log(JSON.stringify(bundles))
 }
 
+// Standalone creation (`cp new`, `cp pile new`): look the name up
+// first. An exact match is reported, not duplicated — --force is the
+// deliberate exception for works, ideas and authors that legitimately
+// share a name. Piles cannot be force-duplicated: POST /pile is
+// find-or-create on the server, so an existing pile is returned as-is
+// (which also keeps `pile new` safe to call when unsure it exists).
+async function createStandalone(type, name, config, { jsonFlag = false, force = false } = {}) {
+  const label = typeLabel(type)
+  if (!force || type === 'pile') {
+    const same = await findExactByName(type, name, config)
+    if (same.length) {
+      if (type === 'pile') {
+        if (jsonFlag) { console.log(JSON.stringify({ ...same[0], exists: true })); }
+        else console.log(`${MAGENTA}${same[0].name}${RESET} already exists  ${DIM}${same[0]._id}${RESET}`)
+        if (force) {
+          console.error('Piles cannot be force-duplicated; the server find-or-creates piles by name.')
+          process.exitCode = 1
+        }
+        return
+      }
+      if (jsonFlag) console.log(JSON.stringify({ exists: true, matches: same }))
+      else {
+        console.error(`A${label === 'author' || label === 'idea' ? 'n' : ''} ${label} named "${name}" already exists:`)
+        same.forEach(a => console.error(`  ${a.name}  ${DIM}${a._id}${RESET}`))
+        console.error('Pass --force to create another anyway.')
+      }
+      process.exitCode = 1
+      return
+    }
+  }
+  const res = await api('POST', type, { name }, config)
+  const entity = res?.data || res
+  if (!entity?._id) {
+    if (jsonFlag) console.log('null')
+    else console.error(`Failed to create ${type}.`)
+    process.exitCode = 1
+    return
+  }
+  if (jsonFlag) { console.log(JSON.stringify(entity)); return }
+  console.log(`${GREEN}Created ${type}${RESET} ${typeColor(type)}${entity.name}${RESET}  ${DIM}${entity._id}${RESET}`)
+}
+
 async function cmdPile(args, config) {
   // `cp pile <subcommand> ...` — manage piles and their relationships to works.
   // The relationship between notes and piles is already covered by `cp set
@@ -1484,17 +1570,9 @@ async function cmdPile(args, config) {
 
   if (sub === 'new') {
     const jsonFlag = rest.includes('--json')
-    const name = rest.filter(a => a !== '--json').join(' ').trim()
-    if (!name) { console.error('Usage: cp pile new "<name>"'); return }
-    const res = await api('POST', 'pile', { name }, config)
-    const pile = res?.data || res
-    if (!pile?._id) {
-      if (jsonFlag) console.log('null')
-      else console.error('Failed to create pile.')
-      return
-    }
-    if (jsonFlag) { console.log(JSON.stringify(pile)); return }
-    console.log(`${GREEN}Created pile${RESET} ${MAGENTA}${pile.name}${RESET}  ${DIM}${pile._id}${RESET}`)
+    const name = rest.filter(a => a !== '--json' && a !== '--force').join(' ').trim()
+    if (!name) { console.error('Usage: cp pile new "<name>" [--json]'); return }
+    await createStandalone('pile', name, config, { jsonFlag, force: rest.includes('--force') })
     return
   }
 
@@ -1564,29 +1642,10 @@ async function cmdNew(args, config) {
   }
   if (!valid.has(type)) { console.error(`Unknown type: ${type}`); return }
 
-  // Authors are matched by name nowhere else, so a second `new auth` used
-  // to make a silent duplicate (#359).
-  if (type === 'auth' && !args.includes('--force')) {
-    const ac = await api('POST', 'auth/autocomplete', { string: name }, config)
-    const same = (ac?.data || []).filter(a => (a.name || '').trim().toLowerCase() === name.toLowerCase())
-    if (same.length) {
-      if (jsonFlag) { console.log(JSON.stringify({ exists: true, matches: same })); return }
-      console.error(`An author named "${name}" already exists:`)
-      same.forEach(a => console.error(`  ${a.name}  ${DIM}${a._id}${RESET}`))
-      console.error('Pass --force to create another anyway.')
-      return
-    }
-  }
-
-  const res = await api('POST', type, { name }, config)
-  const entity = res?.data || res
-  if (!entity?._id) {
-    if (jsonFlag) console.log('null')
-    else console.error(`Failed to create ${type}.`)
-    return
-  }
-  if (jsonFlag) { console.log(JSON.stringify(entity)); return }
-  console.log(`${GREEN}Created ${type}${RESET} ${typeColor(type)}${entity.name}${RESET}  ${DIM}${entity._id}${RESET}`)
+  // Every type is checked for an existing exact name first, not just
+  // authors (#359): a second `new idea Wyeth` is the same silent
+  // duplicate as a second `new auth`.
+  await createStandalone(type, name, config, { jsonFlag, force: args.includes('--force') })
 }
 
 async function cmdWork(args, config) {
@@ -1984,8 +2043,10 @@ async function cmdUpdate(args, config) {
   }
 
   const body = {}
+  let force = false
   for (const a of args.slice(2)) {
     if (!a.startsWith('--')) continue
+    if (a === '--force') { force = true; continue }
     const eq = a.indexOf('=')
     if (eq < 0) {
       // bare --field with no value → set null (e.g. to clear a field)
@@ -1998,6 +2059,22 @@ async function cmdUpdate(args, config) {
     body[key] = value
   }
   if (!Object.keys(body).length) { console.error('No --field=value pairs given.'); return }
+
+  // A rename can make a duplicate just as surely as a create can:
+  // refuse renaming onto another entity's exact name unless --force.
+  // Renaming to its own name (a case fix) is fine. Note titles are
+  // exempt; notes legitimately share titles.
+  if (type !== 'note' && typeof body.name === 'string' && body.name.trim() && !force) {
+    const same = (await findExactByName(type, body.name, config))
+      .filter(i => String(i._id) !== String(id))
+    if (same.length) {
+      console.error(`A ${typeLabel(type)} named "${body.name}" already exists:`)
+      same.forEach(i => console.error(`  ${i.name}  ${DIM}${i._id}${RESET}`))
+      console.error('Pass --force to rename anyway, or merge instead.')
+      process.exitCode = 1
+      return
+    }
+  }
 
   await api('PUT', `${type}/${id}`, body, config)
   console.log(`${GREEN}Updated${RESET} ${type} ${id}`)
@@ -2237,7 +2314,8 @@ ${BOLD}Lists & searches${RESET}
   recent-items <type>  Recent items by type (notes|authors|works|ideas|piles)
 
 ${BOLD}Piles${RESET}
-  pile new "<name>"           Create an empty pile
+  pile new "<name>"           Create an empty pile (reports the existing one
+                              instead of duplicating it)
   pile add-work <pile> <work> Add a work to a pile (each accepts nick/ObjectId/name)
   pile rm-work  <pile> <work> Remove a work from a pile
   pile swap-work <from> <to> <work>
@@ -2284,8 +2362,8 @@ ${BOLD}Many notes at once${RESET}
 ${BOLD}Standalone create${RESET}
   new <work|idea|auth|pile> "<name>"   Create an empty entity of any type
                                        (alias for \`pile new\` when type=pile;
-                                       auth warns on an existing name unless
-                                       --force)
+                                       refuses an existing exact name unless
+                                       --force; piles cannot be duplicated)
 
 ${BOLD}Bulk export${RESET}
   export --piles "<query>"   Dump matching piles with works+notes as JSON
@@ -2295,13 +2373,19 @@ ${BOLD}Creating & editing${RESET}
   add [title]        Create a new note and open in browser
   quick <title>      Create a note without opening browser
   capture <title> [--text T] [--author N[,N]] [--work N] [--idea T[,T]] [--pile N]
-                     Create a note with metadata in one step
+                     Create a note with metadata in one step. Names are
+                     looked up first and reused on an exact match, created
+                     only when there is none; --force-create skips the
+                     lookup (same name, different thing)
   set <id> [--title T] [--text T] [--author N[,N]] [--work N] [--idea T] [--pile N]
-                     Update metadata on an existing note
+                     Update metadata on an existing note (same name
+                     lookup and --force-create as capture)
   edit <id> <field> <value>  Quick update (field: title or text)
   review <id> fast|med|slow  Rate a flip card: how soon to see it again
-  update <type> <id> --field=value [...]
-                     Update any entity's fields (auth/work/idea/pile/note)
+  update <type> <id> --field=value [...] [--force]
+                     Update any entity's fields (auth/work/idea/pile/note);
+                     a --name rename onto an existing exact name is
+                     refused unless --force
   rm <noteId> [--idea N] [--pile N] [--author N] [--work]
                      Detach an idea/pile/author/work from a note
   delete <id|nick> [--type T] [--yes]
