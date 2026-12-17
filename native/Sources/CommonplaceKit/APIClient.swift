@@ -313,6 +313,13 @@ public final class APIClient: Sendable {
         return try await performRaw(try request(path: "note", method: "POST", body: body))
     }
 
+    /// A plain Note on a PDF page (web createNoteForWorkPage).
+    public func createNoteForWorkPage(workId: String, page: Int) async throws -> Note {
+        try await performRaw(try request(
+            path: "note", method: "POST",
+            body: ["work": workId, "page": String(page)]))
+    }
+
     public func findNotes(searchString: String) async throws -> [Note] {
         try await put("note/find", body: ["searchString": searchString])
     }
@@ -496,6 +503,8 @@ public final class APIClient: Sendable {
         public var pageCount: Int?
         public var highlightCount: Int?
         public var readingPosition: PdfReadingPosition?
+        public var works: [String]?
+        public var workRecords: [PopulatedRef]?
         public var id: String { _id ?? "" }
     }
 
@@ -542,6 +551,93 @@ public final class APIClient: Sendable {
             quiet: true)
     }
 
+    public func pdf(id: String) async throws -> PdfFileItem {
+        try await get("pdf/\(id)")
+    }
+
+    public func pdfHighlights(id: String) async throws -> [PdfHighlight] {
+        try await get("pdf/\(id)/highlights")
+    }
+
+    public struct PdfHighlightCreateBody: Encodable, Sendable {
+        public var page: Int
+        public var rects: [PdfRect]
+        public var quote: String
+        public var workId: String?
+        public var kind: String?
+        public var strokes: [PdfStroke]?
+        public var noteId: String?
+        public var piece: Int?
+        public var take: String?
+
+        public init(
+            page: Int, rects: [PdfRect], quote: String, workId: String? = nil,
+            kind: String? = nil, strokes: [PdfStroke]? = nil,
+            noteId: String? = nil, piece: Int? = nil, take: String? = nil
+        ) {
+            self.page = page
+            self.rects = rects
+            self.quote = quote
+            self.workId = workId
+            self.kind = kind
+            self.strokes = strokes
+            self.noteId = noteId
+            self.piece = piece
+            self.take = take
+        }
+    }
+
+    public struct PdfHighlightCreateResult: Decodable, Sendable {
+        public var highlight: PdfHighlight?
+        public var note: NoteID?
+        public var existed: Bool?
+
+        public struct NoteID: Decodable, Sendable {
+            public var _id: String?
+        }
+    }
+
+    public func createPdfHighlight(
+        id: String, _ body: PdfHighlightCreateBody
+    ) async throws -> PdfHighlightCreateResult {
+        try await post("pdf/\(id)/highlight", body: body)
+    }
+
+    public struct PdfHighlightUpdateResult: Decodable, Sendable {
+        public var highlight: PdfHighlight?
+    }
+
+    private struct PdfHighlightStrokesBody: Encodable { var strokes: [PdfStroke] }
+    private struct PdfHighlightQuoteBody: Encodable { var quote: String }
+
+    @discardableResult
+    public func updatePdfHighlightStrokes(
+        id: String, highlightId: String, strokes: [PdfStroke]
+    ) async throws -> PdfHighlightUpdateResult {
+        try await put(
+            "pdf/\(id)/highlight/\(highlightId)",
+            body: PdfHighlightStrokesBody(strokes: strokes))
+    }
+
+    @discardableResult
+    public func updatePdfHighlightQuote(
+        id: String, highlightId: String, quote: String
+    ) async throws -> PdfHighlightUpdateResult {
+        try await put(
+            "pdf/\(id)/highlight/\(highlightId)",
+            body: PdfHighlightQuoteBody(quote: quote))
+    }
+
+    /// Deletes the anchor and, by default, its Note. Keeping the
+    /// Note is for undoing one piece of a pinned multi-mark note.
+    public func deletePdfHighlight(
+        id: String, highlightId: String, keepNote: Bool = false
+    ) async throws {
+        try await performEmpty(try request(
+            path: "pdf/\(id)/highlight/\(highlightId)", method: "DELETE",
+            query: keepNote ? ["deleteNote": "0"] : [:]))
+    }
+
     /// Raw bytes of an attached PDF file, session cookie attached
     /// (`GET /pdf/:id/file`). Errors surface (the reader shows them).
     public func pdfFileData(id: String) async throws -> Data {
@@ -581,6 +677,11 @@ public final class APIClient: Sendable {
             var data: Payload?
         }
         return (try? JSONDecoder().decode(UploadReply.self, from: respData))?.data?.newNote?.text
+    }
+
+    /// OCR text of a note's images without writing it.
+    public func ocrNoteText(noteId: String) async throws -> String {
+        try await perform(try request(path: "note/\(noteId)/ocr", method: "GET"))
     }
 
     private func uploadNoteImageData(noteId: String, data: Data, filename: String) async throws -> Data {

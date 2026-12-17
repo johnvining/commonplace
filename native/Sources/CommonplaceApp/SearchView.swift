@@ -164,7 +164,9 @@ struct FindView: View {
         }
         .navigationTitle("Find: \(query)")
         .sheet(item: $openPassage) { target in
-            PdfReaderView(pdfId: target.pdfId, page: target.page, title: target.title)
+            PdfReaderView(
+                pdfId: target.pdfId, page: target.page,
+                title: target.title, workId: target.workId)
                 .environmentObject(state)
                 #if os(macOS)
                 .frame(minWidth: 640, minHeight: 720)
@@ -558,5 +560,6 @@ struct OpenPdfTarget: Identifiable {
     var pdfId: String
     var page: Int?
     var title: String?
+    var workId: String?
     var id: String { "\(pdfId):\(page.map(String.init) ?? "resume")" }
 }

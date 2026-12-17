@@ -535,7 +535,7 @@ struct WorkDetailView: View {
                                 if let pdfId = pdf._id {
                                     openPdfTarget = OpenPdfTarget(
                                         pdfId: pdfId, page: nil,
-                                        title: pdf.filename ?? w.name)
+                                        title: pdf.filename ?? w.name, workId: workId)
                                 }
                             } label: {
                                 HStack(spacing: 8) {
@@ -593,7 +593,7 @@ struct WorkDetailView: View {
                             onOpenPdf: { anchor in
                                 openPdfTarget = OpenPdfTarget(
                                     pdfId: anchor.pdfId, page: anchor.page,
-                                    title: w.name)
+                                    title: w.name, workId: workId)
                             }
                         )
                         .id(listGeneration)
@@ -617,7 +617,9 @@ struct WorkDetailView: View {
         .listStyle(.plain)
         .listSectionSeparator(.hidden)
         .sheet(item: $openPdfTarget) { target in
-            PdfReaderView(pdfId: target.pdfId, page: target.page, title: target.title)
+            PdfReaderView(
+                pdfId: target.pdfId, page: target.page,
+                title: target.title, workId: target.workId)
                 .environmentObject(state)
                 #if os(macOS)
                 .frame(minWidth: 640, minHeight: 720)
