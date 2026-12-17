@@ -1082,7 +1082,7 @@ struct WorkDetailView: View {
                              focusTick: Binding<Int>, onTab: @escaping (Bool) -> Void) -> some View {
         PillEditor(
             placeholder: label, tint: DS.accentSoft, selected: binding,
-            load: { q in ((try? await state.client.autocompleteAuthors(q)) ?? []).compactMap { a in a._id.map { PickOption(id: $0, name: a.name ?? "", subtitle: yearsLabel(a)) } } },
+            load: { q in ((try? await state.client.autocompleteAuthors(q)) ?? []).compactMap { authorPickOption($0, query: q) } },
             onAdd: { opt in binding.wrappedValue += [opt] },
             onRemove: { opt in binding.wrappedValue.removeAll { $0.id == opt.id } },
             onCreateNew: { name in
@@ -1372,14 +1372,24 @@ struct AuthorDetailView: View {
     @State private var missing = false
     @State private var loaded = false
     @State private var error: String?
-    private enum Field: Hashable { case name, birth, death, usernames }
+    private enum Field: Hashable { case name, birth, death, usernames, synonyms }
     @FocusState private var focusedField: Field?
     @State private var confirmingDelete = false
     @State private var nick: String?
     @Environment(\.dismiss) private var dismiss
 
     private static let fieldChain = FormFocusChain<Field>(
-        order: [.name, .birth, .death, .usernames])
+        order: [.name, .birth, .death, .usernames, .synonyms])
+
+    private static func authorSecondary(_ author: Author) -> String? {
+        let parts = [
+            (author.usernames?.isEmpty == false)
+                ? usernamesDisplay(author.usernames ?? []) : nil,
+            (author.synonyms?.isEmpty == false)
+                ? "Also: \((author.synonyms ?? []).joined(separator: "; "))" : nil,
+        ].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
 
     /// Notes by this author that are not already reachable via
     /// the works section (Kit authorOnlyNotes, web rule).
@@ -1414,6 +1424,10 @@ struct AuthorDetailView: View {
                         TextField("Usernames", text: $editor.values.usernamesText)
                             .dsInput(.topLevel, focused: $focusedField, equals: .usernames)
                             .onTabKey { FormFocus.move($focusedField, chain: Self.fieldChain, backward: $0) }
+                        DSLabel(text: "Synonyms", variant: .topLevel)
+                        TextField("Other names, separated by semicolons", text: $editor.values.synonymsText)
+                            .dsInput(.topLevel, focused: $focusedField, equals: .synonyms)
+                            .onTabKey { FormFocus.move($focusedField, chain: Self.fieldChain, backward: $0) }
                         EntityEditActions(onDone: saveEdit, onCancel: { editor.cancel() })
                     } else {
                         EntityPageHeader(
@@ -1422,8 +1436,7 @@ struct AuthorDetailView: View {
                                 ? [a.birth_year.map { "b. " + formatYear($0) }, a.death_year.map { "d. " + formatYear($0) }]
                                     .compactMap { $0 }.joined(separator: " • ")
                                 : nil,
-                            secondary: (a.usernames?.isEmpty == false)
-                                ? usernamesDisplay(a.usernames ?? []) : nil,
+                            secondary: Self.authorSecondary(a),
                             nick: nick
                         ) {
                             FlowLayout(spacing: DS.Space.sm) {

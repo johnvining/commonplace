@@ -366,6 +366,7 @@ public struct Author: Codable, Sendable {
     public var _id: String?
     public var name: String?
     public var usernames: [String]?
+    public var synonyms: [String]?
     public var birth_year: Int?
     public var death_year: Int?
     public var note_count: Int?

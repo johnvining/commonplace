@@ -1236,7 +1236,7 @@ struct NoteListView: View {
                     switch bulkKind {
                     case "idea": return ((try? await state.client.autocompleteIdeas(q)) ?? []).compactMap { i in i._id.map { PickOption(id: $0, name: i.name ?? "", subtitle: yearsLabel(i)) } }
                     case "work": return ((try? await state.client.autocompleteWorks(q)) ?? []).compactMap { w in w._id.map { PickOption(id: $0, name: w.name ?? "") } }
-                    case "auth": return ((try? await state.client.autocompleteAuthors(q)) ?? []).compactMap { a in a._id.map { PickOption(id: $0, name: a.name ?? "", subtitle: yearsLabel(a)) } }
+                    case "auth": return ((try? await state.client.autocompleteAuthors(q)) ?? []).compactMap { authorPickOption($0, query: q) }
                     default: return ((try? await state.client.autocompletePiles(q)) ?? []).compactMap { p in p._id.map { PickOption(id: $0, name: p.name ?? "", subtitle: yearsLabel(p)) } }
                     }
                 },
@@ -1840,7 +1840,7 @@ struct NoteInlineEditor: View {
         field("Authors") {
             PillEditor(
                 placeholder: "Add an author…", tint: DS.accentSoft, selected: $authorOptions,
-                load: { q in ((try? await state.client.autocompleteAuthors(q)) ?? []).compactMap { a in a._id.map { PickOption(id: $0, name: a.name ?? "", subtitle: yearsLabel(a)) } } },
+                load: { q in ((try? await state.client.autocompleteAuthors(q)) ?? []).compactMap { authorPickOption($0, query: q) } },
                 onAdd: { opt in authorOptions.append(opt) },
                 onRemove: { opt in authorOptions.removeAll { $0.id == opt.id } },
                 onCreateNew: { name in createAuthorNamed(name, people: false) },
@@ -1851,7 +1851,7 @@ struct NoteInlineEditor: View {
         field("About (people)") {
             PillEditor(
                 placeholder: "Add a person this is about…", tint: DS.accentSoft, selected: $peopleOptions,
-                load: { q in ((try? await state.client.autocompleteAuthors(q)) ?? []).compactMap { a in a._id.map { PickOption(id: $0, name: a.name ?? "", subtitle: yearsLabel(a)) } } },
+                load: { q in ((try? await state.client.autocompleteAuthors(q)) ?? []).compactMap { authorPickOption($0, query: q) } },
                 onAdd: { opt in peopleOptions.append(opt) },
                 onRemove: { opt in peopleOptions.removeAll { $0.id == opt.id } },
                 onCreateNew: { name in createAuthorNamed(name, people: true) },

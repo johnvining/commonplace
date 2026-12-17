@@ -1094,6 +1094,7 @@ struct EntityBrowseRow: View {
     let icon: String
     let name: String
     var splitPilePrefix: Bool = false
+    var secondaryText: String? = nil
     var noteCount: Int? = nil
     var workCount: Int? = nil
     let pinType: String
@@ -1133,6 +1134,13 @@ struct EntityBrowseRow: View {
                     if starred { state.queueUnpin(type: pinType, id: pinId) }
                     else { state.queuePin(type: pinType, id: pinId, label: name, href: pinHref) }
                 }
+            }
+            if let secondaryText {
+                Text(secondaryText)
+                    .font(DS.ui(DS.FontSize.xs))
+                    .foregroundStyle(DS.muted)
+                    .lineLimit(1)
+                    .padding(.leading, DS.Space.xl)
             }
             if noteCount != nil || workCount != nil {
                 HStack(spacing: DS.Space.md) {
@@ -1209,6 +1217,8 @@ struct AuthorBrowseList: View {
                         } content: {
                             EntityBrowseRow(
                                 icon: "person.2", name: a.name ?? "(unnamed)",
+                                secondaryText: (a.synonyms?.isEmpty == false)
+                                    ? "Also: \((a.synonyms ?? []).joined(separator: "; "))" : nil,
                                 noteCount: a.note_count, workCount: a.work_count,
                                 pinType: "auth", pinId: a._id ?? "", pinHref: "/auth/\(a._id ?? "")")
                         }
@@ -1784,6 +1794,33 @@ struct PickOption: Identifiable, Equatable {
     var subtitle: String? = nil
     /// Small badge after the name, e.g. "AI" (web ExtraSuggestion.tag).
     var tag: String? = nil
+    /// Alternate labels that count as this same option for exact
+    /// create suppression (author synonyms).
+    var aliases: [String] = []
+
+    func isExactMatch(for text: String, caseSensitive: Bool = false) -> Bool {
+        let wanted = normalizeAuthorName(text)
+        if !wanted.isEmpty,
+           aliases.contains(where: { normalizeAuthorName($0) == wanted }) {
+            return true
+        }
+        return caseSensitive ? name == text : name.lowercased() == text.lowercased()
+    }
+}
+
+/// Author suggestion row: canonical name, years, and an "also: X"
+/// hint only when the query matched a synonym rather than the name.
+func authorPickOption(_ author: Author, query: String) -> PickOption? {
+    guard let id = author._id else { return nil }
+    let subtitleParts = [
+        yearsLabel(author),
+        matchedAuthorSynonym(author, query: query).map { "also: \($0)" },
+    ].compactMap { $0 }
+    return PickOption(
+        id: id,
+        name: author.name ?? "",
+        subtitle: subtitleParts.isEmpty ? nil : subtitleParts.joined(separator: " · "),
+        aliases: author.synonyms ?? [])
 }
 
 enum AutocompleteProfile {
@@ -2133,10 +2170,8 @@ struct TypeaheadField: View {
     }
     private var canCreate: Bool {
         guard onCreate != nil, !trimmed.isEmpty else { return false }
-        if profile.createExactMatchIsCaseSensitive {
-            return !filtered.contains { $0.name == trimmed }
-        }
-        return !filtered.contains { $0.name.lowercased() == trimmed.lowercased() }
+        let caseSensitive = profile.createExactMatchIsCaseSensitive
+        return !filtered.contains { $0.isExactMatch(for: trimmed, caseSensitive: caseSensitive) }
     }
     private var rowCount: Int { filtered.count + (canCreate ? 1 : 0) }
     private var panelVisible: Bool { engine.isOpen && rowCount > 0 }
@@ -2289,7 +2324,7 @@ struct PillEditor: View {
     }
     private var canCreate: Bool {
         onCreateNew != nil && !trimmed.isEmpty &&
-            !entries.contains { $0.name.lowercased() == trimmed.lowercased() }
+            !entries.contains { $0.isExactMatch(for: trimmed) }
     }
     private var rowCount: Int { entries.count + (canCreate ? 1 : 0) }
     private var panelVisible: Bool { engine.isOpen && rowCount > 0 }

@@ -428,7 +428,7 @@ struct QuickBarView: View {
         switch type {
         case "auth":
             return ((try? await client.autocompleteAuthors(q)) ?? [])
-                .compactMap { a in a._id.map { PickOption(id: $0, name: a.name ?? "", subtitle: yearsLabel(a)) } }
+                .compactMap { authorPickOption($0, query: q) }
         case "idea":
             return ((try? await client.autocompleteIdeas(q)) ?? [])
                 .compactMap { i in i._id.map { PickOption(id: $0, name: i.name ?? "", subtitle: yearsLabel(i)) } }

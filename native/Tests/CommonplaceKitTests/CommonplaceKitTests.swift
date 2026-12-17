@@ -1383,6 +1383,28 @@ final class EntityEditCoreTests: XCTestCase {
         XCTAssertTrue(try json(respaced.updateBody(comparedTo: saved)).isEmpty)
     }
 
+    func testAuthorSynonymsDraftAndMatching() throws {
+        XCTAssertEqual(
+            parseAuthorSynonyms(" Charles  Sanders Peirce ; C S Peirce; c   s peirce "),
+            ["Charles Sanders Peirce", "C S Peirce"])
+        XCTAssertEqual(
+            cleanAuthorSynonyms(
+                ["Charles Sanders Peirce", "C. S. Peirce", "C S Peirce"], canonicalName: "C. S. Peirce"),
+            ["Charles Sanders Peirce", "C S Peirce"])
+        let saved = AuthorDraft(name: "C. S. Peirce", synonymsText: "Charles Sanders Peirce")
+        var draft = saved
+        draft.synonymsText = "Charles Sanders Peirce; C S Peirce"
+        let body = try json(draft.updateBody(comparedTo: saved))
+        XCTAssertEqual(body["synonyms"] as? [String], ["Charles Sanders Peirce", "C S Peirce"])
+        var author = Author()
+        author.name = "C. S. Peirce"
+        author.synonyms = ["Charles Sanders Peirce"]
+        XCTAssertTrue(isExactAuthorLabel(author, text: "  charles   sanders peirce "))
+        XCTAssertEqual(matchedAuthorSynonym(author, query: "Charles San"), "Charles Sanders Peirce")
+        XCTAssertNil(matchedAuthorSynonym(author, query: "Peirce"))
+        XCTAssertTrue(authorLabelMatchesQuery("Jean-Paul Sartre", query: "paul sar"))
+    }
+
     func testAuthorOnlyNotesExcludeWorkNotes() {
         func note(_ id: String, work: String?) -> Note {
             var n = Note()

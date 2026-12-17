@@ -214,13 +214,16 @@ public struct AuthorDraft: Equatable, Sendable {
     public var birthYearText: String
     public var deathYearText: String
     public var usernamesText: String
+    public var synonymsText: String
 
     public init(name: String = "", birthYearText: String = "",
-                deathYearText: String = "", usernamesText: String = "") {
+                deathYearText: String = "", usernamesText: String = "",
+                synonymsText: String = "") {
         self.name = name
         self.birthYearText = birthYearText
         self.deathYearText = deathYearText
         self.usernamesText = usernamesText
+        self.synonymsText = synonymsText
     }
 
     public init(_ author: Author) {
@@ -228,7 +231,8 @@ public struct AuthorDraft: Equatable, Sendable {
             name: author.name ?? "",
             birthYearText: entityYearText(author.birth_year),
             deathYearText: entityYearText(author.death_year),
-            usernamesText: (author.usernames ?? []).joined(separator: ", ")
+            usernamesText: (author.usernames ?? []).joined(separator: ", "),
+            synonymsText: (author.synonyms ?? []).joined(separator: "; ")
         )
     }
 
@@ -238,6 +242,7 @@ public struct AuthorDraft: Equatable, Sendable {
         a.birth_year = parsedYear(birthYearText)
         a.death_year = parsedYear(deathYearText)
         a.usernames = parseUsernames(usernamesText)
+        a.synonyms = cleanAuthorSynonyms(parseAuthorSynonyms(synonymsText), canonicalName: name)
         return a
     }
 
@@ -250,7 +255,7 @@ public struct AuthorUpdateBody: Encodable, Sendable {
     let draft: AuthorDraft
     let saved: AuthorDraft
 
-    enum CodingKeys: String, CodingKey { case name, birth_year, death_year, usernames }
+    enum CodingKeys: String, CodingKey { case name, birth_year, death_year, usernames, synonyms }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -261,6 +266,13 @@ public struct AuthorUpdateBody: Encodable, Sendable {
                        forKey: .death_year)
         if parseUsernames(draft.usernamesText) != parseUsernames(saved.usernamesText) {
             try c.encode(parseUsernames(draft.usernamesText), forKey: .usernames)
+        }
+        let synonyms = cleanAuthorSynonyms(
+            parseAuthorSynonyms(draft.synonymsText), canonicalName: draft.name)
+        let savedSynonyms = cleanAuthorSynonyms(
+            parseAuthorSynonyms(saved.synonymsText), canonicalName: saved.name)
+        if synonyms != savedSynonyms {
+            try c.encode(synonyms, forKey: .synonyms)
         }
     }
 }
