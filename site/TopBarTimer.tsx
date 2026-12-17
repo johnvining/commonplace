@@ -19,7 +19,20 @@ export default function TopBarTimer() {
           if (!alive) return
           const t = res.data?.data?.timer
           if (t && t.key && Number.isFinite(Date.parse(t.startedAt))) {
-            setTimer({ key: t.key, kind: t.kind, label: t.label, startedAt: Date.parse(t.startedAt) })
+            const next = { key: t.key, kind: t.kind, label: t.label, startedAt: Date.parse(t.startedAt) }
+            // Keep the same object when a poll returns the same
+            // timer: a fresh identity every 5s fired the title
+            // cleanup below, flashing the page title over the
+            // elapsed tab title on the timer page (#438).
+            setTimer((prev) =>
+              prev &&
+              prev.key === next.key &&
+              prev.kind === next.kind &&
+              prev.label === next.label &&
+              prev.startedAt === next.startedAt
+                ? prev
+                : next
+            )
           } else {
             setTimer(null)
           }

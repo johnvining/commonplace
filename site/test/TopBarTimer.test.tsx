@@ -85,4 +85,57 @@ describe('TopBarTimer', () => {
     await waitFor(() => expect(screen.queryByText('Piece')).toBeNull())
     expect(document.title).toBe('Latest page')
   })
+
+  it('never flashes the page title when a timer poll returns the same timer (#438)', async () => {
+    const startedAt = new Date(Date.now() - 65_000).toISOString()
+    getRunningTimer.mockImplementation(() =>
+      Promise.resolve({
+        data: {
+          data: {
+            timer: {
+              key: 'title:Piece',
+              kind: 'reading',
+              label: 'Piece',
+              startedAt,
+            },
+          },
+        },
+      })
+    )
+
+    render(
+      <MemoryRouter>
+        <TopBarTimer />
+      </MemoryRouter>
+    )
+    expect(await screen.findByText('Piece')).toBeTruthy()
+    await waitFor(() => expect(document.title).toMatch(/^\d+:\d{2} · Commonplace$/))
+
+    // Record every tab-title assignment from here on.
+    const assigned: string[] = []
+    let current = document.title
+    Object.defineProperty(document, 'title', {
+      configurable: true,
+      get: () => current,
+      set: (v: string) => {
+        assigned.push(v)
+        current = v
+      },
+    })
+    try {
+      act(() => setPageTitle('Time'))
+      expect(document.title).toMatch(/^\d+:\d{2} · Commonplace$/)
+
+      // A poll (focus refetch takes the same path) returning the
+      // same timer must not clear the elapsed title, even briefly.
+      await act(async () => {
+        window.dispatchEvent(new Event('focus'))
+      })
+      expect(document.title).toMatch(/^\d+:\d{2} · Commonplace$/)
+      expect(assigned).not.toContain('Time')
+    } finally {
+      delete (document as any).title
+      document.title = current
+    }
+  })
 })
