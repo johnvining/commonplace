@@ -31,6 +31,11 @@ import {
 } from '../../utils/saveToken.js'
 import { highlightNoteToDelete } from '../../utils/highlightUndo.js'
 import { deleteEntity } from '../../utils/deleteEntity.js'
+import {
+  applyArticlePosition,
+  currentArticlePosition,
+  serializePosition,
+} from './articlePosition.controllers.js'
 import { outletForUrl } from '../../utils/outlet.js'
 import { guessYearFromUrl } from '../../utils/urls.js'
 
@@ -164,7 +169,7 @@ async function serialize(
 ) {
   const work = await Work.findById(article.work).select('name piles ideas authors year outlet').lean()
   const workPileIds = idStrings(work?.piles)
-  const { markdown, highlights, tts, ...rest } = article
+  const { markdown, highlights, tts, position, ...rest } = article
   const base = {
     ...rest,
     // Listening status without the on-disk cache internals; the full
@@ -225,6 +230,12 @@ async function serialize(
     ...base,
     markdown,
     highlights,
+    // Unified reading/listening position, derived lazily from
+    // legacy progress/positionSeconds when none is stored yet.
+    // Full payload only: the queue list runs on the derived
+    // `progress`/`tts.positionSeconds` and must not pay for body
+    // text conversion per row.
+    position: serializePosition(await currentArticlePosition(article)),
     workPiles: order(workPileIds, workPiles),
     workIdeas: order(idStrings(work?.ideas), workIdeas),
     workAuthors: order(idStrings(work?.authors), workAuthors),
@@ -668,11 +679,12 @@ export const reqUpdateArticle = async (req: Request) => {
     }
     await moveWorkToState(article.work, body.state)
   }
+  let progressInput: number | null = null
   if (body.progress !== undefined) {
     if (typeof body.progress !== 'number' || Number.isNaN(body.progress)) {
       throw httpError(400, 'progress must be a number 0..1')
     }
-    updates.progress = Math.min(1, Math.max(0, body.progress))
+    progressInput = Math.min(1, Math.max(0, body.progress))
   }
   if (body.markdown !== undefined) {
     if (typeof body.markdown !== 'string') {
@@ -707,9 +719,27 @@ export const reqUpdateArticle = async (req: Request) => {
     if (Number.isNaN(d.getTime())) throw httpError(400, 'publishedAt is not a valid date')
     updates.publishedAt = d
   }
-  const updated = Object.keys(updates).length
+  let updated = Object.keys(updates).length
     ? await Article.findByIdAndUpdate(article._id, updates, { new: true }).lean()
     : await Article.findById(article._id).lean()
+  if (progressInput != null && updated) {
+    // Legacy reading write (native Reader outbox, old web): apply
+    // through the unified position so listening follows reading.
+    // An echo of the current derived progress — opening the
+    // article and flushing the restored spot — is not activity
+    // and must not re-stamp over another device.
+    const current = await currentArticlePosition(updated as LeanArticle)
+    const isEcho =
+      current && !current.derived && Math.abs(current.progress - progressInput) < 0.001
+    if (!isEcho) {
+      await applyArticlePosition(updated as LeanArticle, {
+        source: 'read',
+        updatedAt: Date.now(),
+        progress: progressInput,
+      })
+      updated = await Article.findById(article._id).lean()
+    }
+  }
   if (updates.publishedAt) {
     await applyDatedYear(article.work, datedYear(null, updates.publishedAt as Date, article.url))
   }

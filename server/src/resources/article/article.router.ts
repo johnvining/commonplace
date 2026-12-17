@@ -14,6 +14,10 @@ import {
   reqUpdateArticle,
 } from './article.controllers'
 import {
+  reqGetArticlePosition,
+  reqPutArticlePosition,
+} from './articlePosition.controllers.js'
+import {
   reqGetArticleTts,
   reqGetArticleTtsAlignment,
   reqGetArticleTtsAudio,
@@ -57,6 +61,12 @@ router
   .route('/:id/tts/chunks/:index/audio')
   .get(asyncWrapper(reqGetArticleTtsChunkAudio, 200))
 router.route('/:id/tts/position').put(asyncWrapper(reqPutArticleTtsPosition, 200))
+// Unified reading/listening position: one canonical spot, latest
+// activity wins. See articlePosition.controllers.ts.
+router
+  .route('/:id/position')
+  .get(asyncWrapper(reqGetArticlePosition, 200))
+  .put(asyncWrapper(reqPutArticlePosition, 200))
 router.route('/:id/highlight').post(asyncWrapper(reqCreateHighlight, 201))
 router
   .route('/:id/highlight/:highlightId')

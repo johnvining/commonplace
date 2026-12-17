@@ -143,8 +143,9 @@ setting the key env var (below) flips new renders live.
 - Render state on the Article doc (`tts` subdoc): status
   `none|queued|rendering|ready|failed`, mock flag, model/voice,
   chars, chunks, duration, estimated cost, error, timestamps, and
-  `positionSeconds` (cross-device resume, separate from scroll
-  `progress`). Renders run async in-process; a double start cannot
+  `positionSeconds` (derived listening resume; the canonical spot
+  is the unified position below). Renders run async in-process; a
+  double start cannot
   double-bill (in-flight guard + idempotent ready check). A render
   orphaned by a server restart sits in queued/rendering until the
   next POST re-kicks it.
@@ -202,8 +203,30 @@ already send it).
 - `GET /api/article/:id/tts/chunks/:index/audio` — one chunk's
   audio, same Range/auth rules; 404 until that chunk is in
   chunkList. This is the progressive playback source.
-- `PUT /api/article/:id/tts/position` `{positionSeconds}` — save
-  resume point (clamped to duration).
+- `PUT /api/article/:id/tts/position` `{positionSeconds}` — legacy
+  listening save (clamped to duration), applied through the
+  unified position below.
+- Unified reading/listening position: one canonical spot per
+  article (`position` on the Article doc: body-plain-text
+  `charOffset` + `anchorText` + `source: read|listen` +
+  `updatedAt`), so listening then opening lands where listening
+  stopped and reading ahead then pressing play starts there.
+  `progress` and `tts.positionSeconds` are derived from it on
+  every write. `GET /api/article/:id/position` returns
+  `{position}` (also on the full article payload; derived lazily
+  from legacy progress/positionSeconds when none is stored —
+  timestamped listening outranks untimestamped progress).
+  `PUT /api/article/:id/position` reports activity:
+  `{source, updatedAt?, charOffset?, anchorText?, progress?,
+  positionSeconds?}` — send what the client knows; the server
+  converts through the alignment words (intro/image-description
+  words are non-body and never anchor). Latest stamp wins; stale
+  writes return `applied: false` with the winning position,
+  future stamps clamp to server now. Legacy `PUT /article/:id
+  {progress}` and `PUT .../tts/position` apply through the same
+  path stamped at arrival; echoes of the current derived value
+  are ignored so opening never re-stamps. No mid-session yank:
+  clients adopt on open / on play.
 
 ### Web (`site/ArticleListen.tsx`)
 
@@ -349,8 +372,8 @@ the ElevenLabs render (~2–4¢).
 - Render queue is in-process and sequential per article; no global
   concurrency limit or retry/backoff on ElevenLabs 429/5xx (a failed
   render is one Listen press to retry).
-- Listening position does not update reading `progress` or
-  auto-archive; the two positions are independent by design.
+- Listening/reading positions are unified (above); finishing
+  audio does not auto-archive.
 - Web highlight mapping can miss words around heavy markup/captions;
   unmapped words simply don't highlight. Click-seek only lands on
   mapped words.

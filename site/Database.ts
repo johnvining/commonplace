@@ -1,5 +1,8 @@
 import axios from 'axios'
 import { showToast } from './Toast'
+import type { ArticlePosition } from './articlePosition'
+
+export type { ArticlePosition }
 import { ENTITY_NOTES_PAGE_SIZE } from './constants'
 
 axios.defaults.withCredentials = true
@@ -623,6 +626,8 @@ export interface Article {
   savedAt?: string | null
   createdAt?: string | null
   progress?: number | null
+  // Unified reading/listening position (full payload only).
+  position?: ArticlePosition | null
   state?: ArticleState | string | null
   fetchStatus?: ArticleFetchStatus | null
   fetchError?: string | null
@@ -1130,6 +1135,61 @@ export async function putArticleTtsPosition(
     positionSeconds,
   })
   return ttsFromResponse(response.data)
+}
+
+// Unified reading/listening position: one canonical spot per
+// article, latest activity wins (see site/articlePosition.ts).
+// Report whichever the client knows — reading anchor + scroll
+// fraction, or listening seconds — with the activity stamp in
+// epoch ms. A stale stamp comes back applied:false with the
+// winning position; failures are silent, the local copy stands.
+export interface ArticlePositionReport {
+  source: 'read' | 'listen'
+  updatedAt: number
+  anchorText?: string
+  progress?: number
+  positionSeconds?: number
+  charOffset?: number
+}
+
+export async function getArticlePosition(
+  id: string,
+): Promise<ArticlePosition | null> {
+  const response = await axios.get(url_api + 'article/' + id + '/position', {
+    silent: true,
+  } as any)
+  const body = response.data?.data ?? response.data
+  return body?.position ?? null
+}
+
+export async function putArticlePosition(
+  id: string,
+  report: ArticlePositionReport,
+): Promise<{ position: ArticlePosition | null; applied: boolean }> {
+  const response = await axios.put(
+    url_api + 'article/' + id + '/position',
+    report,
+    { silent: true } as any,
+  )
+  const body = response.data?.data ?? response.data
+  return { position: body?.position ?? null, applied: !!body?.applied }
+}
+
+// Same write on page hide/unload, where axios cannot promise
+// delivery: fetch keepalive lets the request outlive the page.
+export function flushArticlePosition(id: string, report: ArticlePositionReport) {
+  try {
+    void fetch(url_api + 'article/' + id + '/position', {
+      method: 'PUT',
+      credentials: 'include',
+      keepalive: true,
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+      body: JSON.stringify(report),
+    }).catch(() => {})
+  } catch {}
 }
 
 // Same-origin audio URL for <audio>: the session cookie rides along

@@ -36,6 +36,11 @@ import {
   type TtsConfig,
 } from '../../utils/tts.js'
 import { resolveImageDescriptions } from '../../utils/ttsImages.js'
+import {
+  applyArticlePosition,
+  currentArticlePosition,
+  refreshDerivedPositionAfterRender,
+} from './articlePosition.controllers.js'
 
 // Listening endpoints for a saved article. Same auth as the rest of
 // the article router (session JWT cookie, or Bearer personal access
@@ -366,6 +371,14 @@ async function runRender(
         },
       }
     )
+    // Exact alignment is known now: point the derived listening
+    // seconds at the canonical reading/listening spot, so a first
+    // play after reading ahead starts where reading stopped.
+    await refreshDerivedPositionAfterRender(
+      articleId,
+      result.alignment.words,
+      result.durationSeconds
+    ).catch(() => {})
   } catch (e) {
     // Failed mid-render: chunkList already published stays, so the
     // rendered prefix remains playable and a retry reuses it.
@@ -790,6 +803,10 @@ export const reqGetArticleTtsChunkAudio = async (req: Request, res: Response) =>
   await serveAudioFile(req, res, file, contentType)
 }
 
+// Legacy listening write (playlist, native player): applied
+// through the unified position so reading follows listening. An
+// echo of the current derived seconds is not activity and does
+// not re-stamp. New clients use PUT /article/:id/position.
 export const reqPutArticleTtsPosition = async (req: Request) => {
   const article = await getArticleOr404(req.params.id)
   const position = req.body?.positionSeconds
@@ -803,15 +820,19 @@ export const reqPutArticleTtsPosition = async (req: Request) => {
     : null
   const duration = article.tts?.durationSeconds ?? rendered
   const clamped = duration ? Math.min(position, duration) : position
-  await Article.updateOne(
-    { _id: article._id },
-    {
-      $set: {
-        'tts.positionSeconds': Math.round(clamped * 1000) / 1000,
-        'tts.positionUpdatedAt': new Date(),
-      },
-    }
-  )
+  const current = await currentArticlePosition(article)
+  const isEcho =
+    current &&
+    !current.derived &&
+    current.positionSeconds != null &&
+    Math.abs(current.positionSeconds - clamped) < 0.5
+  if (!isEcho) {
+    await applyArticlePosition(article, {
+      source: 'listen',
+      updatedAt: Date.now(),
+      positionSeconds: clamped,
+    })
+  }
   const fresh = await getArticleOr404(req.params.id)
   return statusPayload(fresh, ttsConfig())
 }

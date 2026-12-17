@@ -7,6 +7,13 @@ import { findHighlightRange } from './articleHighlights'
 import { anchorKey, decideSelection } from './articleSelection'
 import type { SelectionAnchor } from './articleSelection'
 import ArticleListen from './ArticleListen'
+import {
+  findAnchorInText,
+  readLocalPosition,
+  restoreChoice,
+  topBlockAnchor,
+  writeLocalPosition,
+} from './articlePosition'
 import IdeasPillList from './IdeasPillList'
 import PilesPillList from './PilesPillList'
 import { showToast } from './Toast'
@@ -204,10 +211,25 @@ function Article(props: any) {
   const failedKeyRef = useRef<string | null>(null)
   const settleTimerRef = useRef<number | null>(null)
   const restoredRef = useRef<string | null>(null)
-  const progressRef = useRef<{ lastSent: number; lastAt: number; timer: number | null }>({
+  // Unified position bookkeeping: dirty = the reader scrolled by
+  // hand since the last report; suppressUntil covers the restore
+  // scroll and the highlight auto-scroll settling after pause, so
+  // programmatic scrolling never reports as reading activity and
+  // merely opening never re-stamps over another device.
+  const progressRef = useRef<{
+    lastSent: number
+    lastAt: number
+    timer: number | null
+    dirty: boolean
+    suppressUntil: number
+    listening: boolean
+  }>({
     lastSent: -1,
     lastAt: 0,
     timer: null,
+    dirty: false,
+    suppressUntil: 0,
+    listening: false,
   })
 
   const html = useMemo(
@@ -252,57 +274,124 @@ function Article(props: any) {
     }
   }, [html, article?.highlights])
 
-  // Restore the saved scroll position once, after the body (and its
-  // highlight marks) are in place.
+  // Restore the unified reading/listening position once, after the
+  // body (and its highlight marks) are in place: scroll the
+  // anchored paragraph into place, falling back to the progress
+  // fraction. A local copy newer than the server's (a save that
+  // never landed) wins and is pushed up with its own stamp.
+  // Restoring is not activity: saves stay suppressed while it
+  // settles, so opening never outranks a device actively
+  // reading/listening elsewhere.
   useEffect(() => {
     if (!article || restoredRef.current === id) return
     restoredRef.current = id
-    const progress = article.progress || 0
-    progressRef.current.lastSent = progress
-    if (progress > 0.01 && progress < 0.99) {
-      // No cleanup: an article state update re-runs this effect, and
-      // clearing the timer then would lose
-      // the restore, since restoredRef already blocks rescheduling.
-      window.setTimeout(() => {
-        const max = document.documentElement.scrollHeight - window.innerHeight
-        if (max > 0) window.scrollTo(0, progress * max)
-      }, 60)
+    const server = article.position ?? null
+    const local = readLocalPosition(id)
+    const choice = restoreChoice(server, local)
+    const anchorText =
+      choice === 'local' ? local?.anchorText : server?.anchorText
+    const fraction =
+      choice === 'local'
+        ? (local?.progress ?? 0)
+        : (server?.progress ?? article.progress ?? 0)
+    const state = progressRef.current
+    state.lastSent = fraction
+    state.dirty = false
+    state.suppressUntil = Date.now() + 1500
+    if (choice === 'local' && local) {
+      db.putArticlePosition(id, {
+        source: 'read',
+        updatedAt: local.updatedAt,
+        anchorText: local.anchorText,
+        progress: local.progress,
+      }).catch(() => {})
     }
+    if (!anchorText && !(fraction > 0.01 && fraction < 0.99)) return
+    // No cleanup: an article state update re-runs this effect, and
+    // clearing the timer then would lose the restore, since
+    // restoredRef already blocks rescheduling.
+    window.setTimeout(() => {
+      let restored = false
+      if (anchorText && bodyRef.current) {
+        const { segments, full } = textSegments(bodyRef.current)
+        const offset = findAnchorInText(full, anchorText, fraction)
+        const segment =
+          offset >= 0
+            ? segments.find(s => offset >= s.start && offset < s.end)
+            : undefined
+        if (segment) {
+          const range = document.createRange()
+          range.setStart(segment.node, offset - segment.start)
+          range.setEnd(segment.node, offset - segment.start)
+          const rect = range.getBoundingClientRect()
+          window.scrollTo(0, Math.max(0, window.scrollY + rect.top - 80))
+          restored = true
+        }
+      }
+      if (!restored && fraction > 0.01 && fraction < 0.99) {
+        const max = document.documentElement.scrollHeight - window.innerHeight
+        if (max > 0) window.scrollTo(0, fraction * max)
+      }
+      progressRef.current.lastSent = scrollProgress()
+      progressRef.current.dirty = false
+    }, 60)
   }, [article, id])
 
-  // Keep progress saved as the reader scrolls, throttled; flush the
-  // last position when leaving or hiding the page.
+  // Keep the unified position saved as the reader scrolls by hand,
+  // throttled; flush on leaving/hiding. The report is the paragraph
+  // at the top of the viewport plus the scroll fraction; the
+  // server resolves it to the canonical offset and derives the
+  // listening seconds, so pressing play picks up here. Scrolling
+  // while listening (highlight auto-scroll) is not reading
+  // activity and never reports.
   useEffect(() => {
     if (!article) return
-    const send = (progress: number) => {
-      progressRef.current.lastSent = progress
-      progressRef.current.lastAt = Date.now()
-      db.updateArticle(id, { progress }).catch(() => {})
+    const report = (flush = false) => {
+      const state = progressRef.current
+      const progress = scrollProgress()
+      const blocks = bodyRef.current
+        ? [...bodyRef.current.querySelectorAll(
+            'p, h1, h2, h3, h4, h5, h6, li, blockquote, pre',
+          )].map(el => ({
+            text: el.textContent || '',
+            bottom: el.getBoundingClientRect().bottom,
+          }))
+        : []
+      const anchorText = topBlockAnchor(blocks, 90)
+      const updatedAt = Date.now()
+      state.lastSent = progress
+      state.lastAt = updatedAt
+      state.dirty = false
+      writeLocalPosition(id, { anchorText, progress, updatedAt })
+      const payload = {
+        source: 'read' as const,
+        updatedAt,
+        anchorText,
+        progress,
+      }
+      if (flush) db.flushArticlePosition(id, payload)
+      else db.putArticlePosition(id, payload).catch(() => {})
     }
     const onScroll = () => {
       if (restoredRef.current !== id) return
-      const progress = scrollProgress()
       const state = progressRef.current
+      if (state.listening || Date.now() < state.suppressUntil) return
+      state.dirty = true
+      const progress = scrollProgress()
       if (Math.abs(progress - state.lastSent) < 0.01) return
       const wait = 2000 - (Date.now() - state.lastAt)
       if (wait <= 0) {
-        send(progress)
+        report()
       } else if (state.timer == null) {
         state.timer = window.setTimeout(() => {
           state.timer = null
-          const latest = scrollProgress()
-          if (Math.abs(latest - progressRef.current.lastSent) >= 0.01) {
-            send(latest)
-          }
+          if (progressRef.current.dirty) report()
         }, wait)
       }
     }
     const flush = () => {
       if (restoredRef.current !== id) return
-      const progress = scrollProgress()
-      if (Math.abs(progress - progressRef.current.lastSent) >= 0.01) {
-        send(progress)
-      }
+      if (progressRef.current.dirty) report(true)
     }
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') flush()
@@ -735,7 +824,21 @@ function Article(props: any) {
           </Link>
         ) : null}
         {article.markdown ? (
-          <ArticleListen articleId={id} bodyRef={bodyRef} />
+          <ArticleListen
+            articleId={id}
+            bodyRef={bodyRef}
+            onPlayingChange={playing => {
+              const state = progressRef.current
+              state.listening = playing
+              if (!playing) {
+                // Highlight auto-scroll settles after pause; that
+                // scroll is not reading activity.
+                state.suppressUntil = Date.now() + 1000
+                state.dirty = false
+                state.lastSent = scrollProgress()
+              }
+            }}
+          />
         ) : null}
       </div>
 
