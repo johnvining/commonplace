@@ -106,11 +106,9 @@ function RelatedNotes({ note }: { note: any }) {
         <section>
           <h2 className="related-notes-heading">Related notes</h2>
           {related.map((relatedNote: any) => (
-            <NoteResult
-              key={'related-' + relatedNote._id}
-              note={relatedNote}
-              semantic={relatedNote._semantic}
-            />
+            // No semantic badge here: every related note is a
+            // semantic match, so the "~" would say nothing.
+            <NoteResult key={'related-' + relatedNote._id} note={relatedNote} />
           ))}
         </section>
       )}
