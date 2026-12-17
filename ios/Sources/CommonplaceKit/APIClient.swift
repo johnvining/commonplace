@@ -714,9 +714,11 @@ public final class APIClient: Sendable {
         return try await get("work/\(id)/notes", query: q)
     }
 
-    public func workNotesPaged(id: String, skip: Int = 0, limit: Int = 500, reverse: Bool = false) async throws -> Paged<[Note]> {
+    public func workNotesPaged(id: String, skip: Int = 0, limit: Int = 500, reverse: Bool = false, pdf: String? = nil) async throws -> Paged<[Note]> {
         var q = ["skip": String(skip), "limit": String(limit)]
         if reverse { q["reverse"] = "1" }
+        // ?pdf=linked|unlinked: the Work page In PDF filter (#479/#480).
+        if let pdf { q["pdf"] = pdf }
         return try await getPaged("work/\(id)/notes", query: q)
     }
 

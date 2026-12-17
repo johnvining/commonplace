@@ -407,6 +407,9 @@ struct WorkDetailView: View {
     @State private var mode: WorkPageMode = .viewing
     /// Bumped to remount the shared notes list (import/upload).
     @State private var listGeneration = 0
+    /// Work page In PDF filter (#479/#480): nil = All.
+    @State private var pdfFilter: String? = nil
+    @State private var openPdfTarget: OpenPdfTarget? = nil
     @State private var missing = false
     @State private var loaded = false
     @State private var error: String?
@@ -521,6 +524,14 @@ struct WorkDetailView: View {
                     }
                     .listRowSeparator(.hidden)
                 }
+                // Attached PDFs (#479/#480): filter the notes to
+                // anchored / unanchored; chips ride the shared list.
+                if (w.pdfCount ?? 0) > 0 {
+                    Section {
+                        pdfFilterBar(w)
+                    }
+                    .listRowSeparator(.hidden)
+                }
                 // Import is standalone (web importMode): it
                 // replaces the note list until Done/Ctrl+Enter.
                 if mode == .importing {
@@ -534,12 +545,20 @@ struct WorkDetailView: View {
                                 let r = try await state.client.workNotesPaged(
                                     id: workId,
                                     skip: (page - 1) * entityNotesPageSize,
-                                    limit: entityNotesPageSize)
+                                    limit: entityNotesPageSize,
+                                    pdf: pdfFilter)
                                 return (r.value, r.total)
                             },
                             pageSize: entityNotesPageSize,
                             hideCitation: true,
-                            embedded: true
+                            embedded: true,
+                            pdfAnchors: w.pdfAnchors ?? [:],
+                            hasPdf: (w.pdfCount ?? 0) > 0,
+                            onOpenPdf: { anchor in
+                                openPdfTarget = OpenPdfTarget(
+                                    pdfId: anchor.pdfId, page: anchor.page,
+                                    title: w.name)
+                            }
                         )
                         .id(listGeneration)
                         .listRowInsets(EdgeInsets())
@@ -561,6 +580,13 @@ struct WorkDetailView: View {
         }
         .listStyle(.plain)
         .listSectionSeparator(.hidden)
+        .sheet(item: $openPdfTarget) { target in
+            PdfReaderView(pdfId: target.pdfId, page: target.page, title: target.title)
+                .environmentObject(state)
+                #if os(macOS)
+                .frame(minWidth: 640, minHeight: 720)
+                #endif
+        }
         .navigationDestination(isPresented: $showingNewNote) {
             NoteDetailView(noteId: newNoteId ?? "", editFirst: true)
         }
@@ -821,6 +847,45 @@ struct WorkDetailView: View {
     }
 
     // MARK: Subviews
+
+    /// All / In PDF (n) / Not in PDF (n) over the work's notes
+    /// (#479/#480, web .work-pdf-filter). The selected button is
+    /// square-cornered with a straight accent bar underneath.
+    private func pdfFilterBar(_ w: Work) -> some View {
+        let counts = w.pdfNoteCounts
+        let linked = counts?.linked ?? (w.pdfAnchors?.count ?? 0)
+        let unlinked = counts?.unlinked ?? max(0, (w.note_count ?? linked) - linked)
+        return HStack(spacing: 6) {
+            pdfFilterButton("All", value: nil)
+            pdfFilterButton("In PDF (\(linked))", value: "linked")
+            pdfFilterButton("Not in PDF (\(unlinked))", value: "unlinked")
+            Spacer()
+        }
+    }
+
+    private func pdfFilterButton(_ title: String, value: String?) -> some View {
+        let selected = pdfFilter == value
+        return Button {
+            pdfFilter = value
+            listGeneration += 1
+        } label: {
+            Text(title)
+                .font(DS.ui(DS.FontSize.sm, weight: selected ? .semibold : .regular))
+                .foregroundStyle(selected ? DS.accent : DS.ink)
+                .tabularDigits()
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(selected ? DS.accentSoft : Color.clear)
+                .overlay(alignment: .bottom) {
+                    if selected {
+                        Rectangle().fill(DS.accent).frame(height: 2)
+                    }
+                }
+        }
+        .buttonStyle(.plain)
+        .dsHandCursor()
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
 
     /// Citation-style title column + the web's two button rows.
     @ViewBuilder

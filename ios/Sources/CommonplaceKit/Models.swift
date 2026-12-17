@@ -394,6 +394,40 @@ public struct Work: Codable, Sendable {
     public var citation_information: String?
     public var createdAt: Date?
     public var updatedAt: Date?
+    /// Attached-PDF summary on the Work detail payload (#479/#480):
+    /// how many PDFs, each note's page anchors into them, and the
+    /// linked/total counts behind the In PDF filter. Absent on
+    /// list payloads.
+    public var pdfCount: Int?
+    public var pdfAnchors: [String: [PdfNoteAnchor]]?
+    public var pdfNoteCounts: PdfNoteCounts?
+}
+
+/// One note's anchor into an attached PDF (server
+/// buildPdfNoteAnchors): page order, one per pdf+page.
+public struct PdfNoteAnchor: Codable, Equatable, Sendable {
+    public var pdfId: String
+    public var anchorId: String
+    public var page: Int
+
+    public init(pdfId: String, anchorId: String, page: Int) {
+        self.pdfId = pdfId
+        self.anchorId = anchorId
+        self.page = page
+    }
+}
+
+public struct PdfNoteCounts: Codable, Equatable, Sendable {
+    public var total: Int
+    public var linked: Int
+    public var unlinked: Int { max(0, total - linked) }
+}
+
+/// "p. 46" / "p. 46, 112" — distinct pages ascending, even
+/// across several PDFs (web pdfChipLabel).
+public func pdfChipLabel(_ anchors: [PdfNoteAnchor]) -> String {
+    let pages = Array(Set(anchors.map(\.page))).sorted()
+    return "p. " + pages.map(String.init).joined(separator: ", ")
 }
 
 public struct Idea: Codable, Sendable {

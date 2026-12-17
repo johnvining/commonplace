@@ -401,6 +401,12 @@ struct NoteListView: View {
     /// (the home search field) own the keyboard.
     var keyboardActive: Bool = true
     var onFirstPageLoaded: (([Note]) -> Void)? = nil
+    /// Work page PDF linkage (#479/#480): anchors by note id and
+    /// whether the work has any attached PDF. Hosts without PDFs
+    /// pass nothing and rows are unchanged.
+    var pdfAnchors: [String: [PdfNoteAnchor]] = [:]
+    var hasPdf: Bool = false
+    var onOpenPdf: ((PdfNoteAnchor) -> Void)? = nil
 
     @EnvironmentObject var state: AppState
     @EnvironmentObject var router: AppRouter
@@ -731,7 +737,10 @@ struct NoteListView: View {
                     selected: selectedIds.contains(n._id ?? ""),
                     onToggle: { markChecked(idx) },
                     onShiftToggle: { markShiftChecked(idx) },
-                    onOpen: { focusedIndex = idx; open(n) }
+                    onOpen: { focusedIndex = idx; open(n) },
+                    pdfAnchors: pdfAnchors[n._id ?? ""] ?? [],
+                    hasPdf: hasPdf,
+                    onOpenPdf: onOpenPdf
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: DS.Radius.tag)
@@ -778,7 +787,10 @@ struct NoteListView: View {
                     onOpen: { focusedIndex = index; open(note) },
                     onOpenEditor: { beginInlineEdit(note, mode: $0, index: index) },
                     onOpenImage: { readerRequest = ReaderRequest(note: note, index: $0) },
-                    onDelete: { confirmingSingleDelete = note }
+                    onDelete: { confirmingSingleDelete = note },
+                    pdfAnchors: pdfAnchors[note._id ?? ""] ?? [],
+                    hasPdf: hasPdf,
+                    onOpenPdf: onOpenPdf
                 )
             }
         case .slim:
@@ -788,14 +800,21 @@ struct NoteListView: View {
                     onToggle: { markChecked(index) },
                     onShiftToggle: { markShiftChecked(index) }
                 )
-                NoteRow(note: note)
+                NoteRow(
+                    note: note,
+                    pdfAnchors: pdfAnchors[note._id ?? ""] ?? [],
+                    hasPdf: hasPdf,
+                    onOpenPdf: onOpenPdf)
             }
         case .grid:
             NoteGridRow(
                 note: note,
                 selected: selectedIds.contains(note._id ?? ""),
                 onToggle: { markChecked(index) },
-                onShiftToggle: { markShiftChecked(index) }
+                onShiftToggle: { markShiftChecked(index) },
+                pdfAnchors: pdfAnchors[note._id ?? ""] ?? [],
+                hasPdf: hasPdf,
+                onOpenPdf: onOpenPdf
             )
         case .result:
             NoteResultRow(note: note, highlight: highlight)
@@ -1292,6 +1311,9 @@ struct NoteCardView: View {
     var onOpenEditor: (NoteMode) -> Void = { _ in }
     var onOpenImage: (Int) -> Void = { _ in }
     var onDelete: () -> Void = {}
+    var pdfAnchors: [PdfNoteAnchor] = []
+    var hasPdf: Bool = false
+    var onOpenPdf: ((PdfNoteAnchor) -> Void)? = nil
     @State private var hovering = false
     @State private var linked: [Note] = []
 
@@ -1356,9 +1378,10 @@ struct NoteCardView: View {
             if Citation.isVisible(note: note, hideCitation: hideCitation) {
                 Citation(note: note, tabbable: isSelected)
             }
-            if !(note.piles ?? []).isEmpty || !(note.ideas ?? []).isEmpty
+            if hasPdf || !(note.piles ?? []).isEmpty || !(note.ideas ?? []).isEmpty
                 || !(note.people ?? []).isEmpty || !linked.isEmpty {
                 FlowLayout(spacing: 4) {
+                    PdfNoteChip(anchors: pdfAnchors, hasPdf: hasPdf, onOpen: onOpenPdf)
                     ForEach(note.piles ?? [], id: \.id) { p in
                         Tag(kind: .pile, name: p.name ?? "", action: { router.push(.pile(id: p.id)) }, tabbable: isSelected)
                     }
@@ -2128,12 +2151,15 @@ struct NoteFlowRow: View {
 /// row alone.
 struct NoteRow: View {
     let note: Note
+    var pdfAnchors: [PdfNoteAnchor] = []
+    var hasPdf: Bool = false
+    var onOpenPdf: ((PdfNoteAnchor) -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             NoteFlowText(note: note, size: DS.FontSize.md, lines: 3, sans: true)
-            if (note.ideas?.isEmpty == false) || (note.piles?.isEmpty == false) {
-                NoteTagRow(note: note, slim: true)
+            if hasPdf || (note.ideas?.isEmpty == false) || (note.piles?.isEmpty == false) {
+                NoteTagRow(note: note, slim: true, pdfAnchors: pdfAnchors, hasPdf: hasPdf, onOpenPdf: onOpenPdf)
             }
         }
         .padding(.vertical, 2)
@@ -2151,6 +2177,9 @@ struct NoteGridRow: View {
     var selected: Bool = false
     var onToggle: () -> Void = {}
     var onShiftToggle: () -> Void = {}
+    var pdfAnchors: [PdfNoteAnchor] = []
+    var hasPdf: Bool = false
+    var onOpenPdf: ((PdfNoteAnchor) -> Void)? = nil
 
     var body: some View {
         GeometryReader { geo in
@@ -2176,6 +2205,7 @@ struct NoteGridRow: View {
                     .dsLineHeight(1.6, fontSize: DS.FontSize.md)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                PdfNoteChip(anchors: pdfAnchors, hasPdf: hasPdf, onOpen: onOpenPdf)
             }
         }
         .frame(height: 28)
@@ -2194,6 +2224,9 @@ struct NoteTileView: View {
     var onToggle: () -> Void = {}
     var onShiftToggle: () -> Void = {}
     var onOpen: () -> Void = {}
+    var pdfAnchors: [PdfNoteAnchor] = []
+    var hasPdf: Bool = false
+    var onOpenPdf: ((PdfNoteAnchor) -> Void)? = nil
 
     private var hasImages: Bool { !(note.images?.isEmpty ?? true) }
 
@@ -2230,8 +2263,8 @@ struct NoteTileView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             Spacer(minLength: 0)
-            if (note.ideas?.isEmpty == false) || (note.piles?.isEmpty == false) {
-                NoteTagRow(note: note)
+            if hasPdf || (note.ideas?.isEmpty == false) || (note.piles?.isEmpty == false) {
+                NoteTagRow(note: note, pdfAnchors: pdfAnchors, hasPdf: hasPdf, onOpenPdf: onOpenPdf)
             }
             if !note.displayAuthors.isEmpty || note.work?.name != nil {
                 Citation(authors: note.displayAuthors, workTitle: note.work?.name, plain: true)

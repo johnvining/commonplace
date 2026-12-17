@@ -1017,13 +1017,60 @@ struct LinkedNick: View {
 
 /// All idea/pile tags for a note on one clipped line (web clips the
 /// row instead of counting "+N").
+/// Whether a note links into an attached PDF, on the Work page
+/// (#479/#480, web PdfNoteChip): a page chip opening the reader
+/// at the first anchor, or a faint dashed "not in PDF" so the
+/// absence is explicit. Nothing when the work has no PDF.
+struct PdfNoteChip: View {
+    var anchors: [PdfNoteAnchor] = []
+    var hasPdf: Bool = false
+    var onOpen: ((PdfNoteAnchor) -> Void)? = nil
+
+    var body: some View {
+        if hasPdf {
+            if let first = anchors.first {
+                Button { onOpen?(first) } label: {
+                    Text(pdfChipLabel(anchors))
+                        .font(DS.ui(DS.FontSize.sm))
+                        .foregroundStyle(DS.ink)
+                        .tabularDigits()
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 4)
+                                .stroke(DS.hairline, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .dsHandCursor()
+                .help("Open in PDF at this highlight")
+                .accessibilityLabel("Open in PDF, \(pdfChipLabel(anchors))")
+            } else {
+                Text("not in PDF")
+                    .font(DS.ui(DS.FontSize.sm))
+                    .foregroundStyle(DS.muted)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 4)
+                            .stroke(DS.hairline, style: StrokeStyle(lineWidth: 1, dash: [3])))
+                    .help("This note is not anchored in the attached PDF")
+            }
+        }
+    }
+}
+
 struct NoteTagRow: View {
     let note: Note
     var slim: Bool = false
+    /// Work page PDF linkage (#479/#480): chip first, as web NoteTags.
+    var pdfAnchors: [PdfNoteAnchor] = []
+    var hasPdf: Bool = false
+    var onOpenPdf: ((PdfNoteAnchor) -> Void)? = nil
 
     var body: some View {
-        // Web NoteTags order: piles, then ideas.
+        // Web NoteTags order: PDF chip, piles, then ideas.
         HStack(spacing: DS.Space.tagGap) {
+            PdfNoteChip(anchors: pdfAnchors, hasPdf: hasPdf, onOpen: onOpenPdf)
             ForEach(note.piles ?? [], id: \.id) { pile in
                 Tag(kind: .pile, name: pile.name ?? "", slim: slim)
             }
