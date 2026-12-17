@@ -61,7 +61,7 @@ Logs reading/writing time with a title, a pile (`--pile`), or both. `summary` sh
 ```bash
 cplace capture "<title>" [--text "body"] [--author "Name"] [--work "Title"] [--idea "tag1,tag2"] [--pile "pile name"]
 ```
-Creates a note and links author, work, ideas, and/or pile in one step. Author and work are resolved by autocomplete (created if not found). Multiple ideas are comma-separated. Add `--json` for machine-readable output.
+Creates a note and links author, work, ideas, and/or pile in one step. Every name is looked up first and reused on an exact match (case-insensitive); a new entity is created only when there is no exact match, so tagging an existing idea or pile never duplicates it. `--force-create` skips the lookup for a deliberate same-name-different-thing entity. Multiple ideas are comma-separated. Add `--json` for machine-readable output.
 
 ### Stats
 ```bash
@@ -73,7 +73,7 @@ Shows total counts for notes, authors, works, ideas, and piles.
 ```bash
 cplace set <id> [--author "Name"] [--work "Title"] [--idea "tag1,tag2"] [--pile "Name"] [--title "T"] [--text "T"]
 ```
-Links or creates author/work/ideas/pile on an existing note. Also updates title or text inline.
+Links author/work/ideas/pile on an existing note, with the same exact-name lookup and `--force-create` as capture. Also updates title or text inline.
 
 ### Edit a note field (simple)
 ```bash
