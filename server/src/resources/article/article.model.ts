@@ -57,6 +57,18 @@ export interface ArticleTts {
   mock?: boolean
   modelId?: string
   voiceId?: string
+  // Random per-article voice (see selectTtsVoice in utils/tts.ts):
+  // chosen at first render, then stable. authorGender/voiceBasis
+  // record why that pool was used ('male'|'female'|'unknown').
+  voiceName?: string
+  voiceAge?: number
+  authorGender?: string
+  voiceBasis?: string
+  authorAge?: number
+  ageBasis?: string
+  // Spoken intro baked into this render ("By ..., published ..."),
+  // absent on audio rendered before intros existed.
+  introText?: string
   outputFormat?: string
   chars?: number
   chunks?: number
@@ -141,6 +153,13 @@ const ttsSchema = new Schema<ArticleTts>(
     mock: Boolean,
     modelId: String,
     voiceId: String,
+    voiceName: String,
+    voiceAge: Number,
+    authorGender: String,
+    voiceBasis: String,
+    authorAge: Number,
+    ageBasis: String,
+    introText: String,
     outputFormat: String,
     chars: Number,
     chunks: Number,

@@ -9,11 +9,19 @@ import {
 } from './articlesBookmarkletSection'
 import { showToast } from './Toast'
 import { articleAudioView, audioIsPreparing } from './articleAudioStatus'
+import {
+  nextPlaylistIndex,
+  playlistItems,
+  playlistStartSeconds,
+  playlistTotalSeconds,
+} from './articlePlaylist'
 
-type Tab = 'unread' | 'archived' | 'all'
+type Tab = 'unread' | 'listen' | 'archived' | 'all'
 
 const TABS: Array<{ key: Tab; label: string }> = [
   { key: 'unread', label: 'Unread' },
+  // Unread articles with audio prepared, playable as a playlist.
+  { key: 'listen', label: 'Listen' },
   { key: 'archived', label: 'Archive' },
   { key: 'all', label: 'All' },
 ]
@@ -37,6 +45,9 @@ function metaLine(article: Article): string {
     parts.push(`${highlights} highlight${highlights === 1 ? '' : 's'}`)
   }
   if (article.state === 'archived') parts.push('archived')
+  if (article.tts?.status === 'ready' && article.tts.voiceName) {
+    parts.push(`voice ${article.tts.voiceName}`)
+  }
   return parts.join(' · ')
 }
 
@@ -120,6 +131,14 @@ function Articles(props: any) {
   const [newSaveToken, setNewSaveToken] = useState('')
   const [saveTokenBusy, setSaveTokenBusy] = useState(false)
   const [managingBookmarklet, setManagingBookmarklet] = useState(false)
+  // Listen playlist playback (tab === 'listen'): one <audio> element
+  // plays the ready articles back to back; the now-playing row is
+  // highlighted and scrolled into view as playback moves.
+  const [playingId, setPlayingId] = useState<string | null>(null)
+  const [isPlaying, setIsPlaying] = useState(false)
+  const audioRef = useRef<HTMLAudioElement | null>(null)
+  const rowRefs = useRef(new Map<string, HTMLLIElement>())
+  const lastPositionSaveRef = useRef(0)
 
   props.setPageTitle('Read later')
 
@@ -127,7 +146,10 @@ function Articles(props: any) {
     setLoading(true)
     setLoadError('')
     try {
-      const response = await db.getArticles(which)
+      const response =
+        which === 'listen'
+          ? await db.getArticles('unread', 'ready')
+          : await db.getArticles(which)
       setArticles(db.articlesFromResponse(response.data))
     } catch (error: any) {
       setLoadError(error?.response?.data?.message || 'Could not load the queue.')
@@ -145,6 +167,78 @@ function Articles(props: any) {
       prev.map(a => (a._id === id ? { ...a, tts } : a)),
     )
   }, [])
+
+  const savePlaylistPosition = useCallback(
+    (id: string, seconds: number) => {
+      db.putArticleTtsPosition(id, seconds).catch(() => {})
+      setArticles(prev =>
+        prev.map(a =>
+          a._id === id && a.tts
+            ? { ...a, tts: { ...a.tts, positionSeconds: seconds } }
+            : a,
+        ),
+      )
+    },
+    [],
+  )
+
+  const playPlaylistArticle = useCallback(
+    (article: Article) => {
+      const audio = audioRef.current
+      if (!audio) return
+      if (playingId === article._id && audio.src) {
+        if (audio.paused) void audio.play().catch(() => {})
+        else audio.pause()
+        return
+      }
+      if (playingId && playingId !== article._id && !audio.paused) {
+        savePlaylistPosition(playingId, audio.currentTime)
+      }
+      audio.src = db.articleTtsAudioUrl(article._id)
+      const start = playlistStartSeconds(article)
+      const seek = () => {
+        if (start > 0) audio.currentTime = start
+        audio.removeEventListener('loadedmetadata', seek)
+      }
+      audio.addEventListener('loadedmetadata', seek)
+      setPlayingId(article._id)
+      void audio.play().catch(() => {})
+      rowRefs.current
+        .get(article._id)
+        ?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    },
+    [playingId, savePlaylistPosition],
+  )
+
+  const onPlaylistEnded = useCallback(() => {
+    const items = playlistItems(articles)
+    const finished = items.find(a => a._id === playingId)
+    if (finished?.tts?.durationSeconds) {
+      savePlaylistPosition(finished._id, finished.tts.durationSeconds)
+    }
+    const nextIndex = nextPlaylistIndex(items, playingId)
+    if (nextIndex === -1) {
+      setIsPlaying(false)
+      return
+    }
+    playPlaylistArticle(items[nextIndex])
+  }, [articles, playingId, playPlaylistArticle, savePlaylistPosition])
+
+  // Leaving the Listen tab stops the playlist.
+  useEffect(() => {
+    if (tab !== 'listen') {
+      audioRef.current?.pause()
+      setIsPlaying(false)
+    }
+  }, [tab])
+
+  useEffect(() => {
+    if (playingId && !articles.some(a => a._id === playingId)) {
+      audioRef.current?.pause()
+      setPlayingId(null)
+      setIsPlaying(false)
+    }
+  }, [articles, playingId])
 
   // Rows with a render in flight poll until ready/failed; settled
   // rows never poll.
@@ -506,15 +600,80 @@ function Articles(props: any) {
         <p className="articles-empty">
           {tab === 'archived'
             ? 'Nothing archived yet.'
-            : 'Nothing to read. Save a URL above.'}
+            : tab === 'listen'
+              ? 'No unread articles with audio prepared yet. Prepare audio from the Unread tab.'
+              : 'Nothing to read. Save a URL above.'}
         </p>
       ) : (
-        <ul className="articles-list">
+        <>
+          {tab === 'listen' ? (
+            <div className="articles-playlist-bar">
+              <button
+                type="button"
+                className="button compact"
+                onClick={() => {
+                  const items = playlistItems(articles)
+                  const current =
+                    items.find(a => a._id === playingId) ?? items[0]
+                  if (current) playPlaylistArticle(current)
+                }}
+              >
+                {isPlaying ? 'Pause' : playingId ? 'Resume' : 'Play all'}
+              </button>
+              <span className="articles-playlist-meta">
+                {playlistItems(articles).length} article
+                {playlistItems(articles).length === 1 ? '' : 's'} with audio
+                {playlistTotalSeconds(playlistItems(articles)) > 0
+                  ? ` · ${Math.max(1, Math.round(playlistTotalSeconds(playlistItems(articles)) / 60))} min total`
+                  : ''}
+                {playingId
+                  ? ` · now playing: ${
+                      articles.find(a => a._id === playingId)?.title ?? ''
+                    }`
+                  : ''}
+              </span>
+              <audio
+                ref={audioRef}
+                preload="none"
+                onPlay={() => setIsPlaying(true)}
+                onPause={() => {
+                  setIsPlaying(false)
+                  const audio = audioRef.current
+                  if (playingId && audio && audio.currentTime > 0) {
+                    savePlaylistPosition(playingId, audio.currentTime)
+                  }
+                }}
+                onEnded={onPlaylistEnded}
+                onTimeUpdate={() => {
+                  const audio = audioRef.current
+                  if (!playingId || !audio) return
+                  const now = Date.now()
+                  if (now - lastPositionSaveRef.current > 10000) {
+                    lastPositionSaveRef.current = now
+                    savePlaylistPosition(playingId, audio.currentTime)
+                  }
+                }}
+              />
+            </div>
+          ) : null}
+          <ul className="articles-list">
           {articles.map(article => {
             const progress = Math.min(1, Math.max(0, article.progress || 0))
             const failed = article.fetchStatus === 'failed'
             return (
-              <li key={article._id} className="articles-row">
+              <li
+                key={article._id}
+                ref={el => {
+                  if (el) rowRefs.current.set(article._id, el)
+                  else rowRefs.current.delete(article._id)
+                }}
+                className={
+                  'articles-row' +
+                  (tab === 'listen' && playingId === article._id
+                    ? ' now-playing'
+                    : '')
+                }
+              >
                 <div className="articles-row-main">
                   <Link to={`/article/${article._id}`} className="articles-row-title">
                     {article.title || article.url}
@@ -552,6 +711,17 @@ function Articles(props: any) {
                   ) : null}
                 </div>
                 <div className="articles-row-actions">
+                  {tab === 'listen' ? (
+                    <button
+                      type="button"
+                      className="button compact"
+                      onClick={() => playPlaylistArticle(article)}
+                    >
+                      {playingId === article._id && isPlaying
+                        ? 'Pause'
+                        : 'Play'}
+                    </button>
+                  ) : null}
                   {article.state === 'archived' ? (
                     <button
                       type="button"
@@ -580,7 +750,8 @@ function Articles(props: any) {
               </li>
             )
           })}
-        </ul>
+          </ul>
+        </>
       )}
     </div>
   )

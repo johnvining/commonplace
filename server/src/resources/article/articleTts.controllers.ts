@@ -2,6 +2,7 @@ import { createReadStream, promises as fs } from 'fs'
 import type { Request, Response } from 'express'
 import Article from './article.model.js'
 import Work from '../work/work.model.js'
+import { Auth as Author } from '../auth/auth.model.js'
 import Pile from '../pile/pile.model.js'
 import {
   getArticleOr404,
@@ -16,6 +17,7 @@ import {
   readTtsChunkAlignment,
   readTtsChunkCache,
   renderTts,
+  selectTtsVoice,
   spokenTextForArticle,
   spokenTextWithImageDescriptions,
   type SpokenText,
@@ -26,6 +28,8 @@ import {
   ttsChunkAudioFile,
   ttsChunkAudioPath,
   ttsConfig,
+  ttsIntroText,
+  ttsVoiceName,
   writeTtsCache,
   writeTtsChunkCache,
   type TtsChunkInfo,
@@ -97,7 +101,14 @@ function statusPayload(article: LeanArticle, config: TtsConfig) {
     elevenLabsNormalize: config.elevenLabsNormalize,
     mock: tts?.mock ?? config.mock,
     modelId: tts?.modelId ?? (config.mock ? null : config.modelId),
-    voiceId: tts?.voiceId ?? (config.mock ? null : config.voiceId),
+    voiceId: tts?.voiceId ?? null,
+    voiceName: tts?.voiceName ?? ttsVoiceName(tts?.voiceId),
+    voiceAge: tts?.voiceAge ?? null,
+    authorGender: tts?.authorGender ?? null,
+    voiceBasis: tts?.voiceBasis ?? null,
+    authorAge: tts?.authorAge ?? null,
+    ageBasis: tts?.ageBasis ?? null,
+    introText: tts?.introText ?? null,
     chars: tts?.chars ?? null,
     chunks: tts?.chunks ?? null,
     chunksTotal: tts?.chunks ?? null,
@@ -126,6 +137,102 @@ function statusPayload(article: LeanArticle, config: TtsConfig) {
   }
 }
 
+// The config for one article's render: base config with this
+// article's voice, plus the spoken intro for a new render. A stored
+// voiceId (audio already generated, or a render already started)
+// always wins, so existing audio is never re-rendered just because
+// voice selection shipped, and every chunk of the article is
+// synthesized by the same person. Otherwise the voice is picked
+// now — random across articles, gender- and age-matched to the
+// first author on the work when inferable/on record, seeded by
+// article id so retries and restarts pick the same voice. Author
+// data comes from the Work's author records, falling back to the
+// extracted byline for the name.
+async function configForArticle(article: {
+  _id: unknown
+  work?: unknown
+  byline?: string | null
+  publishedAt?: Date | null
+  tts?: {
+    voiceId?: string
+    voiceName?: string
+    voiceAge?: number
+    authorGender?: string
+    voiceBasis?: string
+    authorAge?: number
+    ageBasis?: string
+    introText?: string
+  }
+}) {
+  const base = ttsConfig()
+  let authorNames: Array<string | null | undefined> = []
+  let firstAuthor: {
+    name?: string
+    birth_year?: number
+    death_year?: number
+  } | null = null
+  let workYear: number | null = null
+  let workYearSource: string | null = null
+  if (article.work) {
+    const work = await Work.findById(article.work)
+      .select('authors year yearsSource')
+      .lean()
+    workYear = work?.year ?? null
+    workYearSource = work?.yearsSource ?? null
+    const authorIds = (work?.authors ?? []).map((id) => String(id))
+    if (authorIds.length) {
+      const authors = await Author.find({ _id: { $in: authorIds } })
+        .select('name birth_year death_year')
+        .lean()
+      const byId = new Map(authors.map((a) => [String(a._id), a]))
+      const ordered = authorIds
+        .map((id) => byId.get(id))
+        .filter(Boolean) as typeof authors
+      authorNames = ordered.map((a) => a.name)
+      firstAuthor = ordered[0] ?? null
+    }
+  }
+  if (!authorNames.some(Boolean) && article.byline) {
+    authorNames = [article.byline]
+  }
+  // Intro: author + publishing date, only what is on record. The
+  // article's publishedAt wins; a work year is used only when it is
+  // not an AI-filled guess.
+  const intro = ttsIntroText({
+    authorName: firstAuthor?.name ?? authorNames.find(Boolean) ?? null,
+    publishedAt: article.publishedAt ?? null,
+    publicationYear: workYearSource === 'ai' ? null : workYear,
+  })
+  if (article.tts?.voiceId) {
+    return {
+      config: { ...base, voiceId: article.tts.voiceId },
+      voiceName: article.tts.voiceName ?? ttsVoiceName(article.tts.voiceId),
+      voiceAge: article.tts.voiceAge ?? null,
+      authorGender: article.tts.authorGender ?? null,
+      voiceBasis: article.tts.voiceBasis ?? 'stored',
+      authorAge: article.tts.authorAge ?? null,
+      ageBasis: article.tts.ageBasis ?? 'stored',
+      intro,
+    }
+  }
+  const choice = selectTtsVoice(String(article._id), authorNames, process.env, {
+    birthYear: firstAuthor?.birth_year ?? null,
+    deathYear: firstAuthor?.death_year ?? null,
+    publicationYear:
+      article.publishedAt?.getUTCFullYear() ?? workYear,
+  })
+  return {
+    config: { ...base, voiceId: choice.voiceId },
+    voiceName: choice.voiceName,
+    voiceAge: choice.voiceAge,
+    authorGender: choice.authorGender,
+    voiceBasis: choice.basis,
+    authorAge: choice.authorAge,
+    ageBasis: choice.ageBasis,
+    intro,
+  }
+}
+
 export const reqGetArticleTts = async (req: Request) => {
   const article = await getArticleOr404(req.params.id)
   return statusPayload(article, ttsConfig())
@@ -145,10 +252,11 @@ async function runRender(
 ): Promise<void> {
   if (rendering.has(articleId)) return
   rendering.add(articleId)
-  const config = ttsConfig()
   try {
     const article = await Article.findById(articleId)
     if (!article) return
+    const { config, voiceName, voiceAge, authorGender, voiceBasis, authorAge, ageBasis } =
+      await configForArticle(article)
     // Manual renders pass text with image descriptions already
     // resolved (and cached) by kickRender; auto-prepare renders
     // plain text and never calls the vision LLM.
@@ -174,6 +282,13 @@ async function runRender(
           'tts.mock': config.mock,
           'tts.modelId': config.mock ? null : config.modelId,
           'tts.voiceId': config.mock ? null : config.voiceId,
+          'tts.voiceName': config.mock ? null : voiceName,
+          'tts.voiceAge': config.mock ? null : voiceAge,
+          'tts.authorGender': authorGender,
+          'tts.voiceBasis': voiceBasis,
+          'tts.authorAge': authorAge,
+          'tts.ageBasis': ageBasis,
+          'tts.introText': spoken.introText,
           'tts.outputFormat': config.mock ? 'mock' : config.outputFormat,
           'tts.chars': text.length,
           'tts.chunks': chunks.length,
@@ -192,7 +307,12 @@ async function runRender(
     )
     const readyChunks: TtsChunkInfo[] = []
     const result = await renderTts(text, config, {
-      imageDescriptionTexts: spoken.imageDescriptionTexts,
+      // Intro words are non-body like image descriptions: marked so
+      // highlight-as-it-reads never maps them onto the article page.
+      imageDescriptionTexts: [
+        ...(spoken.introText ? [spoken.introText] : []),
+        ...spoken.imageDescriptionTexts,
+      ],
       reuseChunk: force
         ? undefined
         : (index, chunkText) =>
@@ -225,6 +345,13 @@ async function runRender(
           'tts.mock': result.mock,
           'tts.modelId': result.modelId,
           'tts.voiceId': result.voiceId,
+          'tts.voiceName': result.mock ? null : voiceName,
+          'tts.voiceAge': result.mock ? null : voiceAge,
+          'tts.authorGender': authorGender,
+          'tts.voiceBasis': voiceBasis,
+          'tts.authorAge': authorAge,
+          'tts.ageBasis': ageBasis,
+          'tts.introText': spoken.introText,
           'tts.outputFormat': result.outputFormat,
           'tts.chars': result.chars,
           'tts.chunks': result.chunks,
@@ -280,11 +407,14 @@ async function kickRender(
   manual = false
 ): Promise<boolean> {
   const article = await getArticleOr404(articleId)
-  const config = ttsConfig()
+  const { config, voiceName, voiceAge, authorGender, voiceBasis, authorAge, ageBasis, intro } =
+    await configForArticle(article)
+  let descriptions: Map<string, string> | undefined
   let spoken = spokenTextWithImageDescriptions(article)
   if (!spoken.text) return false
   if (manual && !config.mock) {
-    const { descriptions, newEntries } = await resolveImageDescriptions(
+    const { descriptions: resolved, newEntries } =
+      await resolveImageDescriptions(
       article.markdown ?? '',
       article.tts?.imageDescriptions
     )
@@ -294,30 +424,54 @@ async function kickRender(
         { $push: { 'tts.imageDescriptions': { $each: newEntries } } }
       )
     }
-    if (descriptions.size) {
-      spoken = spokenTextWithImageDescriptions(article, descriptions)
+    if (resolved.size) {
+      descriptions = resolved
+      spoken = spokenTextWithImageDescriptions(article, resolved)
     }
   }
   const cacheKey = ttsCacheKey(spoken.text, config)
+  // A ready render may carry the spoken intro (new renders) or not
+  // (audio prepared before intros existed); either key counts as
+  // ready, so neither kind is ever re-rendered on Listen/Prepare.
+  const introSpoken = intro
+    ? spokenTextWithImageDescriptions({ ...article, intro }, descriptions)
+    : null
+  const introCacheKey = introSpoken
+    ? ttsCacheKey(introSpoken.text, config)
+    : null
   const tts = article.tts
   if (
     !force &&
     tts?.status === 'ready' &&
-    tts.cacheKey === cacheKey &&
+    (tts.cacheKey === cacheKey || tts.cacheKey === introCacheKey) &&
     tts.audioFile &&
-    (await ttsCacheExists(config, String(article._id), cacheKey, tts.audioFile))
+    tts.cacheKey &&
+    (await ttsCacheExists(config, String(article._id), tts.cacheKey, tts.audioFile))
   ) {
     return false
   }
   if (!force && rendering.has(String(article._id))) {
     return false
   }
+  // New renders open with the spoken intro. The ready check above
+  // deliberately used the intro-less text, so audio prepared before
+  // intros existed stays ready and playable (playlist included) and
+  // is never re-rendered just to add the intro; only a fresh render
+  // (or an explicit force) gets one.
+  if (introSpoken) spoken = introSpoken
   await Article.updateOne(
     { _id: article._id },
     {
       $set: {
         'tts.status': 'queued',
         'tts.mock': config.mock,
+        'tts.voiceId': config.mock ? null : config.voiceId,
+        'tts.voiceName': config.mock ? null : voiceName,
+        'tts.voiceAge': config.mock ? null : voiceAge,
+        'tts.authorGender': authorGender,
+        'tts.voiceBasis': voiceBasis,
+        'tts.authorAge': authorAge,
+        'tts.ageBasis': ageBasis,
         'tts.error': null,
         'tts.requestedAt': new Date(),
       },
