@@ -410,6 +410,7 @@ struct WorkDetailView: View {
     /// Work page In PDF filter (#479/#480): nil = All.
     @State private var pdfFilter: String? = nil
     @State private var openPdfTarget: OpenPdfTarget? = nil
+    @State private var pdfs: [APIClient.PdfFileItem] = []
     @State private var missing = false
     @State private var loaded = false
     @State private var error: String?
@@ -524,10 +525,45 @@ struct WorkDetailView: View {
                     }
                     .listRowSeparator(.hidden)
                 }
-                // Attached PDFs (#479/#480): filter the notes to
-                // anchored / unanchored; chips ride the shared list.
+                // Attached PDFs (#479/#480): open one in the
+                // reader; filter the notes to anchored /
+                // unanchored; chips ride the shared list.
                 if (w.pdfCount ?? 0) > 0 {
                     Section {
+                        ForEach(pdfs) { pdf in
+                            Button {
+                                if let pdfId = pdf._id {
+                                    openPdfTarget = OpenPdfTarget(
+                                        pdfId: pdfId, page: 1,
+                                        title: pdf.filename ?? w.name)
+                                }
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "doc.text")
+                                        .font(DS.ui(13)).foregroundStyle(DS.muted)
+                                        .frame(width: 16, height: 16)
+                                    Text(pdf.filename ?? "PDF")
+                                        .font(DS.ui(DS.FontSize.md))
+                                        .foregroundStyle(DS.ink)
+                                        .lineLimit(1)
+                                    Spacer()
+                                    if let pages = pdf.pageCount {
+                                        Text("\(pages) pp.")
+                                            .font(DS.ui(12)).foregroundStyle(DS.muted)
+                                            .tabularDigits()
+                                    }
+                                    if let marks = pdf.highlightCount, marks > 0 {
+                                        Text("\(marks) highlights")
+                                            .font(DS.ui(12)).foregroundStyle(DS.muted)
+                                            .tabularDigits()
+                                    }
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .dsHandCursor()
+                            .accessibilityLabel("Open PDF \(pdf.filename ?? "")")
+                        }
                         pdfFilterBar(w)
                     }
                     .listRowSeparator(.hidden)
@@ -809,6 +845,9 @@ struct WorkDetailView: View {
             missing = false
             error = nil
             nick = await state.nick(type: "work", id: workId)
+            if (w.pdfCount ?? 0) > 0 {
+                pdfs = (try? await state.client.pdfsForWork(id: workId)) ?? []
+            }
             if !didRecordOpen {
                 didRecordOpen = true
                 // Best-effort and silent (plan §2.6).

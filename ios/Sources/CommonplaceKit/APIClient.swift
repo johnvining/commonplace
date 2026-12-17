@@ -489,6 +489,19 @@ public final class APIClient: Sendable {
         return data
     }
 
+    public struct PdfFileItem: Codable, Sendable, Identifiable {
+        public var _id: String?
+        public var filename: String?
+        public var pageCount: Int?
+        public var highlightCount: Int?
+        public var id: String { _id ?? "" }
+    }
+
+    /// PDFs attached to a work, newest first (`GET /pdf/by-work/:id`).
+    public func pdfsForWork(id: String) async throws -> [PdfFileItem] {
+        try await get("pdf/by-work/\(id)")
+    }
+
     /// Raw bytes of an attached PDF file, session cookie attached
     /// (`GET /pdf/:id/file`). Errors surface (the reader shows them).
     public func pdfFileData(id: String) async throws -> Data {
