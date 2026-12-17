@@ -317,9 +317,13 @@ interface PlayableChunk {
 export default function ArticleListen({
   articleId,
   bodyRef,
+  onPlayingChange,
 }: {
   articleId: string
   bodyRef: React.RefObject<HTMLDivElement | null>
+  // Lets the reader tell highlight auto-scroll apart from manual
+  // reading scroll, so listening never reports as reading.
+  onPlayingChange?: (playing: boolean) => void
 }) {
   const [tts, setTts] = useState<ArticleTts | null>(null)
   const [starting, setStarting] = useState(false)
@@ -340,6 +344,11 @@ export default function ArticleListen({
   const currentWordRef = useRef(-1)
   const alignmentForRef = useRef(-1)
   const lastSavedRef = useRef(0)
+  // Stamp of the last listening activity this player reported (or
+  // adopted on load). A canonical position stamped newer than this
+  // — reading ahead here or on another device — is where play
+  // picks up.
+  const lastListenStampRef = useRef(0)
   const pollRef = useRef<number | null>(null)
   const wantPlayAtRef = useRef<number | null>(null)
   const playingRef = useRef(false)
@@ -374,10 +383,20 @@ export default function ArticleListen({
     tts?.durationSeconds ?? tts?.estDurationSeconds ?? renderedSeconds
   const barActive = playing || waiting || currentTime > 0
 
+  // Listening reports go to the unified position: the server
+  // resolves seconds to the canonical body offset and derives the
+  // reading progress, so opening the article lands where listening
+  // stopped.
   const savePosition = useCallback(
     (seconds: number) => {
-      lastSavedRef.current = Date.now()
-      db.putArticleTtsPosition(articleId, seconds).catch(() => {})
+      const updatedAt = Date.now()
+      lastSavedRef.current = updatedAt
+      lastListenStampRef.current = updatedAt
+      db.putArticlePosition(articleId, {
+        source: 'listen',
+        updatedAt,
+        positionSeconds: seconds,
+      }).catch(() => {})
     },
     [articleId],
   )
@@ -530,6 +549,21 @@ export default function ArticleListen({
         if (status.positionSeconds > 0) {
           setCurrentTime(status.positionSeconds)
         }
+        // The canonical position may be newer than the derived
+        // seconds (reading ahead after the last listen save):
+        // adopt its stamp and seconds so play picks up there.
+        db.getArticlePosition(articleId)
+          .then(position => {
+            if (cancelled || !position) return
+            lastListenStampRef.current = new Date(position.updatedAt).getTime()
+            if (
+              position.positionSeconds != null &&
+              position.positionSeconds > 0
+            ) {
+              setCurrentTime(position.positionSeconds)
+            }
+          })
+          .catch(() => {})
         if (status.status === 'queued' || status.status === 'rendering') {
           poll()
         }
@@ -550,15 +584,37 @@ export default function ArticleListen({
         c => c.index === currentChunkRef.current,
       )
       if (audio && chunk && audio.currentTime > 0) {
-        db.putArticleTtsPosition(
-          articleId,
-          chunk.startSeconds + audio.currentTime,
-        ).catch(() => {})
+        db.flushArticlePosition(articleId, {
+          source: 'listen',
+          updatedAt: Date.now(),
+          positionSeconds: chunk.startSeconds + audio.currentTime,
+        })
       }
       if (bodyRef.current) unwrapCurrent(bodyRef.current)
     },
     [articleId, bodyRef],
   )
+
+  // Before starting playback, adopt a canonical position stamped
+  // newer than this player's last listening activity (read ahead
+  // in this tab or another device): play picks up where reading
+  // stopped. Returns the seconds to start at, or null to keep the
+  // current spot. Never yanks mid-playback — only called on play.
+  const freshStartSeconds = async (): Promise<number | null> => {
+    try {
+      const position = await db.getArticlePosition(articleId)
+      if (!position || position.positionSeconds == null) return null
+      const stamp = new Date(position.updatedAt).getTime()
+      if (stamp <= lastListenStampRef.current) return null
+      lastListenStampRef.current = stamp
+      const seconds = position.positionSeconds
+      const duration = ttsRef.current?.durationSeconds ?? null
+      if (duration && seconds >= duration - 5) return 0
+      return seconds
+    } catch {
+      return null
+    }
+  }
 
   const startListening = async () => {
     if (playable) {
@@ -568,9 +624,11 @@ export default function ArticleListen({
     if (rendering) {
       // Render already running (e.g. Prepare pressed on the list):
       // play as soon as the frontier passes the resume point.
+      const fresh = await freshStartSeconds()
+      const resume = fresh ?? tts?.positionSeconds ?? 0
       wantPlayAtRef.current = Math.min(
-        tts?.positionSeconds ?? 0,
-        renderedSeconds > 0 ? renderedSeconds : (tts?.positionSeconds ?? 0),
+        resume,
+        renderedSeconds > 0 ? renderedSeconds : resume,
       )
       if (renderedSeconds > wantPlayAtRef.current) {
         const at = wantPlayAtRef.current
@@ -583,8 +641,11 @@ export default function ArticleListen({
       return
     }
     setStarting(true)
+    const fresh = await freshStartSeconds()
+    const resume = fresh ?? tts?.positionSeconds ?? 0
+    const duration = tts?.durationSeconds ?? null
     wantPlayAtRef.current =
-      tts && tts.positionSeconds > 5 ? tts.positionSeconds : 0
+      resume > 5 && !(duration && resume >= duration - 5) ? resume : 0
     setWaiting(true)
     try {
       const status = await db.startArticleTts(articleId)
@@ -601,7 +662,7 @@ export default function ArticleListen({
     }
   }
 
-  const togglePlayPause = () => {
+  const togglePlayPause = async () => {
     if (waiting) {
       // Cancel the auto-resume; stay at the frontier, paused.
       wantPlayAtRef.current = null
@@ -612,6 +673,11 @@ export default function ArticleListen({
     const audio = audioRefs.current[slot]
     if (playingRef.current) {
       audio?.pause()
+      return
+    }
+    const fresh = await freshStartSeconds()
+    if (fresh != null && Math.abs(fresh - currentTime) > 5) {
+      playAt(fresh)
       return
     }
     if (audio && currentChunkRef.current != null && audio.src) {
@@ -767,7 +833,10 @@ export default function ArticleListen({
       setCurrentTime(0)
       currentChunkRef.current = null
       slotChunkRef.current = [null, null]
-      savePosition(0)
+      // Finished: the canonical spot is the end (reading reopens
+      // there, progress full). Play/playlist treat near-end as
+      // start-over, so replay still begins at the top.
+      savePosition(totalSeconds)
     }
   }
 
@@ -816,7 +885,10 @@ export default function ArticleListen({
         {playable
           ? playing
             ? 'Pause'
-            : currentTime > 0 || (tts && tts.positionSeconds > 5)
+            : currentTime > 0 ||
+                (tts &&
+                  tts.positionSeconds > 5 &&
+                  !(tts.durationSeconds && tts.positionSeconds >= tts.durationSeconds - 5))
               ? 'Resume'
               : 'Listen'
           : rendering
@@ -856,12 +928,14 @@ export default function ArticleListen({
                   playingRef.current = true
                   setPlaying(true)
                   setWaiting(false)
+                  onPlayingChange?.(true)
                 }
               }}
               onPause={() => {
                 if (slot === activeSlotRef.current && playingRef.current) {
                   playingRef.current = false
                   setPlaying(false)
+                  onPlayingChange?.(false)
                   const chunk = chunksRef.current.find(
                     c => c.index === currentChunkRef.current,
                   )

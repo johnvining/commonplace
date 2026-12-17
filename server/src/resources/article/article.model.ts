@@ -24,8 +24,8 @@ export interface ArticleHighlight {
 // and alignment live on disk in the TTS cache dir, keyed by cacheKey
 // (hash of spoken text + model + voice + format, or mock + text); this
 // subdoc is the status/record clients poll. positionSeconds is the
-// cross-device resume point, deliberately separate from scroll
-// `progress` so listening never fights reading position.
+// derived listening resume point; the canonical spot is the unified
+// `position` below, which keeps reading and listening in sync.
 export type ArticleTtsStatus = 'none' | 'queued' | 'rendering' | 'ready' | 'failed'
 
 export interface ArticleTtsChunk {
@@ -84,6 +84,20 @@ export interface ArticleTts {
   positionUpdatedAt?: Date
 }
 
+// Unified reading/listening position (see utils/articlePosition.ts):
+// one canonical spot per article, a character offset into the body
+// plain text with the anchor text there, set by whichever happened
+// last (source 'read' | 'listen'). `progress` and
+// `tts.positionSeconds` are derived from it on every write so older
+// surfaces keep working. Absent on articles last touched before
+// this existed; derived lazily from progress/positionSeconds.
+export interface ArticlePositionDoc {
+  charOffset: number
+  anchorText?: string
+  source: 'read' | 'listen'
+  updatedAt: Date
+}
+
 export interface ArticleDoc {
   _id: Types.ObjectId
   work: Types.ObjectId
@@ -97,6 +111,7 @@ export interface ArticleDoc {
   wordCount: number
   readingMinutes: number
   progress: number
+  position?: ArticlePositionDoc | null
   savedAt: Date
   publishedAt?: Date
   fetchedAt?: Date
@@ -177,6 +192,16 @@ const ttsSchema = new Schema<ArticleTts>(
   { _id: false }
 )
 
+const positionSchema = new Schema<ArticlePositionDoc>(
+  {
+    charOffset: { type: Number, required: true, min: 0 },
+    anchorText: String,
+    source: { type: String, enum: ['read', 'listen'], required: true },
+    updatedAt: { type: Date, required: true },
+  },
+  { _id: false }
+)
+
 const articleSchema = new Schema<ArticleDoc>(
   {
     work: {
@@ -196,6 +221,7 @@ const articleSchema = new Schema<ArticleDoc>(
     wordCount: { type: Number, default: 0 },
     readingMinutes: { type: Number, default: 0 },
     progress: { type: Number, default: 0, min: 0, max: 1 },
+    position: { type: positionSchema, default: null },
     savedAt: { type: Date, default: Date.now },
     publishedAt: Date,
     fetchedAt: Date,
