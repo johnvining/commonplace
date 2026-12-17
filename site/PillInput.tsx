@@ -48,6 +48,8 @@ interface Props {
 interface Entry {
   item: PillItem
   tag?: string
+  // The synthetic "create the exact typed name" row (#445).
+  create?: boolean
 }
 
 export default function PillInput(props: Props) {
@@ -62,9 +64,25 @@ export default function PillInput(props: Props) {
   const requestRef = useRef<AbortController | null>(null)
   const name = props.renderName ?? ((item: PillItem) => item.name)
 
+  // Always offer creating the exact typed name when it is not
+  // already an exact match (or already chosen), even when it is a
+  // substring of an existing name (#445: "cat" with "cats" present).
+  const trimmedQuery = query.trim()
+  const queryKey = trimmedQuery.toLowerCase()
+  const hasExact =
+    queryKey.length > 0 &&
+    [...matches, ...value, ...extraSuggestions.map((s) => s.item)].some(
+      (i) => (i.name ?? '').trim().toLowerCase() === queryKey
+    )
+  const createEntry: Entry[] =
+    trimmedQuery && !hasExact
+      ? [{ item: { name: trimmedQuery }, create: true }]
+      : []
+
   const entries: Entry[] = [
     ...matches.map((item) => ({ item })),
     ...extraSuggestions.map(({ item, tag }) => ({ item, tag })),
+    ...createEntry,
   ]
 
   useEffect(() => {
@@ -222,8 +240,8 @@ export default function PillInput(props: Props) {
                 onMouseDown={(e) => { e.preventDefault(); pick(entry) }}
                 onMouseEnter={() => setHighlighted(i)}
               >
-                {name(entry.item)}
-                {props.showYears && yearsLabel(entry.item) && (
+                {entry.create ? `Create “${entry.item.name}”` : name(entry.item)}
+                {props.showYears && !entry.create && yearsLabel(entry.item) && (
                   <span className="pill-input-years">{yearsLabel(entry.item)}</span>
                 )}
                 {entry.tag && <span className="pill-input-ai-tag">{entry.tag}</span>}

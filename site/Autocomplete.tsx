@@ -5,6 +5,31 @@ import * as constants from './constants'
 import { yearsLabel, NO_AUTOFILL } from './utils'
 import { useKeyboardShortcuts, shortcuts } from './KeyboardContext'
 
+// Bound the rendered matches so a short common prefix cannot fill
+// the screen and bury the create row (#461).
+export const MAX_VISIBLE_MATCHES = 25
+
+// Rank matches for display: exact name first, then names starting
+// with the query, then names whose last word (surname) starts with
+// it, then the rest — stable within each rank (#461).
+export function rankAutocompleteMatches(options: any[], query: string) {
+  const q = query.trim().toLowerCase()
+  if (!q) return options
+  const rank = (item: any) => {
+    const name = String(item?.name ?? '').trim().toLowerCase()
+    if (name === q) return 0
+    if (name.startsWith(q)) return 1
+    const words = name.split(/\s+/).filter(Boolean)
+    if (words.length && words[words.length - 1].startsWith(q)) return 2
+    if (words.some((w: string) => w.startsWith(q))) return 3
+    return 4
+  }
+  return options
+    .map((item, i) => ({ item, i, r: rank(item) }))
+    .sort((a, b) => a.r - b.r || a.i - b.i)
+    .map(({ item }) => item)
+}
+
 class Autocomplete extends React.Component<any, any> {
   state: any = {
     loading: true,
@@ -161,13 +186,13 @@ class Autocomplete extends React.Component<any, any> {
       .getSuggestions(this.props.apiType, query)
       .then((response: any) => {
         let options = response.data.data
-        let hasExact = false
-        for (let i = 0; i < options.length; i++) {
-          if (query == options[i].name) {
-            hasExact = true
-            break
-          }
-        }
+        // Exact means the same name, ignoring case and surrounding
+        // space; a substring of an existing name is not exact, so
+        // the create row still offers the typed name (#445).
+        const queryKey = query.toLowerCase()
+        let hasExact = options.some(
+          (o: any) => String(o?.name ?? '').trim().toLowerCase() === queryKey
+        )
         if (this.props.excludeIds) {
           options = options.filter(
             (item: any) => !this.props.excludeIds.includes(item._id)
@@ -180,7 +205,7 @@ class Autocomplete extends React.Component<any, any> {
           )
         }
         this.setState({
-          responses: options,
+          responses: rankAutocompleteMatches(options, query),
           responseIncludesExactMatch: hasExact,
         })
       })
@@ -353,7 +378,7 @@ class Autocomplete extends React.Component<any, any> {
               </div>
             ) : null}
             <ul className={this.style.ul}>
-              {responses?.map((res: any) => {
+              {responses?.slice(0, MAX_VISIBLE_MATCHES).map((res: any) => {
                 const optionId = res?._id || res?.id
                 return (
                   <li key={optionId} className={this.style.li}>
@@ -372,6 +397,14 @@ class Autocomplete extends React.Component<any, any> {
                   </li>
                 )
               })}
+              {(responses?.length ?? 0) > MAX_VISIBLE_MATCHES ? (
+                <li key="_more-li" className={this.style.li}>
+                  <div className={this.props.className + ' more-count'}>
+                    {responses.length - MAX_VISIBLE_MATCHES} more — keep
+                    typing to narrow
+                  </div>
+                </li>
+              ) : null}
               {showCreateRow ? (
                 <li key="_new-li" className={this.style.li}>
                   <button

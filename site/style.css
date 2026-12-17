@@ -4382,8 +4382,14 @@ a.grid-link > a {
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--faint);
-  padding: 10px 10px 4px;
+  padding: 6px 10px 2px;
   flex: none;
+}
+.search-bar.more-count {
+  color: var(--muted);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  font-size: var(--font-size-sm);
+  padding: 6px 10px;
 }
 .search-bar.ul {
   display: flex;
@@ -4410,7 +4416,7 @@ a.grid-link > a {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   font-size: var(--font-size-lg);
   margin: 0;
-  padding: 8px 10px;
+  padding: 6px 10px;
   text-align: left;
   white-space: nowrap;
   cursor: pointer;
