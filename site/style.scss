@@ -1457,8 +1457,18 @@ mark.search-highlight {
     padding: 0px;
     margin: 0px;
     display: flex;
-    align-items: center;
+    // Top, not center: with a two-line title the icon, badge and star
+    // sit on the first line instead of floating between the two.
+    align-items: flex-start;
     gap: 10px;
+
+    // Nudge the 15px icon and badge down to center on the first
+    // 20.3px text line. The 22px pin button already centers its
+    // star there with no offset.
+    > img,
+    .semantic-badge {
+      margin-top: 3px;
+    }
   }
 
   &.header > div,
