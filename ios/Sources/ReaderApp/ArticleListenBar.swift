@@ -66,6 +66,9 @@ struct ListenHeaderControl: View {
 /// state is the player's; the lock screen shows the same thing.
 struct ListenMiniPlayer: View {
     @ObservedObject var player: ArticleListenPlayer
+    /// Mark this moment (#482): the reader turns it into a note
+    /// with the surrounding spoken words. Nil hides the button.
+    var onMark: (() -> Void)? = nil
     @State private var scrubbing: Double?
 
     private var seekMax: Double {
@@ -139,6 +142,17 @@ struct ListenMiniPlayer: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Forward 15 seconds")
+                        if let onMark {
+                            Button { onMark() } label: {
+                                Image(systemName: "bookmark")
+                                    .font(.system(size: 16))
+                                    .foregroundStyle(RDS.ink)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(player.words.isEmpty)
+                            .opacity(player.words.isEmpty ? 0.35 : 1)
+                            .accessibilityLabel("Mark this moment")
+                        }
                     }
                 }
                 .frame(height: 38)

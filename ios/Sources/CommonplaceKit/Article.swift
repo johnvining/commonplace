@@ -667,6 +667,45 @@ public func mapTtsWordsToBody(words: [APIClient.ArticleTtsWord],
     return mapping
 }
 
+/// Words spoken within `window` seconds of `time`, for the
+/// mark-this-moment note (#482): every word that overlaps
+/// [time - window, time + window]. Contiguous by construction.
+public func listenMarkWordRange(
+    words: [APIClient.ArticleTtsWord],
+    at time: Double,
+    window: Double = 12
+) -> Range<Int>? {
+    guard !words.isEmpty else { return nil }
+    let lo = time - window
+    let hi = time + window
+    var first: Int?
+    var last: Int?
+    for (i, word) in words.enumerated() where word.end >= lo && word.start <= hi {
+        if first == nil { first = i }
+        last = i
+    }
+    guard let first, let last else { return nil }
+    return first..<(last + 1)
+}
+
+/// The body span covering a marked word range: first mapped
+/// word's start through the last mapped word's end. Unmapped
+/// words inside the span ride along; nil when none mapped.
+public func listenMarkBodyRange(
+    mapping: [HighlightRange?],
+    wordRange: Range<Int>
+) -> HighlightRange? {
+    var start: Int?
+    var end: Int?
+    for i in wordRange where i >= 0 && i < mapping.count {
+        guard let range = mapping[i] else { continue }
+        if start == nil { start = range.start }
+        end = range.end
+    }
+    guard let start, let end, end > start else { return nil }
+    return HighlightRange(start: start, end: end)
+}
+
 /// The first spoken word at or after a body character offset:
 /// where playback should resume when the reader scrolls while
 /// paused and presses play again.

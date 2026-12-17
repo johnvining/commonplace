@@ -93,7 +93,7 @@ struct ArticleReaderView: View {
             VStack(spacing: 8) {
                 highlightBar
                 if let listenPlayer {
-                    ListenMiniPlayer(player: listenPlayer)
+                    ListenMiniPlayer(player: listenPlayer, onMark: { markTimestamp() })
                         .padding(.horizontal, 12)
                 }
             }
@@ -665,6 +665,56 @@ struct ArticleReaderView: View {
         barIdleTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 15_000_000_000)
             if !Task.isCancelled, !barTouched { dismissBar() }
+        }
+    }
+
+    @State private var marking = false
+
+    /// Mark this moment (#482): a note (via the highlight path)
+    /// spanning the spoken words ±12s around the play position,
+    /// its take recording the timestamp. Playback never pauses;
+    /// no take bar opens — just the toast.
+    private func markTimestamp() {
+        guard !marking, let player = listenPlayer, let builtBody,
+              !player.words.isEmpty else { return }
+        marking = true
+        let at = player.currentTime
+        let words = player.words
+        let plain = builtBody.plain
+        Task {
+            defer { marking = false }
+            let anchor = await Task.detached(priority: .userInitiated) { () -> HighlightAnchor? in
+                guard let wordRange = listenMarkWordRange(words: words, at: at) else { return nil }
+                let mapping = mapTtsWordsToBody(words: words, bodyText: plain)
+                guard let bodyRange = listenMarkBodyRange(mapping: mapping, wordRange: wordRange)
+                else { return nil }
+                return makeSelectionAnchor(fullText: plain, range: bodyRange, overlapsMark: false)
+            }.value
+            guard let anchor else {
+                state.showToast(.error, "No spoken words to mark yet.")
+                return
+            }
+            do {
+                let result = try await state.client.createArticleHighlight(
+                    id: articleId,
+                    .init(
+                        text: anchor.text, prefix: anchor.prefix, suffix: anchor.suffix,
+                        take: "Marked at \(listenClock(at)) while listening"))
+                if let highlight = result.highlight, result.existed != true {
+                    if var current = article {
+                        let prior = (current.highlights ?? []).filter { $0._id != highlight._id }
+                        current.highlights = prior + [highlight]
+                        current.highlightCount = (current.highlightCount ?? prior.count) + 1
+                        article = current
+                        rebuild()
+                    }
+                    state.showToast(.success, "Marked \(listenClock(at)).")
+                } else {
+                    state.showToast(.success, "Already marked there.")
+                }
+            } catch {
+                // Toasted by the API error reporter.
+            }
         }
     }
 
