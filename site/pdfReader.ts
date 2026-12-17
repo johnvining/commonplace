@@ -19,19 +19,115 @@ export function positionKey(pdfId: string): string {
   return `commonplace-pdf-position:${pdfId}`
 }
 
-export function parsePosition(raw: string | null, pageCount: number): number {
-  if (!raw) return 1
+// Reading position syncs through the server so another device
+// resumes in place. This browser keeps a stamped copy in
+// localStorage: the fallback when the server write fails, and the
+// seed pushed up on first open for positions saved before sync
+// existed. Those legacy entries carry no stamp, which reads as
+// updatedAt 0 — age unknown, loses to any stamped position.
+// Latest stamp wins; the reader never polls, so a position saved
+// on another device never yanks this one mid-session — it takes
+// effect on next open.
+export interface ReadingPosition {
+  page: number
+  // Epoch milliseconds; 0 = age unknown (pre-sync local entry).
+  updatedAt: number
+}
+
+export function parseStoredPosition(
+  raw: string | null,
+  pageCount: number,
+): ReadingPosition | null {
+  if (!raw) return null
   try {
     const value = JSON.parse(raw)
     const page = typeof value === 'number' ? value : value?.page
-    return clampPage(Number(page) || 1, pageCount)
+    if (!Number.isFinite(Number(page))) return null
+    const updatedAt = Number(value?.updatedAt)
+    return {
+      page: clampPage(Number(page) || 1, pageCount),
+      updatedAt: Number.isFinite(updatedAt) && updatedAt > 0 ? updatedAt : 0,
+    }
   } catch {
-    return clampPage(Number(raw) || 1, pageCount)
+    const page = Number(raw)
+    return Number.isFinite(page) && page >= 1
+      ? { page: clampPage(page, pageCount), updatedAt: 0 }
+      : null
   }
 }
 
-export function serializePosition(page: number): string {
-  return JSON.stringify({ page: Math.max(1, Math.round(page)) })
+export function parsePosition(raw: string | null, pageCount: number): number {
+  return parseStoredPosition(raw, pageCount)?.page ?? 1
+}
+
+export function serializePosition(
+  page: number,
+  updatedAt: number = Date.now(),
+): string {
+  return JSON.stringify({
+    page: Math.max(1, Math.round(page)),
+    updatedAt,
+  })
+}
+
+// The server's copy as it arrives on the PDF record (ISO stamp).
+export interface ServerReadingPosition {
+  page: number
+  updatedAt: string | number
+}
+
+export interface ResumeChoice {
+  page: number
+  updatedAt: number
+  source: 'local' | 'server' | 'none'
+  // The local copy is the winner and the server does not have it
+  // yet (or has an older one): send it up with its own stamp.
+  pushLocal: boolean
+}
+
+export function chooseResumePosition(
+  local: ReadingPosition | null,
+  server: ServerReadingPosition | null | undefined,
+  pageCount: number,
+): ResumeChoice {
+  const serverMs = server
+    ? typeof server.updatedAt === 'number'
+      ? server.updatedAt
+      : Date.parse(server.updatedAt)
+    : NaN
+  const serverPosition: ReadingPosition | null =
+    server && Number.isFinite(Number(server.page))
+      ? {
+          page: clampPage(Number(server.page) || 1, pageCount),
+          updatedAt: Number.isFinite(serverMs) && serverMs > 0 ? serverMs : 0,
+        }
+      : null
+  if (!local && !serverPosition) {
+    return { page: 1, updatedAt: 0, source: 'none', pushLocal: false }
+  }
+  if (!serverPosition) {
+    return {
+      page: local!.page,
+      updatedAt: local!.updatedAt,
+      source: 'local',
+      // A legacy page-1 entry is not worth a write.
+      pushLocal: local!.page > 1 || local!.updatedAt > 0,
+    }
+  }
+  if (local && local.updatedAt > serverPosition.updatedAt) {
+    return {
+      page: local.page,
+      updatedAt: local.updatedAt,
+      source: 'local',
+      pushLocal: true,
+    }
+  }
+  return {
+    page: serverPosition.page,
+    updatedAt: serverPosition.updatedAt,
+    source: 'server',
+    pushLocal: false,
+  }
 }
 
 // One extracted text run with its normalized page rect (0-1).

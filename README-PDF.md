@@ -50,6 +50,13 @@ Mongo `pdfFiles` (one doc per distinct bytes per user):
   one per line of the selection. The Note holds the quote as its
   text plus take/ideas/piles, filed under the Work with
   `Note.page` set, so highlights search and embed like any note.
+- `readingPosition`: `{ page, updatedAt }` or null — where reading
+  stopped, synced across devices. Clients stamp each save with
+  their own clock; the latest stamp wins and a stale write is
+  refused (`applied: false`, winning position returned), so
+  merely opening a PDF never outranks a device actively reading
+  it. `updatedAt: 0` means age unknown (a position seeded from a
+  client's pre-sync local store) and loses to any stamped one.
 
 Uploading the same bytes again returns the existing record
 (`existed: true`) and links the Work if new. Deleting a PDF record
@@ -66,6 +73,8 @@ Note too (`?deleteNote=0` keeps the Note, removing only the mark).
 | GET | `/api/pdf/:id` | Metadata + linked Work names. |
 | PUT | `/api/pdf/:id` | `{pageCount}` — viewer reports true count. |
 | GET | `/api/pdf/:id/file` | Bytes with Range + ETag (ETag = sha256). |
+| GET | `/api/pdf/:id/position` | `{position: {page, updatedAt} \| null}`. Also on the record from `GET /api/pdf/:id`. |
+| PUT | `/api/pdf/:id/position` | `{page, updatedAt?}` — epoch ms or ISO; omitted = server now. Returns `{position, applied}`; latest stamp wins. |
 | DELETE | `/api/pdf/:id` | Record + anchors; Notes kept. |
 | GET | `/api/pdf/:id/highlights` | Anchors in page order, with Note take/ideas/piles. |
 | POST | `/api/pdf/:id/highlight` | `{page, rects, quote, color?, workId?, take?, ideaIds?, newIdeaNames?, pileIds?, newPileNames?}` — creates Note + anchor. Same passage again returns `existed: true`. |
@@ -101,7 +110,12 @@ the raw file. Pages render lazily near the viewport (canvas +
 transparent text layer, devicePixelRatio capped at 2); PDF.js
 fetches byte ranges, so page 1 does not wait for a whole book.
 Highlight overlay is optimistic: the mark shows before the server
-answers.
+answers. Reading position resumes from the server copy (latest
+stamp against this browser's stamped local copy, which is the
+fallback when a save fails and the seed pushed up on first open);
+saves are debounced and flushed on page hide, and the reader
+never polls, so a position saved on another device applies on
+next open rather than yanking this one mid-session.
 
 ## Deferred (not in this version)
 
@@ -110,7 +124,7 @@ answers.
 - Ink / freehand, underline, sticky comments
 - Export with standard `/Highlight` annotations baked into a copy,
   and import of existing PDF annotations
-- Reading position sync, highlights list/filter in the reader
+- Highlights list/filter in the reader
 - Pre-download of current-reading PDFs for offline
 
 ## Known limits

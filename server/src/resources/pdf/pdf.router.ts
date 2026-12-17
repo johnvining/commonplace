@@ -7,6 +7,7 @@ import {
   reqUpdatePdfHighlight,
   reqGetPdf,
   reqGetPdfFile,
+  reqGetPdfPosition,
   reqImportPdfHighlights,
   reqIndexPdfText,
   reqListAllPdfs,
@@ -14,6 +15,7 @@ import {
   reqListPdfsForWork,
   reqMatchWorkHighlights,
   reqUpdatePdf,
+  reqUpdatePdfPosition,
   reqUploadPdf,
 } from './pdf.controllers.js'
 import { asyncWrapper } from '../../utils/requests.js'
@@ -45,6 +47,10 @@ router
   .post(asyncWrapper(reqMatchWorkHighlights, 200))
 
 router.route('/:id/file').get(asyncWrapper(reqGetPdfFile, 200))
+router
+  .route('/:id/position')
+  .get(asyncWrapper(reqGetPdfPosition, 200))
+  .put(asyncWrapper(reqUpdatePdfPosition, 200))
 router.route('/:id/highlights').get(asyncWrapper(reqListPdfHighlights, 200))
 router
   .route('/:id/import-highlights')

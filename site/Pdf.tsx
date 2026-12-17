@@ -20,11 +20,12 @@ import {
 } from './pdfSelection'
 import type { PinPiece } from './pdfSelection'
 import {
+  chooseResumePosition,
   clampPage,
   findMatchesOnPage,
   flattenOutline,
   parsePageInput,
-  parsePosition,
+  parseStoredPosition,
   positionKey,
   serializePosition,
 } from './pdfReader'
@@ -329,6 +330,21 @@ function Pdf(props: any) {
   const textCacheRef = useRef<Map<number, SearchItem[]>>(new Map())
   const searchRunRef = useRef(0)
   const restoredRef = useRef(false)
+  // Reading position sync: the server's copy as loaded with the
+  // record, and the latest local save not yet confirmed by the
+  // server (kept across a PDF switch so its flush names its own id).
+  const serverPositionRef = useRef<PdfFileRecord['readingPosition']>(null)
+  const pendingPositionRef = useRef<{
+    id: string
+    page: number
+    updatedAt: number
+  } | null>(null)
+  const positionTimerRef = useRef(0)
+  // A programmatic jump that must not re-stamp the position
+  // (resume, zoom anchor): the scroll it causes is not reading.
+  const programmaticPageRef = useRef<{ page: number; until: number } | null>(
+    null,
+  )
   const ocrDragRef = useRef<{
     page: number
     startX: number
@@ -374,6 +390,10 @@ function Pdf(props: any) {
     let loadingTask: ReturnType<typeof pdfjs.getDocument> | null = null
     setLoading(true)
     setLoadError('')
+    // Switching PDFs in place resumes the new one too.
+    restoredRef.current = false
+    setResumedPage(0)
+    serverPositionRef.current = null
     ;(async () => {
       try {
         const [record, saved] = await Promise.all([
@@ -383,6 +403,7 @@ function Pdf(props: any) {
         if (cancelled) return
         if (!record) throw new Error('PDF not found.')
         setPdf(record)
+        serverPositionRef.current = record.readingPosition ?? null
         setHighlights(saved)
         // Range requests: PDF.js fetches pages as needed instead of
         // downloading the whole file before page 1 can render.
@@ -491,8 +512,65 @@ function Pdf(props: any) {
     return 60 + toolbar + 10
   }, [])
 
+  // Save where reading stopped: stamped copy in this browser at
+  // once, server copy debounced. A failed server write keeps the
+  // pending save for the next attempt (and the hide/unload flush);
+  // the local copy stands either way, so the position is not lost.
+  const savePosition = useCallback(
+    (page: number) => {
+      const updatedAt = Date.now()
+      try {
+        localStorage.setItem(positionKey(id), serializePosition(page, updatedAt))
+      } catch {}
+      pendingPositionRef.current = { id, page, updatedAt }
+      window.clearTimeout(positionTimerRef.current)
+      positionTimerRef.current = window.setTimeout(() => {
+        const pending = pendingPositionRef.current
+        if (!pending) return
+        db.updatePdfReadingPosition(pending.id, pending.page, pending.updatedAt)
+          .then(() => {
+            if (pendingPositionRef.current?.updatedAt === pending.updatedAt) {
+              pendingPositionRef.current = null
+            }
+          })
+          .catch(() => {})
+      }, 800)
+    },
+    [id],
+  )
+
+  // Closing or backgrounding the reader must not drop a save still
+  // inside its debounce window.
+  useEffect(() => {
+    const flush = () => {
+      const pending = pendingPositionRef.current
+      if (!pending) return
+      pendingPositionRef.current = null
+      window.clearTimeout(positionTimerRef.current)
+      db.flushPdfReadingPosition(pending.id, pending.page, pending.updatedAt)
+    }
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flush()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener('pagehide', flush)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('pagehide', flush)
+      flush()
+    }
+  }, [])
+
   const goToPage = useCallback(
-    (page: number, flashRects?: db.PdfRect[]) => {
+    (
+      page: number,
+      flashRects?: db.PdfRect[],
+      // Resuming and zoom re-anchoring move the view without
+      // reading there: they must not re-stamp the position, or
+      // merely opening the PDF would outrank a device that is
+      // actively reading it.
+      { save = true }: { save?: boolean } = {},
+    ) => {
       const target = clampPage(page, pageCountRef.current || 1)
       const element = pagesRef.current?.querySelector(
         `[data-page="${target}"]`,
@@ -503,14 +581,20 @@ function Pdf(props: any) {
         window.scrollTo({ top: Math.max(0, top), behavior: 'auto' })
       }
       setCurrentPage(target)
-      try {
-        localStorage.setItem(positionKey(id), serializePosition(target))
-      } catch {}
+      if (save) {
+        programmaticPageRef.current = null
+        savePosition(target)
+      } else {
+        programmaticPageRef.current = {
+          page: target,
+          until: Date.now() + 1500,
+        }
+      }
       if (flashRects?.length) {
         setFlash({ page: target, rects: flashRects, key: Date.now() })
       }
     },
-    [scrollOffset, id],
+    [scrollOffset, savePosition],
   )
 
   // Current page follows scroll; position is saved for resume.
@@ -541,9 +625,18 @@ function Pdf(props: any) {
         if (current !== currentPageRef.current) setCurrentPage(current)
         window.clearTimeout(saveTimer)
         saveTimer = window.setTimeout(() => {
-          try {
-            localStorage.setItem(positionKey(id), serializePosition(current))
-          } catch {}
+          // No save before resume has run, and none for the scroll
+          // a resume/zoom jump itself caused.
+          if (!restoredRef.current) return
+          const programmatic = programmaticPageRef.current
+          if (
+            programmatic &&
+            programmatic.page === current &&
+            Date.now() < programmatic.until
+          ) {
+            return
+          }
+          savePosition(current)
         }, 300)
       })
     }
@@ -553,10 +646,17 @@ function Pdf(props: any) {
       cancelAnimationFrame(frame)
       window.clearTimeout(saveTimer)
     }
-  }, [doc, id, scrollOffset])
+  }, [doc, savePosition, scrollOffset])
 
   // Resume where reading stopped — unless a page chip deep-linked
-  // here, which wins and flashes its mark.
+  // here, which wins and flashes its mark. The server copy and
+  // this browser's copy are compared by stamp, latest wins, so
+  // reading on another device resumes here; a newer local copy
+  // (including a pre-sync one the server has never seen) is
+  // pushed up with its own stamp. Resuming does not re-stamp:
+  // opening the PDF must not outrank a device actively reading it,
+  // and nothing polls, so a position saved elsewhere mid-session
+  // never yanks this reader — it applies on next open.
   useEffect(() => {
     if (!doc || cssWidth <= 0 || restoredRef.current) return
     restoredRef.current = true
@@ -571,13 +671,38 @@ function Pdf(props: any) {
       )
       return
     }
-    let saved = 1
+    let local = null
     try {
-      saved = parsePosition(localStorage.getItem(positionKey(id)), pageCount)
+      local = parseStoredPosition(
+        localStorage.getItem(positionKey(id)),
+        pageCount,
+      )
     } catch {}
-    if (saved > 1) {
-      setResumedPage(saved)
-      requestAnimationFrame(() => goToPage(saved))
+    const choice = chooseResumePosition(
+      local,
+      serverPositionRef.current,
+      pageCount,
+    )
+    if (choice.pushLocal) {
+      db.updatePdfReadingPosition(id, choice.page, choice.updatedAt).catch(
+        () => {},
+      )
+    }
+    if (choice.source !== 'none') {
+      // Keep this browser's copy in step with the winner, stamp
+      // included, so the next open compares honestly.
+      try {
+        localStorage.setItem(
+          positionKey(id),
+          serializePosition(choice.page, choice.updatedAt),
+        )
+      } catch {}
+    }
+    if (choice.page > 1) {
+      setResumedPage(choice.page)
+      requestAnimationFrame(() =>
+        goToPage(choice.page, undefined, { save: false }),
+      )
     }
   }, [doc, cssWidth, id, pageCount, goToPage, searchParams])
 
@@ -587,7 +712,7 @@ function Pdf(props: any) {
     if (anchorPageRef.current == null || cssWidth <= 0) return
     const page = anchorPageRef.current
     anchorPageRef.current = null
-    requestAnimationFrame(() => goToPage(page))
+    requestAnimationFrame(() => goToPage(page, undefined, { save: false }))
   }, [cssWidth, goToPage])
   const applyZoom = useCallback((next: number) => {
     anchorPageRef.current = currentPageRef.current
