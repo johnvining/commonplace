@@ -641,6 +641,13 @@ export interface Article {
   tts?: {
     status: ArticleTtsStatus | string
     mock: boolean
+    voiceId?: string | null
+    voiceName?: string | null
+    voiceAge?: number | null
+    authorGender?: string | null
+    authorAge?: number | null
+    ageBasis?: string | null
+    introText?: string | null
     durationSeconds?: number | null
     positionSeconds: number
     error?: string | null
@@ -702,8 +709,13 @@ export async function createArticle(url: string) {
   return axios.post(url_api + 'article', { url })
 }
 
-export async function getArticles(state: 'unread' | 'archived' | 'all' = 'unread') {
-  return axios.get(url_api + 'article', { params: { state } })
+export async function getArticles(
+  state: 'unread' | 'archived' | 'all' = 'unread',
+  audio?: 'ready',
+) {
+  return axios.get(url_api + 'article', {
+    params: audio ? { state, audio } : { state },
+  })
 }
 
 export async function getArticle(id: string) {
@@ -1018,6 +1030,13 @@ export interface ArticleTts {
   mock: boolean
   modelId?: string | null
   voiceId?: string | null
+  voiceName?: string | null
+  voiceAge?: number | null
+  authorGender?: string | null
+  voiceBasis?: string | null
+  authorAge?: number | null
+  ageBasis?: string | null
+  introText?: string | null
   chars?: number | null
   chunks?: number | null
   // Progressive playback: chunks synthesized so far (empty on legacy

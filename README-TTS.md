@@ -56,6 +56,33 @@ them (`imageDescription: true` per word plus
 six-piece re-lock rule remains as the fallback for pre-v2 payloads
 until they adopt the flag.
 
+**Random gender-matched voice + listen playlist:** each article's
+audio is generated with a voice picked at random from a male or
+female premade pool, matched to the writer's gender when it can be
+inferred from the first author on the Work (falling back to the
+byline; conservative first-name lists in `selectTtsVoice`, unknown
+authors draw from the combined pool). Age matching: when the first
+author has a birth year on record, the voice's approximate age
+matches the author's age at publication (else at death, else now),
+capped to 18-70; otherwise the age is random. All chunks of an
+article use the one persisted voice. New renders also open with a
+spoken intro naming the author and publishing date when on record
+("By ..., published ..."; year-only when only a non-AI-filled work
+year is known, omitted parts are never guessed); audio prepared
+before intros existed stays ready and playable and is never
+re-rendered just to add one. The pick is seeded by article
+id and persisted on the article (`tts.voiceId/voiceName/
+authorGender/voiceBasis`), so it is stable across replays and
+retries; audio already rendered keeps its voice and is never
+re-rendered for this. `TTS_VOICES_MALE` / `TTS_VOICES_FEMALE`
+(comma-separated ids, optionally `id:Name`) override the pools;
+setting `ELEVENLABS_VOICE_ID` pins one voice for every article.
+The queue's **Listen** tab lists only unread articles with audio
+prepared (`GET /api/article?state=unread&audio=ready`) and plays
+them back to back: Play all or per-row Play, the next article
+starts when one finishes, the now-playing row is highlighted and
+scrolled into view, and resume positions are saved per article.
+
 **Progressive playback** (Dec 15, 2026): the first chunk is small
 (~1,500 chars), later chunks ≤9,000. Each chunk is playable as soon
 as it renders, while the rest render behind playback — listening

@@ -45,6 +45,295 @@ export type ElevenLabsNormalization = 'auto' | 'on' | 'off'
 // off in prod, so nothing re-bills in the background.
 export const TTS_ALIGNMENT_VERSION = 2
 
+// Random voice per article, matched to the writer's gender when it
+// can be inferred from the byline/author names. Selection is seeded
+// by the article id, so it looks random across articles but is
+// stable for one article across replays, retries, and restarts;
+// the chosen voice is also persisted on the article (tts.voiceId /
+// voiceName / authorGender / voiceBasis) at render time. Existing
+// ready audio keeps its voice: the render path reuses the stored
+// voiceId, so shipping this never re-renders (or re-bills) audio
+// that already exists. ELEVENLABS_VOICE_ID, when set, pins one
+// voice for every article (the old behaviour, for A/B tests).
+// TTS_VOICES_MALE / TTS_VOICES_FEMALE override the pools:
+// comma-separated voice ids, optionally "id:Name:Age". Age matching:
+// when the first author on the work has a birth year on record, the
+// voice age band matches the author's age at publication (else at
+// death, else now), capped to 18-70 so deceased authors do not get
+// a centuries-old voice; with no birth year the age is random
+// (seeded, like the rest of the pick). All chunks of an article use
+// the one persisted voice — chunk renders never re-pick.
+export interface TtsVoice {
+  id: string
+  name: string
+  // Approximate perceived age of the voice, for age matching.
+  age: number
+}
+
+export const TTS_VOICES_MALE: TtsVoice[] = [
+  { id: 'bIHbv24MWmeRgasZH58o', name: 'Will', age: 25 },
+  { id: 'TX3LPaxmHKxFdv7VOQHJ', name: 'Liam', age: 25 },
+  { id: 'TxGEqnHWrfWFTfGW9XjX', name: 'Josh', age: 28 },
+  { id: 'yoZ06aMxZJJ28mfd3POQ', name: 'Sam', age: 30 },
+  { id: 'ErXwobaYiN019PkySvjV', name: 'Antoni', age: 32 },
+  { id: 'pNInz6obpgDQGcFmaJgB', name: 'Adam', age: 35 },
+  { id: 'onwK4e9ZLuTAKqWW03F9', name: 'Daniel', age: 40 },
+  { id: 'VR6AewLTigWG4xSOukaG', name: 'Arnold', age: 45 },
+  { id: 'N2lVS1w4EtoT3dr4eOWO', name: 'Callum', age: 45 },
+  { id: 'JBFqnCBsd6RMkjVDRZzb', name: 'George', age: 50 },
+  { id: 'CwhRBWXzGAHq8TQ4Fs17', name: 'Roger', age: 55 },
+  { id: 'pqHfZKP75CvOlQylNhV4', name: 'Bill', age: 65 },
+]
+
+export const TTS_VOICES_FEMALE: TtsVoice[] = [
+  { id: 'MF3mGyEYCl7XYWbV9V6O', name: 'Elli', age: 25 },
+  { id: 'jsCqWAovK2LkecY7zXl4', name: 'Freya', age: 25 },
+  { id: 'EXAVITQu4vr4xnSDxMaL', name: 'Bella', age: 28 },
+  { id: 'cgSgspJ2msm6clMCkdW9', name: 'Jessica', age: 28 },
+  { id: 'XB0fDUnXU5powFXDhCwa', name: 'Charlotte', age: 30 },
+  { id: 'pFZP5JQG7iQjIQuC4Bku', name: 'Lily', age: 30 },
+  { id: '21m00Tcm4TlvDq8ikWAM', name: 'Rachel', age: 32 },
+  { id: 'AZnzlk1XvdvUeBnXmlld', name: 'Domi', age: 35 },
+  { id: 'XrExE9yKIg1WjnnlVkGX', name: 'Matilda', age: 45 },
+  { id: 'ThT5KcBeYPX3keUQqHPh', name: 'Dorothy', age: 55 },
+  { id: 'Xb7hH8MSUJpSbSDYk0k2', name: 'Alice', age: 60 },
+]
+
+export type AuthorGender = 'male' | 'female' | 'unknown'
+
+export interface TtsVoiceChoice {
+  voiceId: string
+  voiceName: string
+  voiceAge: number | null
+  authorGender: AuthorGender
+  // Why this pool: 'author-name' | 'unknown-author' | 'pinned-env'
+  // | 'stored'.
+  basis: string
+  // Target author age the voice was matched to, and why:
+  // 'author-age-publication' | 'author-age-at-death' |
+  // 'author-age-current' | 'random-age' | 'pinned-env' | 'stored'.
+  authorAge: number | null
+  ageBasis: string
+}
+
+export interface TtsAuthorAgeInput {
+  birthYear?: number | null
+  deathYear?: number | null
+  publicationYear?: number | null
+  currentYear?: number
+}
+
+function parseVoicePool(
+  value: string | undefined,
+  fallback: TtsVoice[]
+): TtsVoice[] {
+  const voices = (value ?? '')
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean)
+    .map((entry) => {
+      const [id, name, age] = entry.split(':')
+      const parsedAge = Number(age)
+      return {
+        id: id.trim(),
+        name: name?.trim() || id.trim(),
+        age: Number.isFinite(parsedAge) && parsedAge > 0 ? parsedAge : 35,
+      }
+    })
+    .filter((v) => v.id)
+  return voices.length ? voices : fallback
+}
+
+export function ttsVoicePools(env: NodeJS.ProcessEnv = process.env) {
+  return {
+    male: parseVoicePool(env.TTS_VOICES_MALE, TTS_VOICES_MALE),
+    female: parseVoicePool(env.TTS_VOICES_FEMALE, TTS_VOICES_FEMALE),
+  }
+}
+
+// Conservative first-name lists: only names strongly gendered in
+// common English-language bylines. Anything else — initials,
+// unisex names, unlisted names — is 'unknown' and draws from the
+// combined pool rather than guessing wrong.
+const MALE_FIRST_NAMES = new Set(
+  (
+    'james john robert michael william david richard joseph thomas charles daniel matthew anthony donald mark paul steven andrew kenneth kevin brian george timothy ronald edward jeffrey ryan jacob gary nicholas eric jonathan stephen larry justin scott frank brandon benjamin samuel gregory alexander patrick jack dennis jerry tyler aaron jose adam nathan henry douglas zachary kyle noah ethan jeremy walter keith christian roger terry austin sean gerald harold bryan billy bruce gabriel logan alan juan albert willie philip randy roy eugene russell elijah louis bobby johnny bradley ernest saul norman gore truman ralph langston claude fyodor leo anton ivan marcel victor oscar bram edgar herman nathaniel theodore ezra hugh ian jared jason javier jay jeff jeremiah jerome jerrold jesse jesus jethro'
+  ).split(' ')
+)
+
+const FEMALE_FIRST_NAMES = new Set(
+  (
+    'mary patricia jennifer linda elizabeth barbara susan jessica sarah karen nancy lisa betty margaret sandra ashley kimberly emily michelle amanda melissa deborah stephanie rebecca sharon laura cynthia kathleen amy angela shirley anna brenda pamela emma nicole helen samantha katherine christine debra rachel carolyn catherine janet ruth maria olivia heather diane julie joyce victoria kelly christina lauren joan evelyn judith andrea hannah megan cheryl jacqueline martha madison teresa gloria sara janice grace julia judy theresa rose beverly denise marilyn amber danielle abigail brittany diana natalie sophia alexis lori kayla alice virginia sylvia simone doris iris muriel flannery eudora willa edith gertrude marianne adrienne audre toni maya zora nella pearl harriet louisa charlotte anne jane agatha agnes aileen aimee aisha akiko alana alba albertina alberta albina'
+  ).split(' ')
+)
+
+function firstNameOf(authorName: string): string | null {
+  let name = authorName.trim()
+  if (!name) return null
+  // "Last, First" bylines.
+  if (name.includes(',')) {
+    const after = name.split(',').slice(1).join(' ').trim()
+    if (after) name = after
+  }
+  name = name.replace(/^(by|dr\.?|prof\.?|mr\.?|mrs\.?|ms\.?|miss)\s+/i, '')
+  const token = name.split(/[\s.]+/).filter(Boolean)[0]
+  if (!token || token.length < 2) return null
+  return token
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z'-]/g, '')
+}
+
+export function inferAuthorGender(
+  authorNames: Array<string | null | undefined>
+): { gender: AuthorGender; basis: string } {
+  // First author on the work decides; a byline's first name likewise.
+  for (const authorName of authorNames) {
+    if (!authorName) continue
+    const firstPart = authorName.split(/\s+(?:and|&)\s+/i)[0]
+    const first = firstNameOf(firstPart)
+    if (!first) continue
+    if (MALE_FIRST_NAMES.has(first)) {
+      return { gender: 'male', basis: 'author-name' }
+    }
+    if (FEMALE_FIRST_NAMES.has(first)) {
+      return { gender: 'female', basis: 'author-name' }
+    }
+    return { gender: 'unknown', basis: 'unknown-author' }
+  }
+  return { gender: 'unknown', basis: 'unknown-author' }
+}
+
+// Target voice age for an author, or null for a random age.
+export function authorTargetAge(
+  input: TtsAuthorAgeInput
+): { age: number; basis: string } | null {
+  const birth = input.birthYear
+  if (!birth || !Number.isFinite(birth) || birth < 1) return null
+  const currentYear = input.currentYear ?? new Date().getFullYear()
+  const death = input.deathYear && input.deathYear >= birth ? input.deathYear : null
+  const published = input.publicationYear
+  let referenceYear: number
+  let basis: string
+  if (
+    published &&
+    published >= birth &&
+    published <= currentYear &&
+    (!death || published <= death)
+  ) {
+    referenceYear = published
+    basis = 'author-age-publication'
+  } else if (death) {
+    referenceYear = death
+    basis = 'author-age-at-death'
+  } else {
+    referenceYear = currentYear
+    basis = 'author-age-current'
+  }
+  const age = Math.min(70, Math.max(18, referenceYear - birth))
+  return { age, basis }
+}
+
+// Pick the voice for one article. `seed` is the article id: the
+// hash makes the pick look random across articles while staying
+// identical for the same article on every call.
+export function selectTtsVoice(
+  seed: string,
+  authorNames: Array<string | null | undefined>,
+  env: NodeJS.ProcessEnv = process.env,
+  ageInput: TtsAuthorAgeInput = {}
+): TtsVoiceChoice {
+  const { gender, basis } = inferAuthorGender(authorNames)
+  const target = authorTargetAge(ageInput)
+  const pinned = env.ELEVENLABS_VOICE_ID?.trim()
+  if (pinned) {
+    const pools = ttsVoicePools(env)
+    const known = [...pools.male, ...pools.female].find((v) => v.id === pinned)
+    return {
+      voiceId: pinned,
+      voiceName: known?.name ?? pinned,
+      voiceAge: known?.age ?? null,
+      authorGender: gender,
+      basis: 'pinned-env',
+      authorAge: target?.age ?? null,
+      ageBasis: 'pinned-env',
+    }
+  }
+  const pools = ttsVoicePools(env)
+  const pool =
+    gender === 'male'
+      ? pools.male
+      : gender === 'female'
+        ? pools.female
+        : [...pools.male, ...pools.female]
+  const hash = createHash('sha256').update(`tts-voice:${seed}`).digest()
+  // With a target age, pick (seeded) among the closest-aged voices
+  // in the pool; without one, any voice in the pool — random age.
+  const candidates = target
+    ? [...pool]
+        .sort(
+          (a, b) =>
+            Math.abs(a.age - target.age) - Math.abs(b.age - target.age)
+        )
+        .slice(0, Math.min(3, pool.length))
+    : pool
+  const voice = candidates[hash.readUInt32BE(0) % candidates.length]
+  return {
+    voiceId: voice.id,
+    voiceName: voice.name,
+    voiceAge: voice.age,
+    authorGender: gender,
+    basis,
+    authorAge: target?.age ?? null,
+    ageBasis: target?.basis ?? 'random-age',
+  }
+}
+
+// Spoken intro for newly generated audio: author and publishing
+// date, only what is on record — never a guessed date. Year-only
+// when only a year is known. Returns null when neither is known.
+export function ttsIntroText(input: {
+  authorName?: string | null
+  publishedAt?: Date | string | null
+  publicationYear?: number | null
+}): string | null {
+  const author = input.authorName
+    ?.trim()
+    .replace(/^by\s+/i, '')
+    .replace(/[.,;:]+$/, '')
+  const authorPart =
+    author && author.length <= 80 ? `By ${author}` : null
+  let datePart: string | null = null
+  const published = input.publishedAt ? new Date(input.publishedAt) : null
+  if (published && !Number.isNaN(published.getTime())) {
+    const month = published.toLocaleString('en-US', {
+      month: 'long',
+      timeZone: 'UTC',
+    })
+    datePart = `published ${month} ${published.getUTCDate()}, ${published.getUTCFullYear()}`
+  } else if (
+    input.publicationYear &&
+    input.publicationYear >= 1000 &&
+    input.publicationYear <= 2100
+  ) {
+    datePart = `published in ${input.publicationYear}`
+  }
+  if (authorPart && datePart) return `${authorPart}, ${datePart}.`
+  if (authorPart) return `${authorPart}.`
+  if (datePart) return `${datePart[0].toUpperCase()}${datePart.slice(1)}.`
+  return null
+}
+
+export function ttsVoiceName(
+  voiceId: string | null | undefined,
+  env: NodeJS.ProcessEnv = process.env
+): string | null {
+  if (!voiceId) return null
+  const pools = ttsVoicePools(env)
+  return [...pools.male, ...pools.female].find((v) => v.id === voiceId)?.name ?? null
+}
+
 export interface TtsConfig {
   apiKey: string | null
   voiceId: string
@@ -425,12 +714,20 @@ export function imageDescriptionsEnabled(
 export interface SpokenText {
   text: string
   imageDescriptionTexts: string[]
+  // Normalized spoken intro ("By ..., published ..."), when one was
+  // supplied. It leads the text and is not article body: renderTts
+  // marks its words non-body (same flag as image descriptions) so
+  // highlight-as-it-reads never tries to map them onto the page.
+  introText: string | null
 }
 
 export function spokenTextWithImageDescriptions(
   article: {
     title?: string | null
     markdown?: string | null
+    // Spoken intro for new renders (see ttsIntroText); omit for
+    // cache checks against audio rendered before intros existed.
+    intro?: string | null
   },
   descriptions?: Map<string, string>
 ): SpokenText {
@@ -444,9 +741,12 @@ export function spokenTextWithImageDescriptions(
     paragraphs[0]?.toLowerCase().replace(/[^a-z0-9 ]/g, '') ===
       title.toLowerCase().replace(/[^a-z0-9 ]/g, '')
   const titlePart = title && !titleInBody ? [title] : []
-  const parts: Array<{ text: string; image: boolean }> = titlePart.map(
-    (text) => ({ text, image: false })
-  )
+  const parts: Array<{ text: string; image: boolean; intro?: boolean }> = [
+    ...(article.intro?.trim()
+      ? [{ text: article.intro.trim(), image: false, intro: true }]
+      : []),
+    ...titlePart.map((text) => ({ text, image: false })),
+  ]
   let inserted = false
   if (descriptions?.size) {
     const images = extractArticleImages(markdown)
@@ -477,13 +777,18 @@ export function spokenTextWithImageDescriptions(
   // the joined text (no rule crosses a paragraph break) and it
   // keeps each description paragraph identifiable after expansion.
   const normalized = parts
-    .map((part) => ({ text: normalizeForSpeech(part.text), image: part.image }))
+    .map((part) => ({
+      text: normalizeForSpeech(part.text),
+      image: part.image,
+      intro: part.intro ?? false,
+    }))
     .filter((part) => part.text)
   return {
     text: normalized.map((part) => part.text).join('\n\n'),
     imageDescriptionTexts: normalized
       .filter((part) => part.image)
       .map((part) => part.text),
+    introText: normalized.find((part) => part.intro)?.text ?? null,
   }
 }
 

@@ -14,6 +14,12 @@ import {
   MAX_TTS_IMAGES,
   chunkTextForSpeech,
   elevenLabsNormalization,
+  authorTargetAge,
+  inferAuthorGender,
+  selectTtsVoice,
+  ttsIntroText,
+  TTS_VOICES_FEMALE,
+  TTS_VOICES_MALE,
   elevenLabsRequestBody,
   imageDescriptionRanges,
   spokenTextWithImageDescriptions,
@@ -636,5 +642,137 @@ describe('ElevenLabs normalization mode', () => {
         .apply_text_normalization
     ).toBe('auto')
     expect(ttsCacheKey('hello', off)).not.toBe(ttsCacheKey('hello', auto))
+  })
+})
+
+
+describe('random gender-matched voice', () => {
+  it('infers gender from author first names, unknown otherwise', () => {
+    expect(inferAuthorGender(['John Smith'])).toEqual({
+      gender: 'male',
+      basis: 'author-name',
+    })
+    expect(inferAuthorGender(['Smith, Jane'])).toEqual({
+      gender: 'female',
+      basis: 'author-name',
+    })
+    expect(inferAuthorGender(['J. Smith']).gender).toBe('unknown')
+    expect(inferAuthorGender([]).gender).toBe('unknown')
+    // First author on the work decides.
+    expect(inferAuthorGender(['John Smith', 'Jane Doe']).gender).toBe('male')
+    expect(inferAuthorGender(['Jane Doe', 'John Smith']).gender).toBe('female')
+  })
+
+  it('picks from the matching pool, stable per article seed', () => {
+    const maleIds = new Set(TTS_VOICES_MALE.map((v) => v.id))
+    const femaleIds = new Set(TTS_VOICES_FEMALE.map((v) => v.id))
+    for (const seed of ['a1', 'a2', 'a3', 'a4', 'a5']) {
+      expect(maleIds.has(selectTtsVoice(seed, ['John Smith'], {}).voiceId)).toBe(true)
+      expect(femaleIds.has(selectTtsVoice(seed, ['Jane Doe'], {}).voiceId)).toBe(true)
+    }
+    const first = selectTtsVoice('article-1', ['John Smith'], {})
+    expect(selectTtsVoice('article-1', ['John Smith'], {})).toEqual(first)
+    expect(first.authorGender).toBe('male')
+    // Unknown author draws from the combined pool.
+    const unknown = selectTtsVoice('article-1', [], {})
+    expect(maleIds.has(unknown.voiceId) || femaleIds.has(unknown.voiceId)).toBe(true)
+    expect(unknown.basis).toBe('unknown-author')
+    expect(unknown.ageBasis).toBe('random-age')
+    expect(unknown.authorAge).toBeNull()
+  })
+
+  it('varies across articles and honours env pools and pinning', () => {
+    const picks = new Set(
+      Array.from({ length: 40 }, (_, i) =>
+        selectTtsVoice(`article-${i}`, ['John Smith'], {}).voiceId
+      )
+    )
+    expect(picks.size).toBeGreaterThan(1)
+    expect(
+      selectTtsVoice('x', ['John Smith'], { TTS_VOICES_MALE: 'v1:One,v2:Two' })
+        .voiceName
+    ).toMatch(/One|Two/)
+    expect(
+      selectTtsVoice('x', ['Jane Doe'], { ELEVENLABS_VOICE_ID: 'pinned-id' })
+    ).toMatchObject({ voiceId: 'pinned-id', basis: 'pinned-env' })
+  })
+})
+
+
+describe('age-matched voice', () => {
+  it('targets age at publication, capped for deceased authors', () => {
+    expect(
+      authorTargetAge({ birthYear: 1900, deathYear: 1970, publicationYear: 1930 })
+    ).toEqual({ age: 30, basis: 'author-age-publication' })
+    // No publication year: age at death, capped at 70.
+    expect(authorTargetAge({ birthYear: 1800, deathYear: 1890 })).toEqual({
+      age: 70,
+      basis: 'author-age-at-death',
+    })
+    // Living author, no publication year: age now.
+    expect(
+      authorTargetAge({ birthYear: 1980, currentYear: 2026 })
+    ).toEqual({ age: 46, basis: 'author-age-current' })
+    expect(authorTargetAge({})).toBeNull()
+    expect(authorTargetAge({ birthYear: null })).toBeNull()
+  })
+
+  it('picks a voice near the target age, same voice every call', () => {
+    const young = selectTtsVoice('a1', ['John Smith'], {}, {
+      birthYear: 2000,
+      publicationYear: 2025,
+    })
+    expect(young.authorAge).toBe(25)
+    expect(young.voiceAge).toBeLessThanOrEqual(32)
+    const old = selectTtsVoice('a1', ['John Smith'], {}, {
+      birthYear: 1800,
+      deathYear: 1890,
+    })
+    expect(old.authorAge).toBe(70)
+    expect(old.voiceAge).toBeGreaterThanOrEqual(50)
+    // Same article, same person across chunks/retries: the pick is
+    // a pure function of the seed and author data.
+    expect(
+      selectTtsVoice('a1', ['John Smith'], {}, { birthYear: 1800, deathYear: 1890 })
+    ).toEqual(old)
+  })
+})
+
+describe('spoken intro', () => {
+  it('names author and publishing date when on record', () => {
+    expect(
+      ttsIntroText({
+        authorName: 'Jane Doe',
+        publishedAt: '2024-03-03T00:00:00Z',
+      })
+    ).toBe('By Jane Doe, published March 3, 2024.')
+    expect(ttsIntroText({ authorName: 'Jane Doe' })).toBe('By Jane Doe.')
+    expect(ttsIntroText({ publishedAt: '2024-03-03T00:00:00Z' })).toBe(
+      'Published March 3, 2024.'
+    )
+    expect(
+      ttsIntroText({ authorName: 'Jane Doe', publicationYear: 1997 })
+    ).toBe('By Jane Doe, published in 1997.')
+    expect(ttsIntroText({ publicationYear: 1997 })).toBe(
+      'Published in 1997.'
+    )
+    expect(ttsIntroText({})).toBeNull()
+    expect(ttsIntroText({ authorName: null, publishedAt: 'not a date' })).toBeNull()
+  })
+
+  it('leads the spoken text and is marked non-body', () => {
+    const spoken = spokenTextWithImageDescriptions({
+      title: 'A Title',
+      markdown: 'Body paragraph here.',
+      intro: 'By Jane Doe, published March 3, 2024.',
+    })
+    expect(spoken.text.startsWith('By Jane Doe')).toBe(true)
+    expect(spoken.introText).toContain('Jane Doe')
+    const without = spokenTextWithImageDescriptions({
+      title: 'A Title',
+      markdown: 'Body paragraph here.',
+    })
+    expect(without.introText).toBeNull()
+    expect(without.text).not.toContain('Jane Doe')
   })
 })

@@ -173,6 +173,13 @@ async function serialize(
       ? {
           status: tts.status,
           mock: tts.mock ?? false,
+          voiceId: tts.voiceId ?? null,
+          voiceName: tts.voiceName ?? null,
+          voiceAge: tts.voiceAge ?? null,
+          authorGender: tts.authorGender ?? null,
+          authorAge: tts.authorAge ?? null,
+          ageBasis: tts.ageBasis ?? null,
+          introText: tts.introText ?? null,
           durationSeconds: tts.durationSeconds ?? null,
           positionSeconds: tts.positionSeconds ?? 0,
           error: tts.error ?? null,
@@ -182,6 +189,13 @@ async function serialize(
       : {
           status: 'none',
           mock: false,
+          voiceId: null,
+          voiceName: null,
+          voiceAge: null,
+          authorGender: null,
+          authorAge: null,
+          ageBasis: null,
+          introText: null,
           durationSeconds: null,
           positionSeconds: 0,
           error: null,
@@ -562,10 +576,16 @@ export const reqPublicSaveArticle = async (req: Request, res: Response) => {
 
 // GET /article?state=unread|archived|all (default unread)
 // Queue list: no markdown, newest saved first.
+// &audio=ready narrows to articles whose listening audio is fully
+// rendered — with state=unread that is the listen playlist.
 export const reqListArticles = async (req: Request) => {
   const state = typeof req.query.state === 'string' ? req.query.state : 'unread'
   if (!['unread', 'archived', 'all'].includes(state)) {
     throw httpError(400, 'state must be unread, archived, or all')
+  }
+  const audio = typeof req.query.audio === 'string' ? req.query.audio : null
+  if (audio !== null && audio !== 'ready') {
+    throw httpError(400, 'audio must be ready')
   }
   const piles = await queuePiles(false)
   let filter: Record<string, unknown> = {}
@@ -575,6 +595,7 @@ export const reqListArticles = async (req: Request) => {
     const works = await Work.find({ piles: pileId }).select('_id').lean()
     filter = { work: { $in: works.map((w) => w._id) } }
   }
+  if (audio === 'ready') filter['tts.status'] = 'ready'
   const articles = await Article.find(filter).sort({ savedAt: -1 }).lean()
   const serialized = await Promise.all(
     articles.map((a) => serialize(a as LeanArticle, piles, { full: false }))

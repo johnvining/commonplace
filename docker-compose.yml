@@ -43,6 +43,11 @@ services:
       # see README-TTS.md.
       - ELEVENLABS_API_KEY=${ELEVENLABS_API_KEY:-}
       - ELEVENLABS_VOICE_ID=${ELEVENLABS_VOICE_ID:-}
+      # Random gender-matched voice pools (comma-separated ids,
+      # optionally id:Name); empty = built-in premade pools.
+      # ELEVENLABS_VOICE_ID above pins one voice instead.
+      - TTS_VOICES_MALE=${TTS_VOICES_MALE:-}
+      - TTS_VOICES_FEMALE=${TTS_VOICES_FEMALE:-}
       - ELEVENLABS_MODEL_ID=${ELEVENLABS_MODEL_ID:-}
       - ELEVENLABS_OUTPUT_FORMAT=${ELEVENLABS_OUTPUT_FORMAT:-}
       # Kill switches (see README-TTS.md): TTS_AUTO_PREPARE=0 stops

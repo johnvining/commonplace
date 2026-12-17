@@ -2855,6 +2855,23 @@ mark.search-highlight {
   &.selected { color: var(--ink); font-weight: 600; border-bottom-color: var(--accent); }
 }
 .articles-empty { color: var(--muted); font-size: var(--font-size-md); padding: 18px 0; }
+// Listen playlist: unread + audio-ready, played back to back. Bar
+// matches .article-actions; the now-playing row carries the same
+// straight square-cornered accent bar as selected rows elsewhere.
+.articles-playlist-bar {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 12px 0; border-bottom: 1px solid var(--hairline);
+  font-family: $main_font;
+  .button { margin: 0; }
+}
+.articles-playlist-meta {
+  font-size: var(--font-size-sm); color: var(--muted); line-height: 1.45;
+}
+.articles-row.now-playing {
+  box-shadow: inset 3px 0 0 var(--accent);
+  border-radius: 0;
+  margin-left: -12px; padding-left: 12px;
+}
 .articles-list { list-style: none; margin: 0; padding: 0; }
 .articles-row {
   display: flex; gap: 16px; align-items: flex-start;
