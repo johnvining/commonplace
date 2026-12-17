@@ -555,6 +555,33 @@ public struct UnifiedSearchItem: Codable, Sendable {
         public var openCount: Int?
         /// True when this hit came from semantic (embedding) match.
         public var _semantic: Bool?
+        /// PDF passage hits only (`type == "pdf"`, #484/#485): the
+        /// attached PDF, 1-based page, file name, matched snippet,
+        /// and the linked work in `work` above when there is one.
+        public var pdfId: String?
+        public var page: Int?
+        public var filename: String?
+        public var snippet: String?
+        public var _hybridScore: Double?
+    }
+
+    /// A PDF passage hit, ready to render and open at its page.
+    public struct PdfPassage: Sendable, Equatable {
+        public var pdfId: String
+        public var page: Int
+        public var filename: String?
+        public var snippet: String?
+        public var work: WorkRef?
+        public var semantic: Bool
+    }
+
+    public var pdfPassage: PdfPassage? {
+        guard type == "pdf", let item, let pdfId = item.pdfId, let page = item.page
+        else { return nil }
+        return PdfPassage(
+            pdfId: pdfId, page: page, filename: item.filename,
+            snippet: item.snippet, work: item.work,
+            semantic: item._semantic == true)
     }
 
     public var itemId: String? { item?._id }

@@ -125,6 +125,7 @@ struct FindView: View {
     @State private var results: [UnifiedSearchItem]? = nil
     @State private var page = 1
     @State private var loadError: String? = nil
+    @State private var openPassage: OpenPdfTarget? = nil
     @FocusState private var focusedRow: String?
     @AppStorage("notesViewMode") private var storedMode = "full"
 
@@ -162,6 +163,13 @@ struct FindView: View {
             }
         }
         .navigationTitle("Find: \(query)")
+        .sheet(item: $openPassage) { target in
+            PdfReaderView(pdfId: target.pdfId, page: target.page, title: target.title)
+                .environmentObject(state)
+                #if os(macOS)
+                .frame(minWidth: 640, minHeight: 720)
+                #endif
+        }
         // Web Find registers its keys in the entity-page scope:
         // [ / ] page, v opens the tag-notes category (unified
         // page only, and only when a note is among the results).
@@ -307,7 +315,9 @@ struct FindView: View {
 
     @ViewBuilder
     private func resultRow(_ entry: UnifiedSearchItem) -> some View {
-        if entry.type == "note", let note = entry.note, let id = note._id {
+        if let passage = entry.pdfPassage {
+            pdfPassageRow(entry, passage: passage)
+        } else if entry.type == "note", let note = entry.note, let id = note._id {
             HairlineRow(isSelected: focusedRow == rowId(entry)) {
                 router.push(.note(id: id, editFirst: false))
             } content: {
@@ -348,6 +358,60 @@ struct FindView: View {
             .focused($focusedRow, equals: rowId(entry))
             .onKeyPress(.return) { router.push(route); return .handled }
         }
+    }
+
+    /// A passage from an attached PDF's text layer (#484/#485),
+    /// in the server's ranking among the notes — never re-sorted
+    /// or sectioned. Web row: document icon, authors, italic work
+    /// title (or filename), year, p. N, semantic marker, snippet.
+    /// Tapping opens the PDF at that page.
+    @ViewBuilder
+    private func pdfPassageRow(_ entry: UnifiedSearchItem, passage: UnifiedSearchItem.PdfPassage) -> some View {
+        let open = {
+            openPassage = OpenPdfTarget(
+                pdfId: passage.pdfId,
+                page: passage.page,
+                title: passage.work?.name ?? passage.filename)
+        }
+        HairlineRow(isSelected: focusedRow == rowId(entry), action: open) {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "doc.text")
+                    .font(DS.ui(13)).foregroundStyle(DS.muted)
+                    .frame(width: 16, height: 16)
+                VStack(alignment: .leading, spacing: 2) {
+                    pdfPassageLine(passage)
+                        .font(DS.ui(DS.FontSize.lg))
+                        .foregroundStyle(DS.ink)
+                        .lineLimit(1)
+                    if let snippet = passage.snippet, !snippet.isEmpty {
+                        highlighted(snippet)
+                            .font(DS.ui(DS.FontSize.md))
+                            .foregroundStyle(DS.muted)
+                            .lineLimit(3)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if passage.semantic {
+                    Text("~")
+                        .font(DS.ui(DS.FontSize.md)).foregroundStyle(DS.muted)
+                        .help("Semantic match")
+                        .accessibilityLabel("Semantic match")
+                }
+            }
+        }
+        .focusable()
+        .focused($focusedRow, equals: rowId(entry))
+        .onKeyPress(.return) { open(); return .handled }
+    }
+
+    private func pdfPassageLine(_ passage: UnifiedSearchItem.PdfPassage) -> Text {
+        var line = Text("")
+        let authors = joinAuthorNames(passage.work?.authors)
+        if !authors.isEmpty { line = highlighted(authors) + Text(", ") }
+        line = line + highlighted(passage.work?.name ?? passage.filename ?? "(unnamed PDF)").italic()
+        if let year = passage.work?.year { line = line + Text(" \(formatYear(year))") }
+        return line + Text(" p. \(passage.page)")
     }
 
     /// Web UnifiedResult's one-liners: works read
@@ -486,4 +550,12 @@ struct FindView: View {
 
 private extension UnifiedSearchItem {
     var stableId: String { "\((type ?? "?")):\(itemId ?? displayName)" }
+}
+
+/// Sheet identity for opening an attached PDF at a page.
+struct OpenPdfTarget: Identifiable {
+    var pdfId: String
+    var page: Int
+    var title: String?
+    var id: String { "\(pdfId):\(page)" }
 }

@@ -489,6 +489,19 @@ public final class APIClient: Sendable {
         return data
     }
 
+    /// Raw bytes of an attached PDF file, session cookie attached
+    /// (`GET /pdf/:id/file`). Errors surface (the reader shows them).
+    public func pdfFileData(id: String) async throws -> Data {
+        let req = try request(path: "pdf/\(id)/file", method: "GET")
+        let (data, response): (Data, URLResponse)
+        do { (data, response) = try await session.data(for: req) }
+        catch { throw Self.transportError(error) }
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw mapError(status: (response as? HTTPURLResponse)?.statusCode ?? 0, body: data)
+        }
+        return data
+    }
+
     /// Authorized URL for a note's nth image (for AsyncImage), with the
     /// session cookie stored in the shared cookie storage.
     public func noteImageURL(noteId: String, index: Int) -> URL {
