@@ -338,10 +338,13 @@ struct NoteStatusLine: View {
 /// (web wornTitle).
 struct WornBackground: ViewModifier {
     let openCount: Int?
+    /// False when the host row draws the stripe itself (slim
+    /// list rows, at the row edge); the count tooltip stays.
+    var showsStripe: Bool = true
 
     func body(content: Content) -> some View {
         let striped = content.background(alignment: .leading) {
-            if let opacity = DS.wornOpacity(openCount: openCount) {
+            if showsStripe, let opacity = DS.wornOpacity(openCount: openCount) {
                 Rectangle()
                     .fill(DS.worn.opacity(opacity))
                     .frame(width: 4)
@@ -358,8 +361,8 @@ struct WornBackground: ViewModifier {
 
 extension View {
     /// Leading worn stripe for full/slim/result/work rows.
-    func wornBackground(openCount: Int?) -> some View {
-        modifier(WornBackground(openCount: openCount))
+    func wornBackground(openCount: Int?, showsStripe: Bool = true) -> some View {
+        modifier(WornBackground(openCount: openCount, showsStripe: showsStripe))
     }
 }
 

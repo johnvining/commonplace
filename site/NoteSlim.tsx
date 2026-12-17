@@ -13,16 +13,20 @@ class NoteSlim extends React.PureComponent<CompactNoteProps> {
     }
 
     const { note, id } = this.props
-    const outerClassName = this.props.selected
-      ? 'note-slim outer selected'
-      : 'note-slim outer'
+    // The worn stripe goes on the outer row, not the text column:
+    // on the text column it sat jammed against the first glyphs,
+    // inset from the hairlines. At the row edge it runs the full
+    // row height, like the full and result views.
+    const outerClassName =
+      (this.props.selected ? 'note-slim outer selected' : 'note-slim outer') +
+      wornClass(note?.openCount)
 
     return (
       <div className={outerClassName}>
         <div className="note-slim button">
           <SelectToggle {...this.props} />
         </div>
-        <div className={'note-slim' + wornClass(note?.openCount)} title={wornTitle(note?.openCount)}>
+        <div className="note-slim" title={wornTitle(note?.openCount)}>
           <Link to={'/note/' + id} className="note-slim" tabIndex={this.props.tabIndex} data-note-id={id}>
             <div className="note-slim">
               <div className="note-slim inner truncate">

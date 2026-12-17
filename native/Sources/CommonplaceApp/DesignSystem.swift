@@ -257,6 +257,10 @@ struct HairlineRow<Content: View>: View {
     var isChecked: Bool = false
     var selectionStyle: SelectionStyle = .standard
     var verticalPadding: CGFloat = DS.Space.sm
+    /// Worn stripe at the row's leading edge, full row height
+    /// (slim rows; web .note-slim.outer.worn-*). Nil in modes
+    /// whose content draws its own stripe in the gutter.
+    var wornOpenCount: Int? = nil
     let action: () -> Void
     @ViewBuilder let content: () -> Content
     @State private var hovering = false
@@ -277,8 +281,16 @@ struct HairlineRow<Content: View>: View {
             .padding(.vertical, verticalPadding)
             .background(background)
             .overlay(alignment: .leading) {
-                if isSelected {
-                    Rectangle().fill(DS.accent).frame(width: 2)
+                // Worn stripe under the focused accent bar: the
+                // 2pt accent covers its left half, so a focused
+                // well-worn row shows both (web slim rows).
+                ZStack(alignment: .leading) {
+                    if let opacity = DS.wornOpacity(openCount: wornOpenCount) {
+                        Rectangle().fill(DS.worn.opacity(opacity)).frame(width: 4)
+                    }
+                    if isSelected {
+                        Rectangle().fill(DS.accent).frame(width: 2)
+                    }
                 }
             }
             .overlay(alignment: .bottom) {
