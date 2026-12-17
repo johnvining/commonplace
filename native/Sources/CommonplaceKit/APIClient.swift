@@ -495,12 +495,51 @@ public final class APIClient: Sendable {
         public var filename: String?
         public var pageCount: Int?
         public var highlightCount: Int?
+        public var readingPosition: PdfReadingPosition?
         public var id: String { _id ?? "" }
+    }
+
+    public struct PdfReadingPositionUpdate: Decodable, Equatable, Sendable {
+        public var position: PdfReadingPosition?
+        public var applied: Bool
+    }
+
+    private struct PdfReadingPositionResponse: Decodable {
+        var position: PdfReadingPosition?
+    }
+
+    private struct PdfReadingPositionBody: Encodable {
+        var page: Int
+        var updatedAt: Int64
     }
 
     /// PDFs attached to a work, newest first (`GET /pdf/by-work/:id`).
     public func pdfsForWork(id: String) async throws -> [PdfFileItem] {
         try await get("pdf/by-work/\(id)")
+    }
+
+    /// The server's stamped PDF reading position, for resume on
+    /// open. Quiet: a failed lookup must not toast over a reader
+    /// that can still use its local copy.
+    public func pdfReadingPosition(id: String) async throws -> PdfReadingPosition? {
+        let response: PdfReadingPositionResponse = try await perform(
+            try request(path: "pdf/\(id)/position", method: "GET"), quiet: true)
+        return response.position
+    }
+
+    /// Report a stamped PDF reading position. The server applies
+    /// it only when its stamp is at least as new as the stored
+    /// one. Quiet: the local copy stands when a save fails.
+    @discardableResult
+    public func updatePdfReadingPosition(
+        id: String, position: PdfReadingPosition
+    ) async throws -> PdfReadingPositionUpdate {
+        try await put(
+            "pdf/\(id)/position",
+            body: PdfReadingPositionBody(
+                page: position.page,
+                updatedAt: position.updatedAtMilliseconds),
+            quiet: true)
     }
 
     /// Raw bytes of an attached PDF file, session cookie attached

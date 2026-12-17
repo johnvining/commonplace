@@ -534,7 +534,7 @@ struct WorkDetailView: View {
                             Button {
                                 if let pdfId = pdf._id {
                                     openPdfTarget = OpenPdfTarget(
-                                        pdfId: pdfId, page: 1,
+                                        pdfId: pdfId, page: nil,
                                         title: pdf.filename ?? w.name)
                                 }
                             } label: {

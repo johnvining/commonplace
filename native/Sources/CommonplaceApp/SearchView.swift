@@ -552,10 +552,11 @@ private extension UnifiedSearchItem {
     var stableId: String { "\((type ?? "?")):\(itemId ?? displayName)" }
 }
 
-/// Sheet identity for opening an attached PDF at a page.
+/// Sheet identity for opening an attached PDF. A nil page
+/// resumes the synced reading position; a page is a deep link.
 struct OpenPdfTarget: Identifiable {
     var pdfId: String
-    var page: Int
+    var page: Int?
     var title: String?
-    var id: String { "\(pdfId):\(page)" }
+    var id: String { "\(pdfId):\(page.map(String.init) ?? "resume")" }
 }
