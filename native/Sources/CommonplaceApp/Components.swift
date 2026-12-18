@@ -1025,39 +1025,63 @@ struct LinkedNick: View {
 /// at the first anchor, or a faint dashed "not in PDF" so the
 /// absence is explicit. Nothing when the work has no PDF.
 struct PdfNoteChip: View {
+    @EnvironmentObject var state: AppState
     var anchors: [PdfNoteAnchor] = []
     var hasPdf: Bool = false
     var onOpen: ((PdfNoteAnchor) -> Void)? = nil
+    @State private var defaultTarget: OpenPdfTarget?
 
     var body: some View {
-        if hasPdf {
-            if let first = anchors.first {
-                Button { onOpen?(first) } label: {
-                    Text(pdfChipLabel(anchors))
-                        .font(DS.ui(DS.FontSize.sm))
-                        .foregroundStyle(DS.ink)
-                        .tabularDigits()
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 4)
-                                .stroke(DS.hairline, lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-                .dsHandCursor()
-                .help("Open in PDF at this highlight")
-                .accessibilityLabel("Open in PDF, \(pdfChipLabel(anchors))")
-            } else {
-                Text("not in PDF")
+        chip
+            .sheet(item: $defaultTarget) { target in
+                PdfReaderView(
+                    pdfId: target.pdfId, page: target.page,
+                    highlightId: target.highlightId)
+                    .environmentObject(state)
+                    #if os(macOS)
+                    .frame(minWidth: 640, minHeight: 720)
+                    #endif
+            }
+    }
+
+    @ViewBuilder
+    private var chip: some View {
+        if let first = anchors.first {
+            Button { open(first) } label: {
+                Text(pdfChipLabel(anchors))
                     .font(DS.ui(DS.FontSize.sm))
-                    .foregroundStyle(DS.muted)
+                    .foregroundStyle(DS.ink)
+                    .tabularDigits()
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2)
                     .overlay(
                         RoundedRectangle(cornerRadius: 4)
-                            .stroke(DS.hairline, style: StrokeStyle(lineWidth: 1, dash: [3])))
-                    .help("This note is not anchored in the attached PDF")
+                            .stroke(DS.hairline, lineWidth: 1))
             }
+            .buttonStyle(.borderless)
+            .dsHandCursor()
+            .help("Open in PDF at this highlight")
+            .accessibilityLabel(pdfChipLabel(anchors))
+        } else if hasPdf {
+            Text("not in PDF")
+                .font(DS.ui(DS.FontSize.sm))
+                .foregroundStyle(DS.muted)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 4)
+                        .stroke(DS.hairline, style: StrokeStyle(lineWidth: 1, dash: [3])))
+                .help("This note is not anchored in the attached PDF")
+        }
+    }
+
+    private func open(_ anchor: PdfNoteAnchor) {
+        if let onOpen {
+            onOpen(anchor)
+        } else {
+            defaultTarget = OpenPdfTarget(
+                pdfId: anchor.pdfId, page: anchor.page,
+                highlightId: anchor.anchorId)
         }
     }
 }
@@ -1073,7 +1097,9 @@ struct NoteTagRow: View {
     var body: some View {
         // Web NoteTags order: PDF chip, piles, then ideas.
         HStack(spacing: DS.Space.tagGap) {
-            PdfNoteChip(anchors: pdfAnchors, hasPdf: hasPdf, onOpen: onOpenPdf)
+            PdfNoteChip(
+                anchors: note.resolvedPdfAnchors(explicit: pdfAnchors),
+                hasPdf: hasPdf, onOpen: onOpenPdf)
             ForEach(note.piles ?? [], id: \.id) { pile in
                 Tag(kind: .pile, name: pile.name ?? "", slim: slim)
             }

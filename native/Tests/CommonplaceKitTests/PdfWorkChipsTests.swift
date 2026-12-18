@@ -8,8 +8,8 @@ final class PdfWorkChipsTests: XCTestCase {
             PdfNoteAnchor(pdfId: "p1", anchorId: "a1", page: 46),
             PdfNoteAnchor(pdfId: "p2", anchorId: "a3", page: 46),
         ]
-        XCTAssertEqual(pdfChipLabel(anchors), "p. 46, 112")
-        XCTAssertEqual(pdfChipLabel([anchors[1]]), "p. 46")
+        XCTAssertEqual(pdfChipLabel(anchors), "Show in PDF · p. 46, 112")
+        XCTAssertEqual(pdfChipLabel([anchors[1]]), "Show in PDF · p. 46")
     }
 
     /// Work detail payload additions (#479/#480), including a
@@ -31,5 +31,29 @@ final class PdfWorkChipsTests: XCTestCase {
             Work.self, from: #"{"_id": "w2", "name": "Plain"}"#.data(using: .utf8)!)
         XCTAssertNil(plain.pdfCount)
         XCTAssertNil(plain.pdfAnchors)
+    }
+
+    /// Note payload anchors (#509/#510): every note surface can
+    /// render Show in PDF from the note itself, while older
+    /// payloads without the field still decode as unanchored.
+    func testNoteDecodesPdfAnchorsAndResolvedFallback() throws {
+        let json = """
+        {"_id": "n1", "title": "Anchored",
+         "pdfAnchors": [
+           {"pdfId": "p1", "anchorId": "a46", "page": 46},
+           {"pdfId": "p2", "anchorId": "a90", "page": 90}
+         ]}
+        """.data(using: .utf8)!
+        let note = try APIClient.sharedDecoder.decode(Note.self, from: json)
+        XCTAssertEqual(note.pdfAnchors?.map(\.anchorId), ["a46", "a90"])
+        XCTAssertEqual(note.resolvedPdfAnchors(explicit: []).first?.anchorId, "a46")
+
+        let explicit = [PdfNoteAnchor(pdfId: "p9", anchorId: "ax", page: 3)]
+        XCTAssertEqual(note.resolvedPdfAnchors(explicit: explicit), explicit)
+
+        let plain = try APIClient.sharedDecoder.decode(
+            Note.self, from: #"{"_id": "n2", "title": "Plain"}"#.data(using: .utf8)!)
+        XCTAssertNil(plain.pdfAnchors)
+        XCTAssertTrue(plain.resolvedPdfAnchors(explicit: []).isEmpty)
     }
 }

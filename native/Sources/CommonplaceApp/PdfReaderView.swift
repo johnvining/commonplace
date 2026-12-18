@@ -18,6 +18,7 @@ struct PdfReaderView: View {
     var page: Int?
     var title: String?
     var workId: String?
+    var highlightId: String?
 
     @State private var activePdfId = ""
     @State private var requestedPage: Int?? = nil
@@ -221,6 +222,11 @@ struct PdfReaderView: View {
             }
             if let saved = await highlightResult {
                 highlights = saved
+                // A Show in PDF deep link lands with its mark
+                // selected, but does not open the editor over it.
+                selectedHighlight = highlightId.flatMap { id in
+                    saved.first { $0._id == id }
+                }
             }
             if let resolvedWorkId {
                 attachedPdfs = (try? await state.client.pdfsForWork(id: resolvedWorkId)) ?? []

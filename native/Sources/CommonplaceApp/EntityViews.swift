@@ -593,7 +593,8 @@ struct WorkDetailView: View {
                             onOpenPdf: { anchor in
                                 openPdfTarget = OpenPdfTarget(
                                     pdfId: anchor.pdfId, page: anchor.page,
-                                    title: w.name, workId: workId)
+                                    title: w.name, workId: workId,
+                                    highlightId: anchor.anchorId)
                             }
                         )
                         .id(listGeneration)
@@ -619,7 +620,8 @@ struct WorkDetailView: View {
         .sheet(item: $openPdfTarget) { target in
             PdfReaderView(
                 pdfId: target.pdfId, page: target.page,
-                title: target.title, workId: target.workId)
+                title: target.title, workId: target.workId,
+                highlightId: target.highlightId)
                 .environmentObject(state)
                 #if os(macOS)
                 .frame(minWidth: 640, minHeight: 720)

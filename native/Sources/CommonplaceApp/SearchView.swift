@@ -166,7 +166,8 @@ struct FindView: View {
         .sheet(item: $openPassage) { target in
             PdfReaderView(
                 pdfId: target.pdfId, page: target.page,
-                title: target.title, workId: target.workId)
+                title: target.title, workId: target.workId,
+                highlightId: target.highlightId)
                 .environmentObject(state)
                 #if os(macOS)
                 .frame(minWidth: 640, minHeight: 720)
@@ -561,5 +562,8 @@ struct OpenPdfTarget: Identifiable {
     var page: Int?
     var title: String?
     var workId: String?
-    var id: String { "\(pdfId):\(page.map(String.init) ?? "resume")" }
+    var highlightId: String?
+    var id: String {
+        "\(pdfId):\(page.map(String.init) ?? "resume"):\(highlightId ?? "")"
+    }
 }

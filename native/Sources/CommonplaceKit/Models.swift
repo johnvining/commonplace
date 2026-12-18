@@ -149,12 +149,16 @@ public struct Note: Codable, Sendable {
     public var lastOpenedAt: Date?
     public var embeddingHash: String?
     public var embeddingStale: Bool?
+    /// Attached-PDF anchors stamped onto note payloads by the
+    /// server (#509/#510); empty or absent on unanchored notes
+    /// and older payloads.
+    public var pdfAnchors: [PdfNoteAnchor]?
 
     enum CodingKeys: String, CodingKey {
         case _id, title, text, take, url, year, page, authors, people, work
         case ideas, piles, images, nick, reviewState, openCount, reviewCount
         case createdAt, updatedAt, reviewedAt, reviewDueAt, lastOpenedAt
-        case embeddingHash, embeddingStale
+        case embeddingHash, embeddingStale, pdfAnchors
     }
 
     public init() {}
@@ -183,11 +187,18 @@ public struct Note: Codable, Sendable {
         lastOpenedAt = try? c.decodeIfPresent(Date.self, forKey: .lastOpenedAt)
         embeddingHash = try? c.decodeIfPresent(String.self, forKey: .embeddingHash)
         embeddingStale = try? c.decodeIfPresent(Bool.self, forKey: .embeddingStale)
+        pdfAnchors = try? c.decodeIfPresent([PdfNoteAnchor].self, forKey: .pdfAnchors)
         createdAt = try? c.decodeIfPresent(Date.self, forKey: .createdAt)
         updatedAt = try? c.decodeIfPresent(Date.self, forKey: .updatedAt)
     }
     public var createdAt: Date?
     public var updatedAt: Date?
+
+    /// Host-supplied anchors win when present; otherwise the
+    /// anchors stamped onto this note's own payload are used.
+    public func resolvedPdfAnchors(explicit: [PdfNoteAnchor]) -> [PdfNoteAnchor] {
+        explicit.isEmpty ? (pdfAnchors ?? []) : explicit
+    }
 }
 
 public struct NoteUpdate: Codable, Sendable {
@@ -428,7 +439,7 @@ public struct PdfNoteCounts: Codable, Equatable, Sendable {
 /// across several PDFs (web pdfChipLabel).
 public func pdfChipLabel(_ anchors: [PdfNoteAnchor]) -> String {
     let pages = Array(Set(anchors.map(\.page))).sorted()
-    return "p. " + pages.map(String.init).joined(separator: ", ")
+    return "Show in PDF · p. " + pages.map(String.init).joined(separator: ", ")
 }
 
 public struct Idea: Codable, Sendable {

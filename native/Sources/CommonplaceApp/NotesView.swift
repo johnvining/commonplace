@@ -821,7 +821,10 @@ struct NoteListView: View {
                 onOpenPdf: onOpenPdf
             )
         case .result:
-            NoteResultRow(note: note, highlight: highlight)
+            NoteResultRow(
+                note: note, highlight: highlight,
+                pdfAnchors: pdfAnchors[note._id ?? ""],
+                hasPdf: hasPdf, onOpenPdf: onOpenPdf)
         case .tile:
             EmptyView() // tiles render in tileBody, never here
         }
@@ -1321,6 +1324,10 @@ struct NoteCardView: View {
     @State private var hovering = false
     @State private var linked: [Note] = []
 
+    private var effectivePdfAnchors: [PdfNoteAnchor] {
+        note.resolvedPdfAnchors(explicit: pdfAnchors)
+    }
+
     private var starred: Bool {
         guard let id = note._id else { return false }
         return state.pins.contains { $0.type == "note" && $0.id == id }
@@ -1382,10 +1389,10 @@ struct NoteCardView: View {
             if Citation.isVisible(note: note, hideCitation: hideCitation) {
                 Citation(note: note, tabbable: isSelected)
             }
-            if hasPdf || !(note.piles ?? []).isEmpty || !(note.ideas ?? []).isEmpty
+            if hasPdf || !effectivePdfAnchors.isEmpty || !(note.piles ?? []).isEmpty || !(note.ideas ?? []).isEmpty
                 || !(note.people ?? []).isEmpty || !linked.isEmpty {
                 FlowLayout(spacing: 4) {
-                    PdfNoteChip(anchors: pdfAnchors, hasPdf: hasPdf, onOpen: onOpenPdf)
+                    PdfNoteChip(anchors: effectivePdfAnchors, hasPdf: hasPdf, onOpen: onOpenPdf)
                     ForEach(note.piles ?? [], id: \.id) { p in
                         Tag(kind: .pile, name: p.name ?? "", action: { router.push(.pile(id: p.id)) }, tabbable: isSelected)
                     }
@@ -2139,7 +2146,8 @@ struct NoteFlowRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             NoteFlowText(note: note, size: DS.FontSize.md, lines: 4, hideCitation: hideCitation, sans: true)
-            if (note.ideas?.isEmpty == false) || (note.piles?.isEmpty == false) {
+            if (note.pdfAnchors?.isEmpty == false)
+                || (note.ideas?.isEmpty == false) || (note.piles?.isEmpty == false) {
                 NoteTagRow(note: note)
             }
         }
@@ -2163,10 +2171,11 @@ struct NoteRow: View {
     var showsWornStripe: Bool = true
 
     var body: some View {
+        let effectivePdfAnchors = note.resolvedPdfAnchors(explicit: pdfAnchors)
         VStack(alignment: .leading, spacing: 4) {
             NoteFlowText(note: note, size: DS.FontSize.md, lines: 3, sans: true)
-            if hasPdf || (note.ideas?.isEmpty == false) || (note.piles?.isEmpty == false) {
-                NoteTagRow(note: note, slim: true, pdfAnchors: pdfAnchors, hasPdf: hasPdf, onOpenPdf: onOpenPdf)
+            if hasPdf || !effectivePdfAnchors.isEmpty || (note.ideas?.isEmpty == false) || (note.piles?.isEmpty == false) {
+                NoteTagRow(note: note, slim: true, pdfAnchors: effectivePdfAnchors, hasPdf: hasPdf, onOpenPdf: onOpenPdf)
             }
         }
         .padding(.vertical, 2)
@@ -2212,7 +2221,9 @@ struct NoteGridRow: View {
                     .dsLineHeight(1.6, fontSize: DS.FontSize.md)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                PdfNoteChip(anchors: pdfAnchors, hasPdf: hasPdf, onOpen: onOpenPdf)
+                PdfNoteChip(
+                    anchors: note.resolvedPdfAnchors(explicit: pdfAnchors),
+                    hasPdf: hasPdf, onOpen: onOpenPdf)
             }
         }
         .frame(height: 28)
@@ -2238,6 +2249,7 @@ struct NoteTileView: View {
     private var hasImages: Bool { !(note.images?.isEmpty ?? true) }
 
     var body: some View {
+        let effectivePdfAnchors = note.resolvedPdfAnchors(explicit: pdfAnchors)
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top, spacing: 6) {
                 SelectToggle(selected: selected, onToggle: onToggle, onShiftToggle: onShiftToggle)
@@ -2270,8 +2282,8 @@ struct NoteTileView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             Spacer(minLength: 0)
-            if hasPdf || (note.ideas?.isEmpty == false) || (note.piles?.isEmpty == false) {
-                NoteTagRow(note: note, pdfAnchors: pdfAnchors, hasPdf: hasPdf, onOpenPdf: onOpenPdf)
+            if hasPdf || !effectivePdfAnchors.isEmpty || (note.ideas?.isEmpty == false) || (note.piles?.isEmpty == false) {
+                NoteTagRow(note: note, pdfAnchors: effectivePdfAnchors, hasPdf: hasPdf, onOpenPdf: onOpenPdf)
             }
             if !note.displayAuthors.isEmpty || note.work?.name != nil {
                 Citation(authors: note.displayAuthors, workTitle: note.work?.name, plain: true)
@@ -2302,6 +2314,15 @@ struct NoteResultRow: View {
     /// Semantic (embedding) match: web NoteResult's "~" badge,
     /// shown on Find for hits with no keyword match.
     var semantic: Bool = false
+    /// Host-supplied anchor override; nil uses the anchors
+    /// stamped onto the note payload itself.
+    var pdfAnchors: [PdfNoteAnchor]? = nil
+    var hasPdf: Bool = false
+    var onOpenPdf: ((PdfNoteAnchor) -> Void)? = nil
+
+    private var effectivePdfAnchors: [PdfNoteAnchor] {
+        pdfAnchors ?? (note.pdfAnchors ?? [])
+    }
 
     private var hasAttribution: Bool {
         !note.displayAuthors.isEmpty || (note.work?.name?.isEmpty == false)
@@ -2330,6 +2351,10 @@ struct NoteResultRow: View {
                     Text("~").font(DS.ui(11, weight: .semibold)).foregroundStyle(DS.accent)
                         .help("Semantic match")
                 }
+                PdfNoteChip(
+                    anchors: effectivePdfAnchors,
+                    hasPdf: hasPdf,
+                    onOpen: onOpenPdf)
                 StarButton(starred: starred, variant: .iconOnly) {
                     guard let id = note._id else { return }
                     if starred { state.queueUnpin(type: "note", id: id) }

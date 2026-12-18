@@ -1002,10 +1002,12 @@ struct NoteDetailView: View {
             // the text's own left edge, like list cards and the
             // web (square kind tags, mono plain links). The
             // active mode's editor below owns its kind.
-            if !(note.piles ?? []).isEmpty || !(note.ideas ?? []).isEmpty
+            if !(note.pdfAnchors ?? []).isEmpty
+                || !(note.piles ?? []).isEmpty || !(note.ideas ?? []).isEmpty
                 || !(note.people ?? []).isEmpty
                 || (mode != .editLinks && !linked.isEmpty) {
                     FlowLayout(spacing: 4) {
+                        PdfNoteChip(anchors: note.pdfAnchors ?? [])
                         if mode != .editPiles {
                             ForEach(note.piles ?? [], id: \.id) { p in
                                 Tag(kind: .pile, name: p.name ?? "") { cardRoute = .pile(p.id) }
