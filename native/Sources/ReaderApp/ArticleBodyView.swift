@@ -330,6 +330,14 @@ struct ArticleBodyView: UIViewRepresentable {
         /// spoken word comes back yellow, and the user's selection
         /// is untouched (attribute runs only, same string).
         func applyCurrentWord(_ textView: UITextView) {
+            // While a finger or selection is active, leave the
+            // text storage alone: attribute edits can collapse
+            // the selection, and the frame callback would yank
+            // the scroll view mid-gesture (#513/#514).
+            guard !listeningAutomationIsBlocked(
+                activeTouches: activeTouchCount,
+                selectionLength: textView.selectedRange.length)
+            else { return }
             let storage = textView.textStorage
             var next = parent.currentWordRange
             if let range = next,
@@ -338,7 +346,9 @@ struct ArticleBodyView: UIViewRepresentable {
                 next = nil
             }
             if next == appliedCurrentRange {
-                if let next { reportCurrentWordFrame(textView, range: next) }
+                // Update passes arrive with scroll and player
+                // ticks; reporting the same word every time made
+                // auto-follow fight manual scrolling.
                 return
             }
             storage.beginEditing()
@@ -369,7 +379,11 @@ struct ArticleBodyView: UIViewRepresentable {
         }
 
         private func reportCurrentWordFrame(_ textView: UITextView, range: NSRange) {
-            guard let onCurrentWordFrame = parent.onCurrentWordFrame else { return }
+            guard let onCurrentWordFrame = parent.onCurrentWordFrame,
+                  !listeningAutomationIsBlocked(
+                      activeTouches: activeTouchCount,
+                      selectionLength: textView.selectedRange.length)
+            else { return }
             let layout = textView.layoutManager
             layout.ensureLayout(for: textView.textContainer)
             let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
@@ -386,6 +400,9 @@ struct ArticleBodyView: UIViewRepresentable {
         /// screen, for scroll-to-audio sync while paused.
         func reportFirstVisibleCharacter(_ textView: UITextView) {
             guard let onScrolledToCharacter = parent.onScrolledToCharacter,
+                  !listeningAutomationIsBlocked(
+                      activeTouches: activeTouchCount,
+                      selectionLength: textView.selectedRange.length),
                   textView.textStorage.length > 0 else { return }
             let layout = textView.layoutManager
             layout.ensureLayout(for: textView.textContainer)
@@ -403,6 +420,9 @@ struct ArticleBodyView: UIViewRepresentable {
         }
 
         func textViewDidChangeSelection(_ textView: UITextView) {
+            if textView.selectedRange.length == 0 {
+                applyCurrentWord(textView)
+            }
             if activeTouchCount > 0 {
                 settleTask?.cancel()
                 return
@@ -415,6 +435,9 @@ struct ArticleBodyView: UIViewRepresentable {
             if count > 0 {
                 settleTask?.cancel()
             } else {
+                if let textView, textView.selectedRange.length == 0 {
+                    applyCurrentWord(textView)
+                }
                 scheduleSettle()
             }
         }
@@ -534,7 +557,13 @@ final class TouchObserverRecognizer: UIGestureRecognizer {
 
     override func reset() {
         super.reset()
-        activeTouches.removeAll()
+        if !activeTouches.isEmpty {
+            activeTouches.removeAll()
+            // UIKit can reset a recognizer after a cancelled
+            // touch sequence; the coordinator must not keep a
+            // stale finger-down count forever.
+            onTouchCountChanged?(0)
+        }
     }
 }
 

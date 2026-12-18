@@ -615,6 +615,14 @@ public func selectionIsReadyToSettle(activeTouches: Int, selectionLength: Int,
     activeTouches == 0 && selectionLength > 0 && stableFor >= selectionSettleDelay
 }
 
+/// Listening automation must yield while the reader is touching
+/// the article or holding a selection (#513/#514): current-word
+/// paint, auto-follow scrolling, and paused scroll-to-audio sync
+/// all fight selection handles and the back gesture.
+public func listeningAutomationIsBlocked(activeTouches: Int, selectionLength: Int) -> Bool {
+    activeTouches > 0 || selectionLength > 0
+}
+
 public func anchorKey(_ anchor: HighlightAnchor) -> String {
     [anchor.text, anchor.prefix ?? "", anchor.suffix ?? ""].joined(separator: "\u{0}")
 }

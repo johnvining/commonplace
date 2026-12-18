@@ -213,6 +213,13 @@ final class ArticleSelectionTests: XCTestCase {
         XCTAssertFalse(selectionIsReadyToSettle(activeTouches: 0, selectionLength: 0, stableFor: 60))
         XCTAssertTrue(selectionIsReadyToSettle(activeTouches: 0, selectionLength: 20, stableFor: selectionSettleDelay))
         XCTAssertTrue(selectionIsReadyToSettle(activeTouches: 0, selectionLength: 2, stableFor: selectionSettleDelay + 1))
+        // #513/#514: while the reader is touching the article or
+        // holds a selection, listening automation (word paint,
+        // auto-follow, paused scroll-to-audio sync) must not
+        // fight the gesture.
+        XCTAssertTrue(listeningAutomationIsBlocked(activeTouches: 1, selectionLength: 0))
+        XCTAssertTrue(listeningAutomationIsBlocked(activeTouches: 0, selectionLength: 12))
+        XCTAssertFalse(listeningAutomationIsBlocked(activeTouches: 0, selectionLength: 0))
     }
 
     func testMakeSelectionAnchorTrimsAndContexts() {
