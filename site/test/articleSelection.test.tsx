@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest'
-import { anchorKey, decideSelection } from '../articleSelection'
+import {
+  anchorKey,
+  canUndoHighlightWithKeyboard,
+  decideMarkClick,
+  decideSelection,
+  highlightBarAction,
+} from '../articleSelection'
 import type { SelectionAnchor, SelectionState } from '../articleSelection'
 
 const anchor = (over: Partial<SelectionAnchor> = {}): SelectionAnchor => ({
@@ -70,5 +76,26 @@ describe('decideSelection', () => {
         state({ handledKey: key }),
       ),
     ).toBe('create')
+  })
+})
+
+describe('decideMarkClick', () => {
+  it('clicking an existing highlight opens the bar, not the note', () => {
+    expect(decideMarkClick(true, true)).toBe('open-bar')
+  })
+  it('a click ending a text selection is not a mark click', () => {
+    expect(decideMarkClick(true, false)).toBe('ignore')
+  })
+  it('clicking plain text does nothing', () => {
+    expect(decideMarkClick(false, true)).toBe('ignore')
+  })
+})
+
+describe('highlightBarAction', () => {
+  it('Undo only for a just-made highlight, Delete for an existing one', () => {
+    expect(highlightBarAction(true)).toBe('Undo')
+    expect(highlightBarAction(false)).toBe('Delete')
+    expect(canUndoHighlightWithKeyboard(true)).toBe(true)
+    expect(canUndoHighlightWithKeyboard(false)).toBe(false)
   })
 })

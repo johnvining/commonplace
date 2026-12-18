@@ -54,3 +54,27 @@ export function decideSelection(
   if (state.failedKey === key) return 'failed'
   return 'create'
 }
+
+// Clicking an existing highlight mark opens the highlight bar (the
+// same bar a just-made highlight gets); navigating to the note is
+// the bar's Note link, never the mark click itself. A click that
+// ends a text selection is not a mark click.
+export type MarkClickDecision = 'open-bar' | 'ignore'
+
+export function decideMarkClick(
+  hasHighlight: boolean,
+  selectionCollapsed: boolean,
+): MarkClickDecision {
+  return hasHighlight && selectionCollapsed ? 'open-bar' : 'ignore'
+}
+
+// The bar's remove button: Undo only for a just-made highlight
+// (mark and note both go, Cmd/Ctrl+Z too); Delete for an existing
+// one (mark only, note kept).
+export function highlightBarAction(isNew: boolean): 'Undo' | 'Delete' {
+  return isNew ? 'Undo' : 'Delete'
+}
+
+export function canUndoHighlightWithKeyboard(isNew: boolean): boolean {
+  return isNew
+}
