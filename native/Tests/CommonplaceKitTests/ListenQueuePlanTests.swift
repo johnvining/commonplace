@@ -63,6 +63,38 @@ final class ListenQueuePlanTests: XCTestCase {
             [])
     }
 
+    // Playlist start (#512): a ready render whose queue player
+    // has not been built yet must prepare that player directly,
+    // not fall through to another render request.
+    func testReadyPlaybackActionPreparesUnbuiltPlayer() {
+        XCTAssertEqual(
+            ListenQueuePlan.readyPlaybackAction(isReady: true, hasPlayer: false),
+            .preparePlayer)
+        XCTAssertEqual(
+            ListenQueuePlan.readyPlaybackAction(isReady: true, hasPlayer: true),
+            .togglePreparedPlayer)
+        XCTAssertEqual(
+            ListenQueuePlan.readyPlaybackAction(isReady: false, hasPlayer: false),
+            .startRender)
+    }
+
+    // AVQueuePlayer keeps the finished item as its current item
+    // at the end, so [finished] alone means the article is done;
+    // any other queued item means playback should continue.
+    func testHasItemAfterFinishedExcludesFinishedCurrentItem() {
+        let finished = NSObject()
+        let next = NSObject()
+        let finishedID = ObjectIdentifier(finished)
+        XCTAssertFalse(ListenQueuePlan.hasItemAfterFinished(
+            queueItemIDs: [finishedID], finishedID: finishedID))
+        XCTAssertFalse(ListenQueuePlan.hasItemAfterFinished(
+            queueItemIDs: [], finishedID: finishedID))
+        XCTAssertTrue(ListenQueuePlan.hasItemAfterFinished(
+            queueItemIDs: [finishedID, ObjectIdentifier(next)], finishedID: finishedID))
+        XCTAssertTrue(ListenQueuePlan.hasItemAfterFinished(
+            queueItemIDs: [ObjectIdentifier(next)], finishedID: finishedID))
+    }
+
     func testUnsortedAndDuplicateReadyIndices() {
         XCTAssertEqual(
             ListenQueuePlan.chunksToAppend(

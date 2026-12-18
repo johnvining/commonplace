@@ -429,7 +429,7 @@ struct ArticleListView: View {
                         .font(.system(size: 18))
                         .foregroundStyle(RDS.accent)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.borderless)
                 .accessibilityLabel("Play from here")
                 Text(label).font(RDS.ui(12)).foregroundStyle(RDS.muted)
             case .failed(_, let error):

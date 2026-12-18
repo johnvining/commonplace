@@ -8,7 +8,32 @@
 /// before the generation's start (a seek forward must not queue
 /// the skipped beginning behind the end). A generation starts at
 /// each queue rebuild: initial play, seek, or failed-item rebuild.
+public enum ListenReadyPlaybackAction: Equatable, Sendable {
+    case togglePreparedPlayer
+    case preparePlayer
+    case startRender
+}
+
 public enum ListenQueuePlan {
+    /// How Listen should proceed for the render's readiness and
+    /// whether an AVQueuePlayer has been built yet (#512).
+    public static func readyPlaybackAction(
+        isReady: Bool,
+        hasPlayer: Bool
+    ) -> ListenReadyPlaybackAction {
+        guard isReady else { return .startRender }
+        return hasPlayer ? .togglePreparedPlayer : .preparePlayer
+    }
+
+    /// Whether a queue snapshot taken when an item finishes has
+    /// another item to play. AVQueuePlayer may still report the
+    /// finished item as current, so it never counts as "next".
+    public static func hasItemAfterFinished(
+        queueItemIDs: [ObjectIdentifier],
+        finishedID: ObjectIdentifier
+    ) -> Bool {
+        queueItemIDs.contains { $0 != finishedID }
+    }
     /// Indices to append, in playback order: ready chunks at or
     /// after `queueStartIndex` that were never handed to this
     /// queue generation.

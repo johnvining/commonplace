@@ -193,13 +193,26 @@ final class ArticleListenPlayer: ObservableObject {
             resumePosition = fresh
             currentTime = fresh
         }
-        if phase == .ready, player != nil {
+        switch ListenQueuePlan.readyPlaybackAction(
+            isReady: phase == .ready, hasPlayer: player != nil) {
+        case .togglePreparedPlayer:
             let start = playbackStartSeconds(currentTime > 0 ? currentTime : resumePosition)
             if abs(start - currentTime) > 0.5 {
                 seek(to: start, report: false)
             }
             play()
             return
+        case .preparePlayer:
+            // Playlist entries load status/alignment without
+            // building an AVQueuePlayer. Ready audio must play
+            // from that queue, not request another render (#512).
+            prepareForPlayback()
+            if player != nil {
+                play()
+                return
+            }
+        case .startRender:
+            break
         }
         if status == "queued" || status == "rendering" {
             wantPlayAt = min(playbackStartSeconds(resumePosition), renderedSeconds)
@@ -563,8 +576,12 @@ final class ArticleListenPlayer: ObservableObject {
         // The finished chunk stays in queuedOrPlayedIndices for
         // the rest of this queue generation, so a later status
         // poll cannot re-append and replay it (#472).
-        // AVQueuePlayer advances on its own when a next item exists.
-        if !queue.items().isEmpty {
+        // AVQueuePlayer advances on its own when a next item
+        // exists. The finished item can still be its current
+        // item, so it does not count as a next item.
+        if ListenQueuePlan.hasItemAfterFinished(
+            queueItemIDs: queue.items().map(ObjectIdentifier.init),
+            finishedID: ObjectIdentifier(item)) {
             return
         }
         if status == "queued" || status == "rendering" {

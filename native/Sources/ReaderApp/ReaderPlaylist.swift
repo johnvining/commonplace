@@ -414,7 +414,7 @@ struct ReaderPlaylistView: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.borderless)
             .accessibilityLabel(isCurrent ? "Pause or resume \(article.title ?? "article")" : "Play from \(article.title ?? "article")")
 
             if let id = article._id {
@@ -427,7 +427,7 @@ struct ReaderPlaylistView: View {
                         .foregroundStyle(RDS.muted)
                         .frame(width: 32, height: 32)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.borderless)
                 .accessibilityLabel("Open article")
             }
         }
