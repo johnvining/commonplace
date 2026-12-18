@@ -64,6 +64,45 @@ final class ReaderProgressRecoveryTests: XCTestCase {
             0.25)
     }
 
+    func testSnapshotReportUsesCapturedSpotAndStamp() {
+        let captured = Date(timeIntervalSince1970: 1_700_000_000)
+        let snapshot = ArticlePositionSync.PositionSnapshot(
+            anchorText: "A paragraph deep in the article",
+            progress: 0.62,
+            capturedAt: captured)
+        XCTAssertEqual(
+            ArticlePositionSync.snapshotToReport(snapshot),
+            ArticlePositionSync.PositionReport(
+                anchorText: "A paragraph deep in the article",
+                progress: 0.62,
+                updatedAt: captured))
+        XCTAssertNil(ArticlePositionSync.snapshotToReport(nil))
+        XCTAssertEqual(
+            ArticlePositionSync.snapshotToReport(
+                .init(anchorText: "x", progress: 1.4, capturedAt: captured))?.progress,
+            1)
+        XCTAssertNil(ArticlePositionSync.snapshotToReport(
+            .init(anchorText: "x", progress: .nan, capturedAt: captured)))
+    }
+
+    func testFloatingBarProgressAndVisibility() {
+        XCTAssertEqual(ArticlePositionSync.progressPercent(0), 0)
+        XCTAssertEqual(ArticlePositionSync.progressPercent(0.37), 37)
+        XCTAssertEqual(ArticlePositionSync.progressPercent(0.624), 62)
+        XCTAssertEqual(ArticlePositionSync.progressPercent(0.1), 10)
+        XCTAssertEqual(ArticlePositionSync.progressPercent(-0.5), 0)
+        XCTAssertEqual(ArticlePositionSync.progressPercent(.nan), 0)
+
+        XCTAssertFalse(ArticlePositionSync.headerScrolledOff(
+            isIntersecting: true, headerTop: 120))
+        XCTAssertTrue(ArticlePositionSync.headerScrolledOff(
+            isIntersecting: false, headerTop: -40))
+        XCTAssertFalse(ArticlePositionSync.headerScrolledOff(
+            isIntersecting: false, headerTop: 800))
+        XCTAssertFalse(ArticlePositionSync.headerScrolledOff(
+            isIntersecting: false, headerTop: 0))
+    }
+
     func testFractionClampsToScrollableSpan() {
         XCTAssertEqual(
             ReaderProgressRecovery.fraction(

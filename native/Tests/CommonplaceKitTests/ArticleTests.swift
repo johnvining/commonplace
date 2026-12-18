@@ -207,6 +207,17 @@ final class ArticleSelectionTests: XCTestCase {
     // A highlight is created only once the selection is done:
     // no finger down, and the selection unchanged through the
     // settle delay, so dragging a handle never fires early.
+    func testMarkClickAndHighlightBarActions() {
+        XCTAssertEqual(decideMarkClick(hasHighlight: true, selectionCollapsed: true), .openBar)
+        XCTAssertEqual(decideMarkClick(hasHighlight: true, selectionCollapsed: false), .ignore)
+        XCTAssertEqual(decideMarkClick(hasHighlight: false, selectionCollapsed: true), .ignore)
+
+        XCTAssertEqual(highlightBarAction(isNew: true), .undo)
+        XCTAssertEqual(highlightBarAction(isNew: false), .delete)
+        XCTAssertTrue(canUndoHighlightWithKeyboard(isNew: true))
+        XCTAssertFalse(canUndoHighlightWithKeyboard(isNew: false))
+    }
+
     func testSettleGateNeedsTouchUpAndStableSelection() {
         XCTAssertFalse(selectionIsReadyToSettle(activeTouches: 1, selectionLength: 20, stableFor: 60))
         XCTAssertFalse(selectionIsReadyToSettle(activeTouches: 0, selectionLength: 20, stableFor: 0.5))

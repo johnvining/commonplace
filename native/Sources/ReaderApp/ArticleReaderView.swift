@@ -29,12 +29,14 @@ struct ArticleReaderView: View {
     @State private var selectedMark: NoteSheetItem?
 
     // Highlight-on-select state (web Article.tsx refs).
-    private struct CreatedHighlight {
+    private struct ActiveHighlight {
         var highlight: ArticleHighlight
         var noteId: String?
         var anchor: HighlightAnchor
+        var isNew: Bool
     }
-    @State private var created: CreatedHighlight?
+    @State private var active: ActiveHighlight?
+    @State private var barFetchSeq = 0
     @State private var highlightStatus: String = "idle"
     @State private var failedAnchor: HighlightAnchor?
     @State private var take = ""
@@ -63,6 +65,9 @@ struct ArticleReaderView: View {
     @State private var contentHeight: CGFloat = 0
     @State private var viewportHeight: CGFloat = 0
     @State private var lastSentProgress: Double = -1
+    @State private var positionSnapshot: ArticlePositionSync.PositionSnapshot?
+    @State private var progressDirty = false
+    @State private var headerFrame: CGRect = .zero
     @State private var lastSentAt: Date = .distantPast
     @State private var restored = false
     @State private var restoreScheduled = false
@@ -110,6 +115,10 @@ struct ArticleReaderView: View {
             }
             .padding(.bottom, 10)
             .frame(maxWidth: .infinity)
+            if let article, headerIsScrolledOff {
+                floatingBar(article)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            }
         }
         .background(RDS.background)
         // Distraction-free, as the web reader: no app chrome.
@@ -126,7 +135,7 @@ struct ArticleReaderView: View {
                 listenPlayer?.teardown()
             }
             barIdleTask?.cancel()
-            let pendingTake = (created?.noteId, take, savedTake)
+            let pendingTake = (active?.noteId, take, savedTake)
             if let noteId = pendingTake.0, pendingTake.1.trimmingCharacters(in: .whitespaces) != pendingTake.2 {
                 let value = pendingTake.1.trimmingCharacters(in: .whitespaces)
                 let client = state.client
@@ -159,8 +168,18 @@ struct ArticleReaderView: View {
     }
 
     private func openMark(_ mark: BodyMark) {
-        if let noteId = mark.noteId {
-            selectedMark = NoteSheetItem(noteId: noteId, highlightId: mark.highlightId)
+        openExistingHighlight(mark)
+    }
+
+    private func openActiveNote() {
+        guard let active, let noteId = active.noteId,
+              let highlightId = active.highlight._id else { return }
+        barFetchSeq += 1
+        Task {
+            await flushTake()
+            flushPositionBeforeNavigate()
+            selectedMark = NoteSheetItem(
+                noteId: noteId, highlightId: highlightId)
         }
     }
 
@@ -176,6 +195,57 @@ struct ArticleReaderView: View {
                     anchor: UnitPoint(x: 0.5, y: min(max(fraction, 0), 1)))
             }
         }
+    }
+
+    private var headerIsScrolledOff: Bool {
+        guard restored, viewportHeight > 0, headerFrame != .zero else { return false }
+        let intersecting = headerFrame.maxY > 0 && headerFrame.minY < viewportHeight
+        return ArticlePositionSync.headerScrolledOff(
+            isIntersecting: intersecting,
+            headerTop: Double(headerFrame.minY))
+    }
+
+    private func floatingBar(_ article: Article) -> some View {
+        let progress = currentProgress()
+        return VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Text(article.title ?? "")
+                    .font(RDS.reading(13, weight: .semibold))
+                    .foregroundStyle(RDS.ink)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 12)
+                Text("\(ArticlePositionSync.progressPercent(progress))% read")
+                    .font(RDS.ui(12))
+                    .foregroundStyle(RDS.muted)
+                    .monospacedDigit()
+                Button(article.isArchived ? "Unarchive" : "Archive") {
+                    Task { await setArchived(!article.isArchived) }
+                }
+                .buttonStyle(ReaderButtonStyle())
+                .disabled(busy)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Rectangle().fill(RDS.hairline)
+                    Rectangle()
+                        .fill(RDS.accent)
+                        .frame(width: geo.size.width * min(1, max(0, progress)))
+                }
+            }
+            .frame(height: 2)
+            .accessibilityHidden(true)
+        }
+        .frame(maxWidth: RDS.readerMaxWidth)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(RDS.hairline, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .shadow(color: .black.opacity(0.16), radius: 16, y: 4)
+        .padding(.horizontal, 12)
+        .padding(.top, 10)
     }
 
     private func currentProgress() -> Double {
@@ -196,6 +266,11 @@ struct ArticleReaderView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         header(article)
+                            .background(GeometryReader { geo in
+                                Color.clear.preference(
+                                    key: ReaderHeaderFrameKey.self,
+                                    value: geo.frame(in: .named("readerScroll")))
+                            })
                         if showPaste { pasteBox(article, failed: failed, partial: partial) }
                         if let markdown = article.markdown, !markdown.isEmpty, let builtBody {
                             Group {
@@ -266,6 +341,9 @@ struct ArticleReaderView: View {
                     viewportHeight = outer.size.height
                     trackProgress()
                 }
+                .onPreferenceChange(ReaderHeaderFrameKey.self) { frame in
+                    headerFrame = frame
+                }
             }
         }
     }
@@ -324,14 +402,33 @@ struct ArticleReaderView: View {
         }
     }
 
-    private func cacheProgressLocally(_ progress: Double, force: Bool = false) {
-        let anchorText = builtBody.map {
-            ArticlePositionSync.topAnchorText(in: $0.plain, progress: progress)
-        }
+    /// Capture the visible reading spot now. Later reports
+    /// must use this value, never scroll metrics read after the
+    /// body has been covered or left the screen.
+    private func capturePositionSnapshot() {
+        guard restored, selectedMark == nil, let builtBody else { return }
+        let progress = currentProgress()
+        positionSnapshot = ArticlePositionSync.PositionSnapshot(
+            anchorText: ArticlePositionSync.topAnchorText(
+                in: builtBody.plain, progress: progress),
+            progress: progress,
+            capturedAt: Date())
+        progressDirty = true
+    }
+
+    private func recordSnapshot(markSent: Bool) {
+        guard let report = ArticlePositionSync.snapshotToReport(positionSnapshot)
+        else { return }
         state.recordReaderProgress(
-            articleId: articleId, progress: progress,
-            anchorText: anchorText?.isEmpty == false ? anchorText : nil,
-            force: force)
+            articleId: articleId, progress: report.progress,
+            anchorText: report.anchorText.isEmpty ? nil : report.anchorText,
+            savedAt: report.updatedAt,
+            force: markSent)
+        if markSent {
+            lastSentProgress = report.progress
+            lastSentAt = Date()
+            progressDirty = false
+        }
     }
 
     private func header(_ article: Article) -> some View {
@@ -601,6 +698,7 @@ struct ArticleReaderView: View {
     }
 
     private func setArchived(_ archived: Bool) async {
+        flushPositionBeforeNavigate()
         busy = true
         do {
             _ = try await state.client.updateArticle(
@@ -661,12 +759,10 @@ struct ArticleReaderView: View {
 
     // MARK: Progress
 
-    private func sendProgress(_ progress: Double) {
-        // Recording is the send: ReaderState persists it first,
-        // then pushes until the server acknowledges the fraction.
-        cacheProgressLocally(progress, force: true)
-        lastSentProgress = progress
-        lastSentAt = Date()
+    private func sendSnapshot() {
+        // Recording is the send: ReaderState persists the
+        // captured snapshot first, then pushes it unchanged.
+        recordSnapshot(markSent: true)
     }
 
     private func trackProgress() {
@@ -675,12 +771,16 @@ struct ArticleReaderView: View {
         if listenPlayer?.isPlaying == true {
             wasListening = true
             suppressReadReportsUntil = Date().addingTimeInterval(1)
+            positionSnapshot = nil
+            progressDirty = false
             lastSentProgress = progress
             return
         }
         if wasListening {
             wasListening = false
             suppressReadReportsUntil = Date().addingTimeInterval(1)
+            positionSnapshot = nil
+            progressDirty = false
             lastSentProgress = progress
             return
         }
@@ -688,19 +788,20 @@ struct ArticleReaderView: View {
             lastSentProgress = progress
             return
         }
-        // The same-device cache is synchronous and exact, even
-        // when the server write below is throttled.
-        cacheProgressLocally(progress)
-        if abs(progress - lastSentProgress) < 0.01 { return }
+        capturePositionSnapshot()
+        recordSnapshot(markSent: false)
+        guard let snapshotProgress = positionSnapshot?.progress,
+              abs(snapshotProgress - lastSentProgress) >= 0.01 else { return }
         let wait = 2 - Date().timeIntervalSince(lastSentAt)
         if wait <= 0 {
-            sendProgress(progress)
+            sendSnapshot()
         } else if progressTimer == nil {
             progressTimer = Task { @MainActor in
                 try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
                 progressTimer = nil
-                let latest = currentProgress()
-                if abs(latest - lastSentProgress) >= 0.01 { sendProgress(latest) }
+                // Send the last captured snapshot, never a value
+                // derived after the timer fires.
+                if progressDirty { sendSnapshot() }
             }
         }
     }
@@ -709,12 +810,25 @@ struct ArticleReaderView: View {
         if !restored { return }
         if listenPlayer?.isPlaying == true
             || (suppressReadReportsUntil.map { Date() < $0 } ?? false) {
+            if progressDirty { sendSnapshot() }
             state.syncReaderProgressNow()
             return
         }
-        let progress = currentProgress()
-        cacheProgressLocally(progress, force: true)
-        if abs(progress - lastSentProgress) >= 0.01 { sendProgress(progress) }
+        if positionSnapshot == nil { capturePositionSnapshot() }
+        if progressDirty {
+            if let progress = positionSnapshot?.progress,
+               abs(progress - lastSentProgress) >= 0.01 {
+                sendSnapshot()
+            } else {
+                recordSnapshot(markSent: false)
+            }
+        }
+        state.syncReaderProgressNow()
+    }
+
+    private func flushPositionBeforeNavigate() {
+        capturePositionSnapshot()
+        if progressDirty { sendSnapshot() }
         state.syncReaderProgressNow()
     }
 
@@ -735,7 +849,7 @@ struct ArticleReaderView: View {
     }
 
     private func flushTake() async {
-        guard let noteId = created?.noteId else { return }
+        guard let noteId = active?.noteId else { return }
         let value = take.trimmingCharacters(in: .whitespaces)
         if value == savedTake { return }
         savedTake = value
@@ -748,7 +862,7 @@ struct ArticleReaderView: View {
 
     private func dismissBar() {
         Task { await flushTake() }
-        created = nil
+        active = nil
         take = ""
         savedTake = ""
         noteIdeas = []
@@ -825,13 +939,13 @@ struct ArticleReaderView: View {
         let key = anchorKey(anchor)
         if savingKey == key { return }
         if !retry && failedKey == key { return }
-        if let current = created, anchorKey(current.anchor) != key {
+        if let current = active, anchorKey(current.anchor) != key {
             await flushTake()
         }
         savingKey = key
         highlightStatus = "saving"
         failedAnchor = nil
-        created = nil
+        active = nil
         do {
             let result = try await state.client.createArticleHighlight(
                 id: articleId,
@@ -857,8 +971,9 @@ struct ArticleReaderView: View {
             noteIdeas = []
             notePiles = []
             barTouched = false
-            created = CreatedHighlight(
-                highlight: highlight, noteId: highlight.noteId, anchor: anchor)
+            active = ActiveHighlight(
+                highlight: highlight, noteId: highlight.noteId,
+                anchor: anchor, isNew: true)
             armBarIdleDismiss()
         } catch {
             // Toasted by the API error reporter. Keep the
@@ -870,28 +985,80 @@ struct ArticleReaderView: View {
         if savingKey == key { savingKey = nil }
     }
 
-    private func undoHighlight() async {
-        guard let current = created, let highlightId = current.highlight._id else { return }
+    /// Open the bottom bar for an existing highlight. Its take
+    /// and pills load from the linked note; switching highlights
+    /// flushes the outgoing take first and a stale fetch never
+    /// clobbers typing.
+    private func openExistingHighlight(_ mark: BodyMark) {
+        guard let highlight = (article?.highlights ?? [])
+            .first(where: { $0._id == mark.highlightId }) else { return }
+        if active?.highlight._id == highlight._id { return }
+        barFetchSeq += 1
+        let sequence = barFetchSeq
+        let noteId = highlight.noteId ?? mark.noteId
+        Task {
+            await flushTake()
+            guard sequence == barFetchSeq else { return }
+            take = ""
+            savedTake = ""
+            noteIdeas = []
+            notePiles = []
+            barTouched = false
+            active = ActiveHighlight(
+                highlight: highlight,
+                noteId: noteId,
+                anchor: HighlightAnchor(
+                    text: highlight.text, prefix: highlight.prefix,
+                    suffix: highlight.suffix),
+                isNew: false)
+            armBarIdleDismiss()
+            guard let noteId else { return }
+            let note = try? await state.client.note(id: noteId).first
+            guard sequence == barFetchSeq,
+                  active?.highlight._id == highlight._id,
+                  let note else { return }
+            let fetchedTake = note.take ?? ""
+            if take.isEmpty { take = fetchedTake }
+            savedTake = fetchedTake
+            noteIdeas = mergedPills(fetched: note.ideas ?? [], local: noteIdeas)
+            notePiles = mergedPills(fetched: note.piles ?? [], local: notePiles)
+        }
+    }
+
+    private func mergedPills(
+        fetched: [PopulatedRef], local: [PopulatedRef]
+    ) -> [PopulatedRef] {
+        fetched + local.filter { localPill in
+            !fetched.contains(where: { $0.id == localPill.id })
+        }
+    }
+
+    private func deleteActiveHighlight() async {
+        guard let current = active, let highlightId = current.highlight._id else { return }
+        let action = highlightBarAction(isNew: current.isNew)
         do {
             _ = try await state.client.deleteArticleHighlight(
-                id: articleId, highlightId: highlightId, deleteNote: true)
+                id: articleId, highlightId: highlightId,
+                deleteNote: action == .undo)
         } catch {
             return // Toasted; bar stays for retry.
         }
         if var updated = article {
             updated.highlights = (updated.highlights ?? []).filter { $0._id != highlightId }
-            updated.highlightCount = max(0, (updated.highlightCount ?? (updated.highlights?.count ?? 0) + 1) - 1)
+            updated.highlightCount = updated.highlights?.count ?? 0
             article = updated
             rebuild()
         }
-        if handledKey == anchorKey(current.anchor) { handledKey = nil }
-        created = nil
+        if action == .undo, handledKey == anchorKey(current.anchor) { handledKey = nil }
+        active = nil
         take = ""
         savedTake = ""
         noteIdeas = []
         notePiles = []
         barTouched = false
-        state.showToast(.success, "Highlight undone.")
+        state.showToast(
+            .success,
+            action == .undo ? "Highlight undone." : "Highlight removed. Note kept.")
     }
 
     /// Unhighlight from the note sheet: drop the mark, and the
@@ -909,8 +1076,8 @@ struct ArticleReaderView: View {
             article = updated
             rebuild()
         }
-        if created?.highlight._id == highlightId {
-            created = nil
+        if active?.highlight._id == highlightId {
+            active = nil
             take = ""
             savedTake = ""
             noteIdeas = []
@@ -923,7 +1090,7 @@ struct ArticleReaderView: View {
     // MARK: Highlight bar pill ops (optimistic, web notePillOps)
 
     private func addNotePill(kind: ReaderPillList.Kind, pill: PopulatedRef) {
-        guard let noteId = created?.noteId else { return }
+        guard let noteId = active?.noteId else { return }
         touchBar()
         let value = kind == .pile ? notePiles : noteIdeas
         if value.contains(where: { $0.id == pill.id }) { return }
@@ -942,7 +1109,7 @@ struct ArticleReaderView: View {
     }
 
     private func createNotePill(kind: ReaderPillList.Kind, name: String) {
-        guard let noteId = created?.noteId else { return }
+        guard let noteId = active?.noteId else { return }
         touchBar()
         let client = state.client
         Task {
@@ -967,7 +1134,7 @@ struct ArticleReaderView: View {
     }
 
     private func removeNotePill(kind: ReaderPillList.Kind, id: String) {
-        guard let noteId = created?.noteId else { return }
+        guard let noteId = active?.noteId else { return }
         touchBar()
         let removed = (kind == .pile ? notePiles : noteIdeas).first { $0.id == id }
         if kind == .pile { notePiles.removeAll { $0.id == id } }
@@ -1009,24 +1176,36 @@ struct ArticleReaderView: View {
                 }
                 barQuote(failedAnchor.text)
             }
-        } else if let created {
+        } else if let active {
             barShell {
                 HStack(spacing: 8) {
                     Text("Highlighted")
                         .font(RDS.ui(13, weight: .semibold)).foregroundStyle(RDS.ink)
-                    Button("Undo") { Task { await undoHighlight() } }
-                        .buttonStyle(ReaderButtonStyle())
-                    if let noteId = created.noteId {
-                        Button("Open in Commonplace") {
-                            openInCommonplace(path: "/note/\(noteId)")
-                        }
-                        .buttonStyle(ReaderButtonStyle())
+                    Button(highlightBarAction(isNew: active.isNew) == .undo ? "Undo" : "Delete") {
+                        Task { await deleteActiveHighlight() }
+                    }
+                    .buttonStyle(ReaderButtonStyle())
+                    if active.noteId != nil {
+                        Button("Note") { openActiveNote() }
+                            .buttonStyle(ReaderButtonStyle())
                     }
                     Spacer()
                     Button("Done") { dismissBar() }
                         .buttonStyle(ReaderButtonStyle())
+                    if canUndoHighlightWithKeyboard(isNew: active.isNew) {
+                        Button("") { Task { await deleteActiveHighlight() } }
+                            .keyboardShortcut("z", modifiers: .command)
+                            .disabled(takeFocused)
+                            .frame(width: 0, height: 0)
+                            .opacity(0)
+                    }
+                    Button("") { dismissBar() }
+                        .keyboardShortcut(.cancelAction)
+                        .disabled(takeFocused)
+                        .frame(width: 0, height: 0)
+                        .opacity(0)
                 }
-                barQuote(created.anchor.text)
+                barQuote(active.anchor.text)
                 TextField("Add a take…", text: $take)
                     .font(RDS.ui(13))
                     .focused($takeFocused)
@@ -1108,6 +1287,13 @@ private struct ReaderScrollMetrics: Equatable {
 private struct ReaderScrollKey: PreferenceKey {
     static var defaultValue = ReaderScrollMetrics()
     static func reduce(value: inout ReaderScrollMetrics, nextValue: () -> ReaderScrollMetrics) {
+        value = nextValue()
+    }
+}
+
+private struct ReaderHeaderFrameKey: PreferenceKey {
+    static var defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
         value = nextValue()
     }
 }

@@ -119,7 +119,8 @@ final class ReaderState: ObservableObject {
     }
 
     func recordReaderProgress(
-        articleId: String, progress: Double, anchorText: String? = nil, force: Bool = false
+        articleId: String, progress: Double, anchorText: String? = nil,
+        savedAt capturedAt: Date? = nil, force: Bool = false
     ) {
         let clamped = min(1, max(0, progress))
         var all = loadPendingReaderProgress()
@@ -133,7 +134,7 @@ final class ReaderState: ObservableObject {
         }
         all[articleId] = PendingReaderProgress(
             progress: clamped, anchorText: anchorText,
-            savedAt: Date(), serverURL: serverURLString)
+            savedAt: capturedAt ?? Date(), serverURL: serverURLString)
         savePendingReaderProgress(all)
         scheduleReaderProgressSync()
     }

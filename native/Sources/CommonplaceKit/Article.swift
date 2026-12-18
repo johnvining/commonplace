@@ -241,6 +241,53 @@ public struct ArticlePosition: Codable, Sendable, Equatable {
 
 /// Pure anchor helpers mirroring site/articlePosition.ts.
 public enum ArticlePositionSync {
+    /// One reading spot captured while the article body is on
+    /// screen. Reports use this captured value and stamp, never
+    /// a later live scroll value.
+    public struct PositionSnapshot: Equatable, Sendable {
+        public var anchorText: String
+        public var progress: Double
+        public var capturedAt: Date
+
+        public init(anchorText: String, progress: Double, capturedAt: Date) {
+            self.anchorText = anchorText
+            self.progress = progress
+            self.capturedAt = capturedAt
+        }
+    }
+
+    public struct PositionReport: Equatable, Sendable {
+        public var anchorText: String
+        public var progress: Double
+        public var updatedAt: Date
+
+        public init(anchorText: String, progress: Double, updatedAt: Date) {
+            self.anchorText = anchorText
+            self.progress = progress
+            self.updatedAt = updatedAt
+        }
+    }
+
+    public static func snapshotToReport(
+        _ snapshot: PositionSnapshot?
+    ) -> PositionReport? {
+        guard let snapshot, snapshot.progress.isFinite else { return nil }
+        return PositionReport(
+            anchorText: snapshot.anchorText,
+            progress: min(1, max(0, snapshot.progress)),
+            updatedAt: snapshot.capturedAt)
+    }
+
+    public static func progressPercent(_ progress: Double) -> Int {
+        guard progress.isFinite else { return 0 }
+        return Int((min(1, max(0, progress)) * 100).rounded(.down))
+    }
+
+    public static func headerScrolledOff(
+        isIntersecting: Bool, headerTop: Double
+    ) -> Bool {
+        !isIntersecting && headerTop < 0
+    }
     public static func findAnchorOffset(
         in text: String, anchorText: String?, hintProgress: Double? = nil
     ) -> Int? {
@@ -613,6 +660,31 @@ public let selectionSettleDelay: TimeInterval = 2.0
 public func selectionIsReadyToSettle(activeTouches: Int, selectionLength: Int,
                                      stableFor: TimeInterval) -> Bool {
     activeTouches == 0 && selectionLength > 0 && stableFor >= selectionSettleDelay
+}
+
+public enum MarkClickDecision: Equatable, Sendable {
+    case openBar
+    case ignore
+}
+
+public enum HighlightBarAction: Equatable, Sendable {
+    case undo
+    case delete
+}
+
+/// Whether a click/tap on article text opens the highlight bar.
+public func decideMarkClick(
+    hasHighlight: Bool, selectionCollapsed: Bool
+) -> MarkClickDecision {
+    hasHighlight && selectionCollapsed ? .openBar : .ignore
+}
+
+public func highlightBarAction(isNew: Bool) -> HighlightBarAction {
+    isNew ? .undo : .delete
+}
+
+public func canUndoHighlightWithKeyboard(isNew: Bool) -> Bool {
+    isNew
 }
 
 /// Listening automation must yield while the reader is touching

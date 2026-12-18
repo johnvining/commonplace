@@ -4,6 +4,8 @@ import MediaPlayer
 import SwiftUI
 #if os(iOS)
 import UIKit
+#elseif os(macOS)
+import AppKit
 #endif
 
 /// Listening player for a saved article (read-later TTS).
@@ -1466,10 +1468,30 @@ struct MacArticleReaderView: View {
     @State private var restored = false
     @State private var restoreScheduled = false
     @State private var lastSentProgress: Double = -1
+    @State private var positionSnapshot: ArticlePositionSync.PositionSnapshot?
+    @State private var progressDirty = false
+    @State private var headerFrame: CGRect = .zero
     @State private var lastSentAt: Date = .distantPast
     @State private var reportTask: Task<Void, Never>?
     @State private var suppressReadReportsUntil: Date?
     @State private var wasListening = false
+    @State private var archiveBusy = false
+    #if os(macOS)
+    @State private var macBody: MacBuiltBody?
+    @State private var activeMac: ActiveMacHighlight?
+    @State private var barTake = ""
+    @State private var savedBarTake = ""
+    @State private var barIdeas: [PickOption] = []
+    @State private var barPiles: [PickOption] = []
+    @State private var barError: String?
+    @State private var barFetchSeq = 0
+    @State private var barTakeTask: Task<Void, Never>?
+    @FocusState private var barTakeFocused: Bool
+    @State private var barSavingKey: String?
+    @State private var barHandledKey: String?
+    @State private var barFailedKey: String?
+    @State private var selectedMacNote: MacNoteSheetItem?
+    #endif
 
     private var plainText: String {
         markdownToPlainText(article?.markdown).text
@@ -1507,6 +1529,9 @@ struct MacArticleReaderView: View {
             }
         }
         .safeAreaInset(edge: .bottom) {
+            #if os(macOS)
+            macHighlightBar
+            #endif
             if let player {
                 ArticleListenView(player: player, loadOnAppear: false)
                     .padding(DS.Space.lg)
@@ -1527,6 +1552,15 @@ struct MacArticleReaderView: View {
                 player?.savePositionNow()
             }
         }
+        #if os(macOS)
+        .sheet(item: $selectedMacNote) { item in
+            NavigationStack {
+                NoteDetailView(noteId: item.id)
+            }
+            .environmentObject(state)
+            .frame(minWidth: 760, minHeight: 620)
+        }
+        #endif
     }
 
     private func reader(_ article: Article) -> some View {
@@ -1535,15 +1569,31 @@ struct MacArticleReaderView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: DS.Space.xl) {
                         header(article)
-                        VStack(alignment: .leading, spacing: DS.Space.xl) {
-                            ForEach(Array(paragraphs.enumerated()), id: \.offset) { _, paragraph in
-                                Text(paragraph)
-                                    .font(DS.reading(DS.FontSize.xl))
-                                    .lineSpacing(8)
-                                    .foregroundStyle(DS.ink)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .textSelection(.enabled)
+                            .background(GeometryReader { geo in
+                                Color.clear.preference(
+                                    key: MacReaderHeaderFrameKey.self,
+                                    value: geo.frame(in: .named("macReaderScroll")))
+                            })
+                        Group {
+                            #if os(macOS)
+                            if let macBody {
+                                MacArticleBodyView(
+                                    built: macBody,
+                                    onOpenMark: openMacExistingHighlight,
+                                    onSelection: handleMacSelection)
                             }
+                            #else
+                            VStack(alignment: .leading, spacing: DS.Space.xl) {
+                                ForEach(Array(paragraphs.enumerated()), id: \.offset) { _, paragraph in
+                                    Text(paragraph)
+                                        .font(DS.reading(DS.FontSize.xl))
+                                        .lineSpacing(8)
+                                        .foregroundStyle(DS.ink)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .textSelection(.enabled)
+                                }
+                            }
+                            #endif
                         }
                         .id("mac-article-body")
                         .background(GeometryReader { geo in
@@ -1561,11 +1611,19 @@ struct MacArticleReaderView: View {
                     .padding(.bottom, DS.Space.shellGap)
                 }
                 .coordinateSpace(name: "macReaderScroll")
+                .overlay(alignment: .top) {
+                    if headerIsScrolledOff {
+                        floatingBar(article)
+                    }
+                }
                 .onPreferenceChange(MacReaderScrollKey.self) { metrics in
                     bodyOffset = metrics.offset
                     bodyHeight = metrics.height
                     viewportHeight = outer.size.height
                     trackReadPosition()
+                }
+                .onPreferenceChange(MacReaderHeaderFrameKey.self) { frame in
+                    headerFrame = frame
                 }
             }
         }
@@ -1579,6 +1637,11 @@ struct MacArticleReaderView: View {
             Text(articleMetaLine(article))
                 .font(DS.ui(DS.FontSize.sm))
                 .foregroundStyle(DS.muted)
+            Button(article.isArchived ? "Unarchive" : "Archive") {
+                Task { await setArchived(!article.isArchived) }
+            }
+            .buttonStyle(DSButtonStyle())
+            .disabled(archiveBusy)
         }
         .padding(.top, DS.Space.xl)
     }
@@ -1589,6 +1652,9 @@ struct MacArticleReaderView: View {
         do {
             let loaded = try await state.client.article(id: articleId)
             article = loaded
+            #if os(macOS)
+            rebuildMacBody(for: loaded)
+            #endif
             player?.teardown()
             let authors = (loaded.workAuthors ?? []).compactMap(\.name)
             let nextPlayer = ArticleListenPlayer(
@@ -1675,11 +1741,425 @@ struct MacArticleReaderView: View {
         }
     }
 
+    private var headerIsScrolledOff: Bool {
+        guard restored, viewportHeight > 0, headerFrame != .zero else { return false }
+        let intersecting = headerFrame.maxY > 0 && headerFrame.minY < viewportHeight
+        return ArticlePositionSync.headerScrolledOff(
+            isIntersecting: intersecting,
+            headerTop: Double(headerFrame.minY))
+    }
+
+    private func floatingBar(_ article: Article) -> some View {
+        let progress = currentProgress()
+        return VStack(spacing: 0) {
+            HStack(spacing: DS.Space.md) {
+                Text(article.title ?? article.url)
+                    .font(DS.reading(DS.FontSize.sm, weight: .semibold))
+                    .foregroundStyle(DS.ink)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: DS.Space.md)
+                Text("\(ArticlePositionSync.progressPercent(progress))% read")
+                    .font(DS.ui(DS.FontSize.sm))
+                    .foregroundStyle(DS.muted)
+                    .tabularDigits()
+                Button(article.isArchived ? "Unarchive" : "Archive") {
+                    Task { await setArchived(!article.isArchived) }
+                }
+                .buttonStyle(DSButtonStyle())
+                .disabled(archiveBusy)
+            }
+            .padding(.horizontal, DS.Space.lg)
+            .padding(.vertical, DS.Space.sm)
+
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Rectangle().fill(DS.hairline)
+                    Rectangle()
+                        .fill(DS.accent)
+                        .frame(width: geo.size.width * min(1, max(0, progress)))
+                }
+            }
+            .frame(height: 2)
+            .accessibilityHidden(true)
+        }
+        .frame(maxWidth: 684)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: DS.Radius.overlay))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.overlay).strokeBorder(DS.hairline, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.overlay))
+        .shadow(color: .black.opacity(0.16), radius: 16, y: 4)
+        .padding(.horizontal, DS.Space.md)
+        .padding(.top, DS.Space.md)
+        .frame(maxWidth: .infinity, alignment: .center)
+    }
+
+    private func setArchived(_ archived: Bool) async {
+        flushPositionBeforeNavigate()
+        archiveBusy = true
+        defer { archiveBusy = false }
+        do {
+            article = try await state.client.updateArticle(
+                id: articleId,
+                .init(state: archived ? "archived" : "unread"))
+            #if os(macOS)
+            if let article { rebuildMacBody(for: article) }
+            #endif
+        } catch {
+            state.showToast(.error, describe(error))
+        }
+    }
+
+    #if os(macOS)
+    private func rebuildMacBody(for article: Article) {
+        let plain = markdownToPlainText(article.markdown).text
+        let marks = (article.highlights ?? []).compactMap { highlight -> MacBodyMark? in
+            guard let id = highlight._id,
+                  let range = findHighlightRange(in: plain, highlight: highlight)
+            else { return nil }
+            let start = plain.index(plain.startIndex, offsetBy: range.start)
+            let end = plain.index(plain.startIndex, offsetBy: range.end)
+            return MacBodyMark(
+                id: id, noteId: highlight.noteId,
+                range: NSRange(start..<end, in: plain))
+        }
+        macBody = MacBuiltBody(
+            plain: plain, marks: marks,
+            revision: (macBody?.revision ?? 0) + 1)
+    }
+
+    private func openMacExistingHighlight(_ mark: MacBodyMark) {
+        guard let highlight = (article?.highlights ?? [])
+            .first(where: { $0._id == mark.id }) else { return }
+        if activeMac?.highlight._id == highlight._id { return }
+        barFetchSeq += 1
+        let sequence = barFetchSeq
+        Task {
+            await flushMacTake()
+            guard sequence == barFetchSeq else { return }
+            barTake = ""
+            savedBarTake = ""
+            barIdeas = []
+            barPiles = []
+            barError = nil
+            activeMac = ActiveMacHighlight(
+                highlight: highlight,
+                noteId: highlight.noteId ?? mark.noteId,
+                anchor: HighlightAnchor(
+                    text: highlight.text, prefix: highlight.prefix,
+                    suffix: highlight.suffix),
+                isNew: false)
+            guard let noteId = activeMac?.noteId else { return }
+            let note = try? await state.client.note(id: noteId).first
+            guard sequence == barFetchSeq,
+                  activeMac?.highlight._id == highlight._id,
+                  let note else { return }
+            let fetchedTake = note.take ?? ""
+            if barTake.isEmpty { barTake = fetchedTake }
+            savedBarTake = fetchedTake
+            barIdeas = mergedMacPills(
+                fetched: (note.ideas ?? []).map { PickOption(id: $0.id, name: $0.name ?? "") },
+                local: barIdeas)
+            barPiles = mergedMacPills(
+                fetched: (note.piles ?? []).map { PickOption(id: $0.id, name: $0.name ?? "") },
+                local: barPiles)
+        }
+    }
+
+    private func mergedMacPills(
+        fetched: [PickOption], local: [PickOption]
+    ) -> [PickOption] {
+        fetched + local.filter { localPill in
+            !fetched.contains(where: { $0.id == localPill.id })
+        }
+    }
+
+    private func handleMacSelection(_ nsRange: NSRange) {
+        guard restored, let article, let macBody,
+              let range = Range(nsRange, in: macBody.plain) else { return }
+        let charRange = HighlightRange(
+            start: macBody.plain.distance(from: macBody.plain.startIndex, to: range.lowerBound),
+            end: macBody.plain.distance(from: macBody.plain.startIndex, to: range.upperBound))
+        let overlaps = macBody.marks.contains {
+            NSIntersectionRange($0.range, nsRange).length > 0
+        }
+        guard let anchor = makeSelectionAnchor(
+            fullText: macBody.plain, range: charRange,
+            overlapsMark: overlaps) else { return }
+        let decision = decideSelection(
+            anchor,
+            state: SelectionState(
+                savingKey: barSavingKey, handledKey: barHandledKey,
+                failedKey: barFailedKey,
+                existingTexts: (article.highlights ?? []).map(\.text)))
+        if decision == .alreadyHighlighted {
+            if let mark = macBody.marks.first(where: {
+                NSIntersectionRange($0.range, nsRange).length > 0
+            }) {
+                openMacExistingHighlight(mark)
+            }
+            return
+        }
+        guard decision == .create else { return }
+        let key = anchorKey(anchor)
+        Task {
+            await flushMacTake()
+            barSavingKey = key
+            barError = nil
+            activeMac = nil
+            do {
+                let result = try await state.client.createArticleHighlight(
+                    id: articleId,
+                    .init(
+                        text: anchor.text, prefix: anchor.prefix,
+                        suffix: anchor.suffix))
+                guard let highlight = result.highlight else { return }
+                if var updated = self.article {
+                    updated.highlights = (updated.highlights ?? []) + [highlight]
+                    updated.highlightCount = updated.highlights?.count ?? 0
+                    self.article = updated
+                    rebuildMacBody(for: updated)
+                }
+                barHandledKey = key
+                barSavingKey = nil
+                barTake = ""
+                savedBarTake = ""
+                barIdeas = []
+                barPiles = []
+                activeMac = ActiveMacHighlight(
+                    highlight: highlight, noteId: highlight.noteId,
+                    anchor: anchor, isNew: true)
+            } catch {
+                barSavingKey = nil
+                barFailedKey = key
+                barError = "Could not save highlight: \(describe(error))"
+            }
+        }
+    }
+
+    private func flushMacTake() async {
+        barTakeTask?.cancel()
+        guard let noteId = activeMac?.noteId else { return }
+        let value = barTake.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard value != savedBarTake else { return }
+        do {
+            _ = try await state.client.updateNote(
+                id: noteId, NoteUpdate(take: value))
+            savedBarTake = value
+        } catch {
+            barError = "Could not save take: \(describe(error))"
+        }
+    }
+
+    private func scheduleMacTakeSave() {
+        barTakeTask?.cancel()
+        barTakeTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            guard !Task.isCancelled else { return }
+            await flushMacTake()
+        }
+    }
+
+    private func deleteMacActiveHighlight() async {
+        guard let current = activeMac,
+              let highlightId = current.highlight._id else { return }
+        let action = highlightBarAction(isNew: current.isNew)
+        do {
+            _ = try await state.client.deleteArticleHighlight(
+                id: articleId, highlightId: highlightId,
+                deleteNote: action == .undo)
+        } catch {
+            barError = "Could not remove highlight: \(describe(error))"
+            return
+        }
+        if var updated = article {
+            updated.highlights = (updated.highlights ?? [])
+                .filter { $0._id != highlightId }
+            updated.highlightCount = updated.highlights?.count ?? 0
+            article = updated
+            rebuildMacBody(for: updated)
+        }
+        if action == .undo, barHandledKey == anchorKey(current.anchor) {
+            barHandledKey = nil
+        }
+        activeMac = nil
+        barTake = ""
+        savedBarTake = ""
+        barIdeas = []
+        barPiles = []
+        state.showToast(
+            .success,
+            action == .undo ? "Highlight undone." : "Highlight removed. Note kept.")
+    }
+
+    private func openMacActiveNote() {
+        guard let noteId = activeMac?.noteId else { return }
+        barFetchSeq += 1
+        Task {
+            await flushMacTake()
+            flushPositionBeforeNavigate()
+            selectedMacNote = MacNoteSheetItem(id: noteId)
+        }
+    }
+
+    private func refreshMacPills(from note: Note) {
+        barIdeas = (note.ideas ?? []).map {
+            PickOption(id: $0.id, name: $0.name ?? "")
+        }
+        barPiles = (note.piles ?? []).map {
+            PickOption(id: $0.id, name: $0.name ?? "")
+        }
+    }
+
+    private func linkMacIdea(_ option: PickOption, create: Bool) async {
+        guard let noteId = activeMac?.noteId else { return }
+        do {
+            let note = create
+                ? try await state.client.createIdeaForNote(noteId: noteId, name: option.name)
+                : try await state.client.addIdeaToNote(noteId: noteId, ideaId: option.id)
+            refreshMacPills(from: note)
+        } catch { barError = describe(error) }
+    }
+
+    private func unlinkMacIdea(_ option: PickOption) async {
+        guard let noteId = activeMac?.noteId else { return }
+        do {
+            refreshMacPills(from: try await state.client.removeIdeaFromNote(
+                noteId: noteId, ideaId: option.id))
+        } catch { barError = describe(error) }
+    }
+
+    private func linkMacPile(_ option: PickOption, create: Bool) async {
+        guard let noteId = activeMac?.noteId else { return }
+        do {
+            let note = create
+                ? try await state.client.createPileForNote(noteId: noteId, name: option.name)
+                : try await state.client.addPileToNote(noteId: noteId, pileId: option.id)
+            refreshMacPills(from: note)
+        } catch { barError = describe(error) }
+    }
+
+    private func unlinkMacPile(_ option: PickOption) async {
+        guard let noteId = activeMac?.noteId else { return }
+        do {
+            refreshMacPills(from: try await state.client.removePileFromNote(
+                noteId: noteId, pileId: option.id))
+        } catch { barError = describe(error) }
+    }
+
+    private func dismissMacBar() {
+        Task { await flushMacTake() }
+        activeMac = nil
+        barTake = ""
+        savedBarTake = ""
+        barIdeas = []
+        barPiles = []
+        barError = nil
+    }
+
+    @ViewBuilder
+    private var macHighlightBar: some View {
+        if let activeMac {
+            VStack(alignment: .leading, spacing: DS.Space.sm) {
+                HStack(spacing: DS.Space.sm) {
+                    Text("Highlighted")
+                        .font(DS.ui(DS.FontSize.md, weight: .semibold))
+                        .foregroundStyle(DS.ink)
+                        .lineLimit(2)
+                    Spacer()
+                    if canUndoHighlightWithKeyboard(isNew: activeMac.isNew) {
+                        Button("Undo", role: .destructive) {
+                            Task { await deleteMacActiveHighlight() }
+                        }
+                        .keyboardShortcut("z", modifiers: .command)
+                        .disabled(barTakeFocused)
+                    } else {
+                        Button("Delete", role: .destructive) {
+                            Task { await deleteMacActiveHighlight() }
+                        }
+                    }
+                    if activeMac.noteId != nil {
+                        Button("Note") { openMacActiveNote() }
+                    }
+                    Button("Done") { dismissMacBar() }
+                }
+                Text("“\(activeMac.anchor.text)”")
+                    .font(DS.reading(DS.FontSize.sm))
+                    .italic()
+                    .foregroundStyle(DS.muted)
+                    .lineLimit(2)
+                if activeMac.noteId != nil {
+                    TextField("Write a take…", text: $barTake, axis: .vertical)
+                        .focused($barTakeFocused)
+                        .textFieldStyle(.roundedBorder)
+                        .lineLimit(1...4)
+                        .onChange(of: barTake) { _, _ in scheduleMacTakeSave() }
+                    PillEditor(
+                        placeholder: "Add an idea…", tint: DS.accentSoft,
+                        selected: $barIdeas,
+                        load: { q in
+                            let ideas: [Idea] = (try? await state.client.autocompleteIdeas(q)) ?? []
+                            return ideas.compactMap { idea in
+                                idea._id.map { PickOption(id: $0, name: idea.name ?? "") }
+                            }
+                        },
+                        onAdd: { opt in Task { await linkMacIdea(opt, create: false) } },
+                        onRemove: { opt in Task { await unlinkMacIdea(opt) } },
+                        onCreateNew: { name in
+                            Task { await linkMacIdea(PickOption(id: "", name: name), create: true) }
+                        })
+                    PillEditor(
+                        placeholder: "Add a pile…", tint: DS.pileSoft,
+                        selected: $barPiles,
+                        load: { q in
+                            let piles: [Pile] = (try? await state.client.autocompletePiles(q)) ?? []
+                            return piles.compactMap { pile in
+                                pile._id.map { PickOption(id: $0, name: pile.name ?? "") }
+                            }
+                        },
+                        onAdd: { opt in Task { await linkMacPile(opt, create: false) } },
+                        onRemove: { opt in Task { await unlinkMacPile(opt) } },
+                        onCreateNew: { name in
+                            Task { await linkMacPile(PickOption(id: "", name: name), create: true) }
+                        },
+                        pileLabels: true)
+                }
+                if let barError {
+                    Text(barError)
+                        .font(DS.ui(DS.FontSize.sm))
+                        .foregroundStyle(DS.danger)
+                }
+            }
+            .padding(DS.Space.lg)
+            .background(DS.surface)
+            .overlay(Rectangle().fill(DS.hairline).frame(height: 1), alignment: .top)
+        }
+    }
+    #endif
+
     private func currentProgress() -> Double {
         ReaderProgressRecovery.fraction(
             scrollOffset: Double(bodyOffset),
             contentHeight: Double(bodyHeight),
             viewportHeight: Double(viewportHeight))
+    }
+
+    private func capturePositionSnapshot() {
+        guard restored else { return }
+        #if os(macOS)
+        guard selectedMacNote == nil else { return }
+        #endif
+        let progress = currentProgress()
+        let snapshot = ArticlePositionSync.PositionSnapshot(
+            anchorText: ArticlePositionSync.topAnchorText(
+                in: plainText, progress: progress),
+            progress: progress,
+            capturedAt: Date())
+        positionSnapshot = snapshot
+        progressDirty = true
+        writeLocalPosition(StoredLocalPosition(
+            anchorText: snapshot.anchorText,
+            progress: snapshot.progress,
+            updatedAt: Int64((snapshot.capturedAt.timeIntervalSince1970 * 1_000).rounded())))
     }
 
     private func trackReadPosition() {
@@ -1688,12 +2168,16 @@ struct MacArticleReaderView: View {
         if player?.isPlaying == true {
             wasListening = true
             suppressReadReportsUntil = Date().addingTimeInterval(1)
+            positionSnapshot = nil
+            progressDirty = false
             lastSentProgress = progress
             return
         }
         if wasListening {
             wasListening = false
             suppressReadReportsUntil = Date().addingTimeInterval(1)
+            positionSnapshot = nil
+            progressDirty = false
             lastSentProgress = progress
             return
         }
@@ -1701,39 +2185,37 @@ struct MacArticleReaderView: View {
             lastSentProgress = progress
             return
         }
-        if abs(progress - lastSentProgress) < 0.01 { return }
+        capturePositionSnapshot()
+        guard let snapshotProgress = positionSnapshot?.progress,
+              abs(snapshotProgress - lastSentProgress) >= 0.01 else { return }
         let wait = 2 - Date().timeIntervalSince(lastSentAt)
         if wait <= 0 {
-            reportReadPosition(progress)
+            reportSnapshot()
         } else if reportTask == nil {
             reportTask = Task { @MainActor in
                 try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
                 reportTask = nil
-                let latest = currentProgress()
-                if abs(latest - lastSentProgress) >= 0.01 {
-                    reportReadPosition(latest)
-                }
+                if progressDirty { reportSnapshot() }
             }
         }
     }
 
-    private func reportReadPosition(_ progress: Double) {
-        let stamp = Date()
-        let anchorText = ArticlePositionSync.topAnchorText(
-            in: plainText, progress: progress)
-        lastSentProgress = progress
-        lastSentAt = stamp
-        let stored = StoredLocalPosition(
-            anchorText: anchorText, progress: progress,
-            updatedAt: Int64((stamp.timeIntervalSince1970 * 1_000).rounded()))
-        writeLocalPosition(stored)
+    private func reportSnapshot() {
+        guard let report = ArticlePositionSync.snapshotToReport(positionSnapshot)
+        else { return }
+        lastSentProgress = report.progress
+        lastSentAt = Date()
+        progressDirty = false
+        writeLocalPosition(StoredLocalPosition(
+            anchorText: report.anchorText, progress: report.progress,
+            updatedAt: Int64((report.updatedAt.timeIntervalSince1970 * 1_000).rounded())))
         let client = state.client
         Task {
             _ = try? await client.updateArticlePosition(
                 id: articleId,
                 .init(
-                    source: "read", updatedAt: stamp,
-                    anchorText: anchorText, progress: progress))
+                    source: "read", updatedAt: report.updatedAt,
+                    anchorText: report.anchorText, progress: report.progress))
         }
     }
 
@@ -1741,14 +2223,198 @@ struct MacArticleReaderView: View {
         guard restored else { return }
         if player?.isPlaying == true
             || (suppressReadReportsUntil.map { Date() < $0 } ?? false) {
+            if progressDirty { reportSnapshot() }
             return
         }
-        let progress = currentProgress()
-        if abs(progress - lastSentProgress) >= 0.01 {
-            reportReadPosition(progress)
+        if positionSnapshot == nil { capturePositionSnapshot() }
+        if progressDirty,
+           let progress = positionSnapshot?.progress,
+           abs(progress - lastSentProgress) >= 0.01 {
+            reportSnapshot()
+        }
+    }
+
+    private func flushPositionBeforeNavigate() {
+        capturePositionSnapshot()
+        if progressDirty { reportSnapshot() }
+    }
+}
+
+#if os(macOS)
+private struct ActiveMacHighlight {
+    var highlight: ArticleHighlight
+    var noteId: String?
+    var anchor: HighlightAnchor
+    var isNew: Bool
+}
+
+private struct MacNoteSheetItem: Identifiable {
+    var id: String
+}
+
+private struct MacBodyMark {
+    var id: String
+    var noteId: String?
+    var range: NSRange
+}
+
+private struct MacBuiltBody {
+    var plain: String
+    var marks: [MacBodyMark]
+    var revision: Int
+}
+
+private final class MacArticleNSTextView: NSTextView {
+    var onMouseUp: (() -> Void)?
+
+    override var intrinsicContentSize: NSSize {
+        guard let layoutManager, let textContainer else {
+            return super.intrinsicContentSize
+        }
+        layoutManager.ensureLayout(for: textContainer)
+        let used = layoutManager.usedRect(for: textContainer)
+        return NSSize(
+            width: NSView.noIntrinsicMetric,
+            height: ceil(used.height + textContainerInset.height * 2))
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        invalidateIntrinsicContentSize()
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        super.mouseUp(with: event)
+        onMouseUp?()
+    }
+}
+
+private struct MacArticleBodyView: NSViewRepresentable {
+    var built: MacBuiltBody
+    var onOpenMark: (MacBodyMark) -> Void
+    var onSelection: (NSRange) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    func makeNSView(context: Context) -> MacArticleNSTextView {
+        let textView = MacArticleNSTextView()
+        textView.delegate = context.coordinator
+        textView.isEditable = false
+        textView.isSelectable = true
+        textView.isRichText = true
+        textView.drawsBackground = false
+        textView.textContainerInset = .zero
+        textView.textContainer?.lineFragmentPadding = 0
+        textView.textContainer?.widthTracksTextView = true
+        textView.isHorizontallyResizable = false
+        textView.isVerticallyResizable = true
+        textView.autoresizingMask = [.width]
+        textView.minSize = NSSize(width: 0, height: 0)
+        textView.maxSize = NSSize(
+            width: CGFloat.greatestFiniteMagnitude,
+            height: CGFloat.greatestFiniteMagnitude)
+        textView.linkTextAttributes = [
+            .foregroundColor: NSColor.labelColor,
+            .underlineStyle: 0,
+            .cursor: NSCursor.pointingHand,
+        ]
+        textView.onMouseUp = { [weak textView] in
+            guard let textView else { return }
+            context.coordinator.parent.onSelection(textView.selectedRange())
+        }
+        context.coordinator.apply(built, to: textView)
+        return textView
+    }
+
+    func updateNSView(_ textView: MacArticleNSTextView, context: Context) {
+        context.coordinator.parent = self
+        textView.onMouseUp = { [weak textView] in
+            guard let textView else { return }
+            context.coordinator.parent.onSelection(textView.selectedRange())
+        }
+        context.coordinator.apply(built, to: textView)
+    }
+
+    func sizeThatFits(
+        _ proposal: ProposedViewSize, nsView: MacArticleNSTextView,
+        context: Context
+    ) -> CGSize? {
+        guard let width = proposal.width, width.isFinite, width > 0,
+              let layoutManager = nsView.layoutManager,
+              let textContainer = nsView.textContainer else { return nil }
+        if abs(nsView.frame.width - width) > 0.5 {
+            nsView.setFrameSize(NSSize(
+                width: width, height: max(nsView.frame.height, 1)))
+        }
+        layoutManager.ensureLayout(for: textContainer)
+        let used = layoutManager.usedRect(for: textContainer)
+        return CGSize(
+            width: width,
+            height: ceil(used.height + nsView.textContainerInset.height * 2))
+    }
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var parent: MacArticleBodyView
+        private var appliedRevision: Int?
+
+        init(parent: MacArticleBodyView) {
+            self.parent = parent
+        }
+
+        func apply(_ built: MacBuiltBody, to textView: NSTextView) {
+            guard appliedRevision != built.revision else { return }
+            appliedRevision = built.revision
+            let selection = textView.selectedRange()
+            textView.textStorage?.setAttributedString(Self.attributed(built))
+            let maxLocation = (built.plain as NSString).length
+            let location = min(selection.location, maxLocation)
+            let length = min(selection.length, maxLocation - location)
+            textView.setSelectedRange(NSRange(location: location, length: length))
+            textView.invalidateIntrinsicContentSize()
+        }
+
+        func textView(
+            _ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int
+        ) -> Bool {
+            guard let id = link as? String,
+                  let mark = parent.built.marks.first(where: { $0.id == id }),
+                  decideMarkClick(
+                      hasHighlight: true,
+                      selectionCollapsed: textView.selectedRange().length == 0) == .openBar
+            else { return false }
+            parent.onOpenMark(mark)
+            return true
+        }
+
+        private static func attributed(_ built: MacBuiltBody) -> NSAttributedString {
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.lineSpacing = 8
+            paragraph.paragraphSpacing = 20
+            let font = NSFont(name: "IowanOldStyle-Roman", size: 20)
+                ?? NSFont.systemFont(ofSize: 20)
+            let result = NSMutableAttributedString(
+                string: built.plain,
+                attributes: [
+                    .font: font,
+                    .foregroundColor: NSColor.labelColor,
+                    .paragraphStyle: paragraph,
+                ])
+            let markColor = NSColor(name: nil) { appearance in
+                appearance.bestMatch(from: [.darkAqua, .vibrantDark]) == nil
+                    ? NSColor(srgbRed: 246 / 255, green: 245 / 255, blue: 203 / 255, alpha: 1)
+                    : NSColor(srgbRed: 70 / 255, green: 66 / 255, blue: 31 / 255, alpha: 1)
+            }
+            for mark in built.marks {
+                result.addAttributes([
+                    .backgroundColor: markColor,
+                    .link: mark.id as NSString,
+                ], range: mark.range)
+            }
+            return result
         }
     }
 }
+#endif
 
 private struct MacReaderScrollMetrics: Equatable {
     var offset: CGFloat = 0
@@ -1760,6 +2426,13 @@ private struct MacReaderScrollKey: PreferenceKey {
     static func reduce(
         value: inout MacReaderScrollMetrics, nextValue: () -> MacReaderScrollMetrics
     ) {
+        value = nextValue()
+    }
+}
+
+private struct MacReaderHeaderFrameKey: PreferenceKey {
+    static var defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
         value = nextValue()
     }
 }

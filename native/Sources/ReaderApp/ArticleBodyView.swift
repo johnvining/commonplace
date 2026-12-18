@@ -497,10 +497,13 @@ struct ArticleBodyView: UIViewRepresentable {
             location.y -= textView.textContainerInset.top
             let index = textView.layoutManager.characterIndex(
                 for: location, in: textView.textContainer, fractionOfDistanceBetweenInsertionPoints: nil)
-            if let mark = parent.built.marks.first(where: {
+            let mark = parent.built.marks.first(where: {
                 index >= $0.range.location && index < $0.range.location + $0.range.length
-            }), mark.noteId != nil {
-                // Highlight-note taps keep their behaviour.
+            })
+            if decideMarkClick(
+                hasHighlight: mark != nil,
+                selectionCollapsed: textView.selectedRange.length == 0) == .openBar,
+               let mark {
                 parent.onTapNote(mark)
                 return
             }
