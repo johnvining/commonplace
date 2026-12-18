@@ -4156,6 +4156,12 @@ mark.search-highlight {
   min-width: 0;
 }
 
+.note-slim.outer:not(.tile).worn-1,
+.note-slim.outer:not(.tile).worn-2,
+.note-slim.outer:not(.tile).worn-3 {
+  background-image: linear-gradient(to right, var(--worn-color) 4px, transparent 4px);
+}
+
 .multi-select-top-bar > div:not(.top-level-button-container) {
   margin-left: auto;
   margin-right: 8px;
