@@ -726,14 +726,14 @@ export default function ArticleListen({
   )
 
   // Click a word to seek within the rendered portion; selection and
-  // highlight-note clicks keep their existing behaviour.
+  // highlight-mark clicks keep their existing behaviour (open the bar).
   useEffect(() => {
     const root = bodyRef.current
     if (!root || !playable) return
     const onClick = (event: MouseEvent) => {
       const selection = window.getSelection()
       if (selection && !selection.isCollapsed) return
-      if ((event.target as Element).closest?.('mark[data-note-id]')) return
+      if ((event.target as Element).closest?.('mark[data-highlight-id]')) return
       const offset = clickOffset(root, event)
       if (offset == null) return
       const mapping = mappingRef.current

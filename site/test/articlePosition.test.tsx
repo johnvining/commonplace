@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   findAnchorInText,
+  headerScrolledOff,
+  progressPercent,
   restoreChoice,
+  snapshotToReport,
   topBlockAnchor,
   type ArticlePosition,
 } from '../articlePosition'
@@ -78,5 +81,62 @@ describe('topBlockAnchor', () => {
   })
   it('past the end, the last block', () => {
     expect(topBlockAnchor(blocks, 1000)).toBe('Third paragraph')
+  })
+})
+
+describe('snapshotToReport', () => {
+  it('flush after body removal / scroll clamp reports the captured spot, not the top', () => {
+    // Captured mid-article while reading; by flush time the body is
+    // gone and live scroll has clamped to 0 on the shorter next
+    // page. The report must still be the captured spot.
+    const snapshot = {
+      anchorText: 'A paragraph deep in the article',
+      progress: 0.62,
+      capturedAt: 1700000000000,
+    }
+    expect(snapshotToReport(snapshot)).toEqual({
+      anchorText: 'A paragraph deep in the article',
+      progress: 0.62,
+      updatedAt: 1700000000000,
+    })
+  })
+
+  it('no snapshot, no report (opening/restoring is not activity)', () => {
+    expect(snapshotToReport(null)).toBeNull()
+    expect(snapshotToReport(undefined)).toBeNull()
+  })
+
+  it('clamps progress and rejects invalid snapshots', () => {
+    expect(
+      snapshotToReport({ anchorText: 'x', progress: 1.4, capturedAt: 1 })
+        ?.progress,
+    ).toBe(1)
+    expect(
+      snapshotToReport({ anchorText: 'x', progress: NaN, capturedAt: 1 }),
+    ).toBeNull()
+  })
+})
+
+describe('progressPercent', () => {
+  it('derives the displayed percent from live scroll fraction', () => {
+    expect(progressPercent(0)).toBe(0)
+    expect(progressPercent(0.37)).toBe(37)
+    expect(progressPercent(0.624)).toBe(62)
+    expect(progressPercent(0.999)).toBe(100)
+    expect(progressPercent(1)).toBe(100)
+    // Scrolling back up moves it back down.
+    expect(progressPercent(0.1)).toBe(10)
+    expect(progressPercent(-0.5)).toBe(0)
+    expect(progressPercent(NaN)).toBe(0)
+  })
+})
+
+describe('headerScrolledOff', () => {
+  it('shows the floating bar only once the header is above the viewport', () => {
+    expect(headerScrolledOff(true, 120)).toBe(false)
+    expect(headerScrolledOff(false, -40)).toBe(true)
+    // Below the viewport (not reached) does not show it.
+    expect(headerScrolledOff(false, 800)).toBe(false)
+    expect(headerScrolledOff(false, 0)).toBe(false)
   })
 })

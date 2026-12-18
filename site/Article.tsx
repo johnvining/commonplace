@@ -4,16 +4,26 @@ import * as db from './Database'
 import type { Article as ArticleRecord, ArticleHighlight } from './Database'
 import { renderMarkdown } from './safeMarkdown'
 import { findHighlightRange } from './articleHighlights'
-import { anchorKey, decideSelection } from './articleSelection'
+import {
+  anchorKey,
+  canUndoHighlightWithKeyboard,
+  decideMarkClick,
+  decideSelection,
+  highlightBarAction,
+} from './articleSelection'
 import type { SelectionAnchor } from './articleSelection'
 import ArticleListen from './ArticleListen'
 import {
   findAnchorInText,
+  headerScrolledOff,
+  progressPercent,
   readLocalPosition,
   restoreChoice,
+  snapshotToReport,
   topBlockAnchor,
   writeLocalPosition,
 } from './articlePosition'
+import type { PositionSnapshot } from './articlePosition'
 import IdeasPillList from './IdeasPillList'
 import PilesPillList from './PilesPillList'
 import { showToast } from './Toast'
@@ -30,10 +40,13 @@ interface NotePill {
   name: string
 }
 
-interface CreatedHighlight {
+// The highlight whose bar is up: just created (isNew, Undo) or an
+// existing one clicked in the body (Delete, note kept).
+interface ActiveHighlight {
   highlight: ArticleHighlight
   noteId: string | null
   anchor: PendingSelection
+  isNew: boolean
 }
 
 // The article body's text nodes in document order, with each node's
@@ -110,7 +123,7 @@ function applyHighlights(root: HTMLElement, highlights: ArticleHighlight[]) {
     wrapRange(root, range.start, range.end, {
       'data-highlight-id': highlight._id,
       ...(noteId ? { 'data-note-id': noteId } : {}),
-      title: noteId ? 'Open highlight note' : '',
+      title: 'Show highlight',
     })
   }
 }
@@ -187,7 +200,10 @@ function Article(props: any) {
   const [loadError, setLoadError] = useState('')
   // Highlight-on-select: selecting text creates the note at once;
   // the bar afterwards is for undo / take / ideas / piles.
-  const [created, setCreated] = useState<CreatedHighlight | null>(null)
+  const [active, setActive] = useState<ActiveHighlight | null>(null)
+  // Floating title/progress/archive bar, once the header scrolls off.
+  const [showFloatingBar, setShowFloatingBar] = useState(false)
+  const [progressPct, setProgressPct] = useState(0)
   const [highlightStatus, setHighlightStatus] =
     useState<'idle' | 'saving' | 'failed'>('idle')
   const [failedAnchor, setFailedAnchor] = useState<PendingSelection | null>(null)
@@ -198,10 +214,14 @@ function Article(props: any) {
   const [pasteTitle, setPasteTitle] = useState('')
   const [busy, setBusy] = useState(false)
   const bodyRef = useRef<HTMLDivElement | null>(null)
+  const headerActionsRef = useRef<HTMLDivElement | null>(null)
   const articleRef = useRef<ArticleRecord | null>(null)
   articleRef.current = article
-  const createdRef = useRef<CreatedHighlight | null>(null)
-  createdRef.current = created
+  const activeRef = useRef<ActiveHighlight | null>(null)
+  activeRef.current = active
+  // Guards a slow note fetch for a previous highlight from
+  // overwriting the bar after switching to another one.
+  const barFetchSeqRef = useRef(0)
   const takeRef = useRef('')
   takeRef.current = take
   const savedTakeRef = useRef('')
@@ -223,6 +243,11 @@ function Article(props: any) {
     dirty: boolean
     suppressUntil: number
     listening: boolean
+    // Spot captured while the body was on screen. Reports flush
+    // this, never live scroll/DOM after navigation/unmount (the
+    // next page clamps scroll to the top; see articlePosition.ts).
+    snapshot: PositionSnapshot | null
+    snapshotRaf: number | null
   }>({
     lastSent: -1,
     lastAt: 0,
@@ -230,6 +255,8 @@ function Article(props: any) {
     dirty: false,
     suppressUntil: 0,
     listening: false,
+    snapshot: null,
+    snapshotRaf: null,
   })
 
   const html = useMemo(
@@ -297,6 +324,7 @@ function Article(props: any) {
     const state = progressRef.current
     state.lastSent = fraction
     state.dirty = false
+    state.snapshot = null
     state.suppressUntil = Date.now() + 1500
     if (choice === 'local' && local) {
       db.putArticlePosition(id, {
@@ -337,61 +365,112 @@ function Article(props: any) {
     }, 60)
   }, [article, id])
 
+  // Capture the reading spot from the live page. Only ever called
+  // while the article body is connected (on screen); returns null
+  // once it is gone, so a post-navigation flush can never capture
+  // the clamped-to-top scroll of the next page.
+  const captureSnapshot = useCallback((): PositionSnapshot | null => {
+    const body = bodyRef.current
+    if (!body || !body.isConnected) return null
+    const blocks: Array<{ text: string; bottom: number }> = []
+    for (const el of body.querySelectorAll(
+      'p, h1, h2, h3, h4, h5, h6, li, blockquote, pre',
+    )) {
+      const bottom = el.getBoundingClientRect().bottom
+      blocks.push({ text: el.textContent || '', bottom })
+      // topBlockAnchor wants the first block below the header line;
+      // nothing past it can win, so stop measuring there.
+      if (bottom > 90 && (el.textContent || '').trim()) break
+    }
+    const snapshot: PositionSnapshot = {
+      anchorText: topBlockAnchor(blocks, 90),
+      progress: scrollProgress(),
+      capturedAt: Date.now(),
+    }
+    progressRef.current.snapshot = snapshot
+    return snapshot
+  }, [])
+
+  // Report the captured snapshot (local copy + server). Never reads
+  // live scroll/DOM, so flushing during/after unmount is safe.
+  const reportSnapshot = useCallback(
+    (flush = false): boolean => {
+      const state = progressRef.current
+      const payload = snapshotToReport(state.snapshot)
+      if (!payload) return false
+      state.lastSent = payload.progress
+      state.lastAt = Date.now()
+      state.dirty = false
+      writeLocalPosition(id, {
+        anchorText: payload.anchorText,
+        progress: payload.progress,
+        updatedAt: payload.updatedAt,
+      })
+      const report = { source: 'read' as const, ...payload }
+      if (flush) db.flushArticlePosition(id, report)
+      else db.putArticlePosition(id, report).catch(() => {})
+      return true
+    },
+    [id],
+  )
+
+  // Flush before leaving via the bar's Note link (or any in-page
+  // navigation): capture the spot while the article is still on
+  // screen, then send it, so a pending throttled report cannot
+  // lose it and back lands where he was reading.
+  const flushPositionBeforeNavigate = useCallback(() => {
+    const state = progressRef.current
+    if (restoredRef.current !== id || state.listening) return
+    if (!state.dirty) return
+    captureSnapshot()
+    reportSnapshot(true)
+  }, [id, captureSnapshot, reportSnapshot])
+
   // Keep the unified position saved as the reader scrolls by hand,
-  // throttled; flush on leaving/hiding. The report is the paragraph
-  // at the top of the viewport plus the scroll fraction; the
-  // server resolves it to the canonical offset and derives the
-  // listening seconds, so pressing play picks up here. Scrolling
-  // while listening (highlight auto-scroll) is not reading
-  // activity and never reports.
+  // throttled; flush on leaving/hiding. The report is the snapshot
+  // captured on scroll (paragraph at the top of the viewport plus
+  // the scroll fraction); the server resolves it to the canonical
+  // offset and derives the listening seconds, so pressing play
+  // picks up here. Scrolling while listening (highlight
+  // auto-scroll) is not reading activity and never reports.
   useEffect(() => {
     if (!article) return
-    const report = (flush = false) => {
-      const state = progressRef.current
-      const progress = scrollProgress()
-      const blocks = bodyRef.current
-        ? [...bodyRef.current.querySelectorAll(
-            'p, h1, h2, h3, h4, h5, h6, li, blockquote, pre',
-          )].map(el => ({
-            text: el.textContent || '',
-            bottom: el.getBoundingClientRect().bottom,
-          }))
-        : []
-      const anchorText = topBlockAnchor(blocks, 90)
-      const updatedAt = Date.now()
-      state.lastSent = progress
-      state.lastAt = updatedAt
-      state.dirty = false
-      writeLocalPosition(id, { anchorText, progress, updatedAt })
-      const payload = {
-        source: 'read' as const,
-        updatedAt,
-        anchorText,
-        progress,
-      }
-      if (flush) db.flushArticlePosition(id, payload)
-      else db.putArticlePosition(id, payload).catch(() => {})
-    }
     const onScroll = () => {
       if (restoredRef.current !== id) return
       const state = progressRef.current
       if (state.listening || Date.now() < state.suppressUntil) return
+      // A scroll event from the clamp after navigating away: the
+      // body is gone, this is not reading. Never capture it.
+      if (!bodyRef.current?.isConnected) return
       state.dirty = true
-      const progress = scrollProgress()
-      if (Math.abs(progress - state.lastSent) < 0.01) return
-      const wait = 2000 - (Date.now() - state.lastAt)
-      if (wait <= 0) {
-        report()
-      } else if (state.timer == null) {
-        state.timer = window.setTimeout(() => {
-          state.timer = null
-          if (progressRef.current.dirty) report()
-        }, wait)
-      }
+      if (state.snapshotRaf != null) return
+      state.snapshotRaf = window.requestAnimationFrame(() => {
+        state.snapshotRaf = null
+        if (restoredRef.current !== id) return
+        if (state.listening || Date.now() < state.suppressUntil) return
+        const snapshot = captureSnapshot()
+        if (!snapshot) return
+        if (Math.abs(snapshot.progress - state.lastSent) < 0.01) return
+        const wait = 2000 - (Date.now() - state.lastAt)
+        if (wait <= 0) {
+          reportSnapshot()
+        } else if (state.timer == null) {
+          state.timer = window.setTimeout(() => {
+            state.timer = null
+            if (progressRef.current.dirty) reportSnapshot()
+          }, wait)
+        }
+      })
     }
     const flush = () => {
       if (restoredRef.current !== id) return
-      if (progressRef.current.dirty) report(true)
+      const state = progressRef.current
+      if (!state.dirty) return
+      // Still on screen (hiding, or cleanup before removal):
+      // refresh the snapshot. Already gone: flush the captured
+      // one as-is, never live state.
+      if (bodyRef.current?.isConnected) captureSnapshot()
+      reportSnapshot(true)
     }
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') flush()
@@ -405,7 +484,64 @@ function Article(props: any) {
         window.clearTimeout(progressRef.current.timer)
         progressRef.current.timer = null
       }
+      if (progressRef.current.snapshotRaf != null) {
+        window.cancelAnimationFrame(progressRef.current.snapshotRaf)
+        progressRef.current.snapshotRaf = null
+      }
       flush()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, !!article])
+
+  // Floating bar: visible once the header/actions have scrolled
+  // off, hidden back at the top. Progress percent is live from
+  // current scroll position, independent of the position-report
+  // guards above (suppress window, listening, report throttle):
+  // it updates on every scroll frame, up and down, and the final
+  // frame after scrolling stops shows the resting position. Only
+  // re-renders when the displayed percent changes.
+  useEffect(() => {
+    if (!article) return
+    const updatePercent = () => {
+      const pct = progressPercent(scrollProgress())
+      setProgressPct(prev => (prev === pct ? prev : pct))
+    }
+    updatePercent()
+    let raf: number | null = null
+    const onScrollOrResize = () => {
+      if (raf != null) return
+      raf = window.requestAnimationFrame(() => {
+        raf = null
+        updatePercent()
+        if (!('IntersectionObserver' in window)) {
+          const header = headerActionsRef.current
+          if (header) {
+            const rect = header.getBoundingClientRect()
+            setShowFloatingBar(headerScrolledOff(rect.bottom > 0, rect.top))
+          }
+        }
+      })
+    }
+    window.addEventListener('scroll', onScrollOrResize, { passive: true })
+    window.addEventListener('resize', onScrollOrResize)
+    let observer: IntersectionObserver | null = null
+    const header = headerActionsRef.current
+    if (header && 'IntersectionObserver' in window) {
+      observer = new IntersectionObserver(entries => {
+        const entry = entries[entries.length - 1]
+        if (entry) {
+          setShowFloatingBar(
+            headerScrolledOff(entry.isIntersecting, entry.boundingClientRect.top),
+          )
+        }
+      })
+      observer.observe(header)
+    }
+    return () => {
+      window.removeEventListener('scroll', onScrollOrResize)
+      window.removeEventListener('resize', onScrollOrResize)
+      if (raf != null) window.cancelAnimationFrame(raf)
+      observer?.disconnect()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, !!article])
@@ -415,7 +551,7 @@ function Article(props: any) {
   // covers keyboard and touch-handle selection; mouseup/touchend are
   // the fast path. Guards live in articleSelection.decideSelection.
   const flushTake = useCallback(async () => {
-    const current = createdRef.current
+    const current = activeRef.current
     if (!current?.noteId) return
     const value = takeRef.current.trim()
     if (value === savedTakeRef.current) return
@@ -429,7 +565,8 @@ function Article(props: any) {
 
   const dismissBar = useCallback(() => {
     void flushTake()
-    setCreated(null)
+    barFetchSeqRef.current++
+    setActive(null)
     setTake('')
     savedTakeRef.current = ''
     setNoteIdeas([])
@@ -443,7 +580,7 @@ function Article(props: any) {
       if (savingKeyRef.current === key) return
       if (!retry && failedKeyRef.current === key) return
       // A new selection replaces the bar; keep any typed take first.
-      if (createdRef.current && anchorKey(createdRef.current.anchor) !== key) {
+      if (activeRef.current && anchorKey(activeRef.current.anchor) !== key) {
         await flushTake()
       }
       savingKeyRef.current = key
@@ -477,15 +614,17 @@ function Article(props: any) {
               }
             : prev,
         )
+        barFetchSeqRef.current++
         setTake('')
         savedTakeRef.current = ''
         setNoteIdeas([])
         setNotePiles([])
         barTouchedRef.current = false
-        setCreated({
+        setActive({
           highlight,
           noteId: db.highlightNoteId(highlight),
           anchor,
+          isNew: true,
         })
       } catch {
         // Toasted by the Database interceptor. Keep the selection so
@@ -504,8 +643,8 @@ function Article(props: any) {
     if (!bodyRef.current) return
     // Typing in the bar collapses the body selection; that is not a
     // new selection and must not dismiss or re-create anything.
-    const active = document.activeElement
-    if (active && active.closest('.article-selection-bar')) return
+    const activeElement = document.activeElement
+    if (activeElement && activeElement.closest('.article-selection-bar')) return
     const anchor = selectionAnchor(bodyRef.current)
     const decision = decideSelection(anchor, {
       savingKey: savingKeyRef.current,
@@ -544,12 +683,74 @@ function Article(props: any) {
   const onBodyMouseUp = () => scheduleSettle(50)
   const onBodyTouchEnd = () => scheduleSettle(300)
 
-  const undoHighlight = useCallback(async () => {
-    const current = createdRef.current
+  // Clicking an existing highlight opens the same bar a just-made
+  // highlight gets, instead of navigating; the bar's Note link is
+  // how he navigates. The highlight payload carries no
+  // take/ideas/piles, so fetch its note to populate the bar.
+  // Switching highlights flushes any typed take first, and the
+  // sequence guard keeps a slow fetch for a previous highlight
+  // from overwriting the current bar.
+  const openExistingHighlight = useCallback(
+    async (highlight: ArticleHighlight) => {
+      if (activeRef.current?.highlight._id === highlight._id) return
+      await flushTake()
+      const seq = ++barFetchSeqRef.current
+      const noteId = db.highlightNoteId(highlight)
+      setTake('')
+      savedTakeRef.current = ''
+      setNoteIdeas([])
+      setNotePiles([])
+      barTouchedRef.current = false
+      setActive({
+        highlight,
+        noteId,
+        anchor: {
+          text: highlight.text,
+          prefix: highlight.prefix || '',
+          suffix: highlight.suffix || '',
+        },
+        isNew: false,
+      })
+      if (!noteId) return
+      try {
+        const response = await db.getInfo(db.types.note, noteId)
+        if (barFetchSeqRef.current !== seq) return
+        if (activeRef.current?.highlight._id !== highlight._id) return
+        const raw = response.data?.data ?? response.data ?? {}
+        const note = Array.isArray(raw) ? raw[0] ?? {} : raw
+        const fetchedTake = typeof note.take === 'string' ? note.take : ''
+        // Do not clobber a take typed while the fetch was in flight;
+        // savedTake still tracks the fetched value so it flushes.
+        if (!takeRef.current) setTake(fetchedTake)
+        savedTakeRef.current = fetchedTake
+        const pills = (list: any): NotePill[] =>
+          Array.isArray(list)
+            ? list
+                .filter((x: any) => x && typeof x === 'object' && x._id)
+                .map((x: any) => ({ _id: x._id, name: x.name || '' }))
+            : []
+        const merge = (fetched: NotePill[]) => (prev: NotePill[]) => [
+          ...fetched,
+          ...prev.filter(pill => !fetched.some(f => f._id === pill._id)),
+        ]
+        setNoteIdeas(merge(pills(note.ideas)))
+        setNotePiles(merge(pills(note.piles)))
+      } catch {
+        // Toasted by the Database interceptor; bar still works
+        // for Note/Delete/Done with empty take/pills.
+      }
+    },
+    [flushTake],
+  )
+
+  // Undo (just-made: mark and note go) / Delete (existing: mark
+  // only, note kept), same split as the PDF reader.
+  const deleteActiveHighlight = useCallback(async () => {
+    const current = activeRef.current
     if (!current) return
     try {
       await db.deleteArticleHighlight(id, current.highlight._id, {
-        deleteNote: true,
+        deleteNote: current.isNew,
       })
     } catch {
       // Toasted by the Database interceptor; bar stays for retry.
@@ -573,19 +774,24 @@ function Article(props: any) {
     if (handledKeyRef.current === anchorKey(current.anchor)) {
       handledKeyRef.current = null
     }
-    setCreated(null)
+    barFetchSeqRef.current++
+    setActive(null)
     setTake('')
     savedTakeRef.current = ''
     setNoteIdeas([])
     setNotePiles([])
     barTouchedRef.current = false
-    showToast({ kind: 'success', message: 'Highlight undone.' })
+    showToast({
+      kind: 'success',
+      message: current.isNew ? 'Highlight undone.' : 'Highlight deleted.',
+    })
   }, [id])
 
-  // Cmd/Ctrl+Z undoes while the bar is up (not while typing, where it
-  // is the text field's own undo); Escape dismisses.
+  // Cmd/Ctrl+Z undoes a just-made highlight while the bar is up
+  // (not while typing, where it is the text field's own undo, and
+  // never for an existing highlight); Escape dismisses.
   useEffect(() => {
-    if (!created && highlightStatus !== 'failed') return
+    if (!active && highlightStatus !== 'failed') return
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
       const typing =
@@ -594,16 +800,17 @@ function Article(props: any) {
           target.tagName === 'TEXTAREA' ||
           target.isContentEditable)
       if (
-        created &&
+        active &&
+        canUndoHighlightWithKeyboard(active.isNew) &&
         !typing &&
         (event.metaKey || event.ctrlKey) &&
         !event.shiftKey &&
         event.key.toLowerCase() === 'z'
       ) {
         event.preventDefault()
-        void undoHighlight()
+        void deleteActiveHighlight()
       } else if (event.key === 'Escape' && !typing) {
-        if (created) dismissBar()
+        if (active) dismissBar()
         else {
           setHighlightStatus('idle')
           setFailedAnchor(null)
@@ -612,22 +819,22 @@ function Article(props: any) {
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [created, highlightStatus, undoHighlight, dismissBar])
+  }, [active, highlightStatus, deleteActiveHighlight, dismissBar])
 
   // Idle dismiss, only while the bar is untouched.
   useEffect(() => {
-    if (!created) return
+    if (!active) return
     const timer = window.setTimeout(() => {
       if (!barTouchedRef.current) dismissBar()
     }, BAR_IDLE_MS)
     return () => window.clearTimeout(timer)
-  }, [created, dismissBar])
+  }, [active, dismissBar])
 
-  // Ideas/piles on the just-created note, edited in place with the
+  // Ideas/piles on the highlight's note, edited in place with the
   // same pill lists and link endpoints as elsewhere. Optimistic;
   // reverted if the server refuses.
   const notePillOps = (kind: 'pile' | 'idea') => {
-    const noteId = created?.noteId
+    const noteId = active?.noteId
     const value = kind === 'pile' ? notePiles : noteIdeas
     const setValue = kind === 'pile' ? setNotePiles : setNoteIdeas
     return {
@@ -688,7 +895,10 @@ function Article(props: any) {
         kind: 'success',
         message: archived ? 'Archived.' : 'Moved back to unread.',
       })
-      if (archived) navigate('/articles')
+      if (archived) {
+        flushPositionBeforeNavigate()
+        navigate('/articles')
+      }
       else setArticle(prev => (prev ? { ...prev, state: 'unread' } : prev))
     } catch {
       // Toasted by the Database interceptor.
@@ -779,6 +989,16 @@ function Article(props: any) {
   ]
     .filter(Boolean)
     .join(' · ')
+  const archiveButton =
+    article.state === 'archived' ? (
+      <button className="button compact" disabled={busy} onClick={() => setArchived(false)}>
+        Unarchive
+      </button>
+    ) : (
+      <button className="button compact" disabled={busy} onClick={() => setArchived(true)}>
+        Archive
+      </button>
+    )
 
   return (
     <div className="article">
@@ -800,16 +1020,8 @@ function Article(props: any) {
           {metaRest}
         </p>
       ) : null}
-      <div className="article-actions">
-        {article.state === 'archived' ? (
-          <button className="button compact" disabled={busy} onClick={() => setArchived(false)}>
-            Unarchive
-          </button>
-        ) : (
-          <button className="button compact" disabled={busy} onClick={() => setArchived(true)}>
-            Archive
-          </button>
-        )}
+      <div className="article-actions" ref={headerActionsRef}>
+        {archiveButton}
         <a
           className="button compact"
           href={article.url}
@@ -835,12 +1047,36 @@ function Article(props: any) {
                 // scroll is not reading activity.
                 state.suppressUntil = Date.now() + 1000
                 state.dirty = false
+                state.snapshot = null
                 state.lastSent = scrollProgress()
               }
             }}
           />
         ) : null}
       </div>
+
+      {showFloatingBar && article.markdown ? (
+        <div className="article-floating-bar">
+          <span className="article-floating-title">
+            {article.title || article.url}
+          </span>
+          <span className="article-floating-progress-label">{progressPct}%</span>
+          {archiveButton}
+          <div
+            className="articles-progress article-floating-progress"
+            role="progressbar"
+            aria-valuenow={progressPct}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-label="Reading progress"
+          >
+            <div
+              className="articles-progress-bar"
+              style={{ width: `${progressPct}%` }}
+            />
+          </div>
+        </div>
+      ) : null}
 
       {showPaste ? (
         <div className="article-fetch-error">
@@ -890,11 +1126,19 @@ function Article(props: any) {
           onMouseUp={onBodyMouseUp}
           onTouchEnd={onBodyTouchEnd}
           onClick={event => {
-            const mark = (event.target as Element).closest?.('mark[data-note-id]')
-            const noteId = mark?.getAttribute('data-note-id')
-            if (noteId && window.getSelection()?.isCollapsed !== false) {
-              navigate(`/note/${noteId}`)
-            }
+            const mark = (event.target as Element).closest?.(
+              'mark[data-highlight-id]',
+            )
+            const highlightId = mark?.getAttribute('data-highlight-id')
+            const decision = decideMarkClick(
+              !!highlightId,
+              window.getSelection()?.isCollapsed !== false,
+            )
+            if (decision !== 'open-bar' || !highlightId) return
+            const highlight = (articleRef.current?.highlights || []).find(
+              h => h._id === highlightId,
+            )
+            if (highlight) void openExistingHighlight(highlight)
           }}
           dangerouslySetInnerHTML={{ __html: html }}
         />
@@ -929,7 +1173,7 @@ function Article(props: any) {
             Dismiss
           </button>
         </div>
-      ) : created ? (
+      ) : active ? (
         <div
           className="article-selection-bar"
           role="toolbar"
@@ -939,16 +1183,24 @@ function Article(props: any) {
           }}
         >
           <span className="article-highlighted-label">Highlighted</span>
-          <button className="button compact" onClick={() => void undoHighlight()}>
-            Undo
+          <button className="button compact" onClick={() => void deleteActiveHighlight()}>
+            {highlightBarAction(active.isNew)}
           </button>
-          {created.noteId ? (
-            <Link to={`/note/${created.noteId}`}>Note</Link>
+          {active.noteId ? (
+            <Link
+              to={`/note/${active.noteId}`}
+              onClick={() => {
+                flushPositionBeforeNavigate()
+                void flushTake()
+              }}
+            >
+              Note
+            </Link>
           ) : null}
           <span className="article-selection-text">
-            {created.anchor.text.length > 90
-              ? created.anchor.text.slice(0, 90) + '…'
-              : created.anchor.text}
+            {active.anchor.text.length > 90
+              ? active.anchor.text.slice(0, 90) + '…'
+              : active.anchor.text}
           </span>
           <input
             type="text"

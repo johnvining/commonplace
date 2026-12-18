@@ -2809,6 +2809,34 @@ mark.search-highlight {
   font-family: $main_font;
   .button { margin: 0; text-decoration: none; white-space: nowrap; }
 }
+// Floating title/progress/archive bar: fixed at the top, centered
+// on the reading measure (width 38em at the inherited body font
+// size, same as .article; title/label set their own smaller size),
+// shown once the header/actions scroll off.
+// Same family as the bottom selection bar (surface, hairline,
+// shadow, radius), slimmer; z-index below its 60.
+.article-floating-bar {
+  position: fixed; top: 12px; left: 50%; transform: translateX(-50%);
+  width: min(38em, calc(100vw - 24px)); box-sizing: border-box;
+  z-index: 50;
+  display: flex; align-items: center; column-gap: 10px; row-gap: 6px;
+  flex-wrap: wrap;
+  background: var(--surface); color: var(--ink);
+  border: 1px solid var(--hairline); border-radius: 8px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.22); padding: 8px 12px;
+  font-family: $main_font;
+  .button { margin: 0; flex: none; white-space: nowrap; }
+}
+.article-floating-title {
+  flex: 1; min-width: 0; font-weight: 600; font-size: var(--font-size-md);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.article-floating-progress-label {
+  flex: none; color: var(--muted); font-size: var(--font-size-md);
+  font-variant-numeric: tabular-nums; min-width: 3ch; text-align: right;
+}
+// Thin fill under the title row, reusing .articles-progress styling.
+.article-floating-progress { flex-basis: 100%; margin-top: 0; }
 .article-listen-button { margin-left: auto; }
 .article-listen-icon { width: 11px; height: 11px; flex: none; }
 @media (max-width: 640px) {

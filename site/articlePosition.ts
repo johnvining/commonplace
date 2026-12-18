@@ -140,3 +140,63 @@ export function topBlockAnchor(
   const last = [...blocks].reverse().find(b => b.text.trim())
   return last ? last.text.replace(/\s+/g, ' ').trim().slice(0, 160) : ''
 }
+
+// A reading spot captured while the article body was on screen.
+// Position reports are made from this snapshot, never from live
+// scroll/DOM state at report time: after navigating away the new,
+// shorter page clamps window.scrollY to the top and the body is
+// gone, so a late flush reading live state would overwrite the
+// saved spot with progress ~0 and an empty anchor (back-to-top).
+export interface PositionSnapshot {
+  anchorText: string
+  progress: number
+  // When the reader was actually at this spot.
+  capturedAt: number
+}
+
+export interface PositionReport {
+  anchorText: string
+  progress: number
+  updatedAt: number
+}
+
+// The report to send for a snapshot, or null when there is none.
+// Deliberately takes no live scroll/body input: a flush that runs
+// after the body was removed (unmount cleanup, scroll clamp on the
+// next page) still reports the captured spot, not the top.
+export function snapshotToReport(
+  snapshot: PositionSnapshot | null | undefined,
+): PositionReport | null {
+  if (!snapshot) return null
+  if (
+    typeof snapshot.anchorText !== 'string' ||
+    !Number.isFinite(snapshot.progress) ||
+    !Number.isFinite(snapshot.capturedAt)
+  ) {
+    return null
+  }
+  return {
+    anchorText: snapshot.anchorText,
+    progress: Math.min(1, Math.max(0, snapshot.progress)),
+    updatedAt: snapshot.capturedAt,
+  }
+}
+
+// Display percent for a scroll fraction: whole number, clamped.
+// The floating bar's number and fill both come from this, derived
+// from live scroll position, so they always agree.
+export function progressPercent(progress: number): number {
+  if (!Number.isFinite(progress)) return 0
+  return Math.round(Math.min(1, Math.max(0, progress)) * 100)
+}
+
+// The floating title/progress/archive bar shows once the article
+// header/actions block has scrolled off the top: not intersecting
+// and above the viewport. Not intersecting below the viewport
+// (not reached yet) does not show it.
+export function headerScrolledOff(
+  isIntersecting: boolean,
+  headerTop: number,
+): boolean {
+  return !isIntersecting && headerTop < 0
+}
