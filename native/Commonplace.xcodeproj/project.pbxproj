@@ -224,7 +224,7 @@
 		CD6845949E5E019B76D93A95 /* FileListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileListView.swift; sourceTree = "<group>"; };
 		CI11CI11CI11CI11CI11CI11 /* CommonplaceIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommonplaceIntents.swift; sourceTree = "<group>"; };
 		DD28120430D7173700501980 /* ReaderMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ReaderMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		DD28120530D7173800501980 /* Reader copy-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = "Reader copy-Info.plist"; path = "/Users/johnvining/Documents/GitHub/commonplace/native/Reader copy-Info.plist"; sourceTree = "<absolute>"; };
+		DD28120530D7173800501980 /* Reader copy-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = "Reader copy-Info.plist"; path = "Reader copy-Info.plist"; sourceTree = "<group>"; };
 		DE1EBBE19B806BB9CFA95D76 /* NoteDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteDetailView.swift; sourceTree = "<group>"; };
 		E8419AA657B5F870CC6D7E7D /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
 		FF11FF11FF11FF11FF11FF11 /* FormFocus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FormFocus.swift; sourceTree = "<group>"; };

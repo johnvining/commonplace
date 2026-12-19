@@ -24,13 +24,11 @@ struct MenuTimerLabel: View {
         // status item's image + title, so the icon tints and
         // inverts with the bar like a system icon; arbitrary
         // multi-view stacks can collapse there.
-        Label {
-            if !timerText.isEmpty {
-                Text(timerText).tabularDigits()
-            }
-        } icon: {
-            Image("MenuBarIcon")
-        }
+        // System symbol + non-empty title: a custom asset with empty
+        // text can collapse to a zero-width status item that never
+        // registers in the menu bar / System Settings list.
+        Label(timerText.isEmpty ? "Timer" : timerText, systemImage: "timer")
+            .tabularDigits()
         .task {
             await state.refreshTodayTotal()
             // Keep polling alive with the menu bar even when the
