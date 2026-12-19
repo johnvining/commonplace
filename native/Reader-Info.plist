@@ -31,5 +31,13 @@
 	<!-- TestFlight: only OS encryption (HTTPS), no proprietary crypto. -->
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<!-- TestFlight: iPad multitasking requires all orientations (ITMS-90474). -->
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationPortraitUpsideDown</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
 </dict>
 </plist>
