@@ -1,0 +1,21 @@
+{
+  "id" : "51f8e751-c9cf-4254-9f9b-ed5a258c6dc5",
+  "targets" : [
+    {
+      "id" : "b664804c-6d69-4a87-a4a9-6cc3561d879a",
+      "name" : "Commonplace"
+    },
+    {
+      "id" : "21880e06-1c4e-42ca-b3c6-9180a41b4b30",
+      "name" : "CommonplaceMac"
+    },
+    {
+      "id" : "03ae8e94-1b7c-4167-bf21-c90058adc24a",
+      "name" : "Reader"
+    },
+    {
+      "id" : "a338056e-c09e-47a8-9a5c-1ca354d9262f",
+      "name" : "ReaderMac"
+    }
+  ]
+}
