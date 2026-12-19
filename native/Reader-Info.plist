@@ -28,5 +28,8 @@
 			</array>
 		</dict>
 	</array>
+	<!-- TestFlight: only OS encryption (HTTPS), no proprietary crypto. -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 </dict>
 </plist>
