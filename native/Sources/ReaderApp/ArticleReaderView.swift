@@ -1,6 +1,19 @@
 import AVFoundation
 import CommonplaceKit
 import SwiftUI
+#if os(iOS)
+import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
+
+private func canOpenDeepLink(_ url: URL) -> Bool {
+#if os(iOS)
+    UIApplication.shared.canOpenURL(url)
+    #elseif os(macOS)
+    NSWorkspace.shared.urlForApplication(toOpen: url) != nil
+#endif
+}
 
 /// One saved article, read in place (web /article/:id):
 /// distraction-free reader, highlights become notes on the
@@ -124,7 +137,9 @@ struct ArticleReaderView: View {
         // Distraction-free, as the web reader: no app chrome.
         // Hiding the bar disables the edge swipe in SwiftUI, so
         // re-enable the navigation controller's pop gesture.
-        .toolbar(.hidden, for: .navigationBar)
+#if os(iOS)
+.toolbar(.hidden, for: .navigationBar)
+        #endif
         .background(InteractivePopGestureEnabler())
         .task { await load() }
         .onDisappear {
@@ -525,7 +540,7 @@ struct ArticleReaderView: View {
 
     func openInCommonplace(path webPath: String) {
         let deep = URL(string: "commonplace://" + webPath.dropFirst())!
-        if UIApplication.shared.canOpenURL(deep) {
+        if canOpenDeepLink(deep) {
             openURL(deep)
         } else if let web = state.webURL(path: String(webPath.dropFirst())) {
             openURL(web)
@@ -1343,7 +1358,7 @@ struct NoteSheetView: View {
                         sheetPillRow("Piles", kind: .pile, note: note)
                         Button("Open full note in Commonplace") {
                             let deep = URL(string: "commonplace://note/\(noteId)")!
-                            if UIApplication.shared.canOpenURL(deep) {
+                            if canOpenDeepLink(deep) {
                                 openURL(deep)
                             } else if let web = state.webURL(path: "note/\(noteId)") {
                                 openURL(web)
@@ -1366,7 +1381,10 @@ struct NoteSheetView: View {
             }
             .background(RDS.background)
             .navigationTitle("Highlight note")
-            .navigationBarTitleDisplayMode(.inline)
+#if os(iOS)
+.navigationBarTitleDisplayMode(.inline)
+            
+            #endif
             .confirmationDialog("Remove this highlight?", isPresented: $confirmingUnhighlight) {
                 Button("Remove highlight only") {
                     removing = true
@@ -1467,6 +1485,7 @@ struct NoteSheetView: View {
 /// navigation bar is hidden (SwiftUI turns it off with the bar).
 /// The delegate only lets the gesture begin when there is a
 /// page to pop to, so it cannot stick at the root.
+#if os(iOS)
 private struct InteractivePopGestureEnabler: UIViewControllerRepresentable {
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         weak var navigationController: UINavigationController?
@@ -1497,3 +1516,9 @@ private struct InteractivePopGestureEnabler: UIViewControllerRepresentable {
         coordinator.navigationController?.interactivePopGestureRecognizer?.delegate = nil
     }
 }
+#else
+private struct InteractivePopGestureEnabler: View {
+    var body: some View { EmptyView() }
+}
+#endif
+

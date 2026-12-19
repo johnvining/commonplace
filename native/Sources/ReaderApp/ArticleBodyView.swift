@@ -1,6 +1,15 @@
 import CommonplaceKit
 import SwiftUI
+#if os(iOS)
 import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
+#if os(macOS)
+typealias UIImage = NSImage
+typealias UIColor = NSColor
+typealias UIFont = NSFont
+#endif
 
 /// One applied highlight mark in the rendered body.
 struct BodyMark: Equatable {
@@ -208,6 +217,7 @@ func buildArticleBody(markdown: String, highlights: [ArticleHighlight],
     return BuiltArticleBody(attributed: result, plain: plain, marks: marks)
 }
 
+#if os(iOS)
 /// The article body: one selectable, non-editable text view, so
 /// selection can be observed and settled exactly as the web
 /// reader settles it (debounced, then a highlight is created at
@@ -570,3 +580,98 @@ final class TouchObserverRecognizer: UIGestureRecognizer {
     }
 }
 
+#elseif os(macOS)
+struct ArticleBodyView: NSViewRepresentable {
+    var built: BuiltArticleBody
+    var clearSelectionSignal: Int
+    var currentWordRange: NSRange? = nil
+    var onSettledSelection: (HighlightAnchor?) -> Void
+    var onTapNote: (BodyMark) -> Void
+     var onTapSeek: ((Int) -> Void)? = nil
+    var scrollSyncSignal: Int = 0
+    var onScrolledToCharacter: ((Int) -> Void)? = nil
+       var onCurrentWordFrame: ((CGRect, CGFloat) -> Void)? = nil
+
+        func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+    
+    func makeNSView(context: Context) -> NSTextView {
+               let textView = NSTextView()
+        textView.delegate = context.coordinator
+        textView.isEditable = false
+        textView.isSelectable = true
+            textView.isRichText = true
+        textView.drawsBackground = false
+        textView.textContainerInset = .zero
+            textView.textContainer?.lineFragmentPadding = 0
+        textView.textContainer?.widthTracksTextView = true
+        textView.isHorizontallyResizable = false
+        textView.isVerticallyResizable = true
+              textView.autoresizingMask = [.width]
+        textView.linkTextAttributes = [.foregroundColor: RDS.inkUI, .underlineStyle: NSUnderlineStyle.single.rawValue]
+        textView.textStorage?.setAttributedString(built.attributed)
+        context.coordinator.textView = textView
+        return textView
+    }
+
+        func updateNSView(_ textView: NSTextView, context: Context) {
+            context.coordinator.parent = self
+            if textView.string != built.plain {
+                    textView.textStorage?.setAttributedString(built.attributed)
+            }
+            if context.coordinator.appliedClearSignal != clearSelectionSignal {
+                  context.coordinator.appliedClearSignal = clearSelectionSignal
+            textView.setSelectedRange(NSRange(location: 0, length: 0))
+            }
+        }
+
+        func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSTextView, context: Context) -> CGSize? {
+                  let width = proposal.width ?? 640
+            guard let container = nsView.textContainer, let layoutManager = nsView.layoutManager else {
+                        return CGSize(width: width, height: 0)
+            }
+            container.containerSize = NSSize(width: width, height: CGFloat.greatestFiniteMagnitude)
+            layoutManager.ensureLayout(for: container)
+                let rect = layoutManager.usedRect(for: container)
+            return CGSize(width: width, height: ceil(rect.height))
+        }
+
+        final class Coordinator: NSObject, NSTextViewDelegate {
+                var parent: ArticleBodyView
+        weak var textView: NSTextView?
+            var appliedClearSignal: Int
+               private var settleTask: Task<Void, Never>?
+            
+                   init(parent: ArticleBodyView) {
+                          self.parent = parent
+                           self.appliedClearSignal = parent.clearSelectionSignal
+                   }
+
+                         func textViewDidChangeSelection(_ notification: Notification) {
+                             guard let textView = notification.object as? NSTextView else { return }
+                                         let range = textView.selectedRange()
+                                         settleTask?.cancel()
+                             guard range.location != NSNotFound, range.length > 0 else { return }
+                                         settleTask = Task { [weak self] in
+                                                            try? await Task.sleep(nanoseconds: 600_000_000)
+                                                            guard !Task.isCancelled else { return }
+                                                    self?.settleNow(range: range)
+                                         }
+                                                }
+
+            private func settleNow(range: NSRange) {
+                            settleTask?.cancel()
+                guard range.location != NSNotFound, range.length > 0 else { return }
+                            let built = parent.built
+                 let start = charOffset(ofUTF16Offset: range.location, in: built.plain)
+                    let end = charOffset(ofUTF16Offset: range.location + range.length, in: built.plain)
+                    let overlaps = built.marks.contains {
+                                  NSIntersectionRange($0.range, range).length > 0
+                    }
+                          parent.onSettledSelection(makeSelectionAnchor(
+                               fullText: built.plain,
+                               range: HighlightRange(start: start, end: end),
+                                   overlapsMark: overlaps))
+            }
+        }
+        }
+        #endif

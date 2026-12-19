@@ -1,6 +1,10 @@
 import CommonplaceKit
 import SwiftUI
+#if os(iOS)
 import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
 
 /// The read-later queue (web /articles): save a URL, read it
 /// here later, archive when done. Tabs are Unread, Archive, All;
@@ -64,7 +68,9 @@ struct ArticleListView: View {
             // with the short loading state.
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(RDS.background)
-            .navigationBarTitleDisplayMode(.inline)
+#if os(iOS)
+.navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
                     Button {
@@ -593,6 +599,14 @@ private struct SaveURLSheet: View {
     var onSave: (String) async -> Void
     @State private var urlText = ""
     @FocusState private var focused: Bool
+    
+    private var clipboardString: String? {
+#if os(iOS)
+       UIPasteboard.general.string
+#elseif os(macOS)
+             NSPasteboard.general.string(forType: .string)
+        #endif
+    }
 
     var body: some View {
         NavigationStack {
@@ -600,8 +614,10 @@ private struct SaveURLSheet: View {
                 TextField("Paste a URL to save", text: $urlText)
                     .font(RDS.ui(14))
                     .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
+#if os(iOS)
+.textInputAutocapitalization(.never)
                     .keyboardType(.URL)
+                #endif
                     .focused($focused)
                     .readerInput()
                     .onSubmit { submit() }
@@ -611,7 +627,9 @@ private struct SaveURLSheet: View {
             .padding(20)
             .background(RDS.background)
             .navigationTitle("Save to read later")
-            .navigationBarTitleDisplayMode(.inline)
+#if os(iOS)
+.navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
@@ -624,7 +642,7 @@ private struct SaveURLSheet: View {
         }
         .presentationDetents([.medium])
         .onAppear {
-            if urlText.isEmpty, let clip = UIPasteboard.general.string,
+            if urlText.isEmpty, let clip = clipboardString,
                let url = URL(string: clip.trimmingCharacters(in: .whitespacesAndNewlines)),
                url.scheme == "http" || url.scheme == "https" {
                 urlText = clip.trimmingCharacters(in: .whitespacesAndNewlines)

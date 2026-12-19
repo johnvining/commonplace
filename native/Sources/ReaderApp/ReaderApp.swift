@@ -80,14 +80,19 @@ struct ReaderLoginView: View {
                     TextField("Server URL", text: $state.serverURLString)
                         .font(RDS.mono(13))
                         .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
+#if os(iOS)
+.textInputAutocapitalization(.never)
                         .keyboardType(.URL)
+                    #endif
                 }
                 field("Username") {
                     TextField("Username", text: $state.username)
                         .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                }
+#if os(iOS)
+.textInputAutocapitalization(.never)
+                    #endif
+}
+            
                 field("Password") {
                     SecureField("Password", text: $password)
                         .textContentType(.password)
@@ -163,8 +168,10 @@ struct ReaderUnreachableView: View {
                     TextField("Server URL", text: $state.serverURLString)
                         .font(RDS.mono(13))
                         .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
+#if os(iOS)
+.textInputAutocapitalization(.never)
                         .keyboardType(.URL)
+                    #endif
                         .readerInput()
                         .onSubmit { retry() }
                 }
@@ -211,11 +218,15 @@ struct ReaderSettingsView: View {
                 TextField("Server URL", text: $state.serverURLString)
                     .font(RDS.mono(13))
                     .autocorrectionDisabled()
+#if os(iOS)
                     .textInputAutocapitalization(.never)
                     .keyboardType(.URL)
+                #endif
                 TextField("Username", text: $state.username)
                     .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
+#if os(iOS)
+.textInputAutocapitalization(.never)
+                #endif
                 Button("Apply server change") {
                     state.applyServerChange(oldURLString: serverOnAppear)
                     serverOnAppear = state.serverURLString
@@ -245,7 +256,9 @@ struct ReaderSettingsView: View {
             }
         }
         .navigationTitle("Settings")
+#if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
+        #endif
         .onAppear { serverOnAppear = state.serverURLString }
     }
 }

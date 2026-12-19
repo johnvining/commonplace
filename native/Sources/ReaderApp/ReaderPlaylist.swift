@@ -299,7 +299,9 @@ struct ReaderPlaylistView: View {
             }
             .background(RDS.background)
             .navigationTitle("Listen playlist")
+#if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Done") { dismiss() }

@@ -1,73 +1,122 @@
 // !$*UTF8*$!
 {
 	archiveVersion = 1;
-	classes = { };
-	objectVersion = 56;
+	classes = {
+	};
+	objectVersion = 60;
 	objects = {
-		B95CC34A2394532342450CF5 /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8419AA657B5F870CC6D7E7D /* AppState.swift */; };
-		A42321B99F63B39C0B55530E /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8419AA657B5F870CC6D7E7D /* AppState.swift */; };
-		FA800CEF855359F92CC941AB /* CommonplaceApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17D5C52C8577CFD5382376FB /* CommonplaceApp.swift */; };
-		PW12PW12PW12PW12PW12PW12 /* PilesWidgetRefresher.swift in Sources */ = {isa = PBXBuildFile; fileRef = PW11PW11PW11PW11PW11PW11 /* PilesWidgetRefresher.swift */; };
-		PW13PW13PW13PW13PW13PW13 /* PilesWidgetRefresher.swift in Sources */ = {isa = PBXBuildFile; fileRef = PW11PW11PW11PW11PW11PW11 /* PilesWidgetRefresher.swift */; };
-		TL12TL12TL12TL12TL12TL12 /* TimelineView.swift in Sources */ = {isa = PBXBuildFile; fileRef = TL11TL11TL11TL11TL11TL11 /* TimelineView.swift */; };
-		TL13TL13TL13TL13TL13TL13 /* TimelineView.swift in Sources */ = {isa = PBXBuildFile; fileRef = TL11TL11TL11TL11TL11TL11 /* TimelineView.swift */; };
-		NM12NM12NM12NM12NM12NM12 /* NetworkMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = NM11NM11NM11NM11NM11NM11 /* NetworkMonitor.swift */; };
-		NM13NM13NM13NM13NM13NM13 /* NetworkMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = NM11NM11NM11NM11NM11NM11 /* NetworkMonitor.swift */; };
-		SP12SP12SP12SP12SP12SP12 /* SpotlightIndexer.swift in Sources */ = {isa = PBXBuildFile; fileRef = SP11SP11SP11SP11SP11SP11 /* SpotlightIndexer.swift */; };
-		SP13SP13SP13SP13SP13SP13 /* SpotlightIndexer.swift in Sources */ = {isa = PBXBuildFile; fileRef = SP11SP11SP11SP11SP11SP11 /* SpotlightIndexer.swift */; };
-		CI12CI12CI12CI12CI12CI12 /* CommonplaceIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = CI11CI11CI11CI11CI11CI11 /* CommonplaceIntents.swift */; };
-		CI13CI13CI13CI13CI13CI13 /* CommonplaceIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = CI11CI11CI11CI11CI11CI11 /* CommonplaceIntents.swift */; };
-		CB1FDA2C522108E07D290192 /* CommonplaceApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17D5C52C8577CFD5382376FB /* CommonplaceApp.swift */; };
-		E0ABE0F25A04ED1BE452A743 /* Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37824F4B685F178F3DAEE880 /* Components.swift */; };
-		ED09191D13DEB1C1D565A9CD /* Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37824F4B685F178F3DAEE880 /* Components.swift */; };
-		C87ABFDCC797AD7FAFCB046F /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 148457CA2984AD20F6E277F2 /* ContentView.swift */; };
-		7AF6D31482150BCDAC2B2583 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 148457CA2984AD20F6E277F2 /* ContentView.swift */; };
-		7CD03786F3DA04711F978BF4 /* DesignSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 065E8ED6E13F03E9D6405757 /* DesignSystem.swift */; };
-		3551D62695DCD30A8D66DDF2 /* DesignSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 065E8ED6E13F03E9D6405757 /* DesignSystem.swift */; };
-		AEBCBFC62B3D6D5D7E2C3171 /* EntityViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F9912ACC88B9A6CF247DD24 /* EntityViews.swift */; };
-		4975244B49D36F152CDECD67 /* EntityViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F9912ACC88B9A6CF247DD24 /* EntityViews.swift */; };
+
+/* Begin PBXBuildFile section */
+		0A0305238A5E2B060F43CD4C /* CommonplaceKit in Frameworks */ = {isa = PBXBuildFile; productRef = F62D9D5DF0DE72E2032363FB /* CommonplaceKit */; };
 		0A731D8E55D35018AB36488F /* FileListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD6845949E5E019B76D93A95 /* FileListView.swift */; };
+		0DB29014A72A23F220C272D6 /* ReadView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47D0C391185DEC84C91ACF14 /* ReadView.swift */; };
 		13E164753B6DE18DC9550AE2 /* FileListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD6845949E5E019B76D93A95 /* FileListView.swift */; };
 		1A6566762D9EDC9BC8E0E1FD /* FlipView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD0677BC63D5FA0CC05252AD /* FlipView.swift */; };
-		595A6DA836FAA27F8E8505C5 /* FlipView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD0677BC63D5FA0CC05252AD /* FlipView.swift */; };
-		NW12NW12NW12NW12NW12NW12 /* NotesWidgetRefresher.swift in Sources */ = {isa = PBXBuildFile; fileRef = NW11NW11NW11NW11NW11NW11 /* NotesWidgetRefresher.swift */; };
-		NW13NW13NW13NW13NW13NW13 /* NotesWidgetRefresher.swift in Sources */ = {isa = PBXBuildFile; fileRef = NW11NW11NW11NW11NW11NW11 /* NotesWidgetRefresher.swift */; };
-		BG12BG12BG12BG12BG12BG12 /* BackgroundRefresh.swift in Sources */ = {isa = PBXBuildFile; fileRef = BG11BG11BG11BG11BG11BG11 /* BackgroundRefresh.swift */; };
-		BG13BG13BG13BG13BG13BG13 /* BackgroundRefresh.swift in Sources */ = {isa = PBXBuildFile; fileRef = BG11BG11BG11BG11BG11BG11 /* BackgroundRefresh.swift */; };
-		5451AD9265C3FECEB40AB108 /* LoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5548BB4C190C37CDDA8CE8D7 /* LoginView.swift */; };
-		EE40867EB575E2715DD37724 /* LoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5548BB4C190C37CDDA8CE8D7 /* LoginView.swift */; };
-		40621FBF6E93CD426E53B5BA /* MacRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6CE847A8686DE54FA216D1B6 /* MacRootView.swift */; };
-		FADCDB917555FCD045BDF7F1 /* MacRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6CE847A8686DE54FA216D1B6 /* MacRootView.swift */; };
-		A159A77EBE591992EF0BA0AE /* MaintenanceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9854D8978B751EA42D92FC6E /* MaintenanceView.swift */; };
-		D2CD718589EB27F4CAC24EFD /* MaintenanceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9854D8978B751EA42D92FC6E /* MaintenanceView.swift */; };
-		7D755586789010A08058C00A /* MenuTimerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8EB9E73B525B0E75EB4A663F /* MenuTimerView.swift */; };
-		FD0194844098F7573556B503 /* MenuTimerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8EB9E73B525B0E75EB4A663F /* MenuTimerView.swift */; };
-		2CADEEF32C801AE016AB8957 /* NoteDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE1EBBE19B806BB9CFA95D76 /* NoteDetailView.swift */; };
-		A18E6039DF90322F82E9BFEC /* NoteDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE1EBBE19B806BB9CFA95D76 /* NoteDetailView.swift */; };
-		7B6AB655C73DA2D22B98410E /* NotesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BB8CED081CEA1575E7F7D03 /* NotesView.swift */; };
-		74ADB37509312BC8B3BDF759 /* NotesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BB8CED081CEA1575E7F7D03 /* NotesView.swift */; };
-		4852A4CDE23FF5C39B00AE8A /* PileDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 058E71DCB9421DD6CFDE2123 /* PileDetailView.swift */; };
-		F8E245A4ADA8755E9F1C65AA /* PileDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 058E71DCB9421DD6CFDE2123 /* PileDetailView.swift */; };
-		34B6DEE33389D453EF078EDF /* PileListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B05006D056F2E6604BCF998 /* PileListView.swift */; };
-		A87B5261F1358FF23AA79A18 /* PileListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B05006D056F2E6604BCF998 /* PileListView.swift */; };
+		1CCECE54B5E9DE1811AE39BD /* TimeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E184FD0CD1C04661FFE7C7B /* TimeView.swift */; };
 		27B9B6ED030B5D4D920E3FB3 /* PinsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F6406BF5C7EA83B394DCCCB /* PinsView.swift */; };
-		QB12QB12QB12QB12QB12QB12 /* QuickBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = QB11QB11QB11QB11QB11QB11 /* QuickBarView.swift */; };
-		HO12HO12HO12HO12HO12HO12 /* HelpOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = HO11HO11HO11HO11HO11HO11 /* HelpOverlayView.swift */; };
-		UT12UT12UT12UT12UT12UT12 /* UITestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = UT11UT11UT11UT11UT11UT11 /* UITestSupport.swift */; };
-		KB12KB12KB12KB12KB12KB12 /* KeyboardRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = KB11KB11KB11KB11KB11KB11 /* KeyboardRouter.swift */; };
-		FF12FF12FF12FF12FF12FF12 /* FormFocus.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF11FF11FF11FF11FF11FF11 /* FormFocus.swift */; };
-		NV12NV12NV12NV12NV12NV12 /* Navigation.swift in Sources */ = {isa = PBXBuildFile; fileRef = NV11NV11NV11NV11NV11NV11 /* Navigation.swift */; };
-		ST12ST12ST12ST12ST12ST12 /* Stores.swift in Sources */ = {isa = PBXBuildFile; fileRef = ST11ST11ST11ST11ST11ST11 /* Stores.swift */; };
+		2CADEEF32C801AE016AB8957 /* NoteDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE1EBBE19B806BB9CFA95D76 /* NoteDetailView.swift */; };
+		34B6DEE33389D453EF078EDF /* PileListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B05006D056F2E6604BCF998 /* PileListView.swift */; };
+		3551D62695DCD30A8D66DDF2 /* DesignSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 065E8ED6E13F03E9D6405757 /* DesignSystem.swift */; };
+		38974704666925281F13CB38 /* ReadView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47D0C391185DEC84C91ACF14 /* ReadView.swift */; };
+		40621FBF6E93CD426E53B5BA /* MacRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6CE847A8686DE54FA216D1B6 /* MacRootView.swift */; };
+		4852A4CDE23FF5C39B00AE8A /* PileDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 058E71DCB9421DD6CFDE2123 /* PileDetailView.swift */; };
+		4975244B49D36F152CDECD67 /* EntityViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F9912ACC88B9A6CF247DD24 /* EntityViews.swift */; };
+		4F71BD5AB0F941D743364F82 /* SearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5185ED4844F94E9B12A67B90 /* SearchView.swift */; };
+		5451AD9265C3FECEB40AB108 /* LoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5548BB4C190C37CDDA8CE8D7 /* LoginView.swift */; };
+		595A6DA836FAA27F8E8505C5 /* FlipView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD0677BC63D5FA0CC05252AD /* FlipView.swift */; };
+		726DC121EB424DBC48C07096 /* PinsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F6406BF5C7EA83B394DCCCB /* PinsView.swift */; };
+		74ADB37509312BC8B3BDF759 /* NotesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BB8CED081CEA1575E7F7D03 /* NotesView.swift */; };
+		788A77A6BD7A279D75A054D6 /* CommonplaceKit in Frameworks */ = {isa = PBXBuildFile; productRef = 869F65799D0CC330698782DB /* CommonplaceKit */; };
+		7AF6D31482150BCDAC2B2583 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 148457CA2984AD20F6E277F2 /* ContentView.swift */; };
+		7B6AB655C73DA2D22B98410E /* NotesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BB8CED081CEA1575E7F7D03 /* NotesView.swift */; };
+		7CD03786F3DA04711F978BF4 /* DesignSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 065E8ED6E13F03E9D6405757 /* DesignSystem.swift */; };
+		7D755586789010A08058C00A /* MenuTimerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8EB9E73B525B0E75EB4A663F /* MenuTimerView.swift */; };
+		827F3A899787AAFCE2E4FB46 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 998B4C8FDCDE82D695DFCDCF /* SettingsView.swift */; };
+		A159A77EBE591992EF0BA0AE /* MaintenanceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9854D8978B751EA42D92FC6E /* MaintenanceView.swift */; };
+		A18E6039DF90322F82E9BFEC /* NoteDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE1EBBE19B806BB9CFA95D76 /* NoteDetailView.swift */; };
+		A42321B99F63B39C0B55530E /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8419AA657B5F870CC6D7E7D /* AppState.swift */; };
+		A782D520023C394699F7B6E2 /* SearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5185ED4844F94E9B12A67B90 /* SearchView.swift */; };
+		A87B5261F1358FF23AA79A18 /* PileListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B05006D056F2E6604BCF998 /* PileListView.swift */; };
 		AA11000000000000000000A5 /* CommonplaceWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA11000000000000000000A1 /* CommonplaceWidgets.swift */; };
 		AA11000000000000000000A6 /* CommonplaceKit in Frameworks */ = {isa = PBXBuildFile; productRef = AA11000000000000000000A7 /* CommonplaceKit */; };
 		AA11000000000000000000B8 /* CommonplaceWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = AA11000000000000000000A4 /* CommonplaceWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
-		QB13QB13QB13QB13QB13QB13 /* QuickBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = QB11QB11QB11QB11QB11QB11 /* QuickBarView.swift */; };
-		HO13HO13HO13HO13HO13HO13 /* HelpOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = HO11HO11HO11HO11HO11HO11 /* HelpOverlayView.swift */; };
-		UT13UT13UT13UT13UT13UT13 /* UITestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = UT11UT11UT11UT11UT11UT11 /* UITestSupport.swift */; };
-		KB13KB13KB13KB13KB13KB13 /* KeyboardRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = KB11KB11KB11KB11KB11KB11 /* KeyboardRouter.swift */; };
+		AA110001AA110001AA110001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AA110003AA110003AA110003 /* Assets.xcassets */; };
+		AA110002AA110002AA110002 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AA110003AA110003AA110003 /* Assets.xcassets */; };
+		AEBCBFC62B3D6D5D7E2C3171 /* EntityViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F9912ACC88B9A6CF247DD24 /* EntityViews.swift */; };
+		AL11AL11AL11AL11AL11AL11 /* ArticleListenPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AL33AL33AL33AL33AL33AL33 /* ArticleListenPlayer.swift */; };
+		AL22AL22AL22AL22AL22AL22 /* ArticleListenPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AL33AL33AL33AL33AL33AL33 /* ArticleListenPlayer.swift */; };
+		AL44AL44AL44AL44AL44AL44 /* ArticleListenPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AL33AL33AL33AL33AL33AL33 /* ArticleListenPlayer.swift */; };
+		B95CC34A2394532342450CF5 /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8419AA657B5F870CC6D7E7D /* AppState.swift */; };
+		BA8E5259C41C2C907B6DB324 /* TimeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E184FD0CD1C04661FFE7C7B /* TimeView.swift */; };
+		BG12BG12BG12BG12BG12BG12 /* BackgroundRefresh.swift in Sources */ = {isa = PBXBuildFile; fileRef = BG11BG11BG11BG11BG11BG11 /* BackgroundRefresh.swift */; };
+		BG13BG13BG13BG13BG13BG13 /* BackgroundRefresh.swift in Sources */ = {isa = PBXBuildFile; fileRef = BG11BG11BG11BG11BG11BG11 /* BackgroundRefresh.swift */; };
+		C87ABFDCC797AD7FAFCB046F /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 148457CA2984AD20F6E277F2 /* ContentView.swift */; };
+		CB1FDA2C522108E07D290192 /* CommonplaceApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17D5C52C8577CFD5382376FB /* CommonplaceApp.swift */; };
+		CI12CI12CI12CI12CI12CI12 /* CommonplaceIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = CI11CI11CI11CI11CI11CI11 /* CommonplaceIntents.swift */; };
+		CI13CI13CI13CI13CI13CI13 /* CommonplaceIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = CI11CI11CI11CI11CI11CI11 /* CommonplaceIntents.swift */; };
+		D2CD718589EB27F4CAC24EFD /* MaintenanceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9854D8978B751EA42D92FC6E /* MaintenanceView.swift */; };
+		DD2811F030D7173700501980 /* ReaderPlaylist.swift in Sources */ = {isa = PBXBuildFile; fileRef = RD0000000000000000000062 /* ReaderPlaylist.swift */; };
+		DD2811F130D7173700501980 /* ArticleListenBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = RD0000000000000000000060 /* ArticleListenBar.swift */; };
+		DD2811F230D7173700501980 /* ArticleListenPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AL33AL33AL33AL33AL33AL33 /* ArticleListenPlayer.swift */; };
+		DD2811F330D7173700501980 /* ReaderApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = RD0000000000000000000001 /* ReaderApp.swift */; };
+		DD2811F430D7173700501980 /* ReaderState.swift in Sources */ = {isa = PBXBuildFile; fileRef = RD0000000000000000000003 /* ReaderState.swift */; };
+		DD2811F530D7173700501980 /* ReaderDesign.swift in Sources */ = {isa = PBXBuildFile; fileRef = RD0000000000000000000005 /* ReaderDesign.swift */; };
+		DD2811F630D7173700501980 /* ArticleListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = RD0000000000000000000007 /* ArticleListView.swift */; };
+		DD2811F730D7173700501980 /* ArticleReaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = RD0000000000000000000009 /* ArticleReaderView.swift */; };
+		DD2811F830D7173700501980 /* ArticleBodyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = RD0000000000000000000011 /* ArticleBodyView.swift */; };
+		DD2811F930D7173700501980 /* ReaderPills.swift in Sources */ = {isa = PBXBuildFile; fileRef = RD0000000000000000000013 /* ReaderPills.swift */; };
+		DD2811FB30D7173700501980 /* CommonplaceKit in Frameworks */ = {isa = PBXBuildFile; productRef = DD2811ED30D7173700501980 /* CommonplaceKit */; };
+		DD2811FD30D7173700501980 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AA110003AA110003AA110003 /* Assets.xcassets */; };
+		E0ABE0F25A04ED1BE452A743 /* Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37824F4B685F178F3DAEE880 /* Components.swift */; };
+		ED09191D13DEB1C1D565A9CD /* Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37824F4B685F178F3DAEE880 /* Components.swift */; };
+		EE40867EB575E2715DD37724 /* LoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5548BB4C190C37CDDA8CE8D7 /* LoginView.swift */; };
+		EFB972EB23C0EC562316CB78 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 998B4C8FDCDE82D695DFCDCF /* SettingsView.swift */; };
+		F8E245A4ADA8755E9F1C65AA /* PileDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 058E71DCB9421DD6CFDE2123 /* PileDetailView.swift */; };
+		FA800CEF855359F92CC941AB /* CommonplaceApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17D5C52C8577CFD5382376FB /* CommonplaceApp.swift */; };
+		FADCDB917555FCD045BDF7F1 /* MacRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6CE847A8686DE54FA216D1B6 /* MacRootView.swift */; };
+		FD0194844098F7573556B503 /* MenuTimerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8EB9E73B525B0E75EB4A663F /* MenuTimerView.swift */; };
+		FF12FF12FF12FF12FF12FF12 /* FormFocus.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF11FF11FF11FF11FF11FF11 /* FormFocus.swift */; };
 		FF13FF13FF13FF13FF13FF13 /* FormFocus.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF11FF11FF11FF11FF11FF11 /* FormFocus.swift */; };
+		HO12HO12HO12HO12HO12HO12 /* HelpOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = HO11HO11HO11HO11HO11HO11 /* HelpOverlayView.swift */; };
+		HO13HO13HO13HO13HO13HO13 /* HelpOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = HO11HO11HO11HO11HO11HO11 /* HelpOverlayView.swift */; };
+		KB12KB12KB12KB12KB12KB12 /* KeyboardRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = KB11KB11KB11KB11KB11KB11 /* KeyboardRouter.swift */; };
+		KB13KB13KB13KB13KB13KB13 /* KeyboardRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = KB11KB11KB11KB11KB11KB11 /* KeyboardRouter.swift */; };
+		NM12NM12NM12NM12NM12NM12 /* NetworkMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = NM11NM11NM11NM11NM11NM11 /* NetworkMonitor.swift */; };
+		NM13NM13NM13NM13NM13NM13 /* NetworkMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = NM11NM11NM11NM11NM11NM11 /* NetworkMonitor.swift */; };
+		NV12NV12NV12NV12NV12NV12 /* Navigation.swift in Sources */ = {isa = PBXBuildFile; fileRef = NV11NV11NV11NV11NV11NV11 /* Navigation.swift */; };
 		NV13NV13NV13NV13NV13NV13 /* Navigation.swift in Sources */ = {isa = PBXBuildFile; fileRef = NV11NV11NV11NV11NV11NV11 /* Navigation.swift */; };
+		NW12NW12NW12NW12NW12NW12 /* NotesWidgetRefresher.swift in Sources */ = {isa = PBXBuildFile; fileRef = NW11NW11NW11NW11NW11NW11 /* NotesWidgetRefresher.swift */; };
+		NW13NW13NW13NW13NW13NW13 /* NotesWidgetRefresher.swift in Sources */ = {isa = PBXBuildFile; fileRef = NW11NW11NW11NW11NW11NW11 /* NotesWidgetRefresher.swift */; };
+		PR11PR11PR11PR11PR11PR11 /* PdfReaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = PR33PR33PR33PR33PR33PR33 /* PdfReaderView.swift */; };
+		PR22PR22PR22PR22PR22PR22 /* PdfReaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = PR33PR33PR33PR33PR33PR33 /* PdfReaderView.swift */; };
+		PW12PW12PW12PW12PW12PW12 /* PilesWidgetRefresher.swift in Sources */ = {isa = PBXBuildFile; fileRef = PW11PW11PW11PW11PW11PW11 /* PilesWidgetRefresher.swift */; };
+		PW13PW13PW13PW13PW13PW13 /* PilesWidgetRefresher.swift in Sources */ = {isa = PBXBuildFile; fileRef = PW11PW11PW11PW11PW11PW11 /* PilesWidgetRefresher.swift */; };
+		QB12QB12QB12QB12QB12QB12 /* QuickBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = QB11QB11QB11QB11QB11QB11 /* QuickBarView.swift */; };
+		QB13QB13QB13QB13QB13QB13 /* QuickBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = QB11QB11QB11QB11QB11QB11 /* QuickBarView.swift */; };
+		RD0000000000000000000002 /* ReaderApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = RD0000000000000000000001 /* ReaderApp.swift */; };
+		RD0000000000000000000004 /* ReaderState.swift in Sources */ = {isa = PBXBuildFile; fileRef = RD0000000000000000000003 /* ReaderState.swift */; };
+		RD0000000000000000000006 /* ReaderDesign.swift in Sources */ = {isa = PBXBuildFile; fileRef = RD0000000000000000000005 /* ReaderDesign.swift */; };
+		RD0000000000000000000008 /* ArticleListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = RD0000000000000000000007 /* ArticleListView.swift */; };
+		RD0000000000000000000010 /* ArticleReaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = RD0000000000000000000009 /* ArticleReaderView.swift */; };
+		RD0000000000000000000012 /* ArticleBodyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = RD0000000000000000000011 /* ArticleBodyView.swift */; };
+		RD0000000000000000000014 /* ReaderPills.swift in Sources */ = {isa = PBXBuildFile; fileRef = RD0000000000000000000013 /* ReaderPills.swift */; };
+		RD0000000000000000000016 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = RD0000000000000000000015 /* ShareViewController.swift */; };
+		RD0000000000000000000018 /* ReaderShare.js in Resources */ = {isa = PBXBuildFile; fileRef = RD0000000000000000000017 /* ReaderShare.js */; };
+		RD0000000000000000000034 /* CommonplaceKit in Frameworks */ = {isa = PBXBuildFile; productRef = RD0000000000000000000038 /* CommonplaceKit */; };
+		RD0000000000000000000035 /* CommonplaceKit in Frameworks */ = {isa = PBXBuildFile; productRef = RD0000000000000000000039 /* CommonplaceKit */; };
+		RD0000000000000000000036 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AA110003AA110003AA110003 /* Assets.xcassets */; };
+		RD0000000000000000000037 /* ReaderShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = RD0000000000000000000026 /* ReaderShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		RD0000000000000000000061 /* ArticleListenBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = RD0000000000000000000060 /* ArticleListenBar.swift */; };
+		RD0000000000000000000063 /* ReaderPlaylist.swift in Sources */ = {isa = PBXBuildFile; fileRef = RD0000000000000000000062 /* ReaderPlaylist.swift */; };
+		RW0000000000000000000002 /* ReaderWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = RW0000000000000000000001 /* ReaderWidgets.swift */; };
+		RW0000000000000000000010 /* CommonplaceKit in Frameworks */ = {isa = PBXBuildFile; productRef = RW0000000000000000000012 /* CommonplaceKit */; };
+		RW0000000000000000000011 /* ReaderWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = RW0000000000000000000006 /* ReaderWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		SP12SP12SP12SP12SP12SP12 /* SpotlightIndexer.swift in Sources */ = {isa = PBXBuildFile; fileRef = SP11SP11SP11SP11SP11SP11 /* SpotlightIndexer.swift */; };
+		SP13SP13SP13SP13SP13SP13 /* SpotlightIndexer.swift in Sources */ = {isa = PBXBuildFile; fileRef = SP11SP11SP11SP11SP11SP11 /* SpotlightIndexer.swift */; };
+		ST12ST12ST12ST12ST12ST12 /* Stores.swift in Sources */ = {isa = PBXBuildFile; fileRef = ST11ST11ST11ST11ST11ST11 /* Stores.swift */; };
 		ST13ST13ST13ST13ST13ST13 /* Stores.swift in Sources */ = {isa = PBXBuildFile; fileRef = ST11ST11ST11ST11ST11ST11 /* Stores.swift */; };
+		TL12TL12TL12TL12TL12TL12 /* TimelineView.swift in Sources */ = {isa = PBXBuildFile; fileRef = TL11TL11TL11TL11TL11TL11 /* TimelineView.swift */; };
+		TL13TL13TL13TL13TL13TL13 /* TimelineView.swift in Sources */ = {isa = PBXBuildFile; fileRef = TL11TL11TL11TL11TL11TL11 /* TimelineView.swift */; };
 		UITB00000000000000000001 /* ParityTestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = UITA00000000000000000001 /* ParityTestSupport.swift */; };
 		UITB00000000000000000002 /* ParityScreenshots.swift in Sources */ = {isa = PBXBuildFile; fileRef = UITA00000000000000000002 /* ParityScreenshots.swift */; };
 		UITB00000000000000000003 /* WorkflowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = UITA00000000000000000003 /* WorkflowTests.swift */; };
@@ -76,144 +125,117 @@
 		UITB00000000000000000012 /* ParityScreenshots.swift in Sources */ = {isa = PBXBuildFile; fileRef = UITA00000000000000000002 /* ParityScreenshots.swift */; };
 		UITB00000000000000000013 /* WorkflowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = UITA00000000000000000003 /* WorkflowTests.swift */; };
 		UITB00000000000000000014 /* KeyboardProbeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = UITA00000000000000000004 /* KeyboardProbeTests.swift */; };
-		726DC121EB424DBC48C07096 /* PinsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F6406BF5C7EA83B394DCCCB /* PinsView.swift */; };
-		38974704666925281F13CB38 /* ReadView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47D0C391185DEC84C91ACF14 /* ReadView.swift */; };
-		AL11AL11AL11AL11AL11AL11 /* ArticleListenPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AL33AL33AL33AL33AL33AL33 /* ArticleListenPlayer.swift */; };
-		0DB29014A72A23F220C272D6 /* ReadView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47D0C391185DEC84C91ACF14 /* ReadView.swift */; };
-		AL22AL22AL22AL22AL22AL22 /* ArticleListenPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AL33AL33AL33AL33AL33AL33 /* ArticleListenPlayer.swift */; };
-		AL44AL44AL44AL44AL44AL44 /* ArticleListenPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AL33AL33AL33AL33AL33AL33 /* ArticleListenPlayer.swift */; };
-		A782D520023C394699F7B6E2 /* SearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5185ED4844F94E9B12A67B90 /* SearchView.swift */; };
-		PR11PR11PR11PR11PR11PR11 /* PdfReaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = PR33PR33PR33PR33PR33PR33 /* PdfReaderView.swift */; };
-		4F71BD5AB0F941D743364F82 /* SearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5185ED4844F94E9B12A67B90 /* SearchView.swift */; };
-		PR22PR22PR22PR22PR22PR22 /* PdfReaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = PR33PR33PR33PR33PR33PR33 /* PdfReaderView.swift */; };
-		827F3A899787AAFCE2E4FB46 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 998B4C8FDCDE82D695DFCDCF /* SettingsView.swift */; };
-		EFB972EB23C0EC562316CB78 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 998B4C8FDCDE82D695DFCDCF /* SettingsView.swift */; };
-		BA8E5259C41C2C907B6DB324 /* TimeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E184FD0CD1C04661FFE7C7B /* TimeView.swift */; };
-		1CCECE54B5E9DE1811AE39BD /* TimeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E184FD0CD1C04661FFE7C7B /* TimeView.swift */; };
-		AA110001AA110001AA110001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AA110003AA110003AA110003 /* Assets.xcassets */; };
-		AA110002AA110002AA110002 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AA110003AA110003AA110003 /* Assets.xcassets */; };
-		788A77A6BD7A279D75A054D6 /* CommonplaceKit in Frameworks */ = {isa = PBXBuildFile; productRef = 869F65799D0CC330698782DB /* CommonplaceKit */; };
-		0A0305238A5E2B060F43CD4C /* CommonplaceKit in Frameworks */ = {isa = PBXBuildFile; productRef = F62D9D5DF0DE72E2032363FB /* CommonplaceKit */; };
-		E8419AA657B5F870CC6D7E7D /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
-		17D5C52C8577CFD5382376FB /* CommonplaceApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommonplaceApp.swift; sourceTree = "<group>"; };
-		PW11PW11PW11PW11PW11PW11 /* PilesWidgetRefresher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PilesWidgetRefresher.swift; sourceTree = "<group>"; };
-		TL11TL11TL11TL11TL11TL11 /* TimelineView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimelineView.swift; sourceTree = "<group>"; };
-		NM11NM11NM11NM11NM11NM11 /* NetworkMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkMonitor.swift; sourceTree = "<group>"; };
-		SP11SP11SP11SP11SP11SP11 /* SpotlightIndexer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpotlightIndexer.swift; sourceTree = "<group>"; };
-		CI11CI11CI11CI11CI11CI11 /* CommonplaceIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommonplaceIntents.swift; sourceTree = "<group>"; };
-		37824F4B685F178F3DAEE880 /* Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Components.swift; sourceTree = "<group>"; };
-		148457CA2984AD20F6E277F2 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		UT12UT12UT12UT12UT12UT12 /* UITestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = UT11UT11UT11UT11UT11UT11 /* UITestSupport.swift */; };
+		UT13UT13UT13UT13UT13UT13 /* UITestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = UT11UT11UT11UT11UT11UT11 /* UITestSupport.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		AA11000000000000000000B9 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 4DC844ABCCFC0D132D087C1C /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = AA11000000000000000000B6;
+			remoteInfo = CommonplaceWidgets;
+		};
+		RD0000000000000000000042 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 4DC844ABCCFC0D132D087C1C /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = RD0000000000000000000041;
+			remoteInfo = ReaderShare;
+		};
+		RW0000000000000000000014 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 4DC844ABCCFC0D132D087C1C /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = RW0000000000000000000013;
+			remoteInfo = ReaderWidgets;
+		};
+		UITX00000000000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 4DC844ABCCFC0D132D087C1C /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 42AEFBAE01D2DFD981F7DA7D;
+			remoteInfo = Commonplace;
+		};
+		UITX00000000000000000002 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 4DC844ABCCFC0D132D087C1C /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = CDCC2EB5F2C0856590F57C2E;
+			remoteInfo = CommonplaceMac;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		AA11000000000000000000B7 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				AA11000000000000000000B8 /* CommonplaceWidgets.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		RD0000000000000000000030 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				RD0000000000000000000037 /* ReaderShare.appex in Embed Foundation Extensions */,
+				RW0000000000000000000011 /* ReaderWidgets.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		058E71DCB9421DD6CFDE2123 /* PileDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PileDetailView.swift; sourceTree = "<group>"; };
 		065E8ED6E13F03E9D6405757 /* DesignSystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignSystem.swift; sourceTree = "<group>"; };
+		0A60954ADDE1C5FEE1F0F166 /* Commonplace.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Commonplace.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		0E184FD0CD1C04661FFE7C7B /* TimeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimeView.swift; sourceTree = "<group>"; };
+		148457CA2984AD20F6E277F2 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		17D5C52C8577CFD5382376FB /* CommonplaceApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommonplaceApp.swift; sourceTree = "<group>"; };
+		1BB8CED081CEA1575E7F7D03 /* NotesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotesView.swift; sourceTree = "<group>"; };
 		1F9912ACC88B9A6CF247DD24 /* EntityViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EntityViews.swift; sourceTree = "<group>"; };
-		CD6845949E5E019B76D93A95 /* FileListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileListView.swift; sourceTree = "<group>"; };
-		BD0677BC63D5FA0CC05252AD /* FlipView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlipView.swift; sourceTree = "<group>"; };
-		NW11NW11NW11NW11NW11NW11 /* NotesWidgetRefresher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotesWidgetRefresher.swift; sourceTree = "<group>"; };
-		BG11BG11BG11BG11BG11BG11 /* BackgroundRefresh.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundRefresh.swift; sourceTree = "<group>"; };
+		37824F4B685F178F3DAEE880 /* Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Components.swift; sourceTree = "<group>"; };
+		47D0C391185DEC84C91ACF14 /* ReadView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadView.swift; sourceTree = "<group>"; };
+		5185ED4844F94E9B12A67B90 /* SearchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchView.swift; sourceTree = "<group>"; };
 		5548BB4C190C37CDDA8CE8D7 /* LoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginView.swift; sourceTree = "<group>"; };
 		6CE847A8686DE54FA216D1B6 /* MacRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacRootView.swift; sourceTree = "<group>"; };
-		9854D8978B751EA42D92FC6E /* MaintenanceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MaintenanceView.swift; sourceTree = "<group>"; };
-		8EB9E73B525B0E75EB4A663F /* MenuTimerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuTimerView.swift; sourceTree = "<group>"; };
-		DE1EBBE19B806BB9CFA95D76 /* NoteDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteDetailView.swift; sourceTree = "<group>"; };
-		1BB8CED081CEA1575E7F7D03 /* NotesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotesView.swift; sourceTree = "<group>"; };
-		058E71DCB9421DD6CFDE2123 /* PileDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PileDetailView.swift; sourceTree = "<group>"; };
 		8B05006D056F2E6604BCF998 /* PileListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PileListView.swift; sourceTree = "<group>"; };
+		8EB9E73B525B0E75EB4A663F /* MenuTimerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuTimerView.swift; sourceTree = "<group>"; };
+		90CDE29E451C90539ECC37BD /* Commonplace.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Commonplace.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		9854D8978B751EA42D92FC6E /* MaintenanceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MaintenanceView.swift; sourceTree = "<group>"; };
+		998B4C8FDCDE82D695DFCDCF /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		9F6406BF5C7EA83B394DCCCB /* PinsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PinsView.swift; sourceTree = "<group>"; };
-		QB11QB11QB11QB11QB11QB11 /* QuickBarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickBarView.swift; sourceTree = "<group>"; };
-		HO11HO11HO11HO11HO11HO11 /* HelpOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HelpOverlayView.swift; sourceTree = "<group>"; };
-		UT11UT11UT11UT11UT11UT11 /* UITestSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UITestSupport.swift; sourceTree = "<group>"; };
-		KB11KB11KB11KB11KB11KB11 /* KeyboardRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardRouter.swift; sourceTree = "<group>"; };
-		FF11FF11FF11FF11FF11FF11 /* FormFocus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FormFocus.swift; sourceTree = "<group>"; };
-		NV11NV11NV11NV11NV11NV11 /* Navigation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Navigation.swift; sourceTree = "<group>"; };
-		ST11ST11ST11ST11ST11ST11 /* Stores.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Stores.swift; sourceTree = "<group>"; };
-		UITA00000000000000000001 /* ParityTestSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParityTestSupport.swift; sourceTree = "<group>"; };
-		UITA00000000000000000002 /* ParityScreenshots.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParityScreenshots.swift; sourceTree = "<group>"; };
-		UITA00000000000000000003 /* WorkflowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkflowTests.swift; sourceTree = "<group>"; };
-		UITA00000000000000000004 /* KeyboardProbeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardProbeTests.swift; sourceTree = "<group>"; };
-		UITA00000000000000000005 /* CommonplaceUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = CommonplaceUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		UITA00000000000000000006 /* CommonplaceMacUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = CommonplaceMacUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		AA11000000000000000000A1 /* CommonplaceWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommonplaceWidgets.swift; sourceTree = "<group>"; };
 		AA11000000000000000000A2 /* CommonplaceWidgets.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = CommonplaceWidgets.entitlements; sourceTree = "<group>"; };
 		AA11000000000000000000A3 /* Commonplace.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Commonplace.entitlements; sourceTree = "<group>"; };
 		AA11000000000000000000A4 /* CommonplaceWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = CommonplaceWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
-		47D0C391185DEC84C91ACF14 /* ReadView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadView.swift; sourceTree = "<group>"; };
-		AL33AL33AL33AL33AL33AL33 /* ArticleListenPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArticleListenPlayer.swift; sourceTree = "<group>"; };
-		5185ED4844F94E9B12A67B90 /* SearchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchView.swift; sourceTree = "<group>"; };
-		PR33PR33PR33PR33PR33PR33 /* PdfReaderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PdfReaderView.swift; sourceTree = "<group>"; };
-		998B4C8FDCDE82D695DFCDCF /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
-		0E184FD0CD1C04661FFE7C7B /* TimeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimeView.swift; sourceTree = "<group>"; };
 		AA110003AA110003AA110003 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
-		90CDE29E451C90539ECC37BD /* Commonplace.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Commonplace.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		0A60954ADDE1C5FEE1F0F166 /* Commonplace.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Commonplace.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		03E037C77CBBF48694762A3E /* CommonplaceApp */ = {isa = PBXGroup; children = (E8419AA657B5F870CC6D7E7D /* AppState.swift */, 17D5C52C8577CFD5382376FB /* CommonplaceApp.swift */, PW11PW11PW11PW11PW11PW11 /* PilesWidgetRefresher.swift */, TL11TL11TL11TL11TL11TL11 /* TimelineView.swift */, NM11NM11NM11NM11NM11NM11 /* NetworkMonitor.swift */, SP11SP11SP11SP11SP11SP11 /* SpotlightIndexer.swift */, CI11CI11CI11CI11CI11CI11 /* CommonplaceIntents.swift */, 37824F4B685F178F3DAEE880 /* Components.swift */, 148457CA2984AD20F6E277F2 /* ContentView.swift */, 065E8ED6E13F03E9D6405757 /* DesignSystem.swift */, 1F9912ACC88B9A6CF247DD24 /* EntityViews.swift */, CD6845949E5E019B76D93A95 /* FileListView.swift */, BD0677BC63D5FA0CC05252AD /* FlipView.swift */, NW11NW11NW11NW11NW11NW11 /* NotesWidgetRefresher.swift */, BG11BG11BG11BG11BG11BG11 /* BackgroundRefresh.swift */, 5548BB4C190C37CDDA8CE8D7 /* LoginView.swift */, 6CE847A8686DE54FA216D1B6 /* MacRootView.swift */, 9854D8978B751EA42D92FC6E /* MaintenanceView.swift */, 8EB9E73B525B0E75EB4A663F /* MenuTimerView.swift */, DE1EBBE19B806BB9CFA95D76 /* NoteDetailView.swift */, 1BB8CED081CEA1575E7F7D03 /* NotesView.swift */, 058E71DCB9421DD6CFDE2123 /* PileDetailView.swift */, 8B05006D056F2E6604BCF998 /* PileListView.swift */, 9F6406BF5C7EA83B394DCCCB /* PinsView.swift */, QB11QB11QB11QB11QB11QB11 /* QuickBarView.swift */, HO11HO11HO11HO11HO11HO11 /* HelpOverlayView.swift */, 47D0C391185DEC84C91ACF14 /* ReadView.swift */, AL33AL33AL33AL33AL33AL33 /* ArticleListenPlayer.swift */, 5185ED4844F94E9B12A67B90 /* SearchView.swift */, PR33PR33PR33PR33PR33PR33 /* PdfReaderView.swift */, 998B4C8FDCDE82D695DFCDCF /* SettingsView.swift */, 0E184FD0CD1C04661FFE7C7B /* TimeView.swift */, UT11UT11UT11UT11UT11UT11 /* UITestSupport.swift */, KB11KB11KB11KB11KB11KB11 /* KeyboardRouter.swift */, FF11FF11FF11FF11FF11FF11 /* FormFocus.swift */, NV11NV11NV11NV11NV11NV11 /* Navigation.swift */, ST11ST11ST11ST11ST11ST11 /* Stores.swift */, ); path = Sources/CommonplaceApp; sourceTree = "<group>"; };
-		898F9455F9A6F12ACA981C87 /* Products */ = {isa = PBXGroup; children = (90CDE29E451C90539ECC37BD /* Commonplace.app */, RD0000000000000000000025 /* Reader.app */, RD0000000000000000000026 /* ReaderShare.appex */, RW0000000000000000000006 /* ReaderWidgets.appex */, 0A60954ADDE1C5FEE1F0F166 /* Commonplace.app */, AA11000000000000000000A4 /* CommonplaceWidgets.appex */, UITA00000000000000000005 /* CommonplaceUITests.xctest */, UITA00000000000000000006 /* CommonplaceMacUITests.xctest */, ); name = Products; sourceTree = "<group>"; };
-				AA11000000000000000000A8 /* Widgets */ = {isa = PBXGroup; children = (AA11000000000000000000A1 /* CommonplaceWidgets.swift */, AA11000000000000000000A2 /* CommonplaceWidgets.entitlements */, ); path = Widgets; sourceTree = "<group>"; };
-		UITG00000000000000000001 /* UITests */ = {isa = PBXGroup; children = (UITA00000000000000000001 /* ParityTestSupport.swift */, UITA00000000000000000002 /* ParityScreenshots.swift */, UITA00000000000000000003 /* WorkflowTests.swift */, UITA00000000000000000004 /* KeyboardProbeTests.swift */, ); path = UITests; sourceTree = "<group>"; };
-		866C0985E67E4B39FCF4B411 = {isa = PBXGroup; children = (03E037C77CBBF48694762A3E /* CommonplaceApp */, RD0000000000000000000023 /* ReaderApp */, RD0000000000000000000024 /* ReaderShare */, RW0000000000000000000005 /* ReaderWidgets */, RD0000000000000000000021 /* Reader-Info.plist */, RD0000000000000000000022 /* Reader.entitlements */, AA11000000000000000000A8 /* Widgets */, UITG00000000000000000001 /* UITests */, AA11000000000000000000A3 /* Commonplace.entitlements */, AA110003AA110003AA110003 /* Assets.xcassets */, 898F9455F9A6F12ACA981C87 /* Products */, ); sourceTree = "<group>"; };
-		8FD712CB9DF176001FAF75A5 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (788A77A6BD7A279D75A054D6 /* CommonplaceKit in Frameworks */, ); runOnlyForDeploymentPostprocessing = 0; };
-		C502DF7FE5B3CBAAE2AC706A /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (0A0305238A5E2B060F43CD4C /* CommonplaceKit in Frameworks */, ); runOnlyForDeploymentPostprocessing = 0; };
-		47FB6E1697AB2EF2F3DBAD46 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (B95CC34A2394532342450CF5 /* AppState.swift in Sources */, FA800CEF855359F92CC941AB /* CommonplaceApp.swift in Sources */, PW12PW12PW12PW12PW12PW12 /* PilesWidgetRefresher.swift in Sources */, TL12TL12TL12TL12TL12TL12 /* TimelineView.swift in Sources */, NM12NM12NM12NM12NM12NM12 /* NetworkMonitor.swift in Sources */, SP12SP12SP12SP12SP12SP12 /* SpotlightIndexer.swift in Sources */, CI12CI12CI12CI12CI12CI12 /* CommonplaceIntents.swift in Sources */, E0ABE0F25A04ED1BE452A743 /* Components.swift in Sources */, C87ABFDCC797AD7FAFCB046F /* ContentView.swift in Sources */, 7CD03786F3DA04711F978BF4 /* DesignSystem.swift in Sources */, AEBCBFC62B3D6D5D7E2C3171 /* EntityViews.swift in Sources */, 0A731D8E55D35018AB36488F /* FileListView.swift in Sources */, 1A6566762D9EDC9BC8E0E1FD /* FlipView.swift in Sources */, NW12NW12NW12NW12NW12NW12 /* NotesWidgetRefresher.swift in Sources */, BG12BG12BG12BG12BG12BG12 /* BackgroundRefresh.swift in Sources */, 5451AD9265C3FECEB40AB108 /* LoginView.swift in Sources */, 40621FBF6E93CD426E53B5BA /* MacRootView.swift in Sources */, A159A77EBE591992EF0BA0AE /* MaintenanceView.swift in Sources */, 7D755586789010A08058C00A /* MenuTimerView.swift in Sources */, 2CADEEF32C801AE016AB8957 /* NoteDetailView.swift in Sources */, 7B6AB655C73DA2D22B98410E /* NotesView.swift in Sources */, 4852A4CDE23FF5C39B00AE8A /* PileDetailView.swift in Sources */, 34B6DEE33389D453EF078EDF /* PileListView.swift in Sources */, 27B9B6ED030B5D4D920E3FB3 /* PinsView.swift in Sources */, QB12QB12QB12QB12QB12QB12 /* QuickBarView.swift in Sources */, HO12HO12HO12HO12HO12HO12 /* HelpOverlayView.swift in Sources */, 38974704666925281F13CB38 /* ReadView.swift in Sources */, AL11AL11AL11AL11AL11AL11 /* ArticleListenPlayer.swift in Sources */, A782D520023C394699F7B6E2 /* SearchView.swift in Sources */, PR11PR11PR11PR11PR11PR11 /* PdfReaderView.swift in Sources */, 827F3A899787AAFCE2E4FB46 /* SettingsView.swift in Sources */, BA8E5259C41C2C907B6DB324 /* TimeView.swift in Sources */, UT12UT12UT12UT12UT12UT12 /* UITestSupport.swift in Sources */, KB12KB12KB12KB12KB12KB12 /* KeyboardRouter.swift in Sources */, FF12FF12FF12FF12FF12FF12 /* FormFocus.swift in Sources */, NV12NV12NV12NV12NV12NV12 /* Navigation.swift in Sources */, ST12ST12ST12ST12ST12ST12 /* Stores.swift in Sources */, ); runOnlyForDeploymentPostprocessing = 0; };
-		39F0B74C5D347F043085594A /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A42321B99F63B39C0B55530E /* AppState.swift in Sources */, CB1FDA2C522108E07D290192 /* CommonplaceApp.swift in Sources */, PW13PW13PW13PW13PW13PW13 /* PilesWidgetRefresher.swift in Sources */, TL13TL13TL13TL13TL13TL13 /* TimelineView.swift in Sources */, NM13NM13NM13NM13NM13NM13 /* NetworkMonitor.swift in Sources */, SP13SP13SP13SP13SP13SP13 /* SpotlightIndexer.swift in Sources */, CI13CI13CI13CI13CI13CI13 /* CommonplaceIntents.swift in Sources */, ED09191D13DEB1C1D565A9CD /* Components.swift in Sources */, 7AF6D31482150BCDAC2B2583 /* ContentView.swift in Sources */, 3551D62695DCD30A8D66DDF2 /* DesignSystem.swift in Sources */, 4975244B49D36F152CDECD67 /* EntityViews.swift in Sources */, 13E164753B6DE18DC9550AE2 /* FileListView.swift in Sources */, 595A6DA836FAA27F8E8505C5 /* FlipView.swift in Sources */, NW13NW13NW13NW13NW13NW13 /* NotesWidgetRefresher.swift in Sources */, BG13BG13BG13BG13BG13BG13 /* BackgroundRefresh.swift in Sources */, EE40867EB575E2715DD37724 /* LoginView.swift in Sources */, FADCDB917555FCD045BDF7F1 /* MacRootView.swift in Sources */, D2CD718589EB27F4CAC24EFD /* MaintenanceView.swift in Sources */, FD0194844098F7573556B503 /* MenuTimerView.swift in Sources */, A18E6039DF90322F82E9BFEC /* NoteDetailView.swift in Sources */, 74ADB37509312BC8B3BDF759 /* NotesView.swift in Sources */, F8E245A4ADA8755E9F1C65AA /* PileDetailView.swift in Sources */, A87B5261F1358FF23AA79A18 /* PileListView.swift in Sources */, 726DC121EB424DBC48C07096 /* PinsView.swift in Sources */, QB13QB13QB13QB13QB13QB13 /* QuickBarView.swift in Sources */, HO13HO13HO13HO13HO13HO13 /* HelpOverlayView.swift in Sources */, 0DB29014A72A23F220C272D6 /* ReadView.swift in Sources */, AL22AL22AL22AL22AL22AL22 /* ArticleListenPlayer.swift in Sources */, 4F71BD5AB0F941D743364F82 /* SearchView.swift in Sources */, PR22PR22PR22PR22PR22PR22 /* PdfReaderView.swift in Sources */, EFB972EB23C0EC562316CB78 /* SettingsView.swift in Sources */, 1CCECE54B5E9DE1811AE39BD /* TimeView.swift in Sources */, UT13UT13UT13UT13UT13UT13 /* UITestSupport.swift in Sources */, KB13KB13KB13KB13KB13KB13 /* KeyboardRouter.swift in Sources */, FF13FF13FF13FF13FF13FF13 /* FormFocus.swift in Sources */, NV13NV13NV13NV13NV13NV13 /* Navigation.swift in Sources */, ST13ST13ST13ST13ST13ST13 /* Stores.swift in Sources */, ); runOnlyForDeploymentPostprocessing = 0; };
-		80AC1B9B294EAEA0EE94013F /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (AA110001AA110001AA110001 /* Assets.xcassets in Resources */, ); runOnlyForDeploymentPostprocessing = 0; };
-		AA11000000000000000000A9 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (AA11000000000000000000A5 /* CommonplaceWidgets.swift in Sources */, ); runOnlyForDeploymentPostprocessing = 0; };
-		AA11000000000000000000B1 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (AA11000000000000000000A6 /* CommonplaceKit in Frameworks */, ); runOnlyForDeploymentPostprocessing = 0; };
-		AA11000000000000000000B2 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-		UITP00000000000000000001 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (UITB00000000000000000001 /* ParityTestSupport.swift in Sources */, UITB00000000000000000002 /* ParityScreenshots.swift in Sources */, UITB00000000000000000003 /* WorkflowTests.swift in Sources */, UITB00000000000000000004 /* KeyboardProbeTests.swift in Sources */, ); runOnlyForDeploymentPostprocessing = 0; };
-		UITP00000000000000000002 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-		UITP00000000000000000003 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-		UITP00000000000000000011 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (UITB00000000000000000011 /* ParityTestSupport.swift in Sources */, UITB00000000000000000012 /* ParityScreenshots.swift in Sources */, UITB00000000000000000013 /* WorkflowTests.swift in Sources */, UITB00000000000000000014 /* KeyboardProbeTests.swift in Sources */, ); runOnlyForDeploymentPostprocessing = 0; };
-		UITP00000000000000000012 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-		UITP00000000000000000013 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-		AA11000000000000000000B7 /* Embed Foundation Extensions */ = {isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 13; files = (AA11000000000000000000B8 /* CommonplaceWidgets.appex in Embed Foundation Extensions */, ); name = "Embed Foundation Extensions"; runOnlyForDeploymentPostprocessing = 0; };
-		D34FB159CB3EDD2FE34BFBBF /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (AA110002AA110002AA110002 /* Assets.xcassets in Resources */, ); runOnlyForDeploymentPostprocessing = 0; };
-		42AEFBAE01D2DFD981F7DA7D /* Commonplace */ = {isa = PBXNativeTarget; buildConfigurationList = B02DB3ADAA7BA48B413726A8 /* Build configuration list for PBXNativeTarget "Commonplace" */; buildPhases = (47FB6E1697AB2EF2F3DBAD46 /* Sources */, 8FD712CB9DF176001FAF75A5 /* Frameworks */, 80AC1B9B294EAEA0EE94013F /* Resources */, AA11000000000000000000B7 /* Embed Foundation Extensions */, ); buildRules = (); dependencies = (AA11000000000000000000C1 /* PBXTargetDependency */, ); name = Commonplace; packageProductDependencies = (869F65799D0CC330698782DB /* CommonplaceKit */, ); productName = Commonplace; productReference = 90CDE29E451C90539ECC37BD /* Commonplace.app */; productType = "com.apple.product-type.application"; };
-		CDCC2EB5F2C0856590F57C2E /* CommonplaceMac */ = {isa = PBXNativeTarget; buildConfigurationList = 10DF0F0ECA04780970E2988C /* Build configuration list for PBXNativeTarget "CommonplaceMac" */; buildPhases = (39F0B74C5D347F043085594A /* Sources */, C502DF7FE5B3CBAAE2AC706A /* Frameworks */, D34FB159CB3EDD2FE34BFBBF /* Resources */, ); buildRules = (); dependencies = (); name = CommonplaceMac; packageProductDependencies = (F62D9D5DF0DE72E2032363FB /* CommonplaceKit */, ); productName = Commonplace; productReference = 0A60954ADDE1C5FEE1F0F166 /* Commonplace.app */; productType = "com.apple.product-type.application"; };
-		AA11000000000000000000B6 /* CommonplaceWidgets */ = {isa = PBXNativeTarget; buildConfigurationList = AA11000000000000000000B3 /* Build configuration list for PBXNativeTarget "CommonplaceWidgets" */; buildPhases = (AA11000000000000000000A9 /* Sources */, AA11000000000000000000B1 /* Frameworks */, AA11000000000000000000B2 /* Resources */, ); buildRules = (); dependencies = (); name = CommonplaceWidgets; packageProductDependencies = (AA11000000000000000000A7 /* CommonplaceKit */, ); productName = CommonplaceWidgets; productReference = AA11000000000000000000A4 /* CommonplaceWidgets.appex */; productType = "com.apple.product-type.app-extension"; };
-		UITT00000000000000000001 /* CommonplaceUITests */ = {isa = PBXNativeTarget; buildConfigurationList = UITC00000000000000000003 /* Build configuration list for PBXNativeTarget "CommonplaceUITests" */; buildPhases = (UITP00000000000000000001 /* Sources */, UITP00000000000000000002 /* Frameworks */, UITP00000000000000000003 /* Resources */, ); buildRules = (); dependencies = (UITD00000000000000000001 /* PBXTargetDependency */, ); name = CommonplaceUITests; productName = CommonplaceUITests; productReference = UITA00000000000000000005 /* CommonplaceUITests.xctest */; productType = "com.apple.product-type.bundle.ui-testing"; };
-		UITT00000000000000000002 /* CommonplaceMacUITests */ = {isa = PBXNativeTarget; buildConfigurationList = UITC00000000000000000006 /* Build configuration list for PBXNativeTarget "CommonplaceMacUITests" */; buildPhases = (UITP00000000000000000011 /* Sources */, UITP00000000000000000012 /* Frameworks */, UITP00000000000000000013 /* Resources */, ); buildRules = (); dependencies = (UITD00000000000000000002 /* PBXTargetDependency */, ); name = CommonplaceMacUITests; productName = CommonplaceMacUITests; productReference = UITA00000000000000000006 /* CommonplaceMacUITests.xctest */; productType = "com.apple.product-type.bundle.ui-testing"; };
-		AA11000000000000000000B9 /* PBXContainerItemProxy */ = {isa = PBXContainerItemProxy; containerPortal = 4DC844ABCCFC0D132D087C1C /* Project object */; proxyType = 1; remoteGlobalIDString = AA11000000000000000000B6; remoteInfo = CommonplaceWidgets; };
-		AA11000000000000000000C1 /* PBXTargetDependency */ = {isa = PBXTargetDependency; target = AA11000000000000000000B6 /* CommonplaceWidgets */; targetProxy = AA11000000000000000000B9 /* PBXContainerItemProxy */; };
-		UITX00000000000000000001 /* PBXContainerItemProxy */ = {isa = PBXContainerItemProxy; containerPortal = 4DC844ABCCFC0D132D087C1C /* Project object */; proxyType = 1; remoteGlobalIDString = 42AEFBAE01D2DFD981F7DA7D; remoteInfo = Commonplace; };
-		UITX00000000000000000002 /* PBXContainerItemProxy */ = {isa = PBXContainerItemProxy; containerPortal = 4DC844ABCCFC0D132D087C1C /* Project object */; proxyType = 1; remoteGlobalIDString = CDCC2EB5F2C0856590F57C2E; remoteInfo = CommonplaceMac; };
-		UITD00000000000000000001 /* PBXTargetDependency */ = {isa = PBXTargetDependency; target = 42AEFBAE01D2DFD981F7DA7D /* Commonplace */; targetProxy = UITX00000000000000000001 /* PBXContainerItemProxy */; };
-		UITD00000000000000000002 /* PBXTargetDependency */ = {isa = PBXTargetDependency; target = CDCC2EB5F2C0856590F57C2E /* CommonplaceMac */; targetProxy = UITX00000000000000000002 /* PBXContainerItemProxy */; };
-		4DC844ABCCFC0D132D087C1C /* Project object */ = {isa = PBXProject; attributes = {BuildIndependentTargetsInParallel = 1; LastSwiftUpdateCheck = 1500; LastUpgradeCheck = 1500; TargetAttributes = {42AEFBAE01D2DFD981F7DA7D = {CreatedOnToolsVersion = 15.0; }; RD0000000000000000000040 = {CreatedOnToolsVersion = 15.0; }; RD0000000000000000000041 = {CreatedOnToolsVersion = 15.0; }; RW0000000000000000000013 = {CreatedOnToolsVersion = 15.0; }; UITT00000000000000000001 = {CreatedOnToolsVersion = 15.0; TestTargetID = 42AEFBAE01D2DFD981F7DA7D; }; UITT00000000000000000002 = {CreatedOnToolsVersion = 15.0; TestTargetID = CDCC2EB5F2C0856590F57C2E; }; }; }; buildConfigurationList = C65C31100E411CC42337DAE2 /* Build configuration list for PBXProject "Commonplace" */; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base, ); mainGroup = 866C0985E67E4B39FCF4B411; packageReferences = (55049303D0BF797DB6D71B1A /* XCLocalSwiftPackageReference "." */, ); productRefGroup = 898F9455F9A6F12ACA981C87 /* Products */; projectDirPath = ""; projectRoot = ""; targets = (42AEFBAE01D2DFD981F7DA7D /* Commonplace */, RD0000000000000000000040 /* Reader */, RD0000000000000000000041 /* ReaderShare */, RW0000000000000000000013 /* ReaderWidgets */, CDCC2EB5F2C0856590F57C2E /* CommonplaceMac */, AA11000000000000000000B6 /* CommonplaceWidgets */, UITT00000000000000000001 /* CommonplaceUITests */, UITT00000000000000000002 /* CommonplaceMacUITests */, ); };
-		E9AB1A410EE0F47C6DFFBFCD /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {ALWAYS_SEARCH_USER_PATHS = NO; IPHONEOS_DEPLOYMENT_TARGET = 17.0; MACOSX_DEPLOYMENT_TARGET = 14.0; SDKROOT = iphoneos; SWIFT_VERSION = 5.0; }; name = Debug; };
-		9C8D8E02C635B595F88C7AD4 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_ENTITLEMENTS = Commonplace.entitlements; INFOPLIST_KEY_NSSupportsLiveActivities = YES; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 1; DEVELOPMENT_TEAM = 44RDP8JPDQ; GENERATE_INFOPLIST_FILE = YES; INFOPLIST_FILE = "Commonplace-Info.plist"; INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES; INFOPLIST_KEY_UILaunchScreen_Generation = YES; MARKETING_VERSION = 1.0; PRODUCT_BUNDLE_IDENTIFIER = com.commonplacejv.app; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_EMBED_LIBRARIES_FOR_DEBUG_ONLY = YES; TARGETED_DEVICE_FAMILY = "1,2"; }; name = Debug; };
-		4BF8A6DC67148950758AAB7D /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 1; ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; DEVELOPMENT_TEAM = 44RDP8JPDQ; GENERATE_INFOPLIST_FILE = YES; INFOPLIST_FILE = "Commonplace-Info.plist"; MACOSX_DEPLOYMENT_TARGET = 14.0; MARKETING_VERSION = 1.0; PRODUCT_BUNDLE_IDENTIFIER = com.commonplacejv.app.mac; PRODUCT_NAME = Commonplace; SDKROOT = macosx; SWIFT_VERSION = 5.0; }; name = Debug; };
-		ACFC4BD0BD56A44FF18E3C34 /* Release */ = {isa = XCBuildConfiguration; buildSettings = {ALWAYS_SEARCH_USER_PATHS = NO; IPHONEOS_DEPLOYMENT_TARGET = 17.0; MACOSX_DEPLOYMENT_TARGET = 14.0; SDKROOT = iphoneos; SWIFT_VERSION = 5.0; }; name = Release; };
-		50BD6B39AB30159CC718F4F5 /* Release */ = {isa = XCBuildConfiguration; buildSettings = {ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_ENTITLEMENTS = Commonplace.entitlements; INFOPLIST_KEY_NSSupportsLiveActivities = YES; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 1; DEVELOPMENT_TEAM = 44RDP8JPDQ; GENERATE_INFOPLIST_FILE = YES; INFOPLIST_FILE = "Commonplace-Info.plist"; INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES; INFOPLIST_KEY_UILaunchScreen_Generation = YES; MARKETING_VERSION = 1.0; PRODUCT_BUNDLE_IDENTIFIER = com.commonplacejv.app; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_EMBED_LIBRARIES_FOR_DEBUG_ONLY = YES; TARGETED_DEVICE_FAMILY = "1,2"; }; name = Release; };
-		C7C0FDDAAC01864C545B0211 /* Release */ = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 1; ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; DEVELOPMENT_TEAM = 44RDP8JPDQ; GENERATE_INFOPLIST_FILE = YES; INFOPLIST_FILE = "Commonplace-Info.plist"; MACOSX_DEPLOYMENT_TARGET = 14.0; MARKETING_VERSION = 1.0; PRODUCT_BUNDLE_IDENTIFIER = com.commonplacejv.app.mac; PRODUCT_NAME = Commonplace; SDKROOT = macosx; SWIFT_VERSION = 5.0; }; name = Release; };
-		C65C31100E411CC42337DAE2 /* Build configuration list for PBXProject "Commonplace" */ = {isa = XCConfigurationList; buildConfigurations = (E9AB1A410EE0F47C6DFFBFCD /* Debug */, ACFC4BD0BD56A44FF18E3C34 /* Release */, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
-		B02DB3ADAA7BA48B413726A8 /* Build configuration list for PBXNativeTarget "Commonplace" */ = {isa = XCConfigurationList; buildConfigurations = (9C8D8E02C635B595F88C7AD4 /* Debug */, 50BD6B39AB30159CC718F4F5 /* Release */, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
-		AA11000000000000000000B4 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_ENTITLEMENTS = Widgets/CommonplaceWidgets.entitlements; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 1; DEVELOPMENT_TEAM = 44RDP8JPDQ; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = Widgets/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 17.0; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks"); MARKETING_VERSION = 1.0; PRODUCT_BUNDLE_IDENTIFIER = com.commonplacejv.app.widgets; PRODUCT_NAME = "$(TARGET_NAME)"; SDKROOT = iphoneos; SKIP_INSTALL = YES; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; }; name = Debug; };
-		AA11000000000000000000B5 /* Release */ = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_ENTITLEMENTS = Widgets/CommonplaceWidgets.entitlements; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 1; DEVELOPMENT_TEAM = 44RDP8JPDQ; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = Widgets/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 17.0; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks"); MARKETING_VERSION = 1.0; PRODUCT_BUNDLE_IDENTIFIER = com.commonplacejv.app.widgets; PRODUCT_NAME = "$(TARGET_NAME)"; SDKROOT = iphoneos; SKIP_INSTALL = YES; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; }; name = Release; };
-		AA11000000000000000000B3 /* Build configuration list for PBXNativeTarget "CommonplaceWidgets" */ = {isa = XCConfigurationList; buildConfigurations = (AA11000000000000000000B4 /* Debug */, AA11000000000000000000B5 /* Release */, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
-		AA11000000000000000000A7 /* CommonplaceKit */ = {isa = XCSwiftPackageProductDependency; package = 55049303D0BF797DB6D71B1A /* XCLocalSwiftPackageReference "." */; productName = CommonplaceKit; };
-		10DF0F0ECA04780970E2988C /* Build configuration list for PBXNativeTarget "CommonplaceMac" */ = {isa = XCConfigurationList; buildConfigurations = (4BF8A6DC67148950758AAB7D /* Debug */, C7C0FDDAAC01864C545B0211 /* Release */, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
-		UITC00000000000000000001 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 1; DEVELOPMENT_TEAM = 44RDP8JPDQ; GENERATE_INFOPLIST_FILE = YES; IPHONEOS_DEPLOYMENT_TARGET = 17.0; MARKETING_VERSION = 1.0; PRODUCT_BUNDLE_IDENTIFIER = com.commonplacejv.app.uitests; PRODUCT_NAME = "$(TARGET_NAME)"; SDKROOT = iphoneos; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; TEST_TARGET_NAME = Commonplace; }; name = Debug; };
-		UITC00000000000000000002 /* Release */ = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 1; DEVELOPMENT_TEAM = 44RDP8JPDQ; GENERATE_INFOPLIST_FILE = YES; IPHONEOS_DEPLOYMENT_TARGET = 17.0; MARKETING_VERSION = 1.0; PRODUCT_BUNDLE_IDENTIFIER = com.commonplacejv.app.uitests; PRODUCT_NAME = "$(TARGET_NAME)"; SDKROOT = iphoneos; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; TEST_TARGET_NAME = Commonplace; }; name = Release; };
-		UITC00000000000000000003 /* Build configuration list for PBXNativeTarget "CommonplaceUITests" */ = {isa = XCConfigurationList; buildConfigurations = (UITC00000000000000000001 /* Debug */, UITC00000000000000000002 /* Release */, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
-		UITC00000000000000000004 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 1; DEVELOPMENT_TEAM = 44RDP8JPDQ; GENERATE_INFOPLIST_FILE = YES; MACOSX_DEPLOYMENT_TARGET = 14.0; MARKETING_VERSION = 1.0; PRODUCT_BUNDLE_IDENTIFIER = com.commonplacejv.app.macuitests; PRODUCT_NAME = "$(TARGET_NAME)"; SDKROOT = macosx; SWIFT_VERSION = 5.0; TEST_TARGET_NAME = CommonplaceMac; }; name = Debug; };
-		UITC00000000000000000005 /* Release */ = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 1; DEVELOPMENT_TEAM = 44RDP8JPDQ; GENERATE_INFOPLIST_FILE = YES; MACOSX_DEPLOYMENT_TARGET = 14.0; MARKETING_VERSION = 1.0; PRODUCT_BUNDLE_IDENTIFIER = com.commonplacejv.app.macuitests; PRODUCT_NAME = "$(TARGET_NAME)"; SDKROOT = macosx; SWIFT_VERSION = 5.0; TEST_TARGET_NAME = CommonplaceMac; }; name = Release; };
-		UITC00000000000000000006 /* Build configuration list for PBXNativeTarget "CommonplaceMacUITests" */ = {isa = XCConfigurationList; buildConfigurations = (UITC00000000000000000004 /* Debug */, UITC00000000000000000005 /* Release */, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
-		55049303D0BF797DB6D71B1A /* XCLocalSwiftPackageReference "." */ = {isa = XCLocalSwiftPackageReference; relativePath = .; };
-		869F65799D0CC330698782DB /* CommonplaceKit */ = {isa = XCSwiftPackageProductDependency; package = 55049303D0BF797DB6D71B1A /* XCLocalSwiftPackageReference "." */; productName = CommonplaceKit; };
-		F62D9D5DF0DE72E2032363FB /* CommonplaceKit */ = {isa = XCSwiftPackageProductDependency; package = 55049303D0BF797DB6D71B1A /* XCLocalSwiftPackageReference "." */; productName = CommonplaceKit; };
-		RD0000000000000000000002 /* ReaderApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = RD0000000000000000000001 /* ReaderApp.swift */; };
-		RD0000000000000000000004 /* ReaderState.swift in Sources */ = {isa = PBXBuildFile; fileRef = RD0000000000000000000003 /* ReaderState.swift */; };
-		RD0000000000000000000006 /* ReaderDesign.swift in Sources */ = {isa = PBXBuildFile; fileRef = RD0000000000000000000005 /* ReaderDesign.swift */; };
-		RD0000000000000000000008 /* ArticleListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = RD0000000000000000000007 /* ArticleListView.swift */; };
-		RD0000000000000000000010 /* ArticleReaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = RD0000000000000000000009 /* ArticleReaderView.swift */; };
-		RD0000000000000000000012 /* ArticleBodyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = RD0000000000000000000011 /* ArticleBodyView.swift */; };
-		RD0000000000000000000014 /* ReaderPills.swift in Sources */ = {isa = PBXBuildFile; fileRef = RD0000000000000000000013 /* ReaderPills.swift */; };
-		RD0000000000000000000061 /* ArticleListenBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = RD0000000000000000000060 /* ArticleListenBar.swift */; };
-		RD0000000000000000000063 /* ReaderPlaylist.swift in Sources */ = {isa = PBXBuildFile; fileRef = RD0000000000000000000062 /* ReaderPlaylist.swift */; };
-		RD0000000000000000000016 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = RD0000000000000000000015 /* ShareViewController.swift */; };
-		RD0000000000000000000018 /* ReaderShare.js in Resources */ = {isa = PBXBuildFile; fileRef = RD0000000000000000000017 /* ReaderShare.js */; };
-		RD0000000000000000000034 /* CommonplaceKit in Frameworks */ = {isa = PBXBuildFile; productRef = RD0000000000000000000038 /* CommonplaceKit */; };
-		RD0000000000000000000035 /* CommonplaceKit in Frameworks */ = {isa = PBXBuildFile; productRef = RD0000000000000000000039 /* CommonplaceKit */; };
-		RD0000000000000000000036 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AA110003AA110003AA110003 /* Assets.xcassets */; };
-		RD0000000000000000000037 /* ReaderShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = RD0000000000000000000026 /* ReaderShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		AL33AL33AL33AL33AL33AL33 /* ArticleListenPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArticleListenPlayer.swift; sourceTree = "<group>"; };
+		BD0677BC63D5FA0CC05252AD /* FlipView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlipView.swift; sourceTree = "<group>"; };
+		BG11BG11BG11BG11BG11BG11 /* BackgroundRefresh.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundRefresh.swift; sourceTree = "<group>"; };
+		CD6845949E5E019B76D93A95 /* FileListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileListView.swift; sourceTree = "<group>"; };
+		CI11CI11CI11CI11CI11CI11 /* CommonplaceIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommonplaceIntents.swift; sourceTree = "<group>"; };
+		DD28120430D7173700501980 /* ReaderMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ReaderMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		DD28120530D7173800501980 /* Reader copy-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = "Reader copy-Info.plist"; path = "/Users/johnvining/Documents/GitHub/commonplace/native/Reader copy-Info.plist"; sourceTree = "<absolute>"; };
+		DE1EBBE19B806BB9CFA95D76 /* NoteDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteDetailView.swift; sourceTree = "<group>"; };
+		E8419AA657B5F870CC6D7E7D /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
+		FF11FF11FF11FF11FF11FF11 /* FormFocus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FormFocus.swift; sourceTree = "<group>"; };
+		HO11HO11HO11HO11HO11HO11 /* HelpOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HelpOverlayView.swift; sourceTree = "<group>"; };
+		KB11KB11KB11KB11KB11KB11 /* KeyboardRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardRouter.swift; sourceTree = "<group>"; };
+		NM11NM11NM11NM11NM11NM11 /* NetworkMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkMonitor.swift; sourceTree = "<group>"; };
+		NV11NV11NV11NV11NV11NV11 /* Navigation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Navigation.swift; sourceTree = "<group>"; };
+		NW11NW11NW11NW11NW11NW11 /* NotesWidgetRefresher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotesWidgetRefresher.swift; sourceTree = "<group>"; };
+		PR33PR33PR33PR33PR33PR33 /* PdfReaderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PdfReaderView.swift; sourceTree = "<group>"; };
+		PW11PW11PW11PW11PW11PW11 /* PilesWidgetRefresher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PilesWidgetRefresher.swift; sourceTree = "<group>"; };
+		QB11QB11QB11QB11QB11QB11 /* QuickBarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickBarView.swift; sourceTree = "<group>"; };
 		RD0000000000000000000001 /* ReaderApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderApp.swift; sourceTree = "<group>"; };
 		RD0000000000000000000003 /* ReaderState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderState.swift; sourceTree = "<group>"; };
 		RD0000000000000000000005 /* ReaderDesign.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderDesign.swift; sourceTree = "<group>"; };
@@ -221,8 +243,6 @@
 		RD0000000000000000000009 /* ArticleReaderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArticleReaderView.swift; sourceTree = "<group>"; };
 		RD0000000000000000000011 /* ArticleBodyView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArticleBodyView.swift; sourceTree = "<group>"; };
 		RD0000000000000000000013 /* ReaderPills.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderPills.swift; sourceTree = "<group>"; };
-		RD0000000000000000000060 /* ArticleListenBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArticleListenBar.swift; sourceTree = "<group>"; };
-		RD0000000000000000000062 /* ReaderPlaylist.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderPlaylist.swift; sourceTree = "<group>"; };
 		RD0000000000000000000015 /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
 		RD0000000000000000000017 /* ReaderShare.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = ReaderShare.js; sourceTree = "<group>"; };
 		RD0000000000000000000019 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.info; path = Info.plist; sourceTree = "<group>"; };
@@ -231,45 +251,1342 @@
 		RD0000000000000000000022 /* Reader.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Reader.entitlements; sourceTree = "<group>"; };
 		RD0000000000000000000025 /* Reader.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Reader.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		RD0000000000000000000026 /* ReaderShare.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ReaderShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
-		RD0000000000000000000023 /* ReaderApp */ = {isa = PBXGroup; children = (RD0000000000000000000001 /* ReaderApp.swift */, RD0000000000000000000003 /* ReaderState.swift */, RD0000000000000000000005 /* ReaderDesign.swift */, RD0000000000000000000007 /* ArticleListView.swift */, RD0000000000000000000009 /* ArticleReaderView.swift */, RD0000000000000000000011 /* ArticleBodyView.swift */, RD0000000000000000000013 /* ReaderPills.swift */, RD0000000000000000000060 /* ArticleListenBar.swift */, RD0000000000000000000062 /* ReaderPlaylist.swift */, ); path = Sources/ReaderApp; sourceTree = "<group>"; };
-		RD0000000000000000000024 /* ReaderShare */ = {isa = PBXGroup; children = (RD0000000000000000000015 /* ShareViewController.swift */, RD0000000000000000000017 /* ReaderShare.js */, RD0000000000000000000019 /* Info.plist */, RD0000000000000000000020 /* ReaderShare.entitlements */, ); path = ReaderShare; sourceTree = "<group>"; };
-		RD0000000000000000000027 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (RD0000000000000000000063 /* ReaderPlaylist.swift in Sources */, RD0000000000000000000061 /* ArticleListenBar.swift in Sources */, AL44AL44AL44AL44AL44AL44 /* ArticleListenPlayer.swift in Sources */, RD0000000000000000000002 /* ReaderApp.swift in Sources */, RD0000000000000000000004 /* ReaderState.swift in Sources */, RD0000000000000000000006 /* ReaderDesign.swift in Sources */, RD0000000000000000000008 /* ArticleListView.swift in Sources */, RD0000000000000000000010 /* ArticleReaderView.swift in Sources */, RD0000000000000000000012 /* ArticleBodyView.swift in Sources */, RD0000000000000000000014 /* ReaderPills.swift in Sources */, ); runOnlyForDeploymentPostprocessing = 0; };
-		RD0000000000000000000028 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (RD0000000000000000000034 /* CommonplaceKit in Frameworks */, ); runOnlyForDeploymentPostprocessing = 0; };
-		RD0000000000000000000029 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (RD0000000000000000000036 /* Assets.xcassets in Resources */, ); runOnlyForDeploymentPostprocessing = 0; };
-		RD0000000000000000000030 /* Embed Foundation Extensions */ = {isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 13; files = (RD0000000000000000000037 /* ReaderShare.appex in Embed Foundation Extensions */, RW0000000000000000000011 /* ReaderWidgets.appex in Embed Foundation Extensions */, ); name = "Embed Foundation Extensions"; runOnlyForDeploymentPostprocessing = 0; };
-		RD0000000000000000000031 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (RD0000000000000000000016 /* ShareViewController.swift in Sources */, ); runOnlyForDeploymentPostprocessing = 0; };
-		RD0000000000000000000032 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (RD0000000000000000000035 /* CommonplaceKit in Frameworks */, ); runOnlyForDeploymentPostprocessing = 0; };
-		RD0000000000000000000033 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (RD0000000000000000000018 /* ReaderShare.js in Resources */, ); runOnlyForDeploymentPostprocessing = 0; };
-		RD0000000000000000000040 /* Reader */ = {isa = PBXNativeTarget; buildConfigurationList = RD0000000000000000000046 /* Build configuration list for PBXNativeTarget "Reader" */; buildPhases = (RD0000000000000000000027 /* Sources */, RD0000000000000000000028 /* Frameworks */, RD0000000000000000000029 /* Resources */, RD0000000000000000000030 /* Embed Foundation Extensions */, ); buildRules = (); dependencies = (RD0000000000000000000043 /* PBXTargetDependency */, RW0000000000000000000015 /* PBXTargetDependency */, ); name = Reader; packageProductDependencies = (RD0000000000000000000038 /* CommonplaceKit */, ); productName = Reader; productReference = RD0000000000000000000025 /* Reader.app */; productType = "com.apple.product-type.application"; };
-		RD0000000000000000000041 /* ReaderShare */ = {isa = PBXNativeTarget; buildConfigurationList = RD0000000000000000000049 /* Build configuration list for PBXNativeTarget "ReaderShare" */; buildPhases = (RD0000000000000000000031 /* Sources */, RD0000000000000000000032 /* Frameworks */, RD0000000000000000000033 /* Resources */, ); buildRules = (); dependencies = (); name = ReaderShare; packageProductDependencies = (RD0000000000000000000039 /* CommonplaceKit */, ); productName = ReaderShare; productReference = RD0000000000000000000026 /* ReaderShare.appex */; productType = "com.apple.product-type.app-extension"; };
-		RD0000000000000000000042 /* PBXContainerItemProxy */ = {isa = PBXContainerItemProxy; containerPortal = 4DC844ABCCFC0D132D087C1C /* Project object */; proxyType = 1; remoteGlobalIDString = RD0000000000000000000041; remoteInfo = ReaderShare; };
-		RD0000000000000000000043 /* PBXTargetDependency */ = {isa = PBXTargetDependency; target = RD0000000000000000000041 /* ReaderShare */; targetProxy = RD0000000000000000000042 /* PBXContainerItemProxy */; };
-		RD0000000000000000000044 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {ASSETCATALOG_COMPILER_APPICON_NAME = ReaderAppIcon; CODE_SIGN_ENTITLEMENTS = Reader.entitlements; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 1; DEVELOPMENT_TEAM = 44RDP8JPDQ; GENERATE_INFOPLIST_FILE = YES; INFOPLIST_FILE = "Reader-Info.plist"; INFOPLIST_KEY_CFBundleDisplayName = "Read Later"; INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES; INFOPLIST_KEY_UILaunchScreen_Generation = YES; INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"; INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"; IPHONEOS_DEPLOYMENT_TARGET = 17.0; MARKETING_VERSION = 1.0; PRODUCT_BUNDLE_IDENTIFIER = com.commonplacejv.reader; PRODUCT_NAME = Reader; SDKROOT = iphoneos; SUPPORTS_MACCATALYST = YES; SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = YES; SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) READER_TARGET"; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2";}; name = Debug; };
-		RD0000000000000000000045 /* Release */ = {isa = XCBuildConfiguration; buildSettings = {ASSETCATALOG_COMPILER_APPICON_NAME = ReaderAppIcon; CODE_SIGN_ENTITLEMENTS = Reader.entitlements; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 1; DEVELOPMENT_TEAM = 44RDP8JPDQ; GENERATE_INFOPLIST_FILE = YES; INFOPLIST_FILE = "Reader-Info.plist"; INFOPLIST_KEY_CFBundleDisplayName = "Read Later"; INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES; INFOPLIST_KEY_UILaunchScreen_Generation = YES; INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"; INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"; IPHONEOS_DEPLOYMENT_TARGET = 17.0; MARKETING_VERSION = 1.0; PRODUCT_BUNDLE_IDENTIFIER = com.commonplacejv.reader; PRODUCT_NAME = Reader; SDKROOT = iphoneos; SUPPORTS_MACCATALYST = YES; SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = YES; SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) READER_TARGET"; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2";}; name = Release; };
-		RD0000000000000000000046 /* Build configuration list for PBXNativeTarget "Reader" */ = {isa = XCConfigurationList; buildConfigurations = (RD0000000000000000000044 /* Debug */, RD0000000000000000000045 /* Release */, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
-		RD0000000000000000000047 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_ENTITLEMENTS = ReaderShare/ReaderShare.entitlements; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 1; DEVELOPMENT_TEAM = 44RDP8JPDQ; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = ReaderShare/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 17.0; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks"); MARKETING_VERSION = 1.0; PRODUCT_BUNDLE_IDENTIFIER = com.commonplacejv.reader.share; PRODUCT_NAME = ReaderShare; SDKROOT = iphoneos; SKIP_INSTALL = YES; SUPPORTS_MACCATALYST = YES; SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = YES; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2";}; name = Debug; };
-		RD0000000000000000000048 /* Release */ = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_ENTITLEMENTS = ReaderShare/ReaderShare.entitlements; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 1; DEVELOPMENT_TEAM = 44RDP8JPDQ; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = ReaderShare/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 17.0; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks"); MARKETING_VERSION = 1.0; PRODUCT_BUNDLE_IDENTIFIER = com.commonplacejv.reader.share; PRODUCT_NAME = ReaderShare; SDKROOT = iphoneos; SKIP_INSTALL = YES; SUPPORTS_MACCATALYST = YES; SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = YES; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2";}; name = Release; };
-		RD0000000000000000000049 /* Build configuration list for PBXNativeTarget "ReaderShare" */ = {isa = XCConfigurationList; buildConfigurations = (RD0000000000000000000047 /* Debug */, RD0000000000000000000048 /* Release */, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
-		RD0000000000000000000038 /* CommonplaceKit */ = {isa = XCSwiftPackageProductDependency; package = 55049303D0BF797DB6D71B1A /* XCLocalSwiftPackageReference "." */; productName = CommonplaceKit; };
-		RD0000000000000000000039 /* CommonplaceKit */ = {isa = XCSwiftPackageProductDependency; package = 55049303D0BF797DB6D71B1A /* XCLocalSwiftPackageReference "." */; productName = CommonplaceKit; };
-		RW0000000000000000000002 /* ReaderWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = RW0000000000000000000001 /* ReaderWidgets.swift */; };
-		RW0000000000000000000010 /* CommonplaceKit in Frameworks */ = {isa = PBXBuildFile; productRef = RW0000000000000000000012 /* CommonplaceKit */; };
-		RW0000000000000000000011 /* ReaderWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = RW0000000000000000000006 /* ReaderWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		RD0000000000000000000060 /* ArticleListenBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArticleListenBar.swift; sourceTree = "<group>"; };
+		RD0000000000000000000062 /* ReaderPlaylist.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderPlaylist.swift; sourceTree = "<group>"; };
 		RW0000000000000000000001 /* ReaderWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderWidgets.swift; sourceTree = "<group>"; };
 		RW0000000000000000000003 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.info; path = Info.plist; sourceTree = "<group>"; };
 		RW0000000000000000000004 /* ReaderWidgets.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ReaderWidgets.entitlements; sourceTree = "<group>"; };
 		RW0000000000000000000006 /* ReaderWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ReaderWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
-		RW0000000000000000000005 /* ReaderWidgets */ = {isa = PBXGroup; children = (RW0000000000000000000001 /* ReaderWidgets.swift */, RW0000000000000000000003 /* Info.plist */, RW0000000000000000000004 /* ReaderWidgets.entitlements */, ); path = ReaderWidgets; sourceTree = "<group>"; };
-		RW0000000000000000000007 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (RW0000000000000000000002 /* ReaderWidgets.swift in Sources */, ); runOnlyForDeploymentPostprocessing = 0; };
-		RW0000000000000000000008 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (RW0000000000000000000010 /* CommonplaceKit in Frameworks */, ); runOnlyForDeploymentPostprocessing = 0; };
-		RW0000000000000000000009 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-		RW0000000000000000000013 /* ReaderWidgets */ = {isa = PBXNativeTarget; buildConfigurationList = RW0000000000000000000018 /* Build configuration list for PBXNativeTarget "ReaderWidgets" */; buildPhases = (RW0000000000000000000007 /* Sources */, RW0000000000000000000008 /* Frameworks */, RW0000000000000000000009 /* Resources */, ); buildRules = (); dependencies = (); name = ReaderWidgets; packageProductDependencies = (RW0000000000000000000012 /* CommonplaceKit */, ); productName = ReaderWidgets; productReference = RW0000000000000000000006 /* ReaderWidgets.appex */; productType = "com.apple.product-type.app-extension"; };
-		RW0000000000000000000014 /* PBXContainerItemProxy */ = {isa = PBXContainerItemProxy; containerPortal = 4DC844ABCCFC0D132D087C1C /* Project object */; proxyType = 1; remoteGlobalIDString = RW0000000000000000000013; remoteInfo = ReaderWidgets; };
-		RW0000000000000000000015 /* PBXTargetDependency */ = {isa = PBXTargetDependency; target = RW0000000000000000000013 /* ReaderWidgets */; targetProxy = RW0000000000000000000014 /* PBXContainerItemProxy */; };
-		RW0000000000000000000016 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_ENTITLEMENTS = ReaderWidgets/ReaderWidgets.entitlements; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 1; DEVELOPMENT_TEAM = 44RDP8JPDQ; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = ReaderWidgets/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 17.0; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks"); MARKETING_VERSION = 1.0; PRODUCT_BUNDLE_IDENTIFIER = com.commonplacejv.reader.widgets; PRODUCT_NAME = ReaderWidgets; SDKROOT = iphoneos; SKIP_INSTALL = YES; SUPPORTS_MACCATALYST = YES; SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = YES; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2";}; name = Debug; };
-		RW0000000000000000000017 /* Release */ = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_ENTITLEMENTS = ReaderWidgets/ReaderWidgets.entitlements; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 1; DEVELOPMENT_TEAM = 44RDP8JPDQ; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = ReaderWidgets/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 17.0; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks"); MARKETING_VERSION = 1.0; PRODUCT_BUNDLE_IDENTIFIER = com.commonplacejv.reader.widgets; PRODUCT_NAME = ReaderWidgets; SDKROOT = iphoneos; SKIP_INSTALL = YES; SUPPORTS_MACCATALYST = YES; SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = YES; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2";}; name = Release; };
-		RW0000000000000000000018 /* Build configuration list for PBXNativeTarget "ReaderWidgets" */ = {isa = XCConfigurationList; buildConfigurations = (RW0000000000000000000016 /* Debug */, RW0000000000000000000017 /* Release */, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
-		RW0000000000000000000012 /* CommonplaceKit */ = {isa = XCSwiftPackageProductDependency; package = 55049303D0BF797DB6D71B1A /* XCLocalSwiftPackageReference "." */; productName = CommonplaceKit; };
+		SP11SP11SP11SP11SP11SP11 /* SpotlightIndexer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpotlightIndexer.swift; sourceTree = "<group>"; };
+		ST11ST11ST11ST11ST11ST11 /* Stores.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Stores.swift; sourceTree = "<group>"; };
+		TL11TL11TL11TL11TL11TL11 /* TimelineView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimelineView.swift; sourceTree = "<group>"; };
+		UITA00000000000000000001 /* ParityTestSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParityTestSupport.swift; sourceTree = "<group>"; };
+		UITA00000000000000000002 /* ParityScreenshots.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParityScreenshots.swift; sourceTree = "<group>"; };
+		UITA00000000000000000003 /* WorkflowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkflowTests.swift; sourceTree = "<group>"; };
+		UITA00000000000000000004 /* KeyboardProbeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardProbeTests.swift; sourceTree = "<group>"; };
+		UITA00000000000000000005 /* CommonplaceUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = CommonplaceUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		UITA00000000000000000006 /* CommonplaceMacUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = CommonplaceMacUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		UT11UT11UT11UT11UT11UT11 /* UITestSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UITestSupport.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		8FD712CB9DF176001FAF75A5 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				788A77A6BD7A279D75A054D6 /* CommonplaceKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AA11000000000000000000B1 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA11000000000000000000A6 /* CommonplaceKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C502DF7FE5B3CBAAE2AC706A /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				0A0305238A5E2B060F43CD4C /* CommonplaceKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		DD2811FA30D7173700501980 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				DD2811FB30D7173700501980 /* CommonplaceKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		RD0000000000000000000028 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				RD0000000000000000000034 /* CommonplaceKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		RD0000000000000000000032 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				RD0000000000000000000035 /* CommonplaceKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		RW0000000000000000000008 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				RW0000000000000000000010 /* CommonplaceKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		UITP00000000000000000002 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		UITP00000000000000000012 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		03E037C77CBBF48694762A3E /* Sources/CommonplaceApp */ = {
+			isa = PBXGroup;
+			children = (
+				E8419AA657B5F870CC6D7E7D /* AppState.swift */,
+				17D5C52C8577CFD5382376FB /* CommonplaceApp.swift */,
+				PW11PW11PW11PW11PW11PW11 /* PilesWidgetRefresher.swift */,
+				TL11TL11TL11TL11TL11TL11 /* TimelineView.swift */,
+				NM11NM11NM11NM11NM11NM11 /* NetworkMonitor.swift */,
+				SP11SP11SP11SP11SP11SP11 /* SpotlightIndexer.swift */,
+				CI11CI11CI11CI11CI11CI11 /* CommonplaceIntents.swift */,
+				37824F4B685F178F3DAEE880 /* Components.swift */,
+				148457CA2984AD20F6E277F2 /* ContentView.swift */,
+				065E8ED6E13F03E9D6405757 /* DesignSystem.swift */,
+				1F9912ACC88B9A6CF247DD24 /* EntityViews.swift */,
+				CD6845949E5E019B76D93A95 /* FileListView.swift */,
+				BD0677BC63D5FA0CC05252AD /* FlipView.swift */,
+				NW11NW11NW11NW11NW11NW11 /* NotesWidgetRefresher.swift */,
+				BG11BG11BG11BG11BG11BG11 /* BackgroundRefresh.swift */,
+				5548BB4C190C37CDDA8CE8D7 /* LoginView.swift */,
+				6CE847A8686DE54FA216D1B6 /* MacRootView.swift */,
+				9854D8978B751EA42D92FC6E /* MaintenanceView.swift */,
+				8EB9E73B525B0E75EB4A663F /* MenuTimerView.swift */,
+				DE1EBBE19B806BB9CFA95D76 /* NoteDetailView.swift */,
+				1BB8CED081CEA1575E7F7D03 /* NotesView.swift */,
+				058E71DCB9421DD6CFDE2123 /* PileDetailView.swift */,
+				8B05006D056F2E6604BCF998 /* PileListView.swift */,
+				9F6406BF5C7EA83B394DCCCB /* PinsView.swift */,
+				QB11QB11QB11QB11QB11QB11 /* QuickBarView.swift */,
+				HO11HO11HO11HO11HO11HO11 /* HelpOverlayView.swift */,
+				47D0C391185DEC84C91ACF14 /* ReadView.swift */,
+				AL33AL33AL33AL33AL33AL33 /* ArticleListenPlayer.swift */,
+				5185ED4844F94E9B12A67B90 /* SearchView.swift */,
+				PR33PR33PR33PR33PR33PR33 /* PdfReaderView.swift */,
+				998B4C8FDCDE82D695DFCDCF /* SettingsView.swift */,
+				0E184FD0CD1C04661FFE7C7B /* TimeView.swift */,
+				UT11UT11UT11UT11UT11UT11 /* UITestSupport.swift */,
+				KB11KB11KB11KB11KB11KB11 /* KeyboardRouter.swift */,
+				FF11FF11FF11FF11FF11FF11 /* FormFocus.swift */,
+				NV11NV11NV11NV11NV11NV11 /* Navigation.swift */,
+				ST11ST11ST11ST11ST11ST11 /* Stores.swift */,
+			);
+			path = Sources/CommonplaceApp;
+			sourceTree = "<group>";
+		};
+		866C0985E67E4B39FCF4B411 = {
+			isa = PBXGroup;
+			children = (
+				03E037C77CBBF48694762A3E /* Sources/CommonplaceApp */,
+				RD0000000000000000000023 /* Sources/ReaderApp */,
+				RD0000000000000000000024 /* ReaderShare */,
+				RW0000000000000000000005 /* ReaderWidgets */,
+				RD0000000000000000000021 /* Reader-Info.plist */,
+				RD0000000000000000000022 /* Reader.entitlements */,
+				AA11000000000000000000A8 /* Widgets */,
+				UITG00000000000000000001 /* UITests */,
+				AA11000000000000000000A3 /* Commonplace.entitlements */,
+				AA110003AA110003AA110003 /* Assets.xcassets */,
+				DD28120530D7173800501980 /* Reader copy-Info.plist */,
+				898F9455F9A6F12ACA981C87 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		898F9455F9A6F12ACA981C87 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				90CDE29E451C90539ECC37BD /* Commonplace.app */,
+				RD0000000000000000000025 /* Reader.app */,
+				RD0000000000000000000026 /* ReaderShare.appex */,
+				RW0000000000000000000006 /* ReaderWidgets.appex */,
+				0A60954ADDE1C5FEE1F0F166 /* Commonplace.app */,
+				AA11000000000000000000A4 /* CommonplaceWidgets.appex */,
+				UITA00000000000000000005 /* CommonplaceUITests.xctest */,
+				UITA00000000000000000006 /* CommonplaceMacUITests.xctest */,
+				DD28120430D7173700501980 /* ReaderMac.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		AA11000000000000000000A8 /* Widgets */ = {
+			isa = PBXGroup;
+			children = (
+				AA11000000000000000000A1 /* CommonplaceWidgets.swift */,
+				AA11000000000000000000A2 /* CommonplaceWidgets.entitlements */,
+			);
+			path = Widgets;
+			sourceTree = "<group>";
+		};
+		RD0000000000000000000023 /* Sources/ReaderApp */ = {
+			isa = PBXGroup;
+			children = (
+				RD0000000000000000000001 /* ReaderApp.swift */,
+				RD0000000000000000000003 /* ReaderState.swift */,
+				RD0000000000000000000005 /* ReaderDesign.swift */,
+				RD0000000000000000000007 /* ArticleListView.swift */,
+				RD0000000000000000000009 /* ArticleReaderView.swift */,
+				RD0000000000000000000011 /* ArticleBodyView.swift */,
+				RD0000000000000000000013 /* ReaderPills.swift */,
+				RD0000000000000000000060 /* ArticleListenBar.swift */,
+				RD0000000000000000000062 /* ReaderPlaylist.swift */,
+			);
+			path = Sources/ReaderApp;
+			sourceTree = "<group>";
+		};
+		RD0000000000000000000024 /* ReaderShare */ = {
+			isa = PBXGroup;
+			children = (
+				RD0000000000000000000015 /* ShareViewController.swift */,
+				RD0000000000000000000017 /* ReaderShare.js */,
+				RD0000000000000000000019 /* Info.plist */,
+				RD0000000000000000000020 /* ReaderShare.entitlements */,
+			);
+			path = ReaderShare;
+			sourceTree = "<group>";
+		};
+		RW0000000000000000000005 /* ReaderWidgets */ = {
+			isa = PBXGroup;
+			children = (
+				RW0000000000000000000001 /* ReaderWidgets.swift */,
+				RW0000000000000000000003 /* Info.plist */,
+				RW0000000000000000000004 /* ReaderWidgets.entitlements */,
+			);
+			path = ReaderWidgets;
+			sourceTree = "<group>";
+		};
+		UITG00000000000000000001 /* UITests */ = {
+			isa = PBXGroup;
+			children = (
+				UITA00000000000000000001 /* ParityTestSupport.swift */,
+				UITA00000000000000000002 /* ParityScreenshots.swift */,
+				UITA00000000000000000003 /* WorkflowTests.swift */,
+				UITA00000000000000000004 /* KeyboardProbeTests.swift */,
+			);
+			path = UITests;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		42AEFBAE01D2DFD981F7DA7D /* Commonplace */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B02DB3ADAA7BA48B413726A8 /* Build configuration list for PBXNativeTarget "Commonplace" */;
+			buildPhases = (
+				47FB6E1697AB2EF2F3DBAD46 /* Sources */,
+				8FD712CB9DF176001FAF75A5 /* Frameworks */,
+				80AC1B9B294EAEA0EE94013F /* Resources */,
+				AA11000000000000000000B7 /* Embed Foundation Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				AA11000000000000000000C1 /* PBXTargetDependency */,
+			);
+			name = Commonplace;
+			packageProductDependencies = (
+				869F65799D0CC330698782DB /* CommonplaceKit */,
+			);
+			productName = Commonplace;
+			productReference = 90CDE29E451C90539ECC37BD /* Commonplace.app */;
+			productType = "com.apple.product-type.application";
+		};
+		AA11000000000000000000B6 /* CommonplaceWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AA11000000000000000000B3 /* Build configuration list for PBXNativeTarget "CommonplaceWidgets" */;
+			buildPhases = (
+				AA11000000000000000000A9 /* Sources */,
+				AA11000000000000000000B1 /* Frameworks */,
+				AA11000000000000000000B2 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = CommonplaceWidgets;
+			packageProductDependencies = (
+				AA11000000000000000000A7 /* CommonplaceKit */,
+			);
+			productName = CommonplaceWidgets;
+			productReference = AA11000000000000000000A4 /* CommonplaceWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		CDCC2EB5F2C0856590F57C2E /* CommonplaceMac */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 10DF0F0ECA04780970E2988C /* Build configuration list for PBXNativeTarget "CommonplaceMac" */;
+			buildPhases = (
+				39F0B74C5D347F043085594A /* Sources */,
+				C502DF7FE5B3CBAAE2AC706A /* Frameworks */,
+				D34FB159CB3EDD2FE34BFBBF /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = CommonplaceMac;
+			packageProductDependencies = (
+				F62D9D5DF0DE72E2032363FB /* CommonplaceKit */,
+			);
+			productName = Commonplace;
+			productReference = 0A60954ADDE1C5FEE1F0F166 /* Commonplace.app */;
+			productType = "com.apple.product-type.application";
+		};
+		DD2811E830D7173700501980 /* ReaderMac */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = DD28120130D7173700501980 /* Build configuration list for PBXNativeTarget "ReaderMac" */;
+			buildPhases = (
+				DD2811EF30D7173700501980 /* Sources */,
+				DD2811FA30D7173700501980 /* Frameworks */,
+				DD2811FC30D7173700501980 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ReaderMac;
+			packageProductDependencies = (
+				DD2811ED30D7173700501980 /* CommonplaceKit */,
+			);
+			productName = Reader;
+			productReference = DD28120430D7173700501980 /* ReaderMac.app */;
+			productType = "com.apple.product-type.application";
+		};
+		RD0000000000000000000040 /* Reader */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = RD0000000000000000000046 /* Build configuration list for PBXNativeTarget "Reader" */;
+			buildPhases = (
+				RD0000000000000000000027 /* Sources */,
+				RD0000000000000000000028 /* Frameworks */,
+				RD0000000000000000000029 /* Resources */,
+				RD0000000000000000000030 /* Embed Foundation Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				RD0000000000000000000043 /* PBXTargetDependency */,
+				RW0000000000000000000015 /* PBXTargetDependency */,
+			);
+			name = Reader;
+			packageProductDependencies = (
+				RD0000000000000000000038 /* CommonplaceKit */,
+			);
+			productName = Reader;
+			productReference = RD0000000000000000000025 /* Reader.app */;
+			productType = "com.apple.product-type.application";
+		};
+		RD0000000000000000000041 /* ReaderShare */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = RD0000000000000000000049 /* Build configuration list for PBXNativeTarget "ReaderShare" */;
+			buildPhases = (
+				RD0000000000000000000031 /* Sources */,
+				RD0000000000000000000032 /* Frameworks */,
+				RD0000000000000000000033 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ReaderShare;
+			packageProductDependencies = (
+				RD0000000000000000000039 /* CommonplaceKit */,
+			);
+			productName = ReaderShare;
+			productReference = RD0000000000000000000026 /* ReaderShare.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		RW0000000000000000000013 /* ReaderWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = RW0000000000000000000018 /* Build configuration list for PBXNativeTarget "ReaderWidgets" */;
+			buildPhases = (
+				RW0000000000000000000007 /* Sources */,
+				RW0000000000000000000008 /* Frameworks */,
+				RW0000000000000000000009 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ReaderWidgets;
+			packageProductDependencies = (
+				RW0000000000000000000012 /* CommonplaceKit */,
+			);
+			productName = ReaderWidgets;
+			productReference = RW0000000000000000000006 /* ReaderWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		UITT00000000000000000001 /* CommonplaceUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = UITC00000000000000000003 /* Build configuration list for PBXNativeTarget "CommonplaceUITests" */;
+			buildPhases = (
+				UITP00000000000000000001 /* Sources */,
+				UITP00000000000000000002 /* Frameworks */,
+				UITP00000000000000000003 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				UITD00000000000000000001 /* PBXTargetDependency */,
+			);
+			name = CommonplaceUITests;
+			productName = CommonplaceUITests;
+			productReference = UITA00000000000000000005 /* CommonplaceUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		UITT00000000000000000002 /* CommonplaceMacUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = UITC00000000000000000006 /* Build configuration list for PBXNativeTarget "CommonplaceMacUITests" */;
+			buildPhases = (
+				UITP00000000000000000011 /* Sources */,
+				UITP00000000000000000012 /* Frameworks */,
+				UITP00000000000000000013 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				UITD00000000000000000002 /* PBXTargetDependency */,
+			);
+			name = CommonplaceMacUITests;
+			productName = CommonplaceMacUITests;
+			productReference = UITA00000000000000000006 /* CommonplaceMacUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		4DC844ABCCFC0D132D087C1C /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1500;
+				LastUpgradeCheck = 1500;
+				TargetAttributes = {
+					42AEFBAE01D2DFD981F7DA7D = {
+						CreatedOnToolsVersion = 15.0;
+					};
+					RD0000000000000000000040 = {
+						CreatedOnToolsVersion = 15.0;
+					};
+					RD0000000000000000000041 = {
+						CreatedOnToolsVersion = 15.0;
+					};
+					RW0000000000000000000013 = {
+						CreatedOnToolsVersion = 15.0;
+					};
+					UITT00000000000000000001 = {
+						CreatedOnToolsVersion = 15.0;
+						TestTargetID = 42AEFBAE01D2DFD981F7DA7D;
+					};
+					UITT00000000000000000002 = {
+						CreatedOnToolsVersion = 15.0;
+						TestTargetID = CDCC2EB5F2C0856590F57C2E;
+					};
+				};
+			};
+			buildConfigurationList = C65C31100E411CC42337DAE2 /* Build configuration list for PBXProject "Commonplace" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 866C0985E67E4B39FCF4B411;
+			packageReferences = (
+				55049303D0BF797DB6D71B1A /* XCLocalSwiftPackageReference "." */,
+			);
+			productRefGroup = 898F9455F9A6F12ACA981C87 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				42AEFBAE01D2DFD981F7DA7D /* Commonplace */,
+				RD0000000000000000000040 /* Reader */,
+				RD0000000000000000000041 /* ReaderShare */,
+				RW0000000000000000000013 /* ReaderWidgets */,
+				CDCC2EB5F2C0856590F57C2E /* CommonplaceMac */,
+				AA11000000000000000000B6 /* CommonplaceWidgets */,
+				UITT00000000000000000001 /* CommonplaceUITests */,
+				UITT00000000000000000002 /* CommonplaceMacUITests */,
+				DD2811E830D7173700501980 /* ReaderMac */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		80AC1B9B294EAEA0EE94013F /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA110001AA110001AA110001 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AA11000000000000000000B2 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D34FB159CB3EDD2FE34BFBBF /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA110002AA110002AA110002 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		DD2811FC30D7173700501980 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				DD2811FD30D7173700501980 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		RD0000000000000000000029 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				RD0000000000000000000036 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		RD0000000000000000000033 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				RD0000000000000000000018 /* ReaderShare.js in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		RW0000000000000000000009 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		UITP00000000000000000003 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		UITP00000000000000000013 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		39F0B74C5D347F043085594A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A42321B99F63B39C0B55530E /* AppState.swift in Sources */,
+				CB1FDA2C522108E07D290192 /* CommonplaceApp.swift in Sources */,
+				PW13PW13PW13PW13PW13PW13 /* PilesWidgetRefresher.swift in Sources */,
+				TL13TL13TL13TL13TL13TL13 /* TimelineView.swift in Sources */,
+				NM13NM13NM13NM13NM13NM13 /* NetworkMonitor.swift in Sources */,
+				SP13SP13SP13SP13SP13SP13 /* SpotlightIndexer.swift in Sources */,
+				CI13CI13CI13CI13CI13CI13 /* CommonplaceIntents.swift in Sources */,
+				ED09191D13DEB1C1D565A9CD /* Components.swift in Sources */,
+				7AF6D31482150BCDAC2B2583 /* ContentView.swift in Sources */,
+				3551D62695DCD30A8D66DDF2 /* DesignSystem.swift in Sources */,
+				4975244B49D36F152CDECD67 /* EntityViews.swift in Sources */,
+				13E164753B6DE18DC9550AE2 /* FileListView.swift in Sources */,
+				595A6DA836FAA27F8E8505C5 /* FlipView.swift in Sources */,
+				NW13NW13NW13NW13NW13NW13 /* NotesWidgetRefresher.swift in Sources */,
+				BG13BG13BG13BG13BG13BG13 /* BackgroundRefresh.swift in Sources */,
+				EE40867EB575E2715DD37724 /* LoginView.swift in Sources */,
+				FADCDB917555FCD045BDF7F1 /* MacRootView.swift in Sources */,
+				D2CD718589EB27F4CAC24EFD /* MaintenanceView.swift in Sources */,
+				FD0194844098F7573556B503 /* MenuTimerView.swift in Sources */,
+				A18E6039DF90322F82E9BFEC /* NoteDetailView.swift in Sources */,
+				74ADB37509312BC8B3BDF759 /* NotesView.swift in Sources */,
+				F8E245A4ADA8755E9F1C65AA /* PileDetailView.swift in Sources */,
+				A87B5261F1358FF23AA79A18 /* PileListView.swift in Sources */,
+				726DC121EB424DBC48C07096 /* PinsView.swift in Sources */,
+				QB13QB13QB13QB13QB13QB13 /* QuickBarView.swift in Sources */,
+				HO13HO13HO13HO13HO13HO13 /* HelpOverlayView.swift in Sources */,
+				0DB29014A72A23F220C272D6 /* ReadView.swift in Sources */,
+				AL22AL22AL22AL22AL22AL22 /* ArticleListenPlayer.swift in Sources */,
+				4F71BD5AB0F941D743364F82 /* SearchView.swift in Sources */,
+				PR22PR22PR22PR22PR22PR22 /* PdfReaderView.swift in Sources */,
+				EFB972EB23C0EC562316CB78 /* SettingsView.swift in Sources */,
+				1CCECE54B5E9DE1811AE39BD /* TimeView.swift in Sources */,
+				UT13UT13UT13UT13UT13UT13 /* UITestSupport.swift in Sources */,
+				KB13KB13KB13KB13KB13KB13 /* KeyboardRouter.swift in Sources */,
+				FF13FF13FF13FF13FF13FF13 /* FormFocus.swift in Sources */,
+				NV13NV13NV13NV13NV13NV13 /* Navigation.swift in Sources */,
+				ST13ST13ST13ST13ST13ST13 /* Stores.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		47FB6E1697AB2EF2F3DBAD46 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B95CC34A2394532342450CF5 /* AppState.swift in Sources */,
+				FA800CEF855359F92CC941AB /* CommonplaceApp.swift in Sources */,
+				PW12PW12PW12PW12PW12PW12 /* PilesWidgetRefresher.swift in Sources */,
+				TL12TL12TL12TL12TL12TL12 /* TimelineView.swift in Sources */,
+				NM12NM12NM12NM12NM12NM12 /* NetworkMonitor.swift in Sources */,
+				SP12SP12SP12SP12SP12SP12 /* SpotlightIndexer.swift in Sources */,
+				CI12CI12CI12CI12CI12CI12 /* CommonplaceIntents.swift in Sources */,
+				E0ABE0F25A04ED1BE452A743 /* Components.swift in Sources */,
+				C87ABFDCC797AD7FAFCB046F /* ContentView.swift in Sources */,
+				7CD03786F3DA04711F978BF4 /* DesignSystem.swift in Sources */,
+				AEBCBFC62B3D6D5D7E2C3171 /* EntityViews.swift in Sources */,
+				0A731D8E55D35018AB36488F /* FileListView.swift in Sources */,
+				1A6566762D9EDC9BC8E0E1FD /* FlipView.swift in Sources */,
+				NW12NW12NW12NW12NW12NW12 /* NotesWidgetRefresher.swift in Sources */,
+				BG12BG12BG12BG12BG12BG12 /* BackgroundRefresh.swift in Sources */,
+				5451AD9265C3FECEB40AB108 /* LoginView.swift in Sources */,
+				40621FBF6E93CD426E53B5BA /* MacRootView.swift in Sources */,
+				A159A77EBE591992EF0BA0AE /* MaintenanceView.swift in Sources */,
+				7D755586789010A08058C00A /* MenuTimerView.swift in Sources */,
+				2CADEEF32C801AE016AB8957 /* NoteDetailView.swift in Sources */,
+				7B6AB655C73DA2D22B98410E /* NotesView.swift in Sources */,
+				4852A4CDE23FF5C39B00AE8A /* PileDetailView.swift in Sources */,
+				34B6DEE33389D453EF078EDF /* PileListView.swift in Sources */,
+				27B9B6ED030B5D4D920E3FB3 /* PinsView.swift in Sources */,
+				QB12QB12QB12QB12QB12QB12 /* QuickBarView.swift in Sources */,
+				HO12HO12HO12HO12HO12HO12 /* HelpOverlayView.swift in Sources */,
+				38974704666925281F13CB38 /* ReadView.swift in Sources */,
+				AL11AL11AL11AL11AL11AL11 /* ArticleListenPlayer.swift in Sources */,
+				A782D520023C394699F7B6E2 /* SearchView.swift in Sources */,
+				PR11PR11PR11PR11PR11PR11 /* PdfReaderView.swift in Sources */,
+				827F3A899787AAFCE2E4FB46 /* SettingsView.swift in Sources */,
+				BA8E5259C41C2C907B6DB324 /* TimeView.swift in Sources */,
+				UT12UT12UT12UT12UT12UT12 /* UITestSupport.swift in Sources */,
+				KB12KB12KB12KB12KB12KB12 /* KeyboardRouter.swift in Sources */,
+				FF12FF12FF12FF12FF12FF12 /* FormFocus.swift in Sources */,
+				NV12NV12NV12NV12NV12NV12 /* Navigation.swift in Sources */,
+				ST12ST12ST12ST12ST12ST12 /* Stores.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AA11000000000000000000A9 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA11000000000000000000A5 /* CommonplaceWidgets.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		DD2811EF30D7173700501980 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				DD2811F030D7173700501980 /* ReaderPlaylist.swift in Sources */,
+				DD2811F130D7173700501980 /* ArticleListenBar.swift in Sources */,
+				DD2811F230D7173700501980 /* ArticleListenPlayer.swift in Sources */,
+				DD2811F330D7173700501980 /* ReaderApp.swift in Sources */,
+				DD2811F430D7173700501980 /* ReaderState.swift in Sources */,
+				DD2811F530D7173700501980 /* ReaderDesign.swift in Sources */,
+				DD2811F630D7173700501980 /* ArticleListView.swift in Sources */,
+				DD2811F730D7173700501980 /* ArticleReaderView.swift in Sources */,
+				DD2811F830D7173700501980 /* ArticleBodyView.swift in Sources */,
+				DD2811F930D7173700501980 /* ReaderPills.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		RD0000000000000000000027 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				RD0000000000000000000063 /* ReaderPlaylist.swift in Sources */,
+				RD0000000000000000000061 /* ArticleListenBar.swift in Sources */,
+				AL44AL44AL44AL44AL44AL44 /* ArticleListenPlayer.swift in Sources */,
+				RD0000000000000000000002 /* ReaderApp.swift in Sources */,
+				RD0000000000000000000004 /* ReaderState.swift in Sources */,
+				RD0000000000000000000006 /* ReaderDesign.swift in Sources */,
+				RD0000000000000000000008 /* ArticleListView.swift in Sources */,
+				RD0000000000000000000010 /* ArticleReaderView.swift in Sources */,
+				RD0000000000000000000012 /* ArticleBodyView.swift in Sources */,
+				RD0000000000000000000014 /* ReaderPills.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		RD0000000000000000000031 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				RD0000000000000000000016 /* ShareViewController.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		RW0000000000000000000007 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				RW0000000000000000000002 /* ReaderWidgets.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		UITP00000000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				UITB00000000000000000001 /* ParityTestSupport.swift in Sources */,
+				UITB00000000000000000002 /* ParityScreenshots.swift in Sources */,
+				UITB00000000000000000003 /* WorkflowTests.swift in Sources */,
+				UITB00000000000000000004 /* KeyboardProbeTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		UITP00000000000000000011 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				UITB00000000000000000011 /* ParityTestSupport.swift in Sources */,
+				UITB00000000000000000012 /* ParityScreenshots.swift in Sources */,
+				UITB00000000000000000013 /* WorkflowTests.swift in Sources */,
+				UITB00000000000000000014 /* KeyboardProbeTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		AA11000000000000000000C1 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = AA11000000000000000000B6 /* CommonplaceWidgets */;
+			targetProxy = AA11000000000000000000B9 /* PBXContainerItemProxy */;
+		};
+		RD0000000000000000000043 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = RD0000000000000000000041 /* ReaderShare */;
+			targetProxy = RD0000000000000000000042 /* PBXContainerItemProxy */;
+		};
+		RW0000000000000000000015 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = RW0000000000000000000013 /* ReaderWidgets */;
+			targetProxy = RW0000000000000000000014 /* PBXContainerItemProxy */;
+		};
+		UITD00000000000000000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 42AEFBAE01D2DFD981F7DA7D /* Commonplace */;
+			targetProxy = UITX00000000000000000001 /* PBXContainerItemProxy */;
+		};
+		UITD00000000000000000002 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = CDCC2EB5F2C0856590F57C2E /* CommonplaceMac */;
+			targetProxy = UITX00000000000000000002 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		4BF8A6DC67148950758AAB7D /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 44RDP8JPDQ;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Commonplace-Info.plist";
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.commonplacejv.app.mac;
+				PRODUCT_NAME = Commonplace;
+				SDKROOT = macosx;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		50BD6B39AB30159CC718F4F5 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Commonplace.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 44RDP8JPDQ;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Commonplace-Info.plist";
+				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.commonplacejv.app;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMBED_LIBRARIES_FOR_DEBUG_ONLY = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		9C8D8E02C635B595F88C7AD4 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Commonplace.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 44RDP8JPDQ;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Commonplace-Info.plist";
+				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.commonplacejv.app;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMBED_LIBRARIES_FOR_DEBUG_ONLY = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		AA11000000000000000000B4 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Widgets/CommonplaceWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 44RDP8JPDQ;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Widgets/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.commonplacejv.app.widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		AA11000000000000000000B5 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Widgets/CommonplaceWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 44RDP8JPDQ;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Widgets/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.commonplacejv.app.widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		ACFC4BD0BD56A44FF18E3C34 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		C7C0FDDAAC01864C545B0211 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 44RDP8JPDQ;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Commonplace-Info.plist";
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.commonplacejv.app.mac;
+				PRODUCT_NAME = Commonplace;
+				SDKROOT = macosx;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		DD28120230D7173700501980 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = ReaderAppIcon;
+				CODE_SIGN_ENTITLEMENTS = Reader.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 44RDP8JPDQ;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Reader copy-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "Read Later";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.commonplacejv.reader.mac;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				REGISTER_APP_GROUPS = YES;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = macosx;
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) READER_TARGET";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		DD28120330D7173700501980 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = ReaderAppIcon;
+				CODE_SIGN_ENTITLEMENTS = Reader.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 44RDP8JPDQ;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Reader copy-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "Read Later";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.commonplacejv.reader.mac;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = macosx;
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) READER_TARGET";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		E9AB1A410EE0F47C6DFFBFCD /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		RD0000000000000000000044 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = ReaderAppIcon;
+				CODE_SIGN_ENTITLEMENTS = Reader.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 44RDP8JPDQ;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Reader-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "Read Later";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.commonplacejv.reader;
+				PRODUCT_NAME = Reader;
+				SDKROOT = iphoneos;
+				SUPPORTS_MACCATALYST = YES;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) READER_TARGET";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		RD0000000000000000000045 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = ReaderAppIcon;
+				CODE_SIGN_ENTITLEMENTS = Reader.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 44RDP8JPDQ;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Reader-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "Read Later";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.commonplacejv.reader;
+				PRODUCT_NAME = Reader;
+				SDKROOT = iphoneos;
+				SUPPORTS_MACCATALYST = YES;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) READER_TARGET";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		RD0000000000000000000047 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = ReaderShare/ReaderShare.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 44RDP8JPDQ;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = ReaderShare/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.commonplacejv.reader.share;
+				PRODUCT_NAME = ReaderShare;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTS_MACCATALYST = YES;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		RD0000000000000000000048 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = ReaderShare/ReaderShare.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 44RDP8JPDQ;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = ReaderShare/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.commonplacejv.reader.share;
+				PRODUCT_NAME = ReaderShare;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTS_MACCATALYST = YES;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		RW0000000000000000000016 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = ReaderWidgets/ReaderWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 44RDP8JPDQ;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = ReaderWidgets/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.commonplacejv.reader.widgets;
+				PRODUCT_NAME = ReaderWidgets;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTS_MACCATALYST = YES;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		RW0000000000000000000017 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = ReaderWidgets/ReaderWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 44RDP8JPDQ;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = ReaderWidgets/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.commonplacejv.reader.widgets;
+				PRODUCT_NAME = ReaderWidgets;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTS_MACCATALYST = YES;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		UITC00000000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 44RDP8JPDQ;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.commonplacejv.app.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Commonplace;
+			};
+			name = Debug;
+		};
+		UITC00000000000000000002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 44RDP8JPDQ;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.commonplacejv.app.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Commonplace;
+			};
+			name = Release;
+		};
+		UITC00000000000000000004 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 44RDP8JPDQ;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.commonplacejv.app.macuitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_VERSION = 5.0;
+				TEST_TARGET_NAME = CommonplaceMac;
+			};
+			name = Debug;
+		};
+		UITC00000000000000000005 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 44RDP8JPDQ;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.commonplacejv.app.macuitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_VERSION = 5.0;
+				TEST_TARGET_NAME = CommonplaceMac;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		10DF0F0ECA04780970E2988C /* Build configuration list for PBXNativeTarget "CommonplaceMac" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4BF8A6DC67148950758AAB7D /* Debug */,
+				C7C0FDDAAC01864C545B0211 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		AA11000000000000000000B3 /* Build configuration list for PBXNativeTarget "CommonplaceWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AA11000000000000000000B4 /* Debug */,
+				AA11000000000000000000B5 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B02DB3ADAA7BA48B413726A8 /* Build configuration list for PBXNativeTarget "Commonplace" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				9C8D8E02C635B595F88C7AD4 /* Debug */,
+				50BD6B39AB30159CC718F4F5 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C65C31100E411CC42337DAE2 /* Build configuration list for PBXProject "Commonplace" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E9AB1A410EE0F47C6DFFBFCD /* Debug */,
+				ACFC4BD0BD56A44FF18E3C34 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		DD28120130D7173700501980 /* Build configuration list for PBXNativeTarget "ReaderMac" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				DD28120230D7173700501980 /* Debug */,
+				DD28120330D7173700501980 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		RD0000000000000000000046 /* Build configuration list for PBXNativeTarget "Reader" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				RD0000000000000000000044 /* Debug */,
+				RD0000000000000000000045 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		RD0000000000000000000049 /* Build configuration list for PBXNativeTarget "ReaderShare" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				RD0000000000000000000047 /* Debug */,
+				RD0000000000000000000048 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		RW0000000000000000000018 /* Build configuration list for PBXNativeTarget "ReaderWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				RW0000000000000000000016 /* Debug */,
+				RW0000000000000000000017 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		UITC00000000000000000003 /* Build configuration list for PBXNativeTarget "CommonplaceUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				UITC00000000000000000001 /* Debug */,
+				UITC00000000000000000002 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		UITC00000000000000000006 /* Build configuration list for PBXNativeTarget "CommonplaceMacUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				UITC00000000000000000004 /* Debug */,
+				UITC00000000000000000005 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		55049303D0BF797DB6D71B1A /* XCLocalSwiftPackageReference "." */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = .;
+		};
+		DD2811EE30D7173700501980 /* XCLocalSwiftPackageReference "." */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = .;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		869F65799D0CC330698782DB /* CommonplaceKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 55049303D0BF797DB6D71B1A /* XCLocalSwiftPackageReference "." */;
+			productName = CommonplaceKit;
+		};
+		AA11000000000000000000A7 /* CommonplaceKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 55049303D0BF797DB6D71B1A /* XCLocalSwiftPackageReference "." */;
+			productName = CommonplaceKit;
+		};
+		DD2811ED30D7173700501980 /* CommonplaceKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = DD2811EE30D7173700501980 /* XCLocalSwiftPackageReference "." */;
+			productName = CommonplaceKit;
+		};
+		F62D9D5DF0DE72E2032363FB /* CommonplaceKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 55049303D0BF797DB6D71B1A /* XCLocalSwiftPackageReference "." */;
+			productName = CommonplaceKit;
+		};
+		RD0000000000000000000038 /* CommonplaceKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 55049303D0BF797DB6D71B1A /* XCLocalSwiftPackageReference "." */;
+			productName = CommonplaceKit;
+		};
+		RD0000000000000000000039 /* CommonplaceKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 55049303D0BF797DB6D71B1A /* XCLocalSwiftPackageReference "." */;
+			productName = CommonplaceKit;
+		};
+		RW0000000000000000000012 /* CommonplaceKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 55049303D0BF797DB6D71B1A /* XCLocalSwiftPackageReference "." */;
+			productName = CommonplaceKit;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 4DC844ABCCFC0D132D087C1C /* Project object */;
 }

@@ -1,6 +1,10 @@
 import CommonplaceKit
 import SwiftUI
+#if os(iOS)
 import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
 
 /// Design tokens for the separate Read Later app: the same web
 /// tokens as the main app's DS (site/_minimal.scss via
@@ -9,17 +13,38 @@ import UIKit
 /// (site/style.scss .articles/.article): title 28 reading serif,
 /// row title 19/1.35, reader title 32, body 18/1.6 (17 narrow).
 enum RDS {
-    static func dynamic(light: (Double, Double, Double), dark: (Double, Double, Double)) -> Color {
-        Color(UIColor { traits in
-            let c = traits.userInterfaceStyle == .dark ? dark : light
-            return UIColor(red: c.0, green: c.1, blue: c.2, alpha: 1)
-        })
-    }
-    static func dynamicUI(light: (Double, Double, Double), dark: (Double, Double, Double)) -> UIColor {
+#if os(iOS)
+    typealias PlatformColor = UIColor
+    #elseif os(macOS)
+    typealias PlatformColor = NSColor
+#endif
+
+  static func dynamic(light: (Double, Double, Double), dark: (Double, Double, Double)) -> Color {
+#if os(iOS)
+      Color(UIColor { traits in
+              let c = traits.userInterfaceStyle == .dark ? dark : light
+          return UIColor(red: c.0, green: c.1, blue: c.2, alpha: 1)
+      })
+       #elseif os(macOS)
+       Color(NSColor(name: nil) { appearance in
+                 let c = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+                return NSColor(red: c.0, green: c.1, blue: c.2, alpha: 1)
+       })
+#endif
+  }
+
+    static func dynamicUI(light: (Double, Double, Double), dark: (Double, Double, Double)) -> PlatformColor {
+              #if os(iOS)
         UIColor { traits in
             let c = traits.userInterfaceStyle == .dark ? dark : light
             return UIColor(red: c.0, green: c.1, blue: c.2, alpha: 1)
         }
+              #elseif os(macOS)
+              NSColor(name: nil) { appearance in
+                  let c = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+                      return NSColor(red: c.0, green: c.1, blue: c.2, alpha: 1)
+              }
+#endif
     }
 
     static let ink = dynamic(light: (0.106, 0.106, 0.102), dark: (0.894, 0.894, 0.878))
