@@ -28,6 +28,7 @@ struct MacRootView: View {
     @EnvironmentObject var router: AppRouter
     @Environment(\.keyboardRouter) private var keyboardRouter
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.scenePhase) private var scenePhase
     @State private var query = ""
     @State private var confirmingRefresh = false
     #if os(macOS)
@@ -275,6 +276,7 @@ struct MacRootView: View {
                         SidebarTimerView()
                     }
                 }
+                .background(.background)
                 // The reload guard, shared by the iPad button and
                 // Mac Cmd+R: while a field is being edited it asks
                 // first, like the web's reload guard.
@@ -296,6 +298,10 @@ struct MacRootView: View {
             // sidebar column the user is trying to tap.
             detail
             #endif
+        }
+        .onChange(of: scenePhase) { _, phase in
+            // Cmd-Tab back: restore list focus so J/K work immediately.
+            if phase == .active { keyboardRouter?.requestRootFocus() }
         }
         .onChange(of: router.section) { _, _ in
             keyboardRouter?.requestRootFocus()
