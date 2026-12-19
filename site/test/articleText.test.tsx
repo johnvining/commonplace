@@ -42,6 +42,24 @@ describe('markdownToPlainText', () => {
     ])
   })
 
+  it('does not speak footnote refs or definition markers', () => {
+    const md = [
+      'A claim.[^1] A legacy claim.[2](#ipfootnote1) A substack claim.[3](https://example.com/p/x#footnote-3-999)',
+      '',
+      '[^1]: The note text is read at the end.',
+      '',
+      '[\\[2\\]](https://example.com/post/#_ednref2) The endnote text.',
+    ].join('\n')
+    const result = markdownToPlainText(md)
+    expect(result.paragraphs[0]).toBe(
+      'A claim. A legacy claim. A substack claim.',
+    )
+    expect(result.text).toContain('The note text is read at the end.')
+    expect(result.text).toContain('The endnote text.')
+    expect(result.text).not.toContain('[^')
+    expect(result.text).not.toContain('ipfootnote')
+  })
+
   it('keeps fenced code as its own paragraph without the fences', () => {
     const md = 'Before.\n\n```js\nconst x = 1\n```\n\nAfter.'
     expect(markdownToPlainText(md).paragraphs).toEqual([
