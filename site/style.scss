@@ -3135,6 +3135,26 @@ mark.search-highlight {
   @media (max-width: 640px) { font-size: 17px; }
 }
 
+// Footnotes (safeMarkdown): superscript reference numbers, then a
+// separated smaller-type definitions section. Relative sizes so the
+// same rules sit right in the reader (18px) and in notes. The
+// scroll margin keeps a jumped-to note clear of the floating bar.
+sup.footnote-ref {
+  font-size: 0.72em; line-height: 0; scroll-margin-top: 80px;
+  a { color: var(--accent); text-decoration: none; padding: 0 1px; }
+  a:hover { text-decoration: underline; text-underline-offset: 2px; }
+}
+.footnotes {
+  font-size: 0.88em; line-height: 1.55; color: var(--muted);
+  hr { border: none; border-top: 1px solid var(--hairline); margin: 2em 0 1em; }
+  ol { margin: 0 0 1em; padding-left: 1.4em; }
+  li { margin-bottom: 0.5em; scroll-margin-top: 80px; }
+  p { margin: 0 0 0.5em; }
+  a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+  .footnote-backref { text-decoration: none; margin-left: 0.35em; }
+  .footnote-backref:hover { text-decoration: underline; }
+}
+
 .article-fetch-error {
   border: 1px solid var(--hairline); border-radius: 6px;
   background: var(--surface); padding: 14px; margin-bottom: 20px;

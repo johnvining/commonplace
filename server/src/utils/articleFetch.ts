@@ -327,6 +327,10 @@ export function markdownToPlainText(md: string): { text: string; paragraphs: str
           .replace(/^\s{0,3}#{1,6}\s+/, '')
           .replace(/^\s*>\s?/, '')
           .replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '')
+          // Footnote definition marker: keep the note text (it is
+          // read at the end, where the definitions sit), never the
+          // "[^1]:" label.
+          .replace(/^\s*\[\^[^\]]+\]:\s?/, '')
           .replace(/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/, '')
       )
     const text = lines
@@ -339,6 +343,15 @@ export function markdownToPlainText(md: string): { text: string; paragraphs: str
       .replace(/\[\]\([^)]*\)/g, '')
       .replace(/\[\]\[[^\]]*\]/g, '')
       .replace(/!\[[^\]]*\]\([^)]*\)/g, '') // images: drop entirely
+      // Footnote references are not spoken: neither the markdown
+      // form nor legacy stored anchors ([1](#ipfootnote0), Substack
+      // and WordPress endnote links, definition backlinks), whose
+      // bare numbers TTS otherwise reads as body text.
+      .replace(/\[\^[^\]]+\]/g, '')
+      .replace(
+        /\[(?:\\.|[^\]])*\]\([^)]*#[^)]*(?:footnote|ipfootnote|_edn|cite_note)[^)]*\)/gi,
+        ''
+      )
       .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1') // links: keep text
       .replace(/\[([^\]]+)\]\[[^\]]*\]/g, '$1')
       .replace(/<[^>]+>/g, ' ')
@@ -482,20 +495,291 @@ function stripNewsletterBoilerplate(document: Document) {
   })
 }
 
-// Absolutize link/image URLs against the page so saved Markdown keeps
-// working outside the site, then convert to Markdown.
-function htmlToMarkdown(html: string, baseUrl: string): string {
-  // linkedom needs a full document; a bare <body> fragment parses empty.
-  const { document } = parseHTML(`<html><body>${html}</body></html>`)
-  stripNewsletterBoilerplate(document as unknown as Document)
-  document.querySelectorAll('a[href]').forEach((el) => {
+// Footnotes. Source pages mark them up a dozen ways — Substack
+// (a.footnote-anchor -> div.footnote with a backlink and a
+// .footnote-content), WordPress endnotes (_edn1 / _ednref1),
+// Instapaper's ipfootnote anchors, Wikipedia-style sup.reference ->
+// li#cite_note-…, and the generic sup > a[href^="#"] paired with an
+// element whose id matches. Turndown alone keeps them as ordinary
+// links: full-size numbers inline, dead #anchors (or, when the href
+// arrived absolute, links that leave the reader for the original
+// site), and definition text dumped unmarked at the end.
+//
+// Convert to markdown footnotes instead: [^n] inline, [^n]: text
+// definitions collected at the end, numbered in order of first
+// reference. A reference whose definition is missing still becomes
+// [^n] (the reader renders it as a plain superscript, no dead link);
+// a definition nobody references stays where it is with its backlink
+// unwrapped, so no text is lost either way.
+const FOOTNOTE_BACKLINK_FRAGMENT =
+  /footnote-anchor|_ednref|fnref|cite_ref|backref/i
+const FOOTNOTE_FRAGMENT =
+  /footnote|ipfootnote|_edn\d|cite_note|endnote/i
+
+function fragmentOf(href: string): string | null {
+  const at = href.indexOf('#')
+  if (at < 0) return null
+  const raw = href.slice(at + 1)
+  if (!raw) return null
+  try {
+    return decodeURIComponent(raw)
+  } catch {
+    return raw
+  }
+}
+
+// The block that holds a definition's text. The id usually sits on
+// the block itself (div.footnote, li#cite_note-1); when it sits on an
+// inner anchor/span, the enclosing block is the definition.
+function definitionContainer(target: Element): Element {
+  if (/^(LI|DIV|SECTION|ARTICLE|TD|BLOCKQUOTE|P)$/.test(target.tagName)) {
+    return target
+  }
+  return target.closest('li, p, div, section, td, blockquote') ?? target
+}
+
+// Readability prunes short definition blocks from some pages, so
+// definitions are also collected from the original document before
+// it runs. byId: fragment -> definition container HTML for every
+// referenced definition; orphans: footnote-class containers nobody
+// references. extractFootnotes falls back to these when the
+// extracted body lost the definition, so note text is not lost.
+export interface FootnoteFallback {
+  byId: Map<string, string>
+  orphans: Array<{ id: string; html: string }>
+}
+
+function isFootnoteRefShape(a: Element, fragment: string): boolean {
+  const className = a.getAttribute('class') || ''
+  if (/backref|backlink|footnote-number/i.test(className)) return false
+  const text = (a.textContent || '').replace(/\s+/g, ' ').trim()
+  const numericText = /^[[(]?\d{1,4}[\]).]?$/.test(text) || /^[†‡*]+$/.test(text)
+  return (
+    !!a.closest('sup') ||
+    /footnote|endnote|reference/i.test(className) ||
+    FOOTNOTE_FRAGMENT.test(fragment) ||
+    /^fn[-_:]?\d+$/i.test(fragment) ||
+    numericText
+  )
+}
+
+export function collectFootnoteFallback(document: Document): FootnoteFallback {
+  const byId = new Map<string, string>()
+  document.querySelectorAll('a[href]').forEach((a) => {
+    const fragment = fragmentOf(a.getAttribute('href') || '')
+    if (!fragment || FOOTNOTE_BACKLINK_FRAGMENT.test(fragment)) return
+    if (!isFootnoteRefShape(a, fragment)) return
+    const target = document.getElementById(fragment)
+    if (!target || target.tagName === 'A' || byId.has(fragment)) return
+    const container = definitionContainer(target)
+    if ((container.textContent || '').length > 6000) return
+    if (container.querySelectorAll('p, li, h1, h2, h3').length > 6) return
+    byId.set(fragment, container.outerHTML)
+  })
+  const orphans: FootnoteFallback['orphans'] = []
+  document
+    .querySelectorAll('div[id], li[id], section[id], p[id]')
+    .forEach((el) => {
+      const id = el.getAttribute('id') || ''
+      const tokens = (el.getAttribute('class') || '').split(/\s+/)
+      if (!tokens.some((t) => /^(footnote|footnotes|endnote|endnotes)$/i.test(t))) return
+      if (byId.has(id)) return
+      if ((el.textContent || '').length > 6000) return
+      orphans.push({ id, html: el.outerHTML })
+    })
+  return { byId, orphans }
+}
+
+// Replace footnote references with placeholder tokens (turndown
+// passes private-use characters through untouched) and lift the
+// definitions out of the document. Returns the definition markdown
+// in reference order; the caller swaps tokens for [^n] after
+// turndown and appends the definitions.
+function extractFootnotes(
+  document: Document,
+  baseUrl: string,
+  fallback?: FootnoteFallback
+): string[] {
+  const byTarget = new Map<string, number>()
+  const definitions = new Map<number, Element | string>()
+  let next = 0
+
+  for (const a of [...document.querySelectorAll('a[href]')]) {
+    const href = a.getAttribute('href') || ''
+    const fragment = fragmentOf(href)
+    if (!fragment || FOOTNOTE_BACKLINK_FRAGMENT.test(fragment)) continue
+    const className = a.getAttribute('class') || ''
+    if (/backref|backlink|footnote-number/i.test(className)) continue
+    // A numeric anchor inside a definition block pointing at another
+    // footnote fragment is that definition's backlink (Instapaper's
+    // form), not a reference.
+    let ancestor = a.parentElement
+    let insideDefinition = false
+    while (ancestor) {
+      const ancestorId = ancestor.getAttribute('id') || ''
+      if (
+        ancestorId &&
+        ancestorId !== fragment &&
+        (FOOTNOTE_FRAGMENT.test(ancestorId) || fallback?.byId.has(ancestorId))
+      ) {
+        insideDefinition = true
+        break
+      }
+      ancestor = ancestor.parentElement
+    }
+    if (insideDefinition) continue
+    const text = (a.textContent || '').replace(/\s+/g, ' ').trim()
+    const numericText = /^[[(]?\d{1,4}[\]).]?$/.test(text) || /^[†‡*]+$/.test(text)
+    const inSup = !!a.closest('sup')
+    const footnoteClass = /footnote|endnote|reference/i.test(className)
+    const footnoteFragment =
+      FOOTNOTE_FRAGMENT.test(fragment) || /^fn[-_:]?\d+$/i.test(fragment)
+    const target = document.getElementById(fragment)
+    const fallbackHtml = target ? undefined : fallback?.byId.get(fragment)
+
+    if (target || fallbackHtml) {
+      // A link back to the reference anchor itself is a backlink,
+      // not a reference. Ordinary in-page links (tables of contents)
+      // have wordy text, no sup, and no footnote-shaped fragment.
+      if (target?.tagName === 'A') continue
+      if (!inSup && !footnoteClass && !footnoteFragment && !numericText) continue
+    } else {
+      // Unpaired: only convert when it is provably a footnote ref —
+      // footnote-shaped fragment/class, or a bare number in a sup
+      // pointing at a fragment that is not in the extracted body.
+      const provable =
+        footnoteFragment ||
+        footnoteClass ||
+        (inSup && href.startsWith('#')) ||
+        (numericText && href.startsWith('#'))
+      if (!provable) continue
+    }
+
+    let n = byTarget.get(fragment)
+    if (n === undefined) {
+      n = ++next
+      byTarget.set(fragment, n)
+      if (target) definitions.set(n, definitionContainer(target))
+      else if (fallbackHtml) definitions.set(n, fallbackHtml)
+    }
+    const token = document.createTextNode(`\uE000${n}\uE001`)
+    const sup = a.closest('sup')
+    // Unwrap the sup too when it holds nothing but the reference, so
+    // the token is not left superscripted twice over.
+    if (sup && (sup.textContent || '').trim() === text) sup.replaceWith(token)
+    else a.replaceWith(token)
+  }
+
+  // Unreferenced definitions Readability pruned: append them as
+  // definitions so their text survives. Ones still in the body stay
+  // in place (backlink unwrapped below).
+  for (const orphan of fallback?.orphans ?? []) {
+    if (document.getElementById(orphan.id)) continue
+    definitions.set(++next, orphan.html)
+  }
+
+  const bodyText = (document.body?.textContent || '').replace(/\s+/g, ' ')
+  const rendered: string[] = []
+  for (const n of [...definitions.keys()].sort((x, y) => x - y)) {
+    const stored = definitions.get(n) as Element | string
+    const container =
+      typeof stored === 'string'
+        ? (parseHTML(`<html><body>${stored}</body></html>`).document.body
+            .firstElementChild as unknown as Element)
+        : stored
+    if (!container) continue
+    if (typeof stored === 'string') {
+      // Readability sometimes keeps the definition text in the body
+      // but strips its id. Lift that copy out so appending the
+      // definition does not duplicate it; if the text is embedded
+      // in a larger block, leave it and skip the append.
+      const defText = (container.textContent || '').replace(/\s+/g, ' ').trim()
+      const snippet = defText.slice(0, 60)
+      if (snippet && bodyText.includes(snippet)) {
+        const candidates = [
+          ...document.querySelectorAll('p, li, div, section, td, blockquote'),
+        ]
+          .map((el) => ({
+            el,
+            text: (el.textContent || '').replace(/\s+/g, ' ').trim(),
+          }))
+          .filter(
+            ({ text }) =>
+              text.includes(snippet) &&
+              text.length <= defText.length + 10 &&
+              !text.includes('\uE000')
+          )
+          .sort((a, b) => a.text.length - b.text.length)
+        if (!candidates.length) continue
+        candidates[0].el.remove()
+      }
+      absolutizeUrls(container, baseUrl)
+    }
+    // Safety: never lift out a container that is plainly more than
+    // the definition (an id on an inner anchor whose nearest block
+    // is the whole article), or one holding the reference itself
+    // (a sidenote). The reference still converts; the definition
+    // text stays in place rather than being swallowed.
+    const blockCount = container.querySelectorAll('p, li, h1, h2, h3').length
+    if (
+      (container.textContent || '').includes(`\uE000${n}\uE001`) ||
+      blockCount > 6
+    ) {
+      continue
+    }
+    const clone = container.cloneNode(true) as Element
+    // Drop backlinks (to the reference anchor) from the note text;
+    // keep every other link.
+    clone.querySelectorAll('a[href]').forEach((a) => {
+      const fragment = fragmentOf(a.getAttribute('href') || '')
+      const className = a.getAttribute('class') || ''
+      const text = (a.textContent || '').replace(/\s+/g, ' ').trim()
+      if (
+        (fragment && FOOTNOTE_BACKLINK_FRAGMENT.test(fragment)) ||
+        /backref|backlink|footnote-number/i.test(className) ||
+        // Instapaper-style backlink: a bare number pointing at a
+        // footnote fragment, inside the definition itself.
+        (fragment &&
+          FOOTNOTE_FRAGMENT.test(fragment) &&
+          /^[[(]?\d{1,4}[\]).]?$/.test(text))
+      ) {
+        a.remove()
+      }
+    })
+    const md = turndown
+      .turndown(clone.innerHTML)
+      .replace(/\n{3,}/g, '\n\n')
+      .trim()
+      // A leading bare marker ("1." / "[1]" / "^") left by a
+      // definition whose number was plain text, not a backlink.
+      .replace(/^(?:\[\d+\]|\d+[.)]|\^)\s+/, '')
+    if (md) rendered.push(`[^${n}]: ${md.replace(/\n/g, '\n    ')}`)
+    container.remove()
+  }
+
+  // Definitions nobody referenced stay in place; unwrap any backlink
+  // still pointing out of the article so it cannot leave the reader.
+  document.querySelectorAll('a[href]').forEach((a) => {
+    const fragment = fragmentOf(a.getAttribute('href') || '')
+    if (fragment && FOOTNOTE_BACKLINK_FRAGMENT.test(fragment)) {
+      a.replaceWith(document.createTextNode(a.textContent || ''))
+    }
+  })
+
+  return rendered
+}
+
+// Absolutize link/image URLs against the page so saved Markdown
+// keeps working outside the site. Tracking pixels drop out.
+function absolutizeUrls(root: Document | Element, baseUrl: string) {
+  root.querySelectorAll('a[href]').forEach((el) => {
     const href = el.getAttribute('href')
     if (!href || href.startsWith('#') || /^(mailto|tel|javascript):/i.test(href)) return
     try {
       el.setAttribute('href', new URL(href, baseUrl).toString())
     } catch { /* keep as-is */ }
   })
-  document.querySelectorAll('img').forEach((el) => {
+  root.querySelectorAll('img').forEach((el) => {
     const src =
       el.getAttribute('src') ||
       el.getAttribute('data-src') ||
@@ -514,7 +798,23 @@ function htmlToMarkdown(html: string, baseUrl: string): string {
     } catch { /* keep as-is */ }
     el.removeAttribute('srcset')
   })
-  return cleanTickerWidgets(
+}
+
+function htmlToMarkdown(
+  html: string,
+  baseUrl: string,
+  fallback?: FootnoteFallback
+): string {
+  // linkedom needs a full document; a bare <body> fragment parses empty.
+  const { document } = parseHTML(`<html><body>${html}</body></html>`)
+  stripNewsletterBoilerplate(document as unknown as Document)
+  absolutizeUrls(document as unknown as Document, baseUrl)
+  const footnoteDefinitions = extractFootnotes(
+    document as unknown as Document,
+    baseUrl,
+    fallback
+  )
+  const body = cleanTickerWidgets(
     turndown
       .turndown(document.body.innerHTML)
       // Linked images come out with blank lines inside the link text,
@@ -523,6 +823,12 @@ function htmlToMarkdown(html: string, baseUrl: string): string {
       .replace(/\n{3,}/g, '\n\n')
       .trim()
   )
+  const withDefinitions = footnoteDefinitions.length
+    ? `${body}\n\n${footnoteDefinitions.join('\n\n')}`
+    : body
+  // Footnote reference placeholders become markdown footnotes,
+  // including any reference nested inside a definition.
+  return withDefinitions.replace(/\uE000(\d+)\uE001/g, '[^$1]')
 }
 
 function plainBodyToMarkdown(body: string): string {
@@ -590,6 +896,10 @@ export function extractFromHtml(html: string, pageUrl: string): ExtractedArticle
     } catch { /* keep page URL */ }
   }
 
+  // Collect footnote definitions before Readability mutates (and
+  // possibly prunes) the document.
+  const footnoteFallback = collectFootnoteFallback(document)
+
   let readability: ReturnType<Readability['parse']> = null
   try {
     readability = new Readability(document).parse()
@@ -608,7 +918,7 @@ export function extractFromHtml(html: string, pageUrl: string): ExtractedArticle
   let error: string | null = null
 
   if (readability?.content && readabilityText.length >= 200) {
-    markdown = htmlToMarkdown(readability.content, pageUrl)
+    markdown = htmlToMarkdown(readability.content, pageUrl, footnoteFallback)
     status = 'ok'
   }
 
@@ -629,7 +939,7 @@ export function extractFromHtml(html: string, pageUrl: string): ExtractedArticle
     readabilityText &&
     readabilityText.length >= (excerpt?.length ?? 0)
   ) {
-    markdown = htmlToMarkdown(readability.content, pageUrl)
+    markdown = htmlToMarkdown(readability.content, pageUrl, footnoteFallback)
     status = 'partial'
   }
   if (!markdown && excerpt) {

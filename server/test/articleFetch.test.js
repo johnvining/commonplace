@@ -154,6 +154,89 @@ describe('extractFromHtml', () => {
   })
 })
 
+describe('footnote extraction', () => {
+  const page = (inner) => `<!doctype html>
+<html><head><title>Footnoted Piece</title></head><body>
+<article>
+<h1>Footnoted Piece</h1>
+${para(1)}${para(2)}
+${inner}
+${para(3)}${para(4)}${para(5)}${para(6)}
+</article>
+</body></html>`
+
+  it('converts Substack footnotes to markdown footnotes', () => {
+    const html = page(`
+<p>A claim that needs a source.<a class="footnote-anchor" id="footnote-anchor-1-999" href="https://example.com/p/post#footnote-1-999">1</a> And another.<a class="footnote-anchor" id="footnote-anchor-2-999" href="#footnote-2-999">2</a></p>
+<div class="footnote" id="footnote-1-999"><a class="footnote-number" href="#footnote-anchor-1-999">1</a><div class="footnote-content"><p>The first note, with a <a href="/source">source link</a>.</p></div></div>
+<div class="footnote" id="footnote-2-999"><a class="footnote-number" href="#footnote-anchor-2-999">2</a><div class="footnote-content"><p>The second note.</p></div></div>`)
+    const out = extractFromHtml(html, 'https://example.com/p/post')
+    expect(out.markdown).toContain('needs a source.[^1]')
+    expect(out.markdown).toContain('And another.[^2]')
+    expect(out.markdown).toContain(
+      '[^1]: The first note, with a [source link](https://example.com/source).'
+    )
+    expect(out.markdown).toContain('[^2]: The second note.')
+    expect(out.markdown).not.toContain('#footnote')
+  })
+
+  it('converts WordPress endnotes', () => {
+    const html = page(`
+<p>A claim.<sup><a id="_ednref1" href="#_edn1">[1]</a></sup></p>
+<div id="_edn1"><p><a href="#_ednref1">[1]</a> The endnote text.</p></div>`)
+    const out = extractFromHtml(html, 'https://example.com/post')
+    expect(out.markdown).toContain('A claim.[^1]')
+    expect(out.markdown).toContain('[^1]: The endnote text.')
+    expect(out.markdown).not.toContain('_edn')
+  })
+
+  it('converts Instapaper ipfootnote anchors paired by id', () => {
+    const html = page(`
+<p>A claim.<a href="#ipfootnote0">1</a> More text follows here.</p>
+<ol><li id="ipfootnote0"><a href="#ipfootnote5">1.</a>The instapaper note.</li></ol>`)
+    const out = extractFromHtml(html, 'https://example.com/post')
+    expect(out.markdown).toContain('A claim.[^1]')
+    expect(out.markdown).toContain('[^1]: The instapaper note.')
+    expect(out.markdown).not.toContain('ipfootnote')
+  })
+
+  it('converts generic sup references paired with a definition id', () => {
+    const html = page(`
+<p>A claim.<sup class="reference"><a href="#cite_note-1">[1]</a></sup></p>
+<ol class="references"><li id="cite_note-1"><a href="#cite_ref-1">^</a> The cited source.</li></ol>`)
+    const out = extractFromHtml(html, 'https://example.com/post')
+    expect(out.markdown).toContain('A claim.[^1]')
+    expect(out.markdown).toContain('[^1]: The cited source.')
+  })
+
+  it('keeps an unpaired reference as a bare footnote ref, no dead link', () => {
+    const html = page(`
+<p>A claim whose note was cut.<a class="footnote-anchor" href="#footnote-1-999">1</a></p>`)
+    const out = extractFromHtml(html, 'https://example.com/p/post')
+    expect(out.markdown).toContain('note was cut.[^1]')
+    expect(out.markdown).not.toContain('#footnote')
+    expect(out.markdown).not.toContain('[^1]:')
+  })
+
+  it('keeps an unreferenced definition in place, backlink unwrapped', () => {
+    const html = page(`
+<div class="footnote" id="footnote-1-999"><a class="footnote-number" href="https://example.com/p/post#footnote-anchor-1-999">1</a><div class="footnote-content"><p>An orphan note that must not be lost.</p></div></div>`)
+    const out = extractFromHtml(html, 'https://example.com/p/post')
+    expect(out.markdown).toContain('An orphan note that must not be lost.')
+    expect(out.markdown).not.toContain('#footnote-anchor')
+  })
+
+  it('does not convert ordinary in-page links', () => {
+    const html = page(`
+<p>See <a href="#methods">the methods section</a> below.</p>
+<h2 id="methods">Methods</h2>
+<p>How it was done, in enough detail to fill the section out.</p>`)
+    const out = extractFromHtml(html, 'https://example.com/post')
+    expect(out.markdown).toContain('[the methods section](#methods)')
+    expect(out.markdown).not.toContain('[^')
+  })
+})
+
 describe('SSRF guard', () => {
   const publicResolver = async () => ['93.184.216.34']
 
@@ -363,5 +446,21 @@ describe('markdownToPlainText', () => {
     expect(paragraphs[4]).toBe('code stays')
     expect(text).toBe(paragraphs.join('\n\n'))
     expect(text).not.toContain('https://')
+  })
+
+  it('does not speak footnote refs or definition markers', () => {
+    const md = [
+      'A claim.[^1] A legacy claim.[2](#ipfootnote1) A substack claim.[3](https://example.com/p/x#footnote-3-999)',
+      '',
+      '[^1]: The note text is read at the end.',
+      '',
+      '[\\[2\\]](https://example.com/post/#_ednref2) The endnote text.',
+    ].join('\n')
+    const { text, paragraphs } = markdownToPlainText(md)
+    expect(paragraphs[0]).toBe('A claim. A legacy claim. A substack claim.')
+    expect(text).toContain('The note text is read at the end.')
+    expect(text).toContain('The endnote text.')
+    expect(text).not.toContain('[^')
+    expect(text).not.toContain('ipfootnote')
   })
 })
