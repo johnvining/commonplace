@@ -71,6 +71,8 @@ enum RDS {
     static let hoverUI = dynamicUI(light: (0.949, 0.949, 0.937), dark: (0.114, 0.122, 0.137))
 
     static let disabledOpacity: Double = 0.45
+    /// One left edge on iPhone/iPad/Mac (DS.Space.contentMargin).
+    static let contentMargin: CGFloat = 20
     /// Web .articles max width 760; reader column 38em at 18px.
     static let listMaxWidth: CGFloat = 760
     static let readerMaxWidth: CGFloat = 684
@@ -109,8 +111,9 @@ struct ReaderToast: Identifiable, Equatable {
     var message: String
 }
 
-/// The web `.button.compact`: small bordered button, surface
-/// ground, hairline edge. Disabled at the shared 0.45 opacity.
+/// The one standard button (DSButtonStyle standard / web
+/// `.button`): height 28, pad 0/10, 13/500 ink on transparent,
+/// 1px hairline, r5, pressed ground hover, disabled 0.45.
 struct ReaderButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
     func makeBody(configuration: Configuration) -> some View {
@@ -119,9 +122,9 @@ struct ReaderButtonStyle: ButtonStyle {
             .foregroundStyle(RDS.ink)
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
-            .padding(.horizontal, 12)
-            .frame(minHeight: 32)
-            .background(configuration.isPressed ? RDS.hover : RDS.surface,
+            .padding(.horizontal, 10)
+            .frame(minHeight: 28)
+            .background(configuration.isPressed ? RDS.hover : Color.clear,
                         in: RoundedRectangle(cornerRadius: 5))
             .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(RDS.hairline, lineWidth: 1))
             .opacity(isEnabled ? 1 : RDS.disabledOpacity)
@@ -129,13 +132,24 @@ struct ReaderButtonStyle: ButtonStyle {
 }
 
 extension View {
-    /// Web text input: surface ground, hairline border, r4.
+    /// Edit input (DSInput .edit): pad 6v/8h, r3, page
+    /// background, hairline border.
     func readerInput() -> some View {
         self
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(RDS.surface, in: RoundedRectangle(cornerRadius: 4))
-            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(RDS.hairline, lineWidth: 1))
+            .textFieldStyle(.plain)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(RDS.background, in: RoundedRectangle(cornerRadius: 3))
+            .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(RDS.hairline, lineWidth: 1))
+    }
+
+    /// Pin a content List's scroll-content margin to zero:
+    /// SwiftUI List adds a readable-content margin in regular
+    /// width (iPad/Mac) on top of the 20pt row insets, which
+    /// staggered rows against the 20pt page header. Same fix
+    /// as Commonplace dsListContentMargin().
+    func rdsListContentMargin() -> some View {
+        contentMargins(.horizontal, 0, for: .scrollContent)
     }
 }
 

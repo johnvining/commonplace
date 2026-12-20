@@ -27,7 +27,7 @@ struct ReaderPillList: View {
                     chip(pill)
                 }
                 TextField(kind == .idea ? "Add idea" : "Add pile", text: $query)
-                    .font(RDS.ui(13))
+                    .font(RDS.ui(12))
                     .autocorrectionDisabled()
                     .focused($focused)
                     .frame(minWidth: 110)
@@ -76,7 +76,7 @@ struct ReaderPillList: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Remove \(pill.name ?? pill.id)")
         }
-        .foregroundStyle(kind == .pile ? RDS.pile : RDS.ink)
+        .foregroundStyle(kind == .pile ? RDS.pile : RDS.accent)
         .padding(.horizontal, 6)
         .frame(height: 19)
         .background(kind == .pile ? RDS.pileSoft : RDS.accentSoft)
