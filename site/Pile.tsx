@@ -12,6 +12,7 @@ import { Link } from 'react-router'
 import { formatMinutes } from './Time'
 import { useEntityKeyboardShortcuts } from './useEntityKeyboardShortcuts'
 import { useEntityEditor } from './useEntityEditor'
+import { isEditingFocus, useSilentPoll } from './silentRefresh'
 import EntityOverview from './EntityOverview'
 import autosize from 'autosize'
 import ClickToCopyNick from './ClickToCopyNick'
@@ -48,14 +49,14 @@ function Pile(props: any) {
   } | null>(null)
   const navigate = useNavigate()
 
-  const fetchPileInfo = (pileId: any) => {
-    setMissing(null)
+  const fetchPileInfo = (pileId: any, silent = false) => {
+    if (!silent) setMissing(null)
     Promise.all([
       db.getInfo(db.types.pile, pileId),
       db.getPileNick(pileId),
     ]).then(([infoResponse, nickResponse]) => {
       const pile = infoResponse.data.data
-      editor.load({
+      ;(silent ? editor.loadSilent : editor.load)({
         name: pile.name,
         start_year: pile.start_year ?? '',
         end_year: pile.end_year ?? '',
@@ -75,6 +76,37 @@ function Pile(props: any) {
   useEffect(() => {
     fetchPileInfo(id)
   }, [id])
+
+  // Silent auto-refresh (#530): header fields publish only on
+  // change and never while editing (editor.loadSilent guards).
+  useSilentPoll(async () => {
+    if (edit || isEditingFocus()) return
+    fetchPileInfo(id, true)
+    db.getTimeEntries({ pile: id, limit: 1000 })
+      .then((res: any) => {
+        let reading = 0
+        let writing = 0
+        for (const e of res.data.data ?? []) {
+          if (e.kind === 'reading') reading += e.minutes
+          else if (e.kind === 'writing') writing += e.minutes
+        }
+        const next = {
+          reading,
+          writing,
+          total: reading + writing,
+          count: (res.data.data ?? []).length,
+        }
+        setTimeTotals((prev) =>
+          prev &&
+          prev.reading === next.reading &&
+          prev.writing === next.writing &&
+          prev.count === next.count
+            ? prev
+            : next
+        )
+      })
+      .catch(() => {})
+  })
 
   // Reading vs writing time logged against this pile, across all days.
   useEffect(() => {

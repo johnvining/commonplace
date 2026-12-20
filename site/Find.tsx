@@ -28,6 +28,7 @@ import {
   TopLevelTitleContainer,
 } from './TopLevelHeadings'
 import { formatYear, wornClass, wornTitle } from './utils'
+import { publishIfChanged, useSilentPoll } from './silentRefresh'
 
 function highlight(text: any, query: any) {
   if (!text || !query) return text
@@ -149,15 +150,20 @@ function Find(props: any) {
     return false
   })
 
-  // Start keyboard work on the first result when results arrive or the
-  // page changes (#310).
+  // Start keyboard work on the first result when results first
+  // arrive or the page changes (#310). A silent-refresh publish
+  // (#530) must not move focus back to the first result.
+  const focusedPageRef = React.useRef<string | null>(null)
   React.useEffect(() => {
     if (!results?.length) return
+    const key = search + ':' + page
+    if (focusedPageRef.current === key) return
+    focusedPageRef.current = key
     const id = requestAnimationFrame(() => {
       resultsRef.current?.querySelector<HTMLElement>('a[href]')?.focus()
     })
     return () => cancelAnimationFrame(id)
-  }, [results, page])
+  }, [results, page, search])
 
   React.useEffect(() => {
     const controller = new AbortController()
@@ -172,6 +178,15 @@ function Find(props: any) {
 
     return () => controller.abort()
   }, [search])
+
+  // Silent auto-refresh (#530): unified results publish only
+  // on change; page and focus stay where they are. Category
+  // views poll through their shared lists.
+  useSilentPoll(async () => {
+    if (category || !results) return
+    const res = await db.unifiedSearch(search, 50)
+    publishIfChanged(setResults, res.data.data)
+  })
 
   // The notes from the unified search, as a normal note list, so they can
   // be selected and tagged together (#319). Same results as the main

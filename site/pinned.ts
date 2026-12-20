@@ -136,9 +136,12 @@ export function syncPinned(): Promise<void> {
       const confirmed: PinnedItem[] = await db.syncPins(sent)
       // Drop exactly what was sent; anything queued meanwhile stays
       const stillPending = readQueue().filter((c) => !sent.some((s) => sameItem(s, c) && s.at === c.at))
+      const before = JSON.stringify(getPinnedItems())
       writeList(QUEUE_KEY, 'changes', stillPending)
       writeList(STORAGE_KEY, 'items', confirmed)
-      announce()
+      // Publish only on change (#530): a silent poll that
+      // confirms the same stars must not re-render the sidebar.
+      if (JSON.stringify(getPinnedItems()) !== before) announce()
     } catch (error) {
       // Offline or logged out: everything stays pending, to send next time
       console.error('Could not sync starred items', error)

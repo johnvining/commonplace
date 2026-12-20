@@ -11,6 +11,7 @@ import {
 } from './TopLevelHeadings'
 import { useKeyboardShortcuts, shortcuts } from './KeyboardContext'
 import * as constants from './constants'
+import { publishIfChanged, useSilentPoll } from './silentRefresh'
 
 // One-off data fixes to run after deploying an update (listed in
 // SCRIPTS_TO_RUN.md). Each task has a dry run that changes nothing; a
@@ -43,11 +44,23 @@ function Maintenance(props: any) {
   const [confirming, setConfirming] = useState<string | null>(null)
   const timers = useRef<Record<string, ReturnType<typeof setTimeout>>>({})
 
-  const loadTasks = useCallback(() => {
+  const loadTasks = useCallback((silent = false) => {
     db.getMaintenanceTasks()
-      .then((res: any) => setTasks(res.data.data))
-      .catch((err: any) => console.error(err))
+      .then((res: any) => {
+        if (silent) publishIfChanged(setTasks, res.data.data)
+        else setTasks(res.data.data)
+      })
+      .catch((err: any) => {
+        if (!silent) console.error(err)
+      })
   }, [])
+
+  // Silent auto-refresh (#530): the task list publishes only
+  // on change; running jobs keep their faster 1s poll.
+  useSilentPoll(async () => {
+    if (confirming) return
+    loadTasks(true)
+  })
 
   useEffect(() => {
     loadTasks()

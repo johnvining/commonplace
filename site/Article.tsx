@@ -27,6 +27,7 @@ import type { PositionSnapshot } from './articlePosition'
 import IdeasPillList from './IdeasPillList'
 import PilesPillList from './PilesPillList'
 import { showToast } from './Toast'
+import { isEditingFocus, sameData, useSilentPoll } from './silentRefresh'
 
 type PendingSelection = SelectionAnchor
 
@@ -292,6 +293,29 @@ function Article(props: any) {
     restoredRef.current = null
     load()
   }, [load])
+
+  // Silent auto-refresh (#530): highlights/metadata made on
+  // another client publish only on change. Position/progress
+  // are excluded (own scrolling writes them), and a changed
+  // body is deferred while scrolled, selecting, editing the
+  // highlight bar, or listening — re-rendering the body then
+  // would shift the reading place. At the top it lands.
+  useSilentPoll(async () => {
+    const current = articleRef.current
+    if (!current || active || busy || isEditingFocus()) return
+    if (progressRef.current.listening) return
+    if (window.getSelection()?.toString()) return
+    const response = await db.getArticle(id)
+    const loaded = db.articleFromResponse(response.data)
+    if (!loaded || articleRef.current?._id !== current._id) return
+    const strip = (a: any) => {
+      const { position, progress, ...rest } = a
+      return rest
+    }
+    if (sameData(strip(current), strip(loaded))) return
+    if (loaded.markdown !== current.markdown && window.scrollY > 0) return
+    setArticle(loaded)
+  })
 
   // Wrap saved highlights after each render of the body. Already-wrapped
   // highlights are skipped, so adding one doesn't disturb the others.

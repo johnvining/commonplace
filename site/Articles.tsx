@@ -8,6 +8,7 @@ import {
   bookmarkletStatusLine,
 } from './articlesBookmarkletSection'
 import { showToast } from './Toast'
+import { isEditingFocus, publishIfChanged, useSilentPoll } from './silentRefresh'
 import { articleAudioView, audioIsPreparing } from './articleAudioStatus'
 import {
   audioDurationLabel,
@@ -192,21 +193,38 @@ function Articles(props: any) {
 
   props.setPageTitle('Read later')
 
-  const load = useCallback(async (which: Tab) => {
-    setLoading(true)
-    setLoadError('')
+  const load = useCallback(async (which: Tab, silent = false) => {
+    if (!silent) {
+      setLoading(true)
+      setLoadError('')
+    }
     try {
       const response =
         which === 'listen'
           ? await db.getArticles('unread', 'ready')
           : await db.getArticles(which)
-      setArticles(db.articlesFromResponse(response.data))
+      const fresh = db.articlesFromResponse(response.data)
+      // Silent cycles publish only on change (#530): no loading
+      // flash, and the playlist queue effect never re-runs for
+      // an identical queue.
+      if (silent) publishIfChanged(setArticles, fresh)
+      else setArticles(fresh)
     } catch (error: any) {
-      setLoadError(error?.response?.data?.message || 'Could not load the queue.')
+      if (!silent) {
+        setLoadError(error?.response?.data?.message || 'Could not load the queue.')
+      }
     } finally {
-      setLoading(false)
+      if (!silent) setLoading(false)
     }
   }, [])
+
+  // Silent auto-refresh (#530). Skipped while saving a URL or
+  // typing in the save box; playback state is separate and
+  // the queue merge keeps the playing article.
+  useSilentPoll(async () => {
+    if (saving || isEditingFocus()) return
+    await load(tab, true)
+  })
 
   useEffect(() => {
     load(tab)

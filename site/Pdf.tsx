@@ -38,6 +38,12 @@ import IdeasPillList from './IdeasPillList'
 import PilesPillList from './PilesPillList'
 import { showToast } from './Toast'
 import { titleWithNick } from './utils'
+import {
+  isEditingFocus,
+  publishIfChanged,
+  publishIfChangedValue,
+  useSilentPoll,
+} from './silentRefresh'
 
 pdfjs.GlobalWorkerOptions.workerSrc = `/pdf.worker.min.${pdfjsVersion}.js`
 
@@ -554,6 +560,34 @@ function Pdf(props: any) {
       void loadingTask?.destroy()
     }
   }, [id])
+
+  // Silent auto-refresh (#530): highlights made on another
+  // client publish only on change. Skipped while the
+  // highlight editor, ink, OCR, search, or a text selection
+  // is active; page/zoom/position are never touched.
+  useSilentPoll(async () => {
+    if (
+      active || inkMode || ocrMode || ocrBusy || searchOpen ||
+      isEditingFocus() || window.getSelection()?.toString()
+    ) {
+      return
+    }
+    const saved = await db.listPdfHighlights(id)
+    publishIfChanged(setHighlights, saved)
+    const record = await db.getPdf(id)
+    if (record) {
+      // Own page turns write readingPosition; keep the loaded
+      // one so position writes never republish the record.
+      setPdf(prev =>
+        prev && prev._id === record._id
+          ? publishIfChangedValue(prev, {
+              ...record,
+              readingPosition: prev.readingPosition,
+            })
+          : prev,
+      )
+    }
+  })
 
   // Fit-width by default: page width follows the container, capped.
   useEffect(() => {

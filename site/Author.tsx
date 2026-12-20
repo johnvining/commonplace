@@ -21,6 +21,7 @@ import { TopLevelStarButton } from './PinButton'
 import { useEntityKeyboardShortcuts } from './useEntityKeyboardShortcuts'
 import { togglePinned } from './pinned'
 import { useEntityEditor } from './useEntityEditor'
+import { isEditingFocus, publishIfChanged, useSilentPoll } from './silentRefresh'
 
 function Author(props: any) {
   const { id = '' } = useParams()
@@ -50,15 +51,17 @@ function Author(props: any) {
   const [nick, setNick] = useState('')
   const navigate = useNavigate()
 
-  const fetchAuthorInfo = (id: any) => {
-    setMissing(null)
-    setNick('')
+  const fetchAuthorInfo = (id: any, silent = false) => {
+    if (!silent) {
+      setMissing(null)
+      setNick('')
+    }
     // Its nick, made now if it predates author nicks (#382)
     db.getAuthNick(id).then((r: any) => setNick(r?.data?.data?.key ?? '')).catch(() => {})
     db.getInfo(db.types.auth, id)
       .then((response: any) => {
         const author = response.data.data
-        editor.load({
+        ;(silent ? editor.loadSilent : editor.load)({
           name: author.name,
           birth_year: author.birth_year ?? '',
           death_year: author.death_year ?? '',
@@ -76,10 +79,11 @@ function Author(props: any) {
       })
   }
 
-  const fetchAuthorWorks = (id: any) => {
+  const fetchAuthorWorks = (id: any, silent = false) => {
     db.getRecordsWithFilter(db.types.work, db.types.auth, id)
       .then((response: any) => {
-        setWorks(response.data.data)
+        if (silent) publishIfChanged(setWorks, response.data.data)
+        else setWorks(response.data.data)
       })
       .catch((error: any) => {
         console.error(error)
@@ -114,13 +118,41 @@ function Author(props: any) {
     fetchAuthorWorks(id)
   }, [id])
 
+  // Silent auto-refresh (#530): header/works/credits publish
+  // only on change, never while editing. The author-only
+  // notes effect re-runs only when works actually changed.
+  useSilentPoll(async () => {
+    if (edit || isEditingFocus()) return
+    fetchAuthorInfo(id, true)
+    fetchAuthorWorks(id, true)
+    db.getAuthorCredits(id)
+      .then((response: any) => {
+        const data = response?.data?.data
+        publishIfChanged(setCredits, {
+          edited: data?.edited ?? [],
+          translated: data?.translated ?? [],
+        })
+      })
+      .catch(() => {})
+    db.getNotesAboutAuthor(id)
+      .then((response: any) => {
+        const notes = response?.data?.data ?? []
+        publishIfChanged(setNotesAbout, notes)
+        setNotesAboutTotal((prev) => {
+          const next = db.notePageTotal(response) ?? notes.length
+          return prev === next ? prev : next
+        })
+      })
+      .catch(() => {})
+  })
+
   useEffect(() => {
     let cancelled = false
     db.getAuthorCredits(id)
       .then((response: any) => {
         if (cancelled) return
         const data = response?.data?.data
-        setCredits({ edited: data?.edited ?? [], translated: data?.translated ?? [] })
+        publishIfChanged(setCredits, { edited: data?.edited ?? [], translated: data?.translated ?? [] })
       })
       .catch((err: any) => console.error(err))
     return () => { cancelled = true }
@@ -132,8 +164,11 @@ function Author(props: any) {
       .then((response: any) => {
         if (cancelled) return
         const notes = response?.data?.data ?? []
-        setNotesAbout(notes)
-        setNotesAboutTotal(db.notePageTotal(response) ?? notes.length)
+        publishIfChanged(setNotesAbout, notes)
+        setNotesAboutTotal((prev) => {
+          const next = db.notePageTotal(response) ?? notes.length
+          return prev === next ? prev : next
+        })
       })
       .catch((err: any) => console.error(err))
     return () => { cancelled = true }

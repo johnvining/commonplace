@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router'
 import * as db from './Database'
+import { publishIfChanged, useSilentPoll } from './silentRefresh'
 
 const CACHE_KEY = 'stats_cache'
 const CACHE_TTL = 5 * 60 * 1000 // 5 minutes
@@ -44,6 +45,13 @@ function Stats() {
 
     fetchStats()
   }, [])
+
+  // Silent auto-refresh (#530): totals publish only on change.
+  useSilentPoll(async () => {
+    const response = await db.getStats()
+    publishIfChanged(setStats, response.data.data)
+    writeCache(response.data.data)
+  })
 
   const handleStatClick = (type: any) => {
     navigate(`/recent/${type}`)

@@ -22,6 +22,7 @@ import { TopLevelStarButton } from './PinButton'
 import ClickToCopyNick from './ClickToCopyNick'
 import { togglePinned } from './pinned'
 import { useEntityEditor } from './useEntityEditor'
+import { isEditingFocus, useSilentPoll } from './silentRefresh'
 import EntityOverview from './EntityOverview'
 import autosize from 'autosize'
 
@@ -40,14 +41,14 @@ function Idea(props: any) {
   const [missing, setMissing] = useState<{ name?: string | null } | null>(null)
   const navigate = useNavigate()
 
-  const fetchIdeaInfo = (ideaId: any) => {
-    setMissing(null)
+  const fetchIdeaInfo = (ideaId: any, silent = false) => {
+    if (!silent) setMissing(null)
     Promise.all([
       db.getInfo(db.types.idea, ideaId),
       db.getIdeaNick(ideaId),
     ]).then(([infoResponse, nickResponse]) => {
       const idea = infoResponse.data.data
-      editor.load({
+      ;(silent ? editor.loadSilent : editor.load)({
         name: idea.name,
         start_year: idea.start_year ?? '',
         end_year: idea.end_year ?? '',
@@ -68,6 +69,13 @@ function Idea(props: any) {
   useEffect(() => {
     fetchIdeaInfo(id)
   }, [id])
+
+  // Silent auto-refresh (#530): header fields publish only on
+  // change and never while editing (editor.loadSilent guards).
+  useSilentPoll(async () => {
+    if (edit || isEditingFocus()) return
+    fetchIdeaInfo(id, true)
+  })
 
   const getListOfNotes = async (_index: any, page: number) => {
     var notesResponse

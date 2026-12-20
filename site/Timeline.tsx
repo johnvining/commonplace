@@ -3,6 +3,7 @@ import type { CSSProperties } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import * as db from './Database'
 import { formatYear } from './utils'
+import { publishIfChanged, useSilentPoll } from './silentRefresh'
 import {
   TopLevelTitle,
   TopLevelTitleContainer,
@@ -129,6 +130,14 @@ function Timeline(props: any) {
       .then((res: any) => setData(res.data.data))
       .catch(() => setError('Could not load the timeline.'))
   }, [pileId])
+
+  // Silent auto-refresh (#530): publish only on change, keep
+  // the current chart (and range toggle) on failure.
+  useSilentPoll(async () => {
+    if (!data) return
+    const res = await db.getTimeline(pileId)
+    publishIfChanged(setData, res.data.data)
+  })
 
   props.setPageTitle('Timeline')
 

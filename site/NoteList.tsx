@@ -17,6 +17,7 @@ import {
 } from './TopLevelStandardButton'
 import { useKeyboardShortcuts, shortcuts } from './KeyboardContext'
 import { useNavigate } from 'react-router'
+import { isEditingFocus, sameData, startSilentPoll } from './silentRefresh'
 
 // The views that select notes with circles and share one set of props
 // (see NoteCompactParts; constants.compact_view_modes lists the same
@@ -29,6 +30,7 @@ const COMPACT_VIEWS: Record<number, React.ComponentType<any>> = {
 
 class NoteList extends React.Component<any, any> {
   _imageObserver: IntersectionObserver | null = null
+  _stopSilentPoll: (() => void) | null = null
   state: any = {
     focusType: constants.note_modes.NO_SELECTION,
     selectedNote: '',
@@ -73,6 +75,89 @@ class NoteList extends React.Component<any, any> {
 
   componentDidMount() {
     this.loadFirstPage()
+    // Silent auto-refresh (#530): re-fetch the current page on
+    // the shared poll; publish only on change (below).
+    this._stopSilentPoll = startSilentPoll(() => this.silentRefreshPage())
+  }
+
+  // One silent poll cycle. Never touches loading/selection/
+  // focus state: an unchanged page publishes nothing at all,
+  // and a changed page keeps the selected note, the multi-
+  // select set (remapped by id), and locally loaded image
+  // URLs. Skipped while editing, bulk-acting, paging, or
+  // while the focused note would disappear from under the
+  // keyboard (that cycle is deferred, not forced).
+  async silentRefreshPage() {
+    const { notes, page, pageLoading, focusType, deleted, addSomething } =
+      this.state
+    if (!notes || pageLoading || addSomething) return
+    if (deleted?.length) return
+    if (
+      [
+        constants.note_modes.EDIT,
+        constants.note_modes.EDIT_IDEAS,
+        constants.note_modes.EDIT_PILES,
+        constants.note_modes.EDIT_LINKS,
+      ].includes(focusType)
+    ) {
+      return
+    }
+    if (isEditingFocus()) return
+    let response: any
+    try {
+      response = await this.props.getListOfNotes(this.props.index, page)
+    } catch {
+      return
+    }
+    if (!response?.data) return
+    // The page may have changed while the fetch was in flight.
+    if (this.state.page !== page || !this.state.notes) return
+    const fresh: any[] = response.data.data ?? []
+    const total = db.notePageTotal(response)
+    const stripLocal = (list: any[]) =>
+      list.map((note: any) => {
+        const { imageUrls, ...rest } = note
+        return rest
+      })
+    if (
+      sameData(stripLocal(this.state.notes), stripLocal(fresh)) &&
+      sameData(this.state.total, total)
+    ) {
+      return
+    }
+    const freshIds = new Set(fresh.map((n: any) => n._id))
+    const focusedId =
+      (document.activeElement as HTMLElement | null)?.closest?.(
+        '[data-note-id]'
+      )?.getAttribute('data-note-id') ?? null
+    if (focusedId && !freshIds.has(focusedId)) return
+    const byId = new Map<string, any>(this.state.notes.map((n: any) => [n._id, n]))
+    const merged = fresh.map((n: any) => {
+      const prev = byId.get(n._id)
+      return prev?.imageUrls ? { ...n, imageUrls: prev.imageUrls } : n
+    })
+    const selectedIds = new Set(
+      this.state.notes
+        .filter((_: any, i: number) => this.state.selectedArray[i])
+        .map((n: any) => n._id)
+    )
+    const anchorId = this.state.notes[this.state.anchorIndex]?._id
+    const anchorIndex = Math.max(
+      0,
+      merged.findIndex((n: any) => n._id === anchorId)
+    )
+    this.setState(
+      {
+        notes: merged,
+        total,
+        selectedArray: merged.map((n: any) => selectedIds.has(n._id)),
+        anchorIndex,
+        selectedNote: freshIds.has(this.state.selectedNote)
+          ? this.state.selectedNote
+          : '',
+      },
+      () => this.setupImageObserver()
+    )
   }
 
   async loadFirstPage() {
@@ -505,6 +590,7 @@ class NoteList extends React.Component<any, any> {
   }
 
   componentWillUnmount() {
+    this._stopSilentPoll?.()
     if (this._imageObserver) this._imageObserver.disconnect()
     for (const note of this.state.notes ?? []) {
       if (Array.isArray(note.imageUrls)) {

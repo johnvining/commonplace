@@ -37,6 +37,7 @@ import { TopLevelStarButton } from './PinButton'
 import ReadArticleLink from './ReadArticleLink'
 import { WorkPdfsList, WorkPdfsAdd } from './WorkPdfs'
 import { togglePinned } from './pinned'
+import { isEditingFocus, publishIfChanged, useSilentPoll } from './silentRefresh'
 
 function Work(props: any) {
   const { id = '' } = useParams()
@@ -95,14 +96,14 @@ function Work(props: any) {
     })
   }
 
-  const fetchWorkInfo = (workId: any) => {
-    setMissing(null)
+  const fetchWorkInfo = (workId: any, silent = false) => {
+    if (!silent) setMissing(null)
     Promise.all([
       db.getInfo(db.types.work, workId),
       db.getWorkNick(workId),
     ]).then(([infoResponse, nickResponse]) => {
       const work = infoResponse.data.data
-      editor.load({
+      ;(silent ? editor.loadSilent : editor.load)({
         name: work.name,
         original_name: work.original_name ?? '',
         url: work.url ?? '',
@@ -113,12 +114,22 @@ function Work(props: any) {
         summary: work.summary ?? '',
         citation_information: work.citation_information ?? '',
       })
-      setPiles(work.piles)
-      setIdeas(work.ideas ?? [])
-      setOutlet(work.outlet ?? '')
-      setPdfAnchors(work.pdfAnchors ?? {})
-      setPdfCount(typeof work.pdfCount === 'number' ? work.pdfCount : 0)
-      setPdfNoteCounts(work.pdfNoteCounts ?? null)
+      if (silent) {
+        publishIfChanged(setPiles, work.piles)
+        publishIfChanged(setIdeas, work.ideas ?? [])
+        publishIfChanged(setPdfAnchors, work.pdfAnchors ?? {})
+        publishIfChanged(setPdfNoteCounts, work.pdfNoteCounts ?? null)
+      } else {
+        setPiles(work.piles)
+        setIdeas(work.ideas ?? [])
+        setPdfAnchors(work.pdfAnchors ?? {})
+        setPdfNoteCounts(work.pdfNoteCounts ?? null)
+      }
+      setOutlet((prev) => (prev === (work.outlet ?? '') ? prev : work.outlet ?? ''))
+      setPdfCount((prev) => {
+        const next = typeof work.pdfCount === 'number' ? work.pdfCount : 0
+        return prev === next ? prev : next
+      })
       setNick(nickResponse.data.data.key)
     }).catch((error: any) => {
       if (!isNotFound(error)) return console.error(error)
@@ -138,11 +149,23 @@ function Work(props: any) {
     fetchWorkInfo(id)
   }, [id])
 
+  // Silent auto-refresh (#530): header/piles/ideas/PDF state
+  // publish only on change, never while editing the work, its
+  // piles/ideas, or importing notes.
+  useSilentPoll(async () => {
+    if (edit || editPiles || editIdeas || importMode || isEditingFocus()) return
+    fetchWorkInfo(id, true)
+    loadWorkPdfs()
+    db.getScansForWork(id)
+      .then((res) => publishIfChanged(setScans, res.data.data ?? []))
+      .catch(() => {})
+  })
+
   useEffect(() => {
     if (!id) return
     setScansLoaded(false)
     db.getScansForWork(id)
-      .then((res) => setScans(res.data.data ?? []))
+      .then((res) => publishIfChanged(setScans, res.data.data ?? []))
       .catch(console.error)
       .finally(() => setScansLoaded(true))
   }, [id])
@@ -174,8 +197,8 @@ function Work(props: any) {
   const loadWorkPdfs = () => {
     if (!id) return
     db.listPdfsForWork(id)
-      .then(setWorkPdfs)
-      .catch(() => setWorkPdfs([]))
+      .then((pdfs: any) => publishIfChanged(setWorkPdfs, pdfs))
+      .catch(() => {})
   }
 
   useEffect(loadWorkPdfs, [id])

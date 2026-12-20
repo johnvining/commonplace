@@ -1,4 +1,5 @@
 import React from 'react'
+import { fetchListIfChanged, startSilentPoll } from './silentRefresh'
 import { Link } from 'react-router'
 import idea_img from 'url:./icons/idea.svg'
 import note_img from 'url:./icons/write.svg'
@@ -6,12 +7,24 @@ import PinButton from './PinButton'
 
 class IdeaList extends React.Component<any, any> {
   state: any = {}
+  _stopSilentPoll: (() => void) | null = null
 
   async componentDidMount() {
     const response = await this.props.getListOfIdeas()
     this.setState({
       ideas: response.data.data,
     })
+    this._stopSilentPoll = startSilentPoll(async () => {
+      const fresh = await fetchListIfChanged(
+        this.state.ideas,
+        () => this.props.getListOfIdeas()
+      )
+      if (fresh) this.setState({ ideas: fresh })
+    })
+  }
+
+  componentWillUnmount() {
+    this._stopSilentPoll?.()
   }
 
   render() {

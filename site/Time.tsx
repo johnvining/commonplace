@@ -4,6 +4,7 @@ import * as db from './Database'
 import { getPinnedItems } from './pinned'
 import PinButton from './PinButton'
 import { PileLabel } from './PilesPillList'
+import { isEditingFocus, publishIfChanged, useSilentPoll } from './silentRefresh'
 import {
   TopLevelStandardButtonContainer,
   TopLevelStandardButton,
@@ -246,30 +247,48 @@ function Time(props: any) {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  const load = async (day: string) => {
-    setLoading(true)
+  const load = async (day: string, silent = false) => {
+    if (!silent) setLoading(true)
     try {
       const [summaryRes, entriesRes, subjectsRes] = await Promise.all([
         db.getTimeSummary(day),
         db.getTimeEntries({ from: day, to: day }),
         db.getRecentSubjects(20),
       ])
-      setSummary(summaryRes.data.data)
-      setDayEntries(entriesRes.data.data)
-      setSubjects(subjectsRes.data.data)
+      if (silent) {
+        publishIfChanged(setSummary, summaryRes.data.data)
+        publishIfChanged(setDayEntries, entriesRes.data.data)
+        publishIfChanged(setSubjects, subjectsRes.data.data)
+      } else {
+        setSummary(summaryRes.data.data)
+        setDayEntries(entriesRes.data.data)
+        setSubjects(subjectsRes.data.data)
+      }
       db.getTimerAudit(30)
-        .then((res: any) => setAuditEvents(res.data.data ?? []))
+        .then((res: any) => {
+          if (silent) publishIfChanged(setAuditEvents, res.data.data ?? [])
+          else setAuditEvents(res.data.data ?? [])
+        })
         .catch(() => {})
     } catch (e: any) {
-      console.error(e)
+      if (!silent) console.error(e)
     } finally {
-      setLoading(false)
+      if (!silent) setLoading(false)
     }
   }
 
   useEffect(() => {
     load(selectedDate)
   }, [selectedDate])
+
+  // Silent auto-refresh (#530): entries/summary/subjects from
+  // another client land without a loading flash. Skipped
+  // while the manual form or timer picker is in use; the
+  // running timer itself already polls every 5s (TopBarTimer).
+  useSilentPoll(async () => {
+    if (editingId || manualOpen || timerOpen || isEditingFocus()) return
+    await load(selectedDate, true)
+  })
 
   useEffect(() => {
     const refresh = () => setStarred(getPinnedItems().filter((p) => p.type === 'time'))

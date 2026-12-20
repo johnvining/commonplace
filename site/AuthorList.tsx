@@ -1,4 +1,5 @@
 import React from 'react'
+import { fetchListIfChanged, startSilentPoll } from './silentRefresh'
 import { Link } from 'react-router'
 import author_img from 'url:./icons/author.svg'
 import note_img from 'url:./icons/write.svg'
@@ -7,12 +8,24 @@ import PinButton from './PinButton'
 
 class AuthorList extends React.Component<any, any> {
   state: any = {}
+  _stopSilentPoll: (() => void) | null = null
 
   async componentDidMount() {
     const response = await this.props.getListOfAuthors()
     this.setState({
       authors: response.data.data,
     })
+    this._stopSilentPoll = startSilentPoll(async () => {
+      const fresh = await fetchListIfChanged(
+        this.state.authors,
+        () => this.props.getListOfAuthors()
+      )
+      if (fresh) this.setState({ authors: fresh })
+    })
+  }
+
+  componentWillUnmount() {
+    this._stopSilentPoll?.()
   }
 
   render() {

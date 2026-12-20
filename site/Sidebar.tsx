@@ -4,6 +4,7 @@ import { Link } from 'react-router'
 import * as db from './Database'
 import { getPinnedItems, syncPinned, unpinItem } from './pinned'
 import starSmall from 'url:./icons/star-small.svg'
+import { publishIfChanged, useSilentPoll } from './silentRefresh'
 
 const RECENT_LIMIT = 15
 const SIDEBAR_CACHE_KEY = 'sidebar_cache'
@@ -42,6 +43,31 @@ function Sidebar({ open = false, onClose }: { open?: boolean; onClose?: () => vo
     window.addEventListener('focus', syncPinned)
     return () => window.removeEventListener('focus', syncPinned)
   }, [])
+  // Silent auto-refresh (#530): stars, recents, and the
+  // maintenance count re-fetch on the shared poll and publish
+  // only on change; no loading state is ever re-entered.
+  useSilentPoll(async () => {
+    syncPinned()
+    const [ideasResponse, pilesResponse, maintenance] =
+      await Promise.allSettled([
+        db.getRecentItems('ideas'),
+        db.getRecentItems('piles'),
+        db.getMaintenanceTasks(),
+      ])
+    if (ideasResponse.status === 'fulfilled' && pilesResponse.status === 'fulfilled') {
+      const ideas = (ideasResponse.value.data.data || []).slice(0, RECENT_LIMIT)
+      const piles = (pilesResponse.value.data.data || []).slice(0, RECENT_LIMIT)
+      publishIfChanged(setRecentIdeas, ideas)
+      publishIfChanged(setRecentPiles, piles)
+      writeSidebarCache({ ideas, piles })
+    }
+    if (maintenance.status === 'fulfilled') {
+      const pending = maintenance.value.data.data.filter(
+        (t: any) => t.pending
+      ).length
+      setPendingTasks((prev) => (prev === pending ? prev : pending))
+    }
+  })
   useEffect(() => {
     db.getMaintenanceTasks()
       .then((res: any) => setPendingTasks(res.data.data.filter((t: any) => t.pending).length))

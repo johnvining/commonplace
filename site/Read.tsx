@@ -14,6 +14,7 @@ import {
 import { TopLevelTitle, TopLevelTitleContainer } from './TopLevelHeadings'
 import { useEntityKeyboardShortcuts } from './useEntityKeyboardShortcuts'
 import ReadArticleLink from './ReadArticleLink'
+import { useSilentPoll } from './silentRefresh'
 
 function Read(props: any) {
   const { id = '' } = useParams()
@@ -45,6 +46,13 @@ function Read(props: any) {
   useEffect(() => {
     fetchWorkInfo(id)
   }, [id])
+
+  // Silent auto-refresh (#530): header fields are primitives,
+  // so unchanged values publish nothing; notes poll in the
+  // shared list below.
+  useSilentPoll(async () => {
+    fetchWorkInfo(id)
+  })
 
   useEffect(() => {
     if (id) db.recordOpened(db.types.work, id)
