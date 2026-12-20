@@ -1,5 +1,16 @@
 import { isValidObjectId } from 'mongoose'
-import TimeEntry, { RunningTimer, TIME_KINDS } from './time.model.js'
+import TimeEntry, { RunningTimer, TimerAudit, TIME_KINDS } from './time.model.js'
+import {
+  buildAuditRecord,
+  clientIdentity,
+  entryProvenance,
+  normalizeProvenanceApp,
+  planTimerClear,
+  planTimerStart,
+  timerSnapshot,
+  type ClientIdentity,
+  type TimerSnapshot,
+} from './timerProvenance.js'
 import Pile from '../pile/pile.model.js'
 import type { Request } from 'express'
 
@@ -96,6 +107,19 @@ function toEntryBody(body: any, isCreate: boolean) {
         const when = new Date(body[field])
         if (Number.isNaN(when.getTime())) throw invalid(`${field} must be an ISO timestamp`)
         out[field] = when
+      }
+    } else if (isCreate) {
+      out[field] = null
+    }
+  }
+  for (const field of ['startedBy', 'endedBy'] as const) {
+    if (body[field] !== undefined) {
+      out[field] =
+        body[field] === null || body[field] === ''
+          ? null
+          : normalizeProvenanceApp(body[field])
+      if (body[field] && out[field] === null) {
+        throw invalid(`${field} must be an application identifier`)
       }
     } else if (isCreate) {
       out[field] = null
@@ -206,8 +230,44 @@ function summarize(entries: PopulatedEntry[]) {
   }
 }
 
+// Audit writes never block the mutation they describe: a failed
+// audit insert is logged, the timer action still lands.
+async function recordAudit(
+  action: string,
+  identity: ClientIdentity,
+  oldTimer: TimerSnapshot | null,
+  newTimer: TimerSnapshot | null,
+  extra: { entryId?: string | null; reason?: string } = {}
+) {
+  try {
+    await TimerAudit.create(
+      buildAuditRecord({ action, identity, oldTimer, newTimer, ...extra }) as any
+    )
+  } catch (e) {
+    console.error('timer audit write failed', e)
+  }
+}
+
 export const reqCreateTimeEntry = async (req: Request) => {
-  const doc = await TimeEntry.create(toEntryBody(req.body ?? {}, true))
+  const identity = clientIdentity(req as any)
+  const body = toEntryBody(req.body ?? {}, true)
+  // Stop-flow carry-through: an entry whose startedAt is the running
+  // timer's start inherits who started it; an entry ending about now
+  // was ended by the calling application. Explicit body fields win;
+  // manual/historical entries stay unknown (null), never guessed.
+  const current = timerSnapshot(await RunningTimer.findById('current').lean().exec())
+  const provenance = entryProvenance({
+    body: req.body ?? {},
+    identity,
+    currentTimer: current,
+    now: new Date(),
+  })
+  if (body.startedBy == null) body.startedBy = provenance.startedBy
+  if (body.endedBy == null) body.endedBy = provenance.endedBy
+  const doc = await TimeEntry.create(body)
+  await recordAudit('entry-created', identity, current, current, {
+    entryId: String(doc._id),
+  })
   return TimeEntry.findById(doc._id).populate('pile', 'name').populate('work', 'name').lean().exec()
 }
 
@@ -459,18 +519,34 @@ export const reqGetTimeSummary = async (req: Request) => {
 // sees the same running state instead of per-device local copies.
 
 function timerShape(doc: any) {
-  if (!doc) return null
-  return {
-    key: doc.key,
-    kind: doc.kind,
-    label: doc.label ?? '',
-    startedAt: new Date(doc.startedAt).toISOString(),
-  }
+  return timerSnapshot(doc)
 }
 
 export const reqGetRunningTimer = async () => {
   const doc = await RunningTimer.findById('current').lean().exec()
   return { timer: timerShape(doc) }
+}
+
+// Expected-current-state for the no-resurrection guard: body
+// `expectedStartedAt` (null = expects nothing running) or the
+// X-Timer-Expected-Started-At header ('none' = nothing running),
+// which is how DELETE callers name the timer they mean to discard.
+function expectedStartedAt(req: Request): string | null | undefined {
+  const body = (req.body ?? {}) as Record<string, unknown>
+  if ('expectedStartedAt' in body) {
+    return typeof body.expectedStartedAt === 'string'
+      ? body.expectedStartedAt
+      : null
+  }
+  const header = req.headers['x-timer-expected-started-at']
+  if (typeof header === 'string' && header) {
+    return header === 'none' ? null : header
+  }
+  return undefined
+}
+
+function conflict(message: string, timer: TimerSnapshot | null) {
+  return Object.assign(new Error(message), { status: 409, timer })
 }
 
 export const reqSetRunningTimer = async (req: Request) => {
@@ -481,20 +557,69 @@ export const reqSetRunningTimer = async (req: Request) => {
   if (!(TIME_KINDS as readonly string[]).includes(kind)) throw invalid('Kind must be reading or writing')
   const startedAt = new Date(String(body.startedAt ?? ''))
   if (Number.isNaN(startedAt.getTime())) throw invalid('startedAt must be an ISO timestamp')
+  const identity = clientIdentity(req as any)
+  const current = timerSnapshot(await RunningTimer.findById('current').lean().exec())
+  const incoming: TimerSnapshot = {
+    key,
+    kind,
+    label: typeof body.label === 'string' ? body.label : '',
+    startedAt: startedAt.toISOString(),
+    startedBy:
+      normalizeProvenanceApp(body.startedBy) ?? identity.clientApp,
+  }
+  // No-resurrection guard: a stale local copy pushed back up, or a
+  // silent overwrite of a different running timer, is rejected and
+  // audited instead of landing. See planTimerStart.
+  const plan = planTimerStart({
+    current,
+    incoming: { key, startedAt },
+    intent: body.intent ?? req.headers['x-timer-intent'],
+    expectedStartedAt: expectedStartedAt(req),
+    now: new Date(),
+  })
+  if (!plan.ok) {
+    await recordAudit(plan.action, identity, current, incoming, {
+      reason: plan.reason,
+    })
+    throw conflict(plan.reason ?? 'Timer start rejected', current)
+  }
   const doc = await RunningTimer.findByIdAndUpdate(
     'current',
     {
       key,
       kind,
-      label: typeof body.label === 'string' ? body.label : '',
+      label: incoming.label,
       startedAt,
+      startedBy: incoming.startedBy,
     },
     { upsert: true, new: true }
   ).lean().exec()
-  return { timer: timerShape(doc) }
+  const saved = timerShape(doc)
+  await recordAudit(plan.action, identity, current, saved)
+  return { timer: saved }
 }
 
-export const reqClearRunningTimer = async () => {
-  await RunningTimer.findByIdAndDelete('current').exec()
+export const reqClearRunningTimer = async (req: Request) => {
+  const identity = clientIdentity(req as any)
+  const current = timerSnapshot(await RunningTimer.findById('current').lean().exec())
+  const plan = planTimerClear({
+    current,
+    expectedStartedAt: expectedStartedAt(req),
+  })
+  if (!plan.ok) {
+    await recordAudit(plan.action, identity, current, current, {
+      reason: plan.reason,
+    })
+    throw conflict(plan.reason ?? 'Timer clear rejected', current)
+  }
+  if (current) await RunningTimer.findByIdAndDelete('current').exec()
+  await recordAudit(plan.action, identity, current, null)
   return { timer: null }
+}
+
+// The diagnostic trail, newest first: "started 1:57 PM by X,
+// discarded 3:22 PM by Y". Shown in the Time UI history.
+export const reqListTimerAudit = async (req: Request) => {
+  const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 500)
+  return TimerAudit.find({}).sort({ at: -1 }).limit(limit).lean().exec()
 }

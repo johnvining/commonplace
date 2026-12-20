@@ -495,6 +495,12 @@ struct SidebarTimerView: View {
             .buttonStyle(.plain)
             .dsHandCursor()
             .help("Open the Time section")
+            if let at = state.timerStartedAt {
+                Text("Started \(at.formatted(date: .omitted, time: .shortened)) by \(clientAppLabel(state.timerStartedBy))")
+                    .font(DS.ui(DS.FontSize.sm))
+                    .foregroundStyle(DS.muted)
+                    .lineLimit(1)
+            }
         }
         .padding(.horizontal, DS.Space.lg)
         .padding(.vertical, DS.Space.md)

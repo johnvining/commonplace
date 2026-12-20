@@ -363,6 +363,64 @@ final class TimerReconciliationTests: XCTestCase {
         XCTAssertEqual(timerStopDecision(local: local, server: .running(remote)),
                        .alreadyStoppedElsewhere)
     }
+
+    // MARK: Invariant: local state never authorizes a start
+
+    /// Local-present + server-null: the mirror clears; nothing
+    /// may PUT the local copy back up.
+    func testInvariantLocalPresentServerNullClearsAndNeverPuts() {
+        let result = reconcileTimer(local: local, server: .stopped)
+        XCTAssertEqual(result.action, .clearLocal)
+        // An explicit tap after that answer is a fresh start, not
+        // a resurrection of the local copy.
+        XCTAssertEqual(timerStartDecision(server: .stopped), .mayStart)
+    }
+
+    /// Local-present + server-unreachable: keep the display, but
+    /// no start, no PUT, no Live Activity recreation.
+    func testInvariantLocalPresentServerUnreachableNoPutNoActivity() {
+        let result = reconcileTimer(local: local, server: .unreachable)
+        XCTAssertEqual(result.action, .keepLocal)
+        XCTAssertFalse(result.mayReconcileLiveActivity)
+        XCTAssertEqual(timerStartDecision(server: .unreachable), .doNotStart)
+    }
+
+    /// Stale explicit tap: the server check comes first, and a
+    /// timer already running elsewhere is adopted, never
+    /// overwritten.
+    func testInvariantStaleExplicitTapAdoptsRunningTimer() {
+        let remote = TimerMirrorState(key: "pile:xyz", label: "Other",
+                                      kind: "writing",
+                                      startedAt: start.addingTimeInterval(600),
+                                      startedBy: "commonplace-ios")
+        XCTAssertEqual(timerStartDecision(server: .running(remote)),
+                       .adoptRunning(remote))
+    }
+
+    func testClientAppIdentityAndLabels() {
+        XCTAssertEqual(clientAppID(bundleID: "com.commonplacejv.app", isMac: false),
+                       "commonplace-ios")
+        XCTAssertEqual(clientAppID(bundleID: "com.commonplacejv.app.mac", isMac: true),
+                       "commonplace-mac")
+        XCTAssertEqual(clientAppID(bundleID: "com.commonplacejv.timer", isMac: false),
+                       "timer-ios")
+        XCTAssertEqual(clientAppID(bundleID: "com.commonplacejv.timer.mac", isMac: true),
+                       "timer-mac")
+        XCTAssertEqual(clientAppID(bundleID: "com.commonplacejv.app.widgets", isMac: false),
+                       "widget")
+        XCTAssertEqual(clientAppLabel("commonplace-web"), "Commonplace web")
+        XCTAssertEqual(clientAppLabel("api"), "API")
+        XCTAssertEqual(clientAppLabel(nil), "unknown app")
+    }
+
+    func testRunningTimerDecodesStartedByAndLegacyNil() throws {
+        let json = #"{"key":"pile:abc","kind":"writing","label":"Piece","startedAt":"2026-12-20T21:22:00.000Z","startedBy":"api"}"#
+        let timer = try JSONDecoder().decode(RunningTimerState.self, from: Data(json.utf8))
+        XCTAssertEqual(timer.startedBy, "api")
+        let legacy = #"{"key":"pile:abc","kind":"writing","startedAt":"2026-12-20T21:22:00.000Z"}"#
+        let old = try JSONDecoder().decode(RunningTimerState.self, from: Data(legacy.utf8))
+        XCTAssertNil(old.startedBy)
+    }
 }
 
 final class YearsLabelTests: XCTestCase {

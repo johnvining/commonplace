@@ -16,6 +16,11 @@ export interface TimeEntryDoc {
    * leave these unset). Stored as instants for later analytics. */
   startedAt?: Date | null
   endedAt?: Date | null
+  /** Which application started/ended the session (commonplace-web,
+   * commonplace-ios, timer-mac, widget, shortcut, api, …). Null =
+   * unknown (legacy or manual entry); never guessed. */
+  startedBy?: string | null
+  endedBy?: string | null
   notes?: string
   createdAt: Date
   updatedAt: Date
@@ -36,6 +41,8 @@ const timeEntrySchema = new Schema<TimeEntryDoc>(
     date: { type: Date, required: true },
     startedAt: { type: Date, default: null },
     endedAt: { type: Date, default: null },
+    startedBy: { type: String, default: null },
+    endedBy: { type: String, default: null },
     notes: { type: String, default: '' },
   },
   { timestamps: true }
@@ -55,6 +62,9 @@ export interface RunningTimerDoc {
   kind: TimeKind
   label?: string
   startedAt: Date
+  /** Which application started this timer; null = unknown (started
+   * before provenance existed, or by an unidentified caller). */
+  startedBy?: string | null
   updatedAt: Date
 }
 
@@ -68,8 +78,49 @@ const runningTimerSchema = new Schema<RunningTimerDoc>(
     kind: { type: String, enum: TIME_KINDS, required: true },
     label: { type: String, default: '' },
     startedAt: { type: Date, required: true },
+    startedBy: { type: String, default: null },
   },
   { timestamps: true }
 )
 
 export const RunningTimer = mongoose.model<RunningTimerDoc>('runningtimer', runningTimerSchema)
+
+export interface TimerAuditDoc {
+  _id: Types.ObjectId
+  at: Date
+  /** start | replace | start-duplicate | start-rejected | discard |
+   * clear-empty | clear-rejected | entry-created */
+  action: string
+  clientApp: string
+  trigger: string
+  userAgent: string
+  oldTimer?: Record<string, unknown> | null
+  newTimer?: Record<string, unknown> | null
+  entryId?: string | null
+  reason?: string
+  createdAt: Date
+  updatedAt: Date
+}
+
+// Append-only diagnostic trail for every timer mutation, so a timer
+// that appears, vanishes, or restarts can be attributed to the
+// application and trigger that did it. Read via GET /time/timer-audit
+// and shown in the Time UI history.
+const timerAuditSchema = new Schema<TimerAuditDoc>(
+  {
+    at: { type: Date, required: true },
+    action: { type: String, required: true },
+    clientApp: { type: String, default: 'api' },
+    trigger: { type: String, default: 'unknown' },
+    userAgent: { type: String, default: '' },
+    oldTimer: { type: Schema.Types.Mixed, default: null },
+    newTimer: { type: Schema.Types.Mixed, default: null },
+    entryId: { type: String, default: null },
+    reason: { type: String, default: '' },
+  },
+  { timestamps: true }
+)
+
+timerAuditSchema.index({ at: -1 })
+
+export const TimerAudit = mongoose.model<TimerAuditDoc>('timeraudit', timerAuditSchema)

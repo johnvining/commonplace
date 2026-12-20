@@ -48,6 +48,8 @@ async function api(method, path, body, config) {
   const headers = {
     'Content-Type': 'application/json',
     'X-Requested-With': 'XMLHttpRequest',
+    // Provenance: timer mutations from the CLI are attributable.
+    'X-Client-App': 'cli',
   }
   if (config.token) headers['Cookie'] = `jwt=${config.token}`
   const opts = { method, headers }

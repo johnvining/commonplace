@@ -112,14 +112,19 @@ final class AppState: ObservableObject {
         get { timerStore.timerStartedAt }
         set { timerStore.timerStartedAt = newValue }
     }
+    var timerStartedBy: String? { timerStore.timerStartedBy }
     var todayTotalMinutes: Int { timerStore.todayTotalMinutes }
     var timerIsRunning: Bool { timerStore.timerIsRunning }
     func persistTimer() { timerStore.persistTimer() }
     @discardableResult
-    func stopAndLogTimer() async -> String? { await timerStore.stopAndLogTimer() }
+    func stopAndLogTimer(source: String? = nil) async -> String? {
+        await timerStore.stopAndLogTimer(source: source)
+    }
     func clearTimer(clearServer: Bool = true) { timerStore.clearTimer(clearServer: clearServer) }
-    func startTimer(key: String, kind: String, label: String? = nil) {
-        timerStore.startTimer(key: key, kind: kind, label: label)
+    func startTimer(key: String, kind: String, label: String? = nil,
+                    trigger: String = "explicit-start", source: String? = nil) {
+        timerStore.startTimer(key: key, kind: kind, label: label,
+                              trigger: trigger, source: source)
     }
     func startTimerPolling() { timerStore.startTimerPolling() }
     @discardableResult
@@ -178,11 +183,18 @@ final class AppState: ObservableObject {
         case "review":
             router.navigate(to: .flip)
         case "start-timer":
+            // A queued shortcut is an explicit ask, but it may be
+            // stale by consumption time: startTimer checks the
+            // server immediately before any PUT and adopts a
+            // running timer instead of overwriting it. The queued
+            // ask itself never authorizes a start on its own.
             if let key = pending.subjectKey {
-                startTimer(key: key, kind: pending.kind ?? "reading", label: pending.subjectLabel)
+                startTimer(key: key, kind: pending.kind ?? "reading",
+                           label: pending.subjectLabel,
+                           trigger: "shortcut", source: "shortcut")
             }
         case "stop-timer":
-            Task { await stopAndLogTimer() }
+            Task { await stopAndLogTimer(source: "shortcut") }
         default:
             break
         }
@@ -506,6 +518,7 @@ final class AppState: ObservableObject {
             snap.runningLabel = timerSubjectLabel
             snap.runningKind = timerStartedAt == nil ? nil : timerKind
             snap.runningStartedAt = timerStartedAt.map { ISO8601DateFormatter().string(from: $0) }
+            snap.runningStartedBy = timerStartedAt == nil ? nil : timerStartedBy
         }
         snap.save()
         WidgetCenter.shared.reloadAllTimelines()

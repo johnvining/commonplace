@@ -254,21 +254,53 @@ final class TimerState: ObservableObject {
         }
     }
 
-    func start(key: String, kind: String, label: String?) async {
+    func start(key: String, kind: String, label: String?,
+               trigger: String = "explicit-start") async {
         guard !isRunning, !busy else { return }
         busy = true
         defer { busy = false }
+        // Invariant: only this explicit tap may start a timer, and
+        // only after the server confirms nothing is running. A
+        // stale screen adopts the running timer; an unreachable
+        // server means no start and no PUT.
+        let answer: TimerServerAnswer
+        do {
+            if let remote = try await client.runningTimer(),
+               let at = parseServerISO8601(remote.startedAt) {
+                answer = .running(TimerMirrorState(
+                    key: remote.key, label: remote.label, kind: remote.kind,
+                    startedAt: at, startedBy: remote.startedBy))
+            } else {
+                answer = .stopped
+            }
+        } catch {
+            answer = .unreachable
+        }
+        switch timerStartDecision(server: answer) {
+        case .adoptRunning:
+            await syncRunningTimer()
+            error = "A timer is already running (started by \(clientAppLabel(running?.startedBy))). Stop or discard it first."
+            return
+        case .doNotStart:
+            error = "Could not check the server timer, so nothing was started."
+            return
+        case .mayStart:
+            break
+        }
         let timer = RunningTimerState(
             key: key, kind: kind, label: label,
-            startedAt: formatServerISO8601(Date()))
+            startedAt: formatServerISO8601(Date()),
+            startedBy: APIClient.clientApp)
         do {
-            try await client.setRunningTimer(timer)
+            try await client.setRunningTimer(timer, trigger: trigger)
             running = timer
             error = nil
         } catch let apiError as APIError {
             error = apiError.timerMessage ?? "Could not start the timer."
+            await syncRunningTimer()
         } catch {
             self.error = "Could not start the timer."
+            await syncRunningTimer()
         }
     }
 
@@ -282,7 +314,7 @@ final class TimerState: ObservableObject {
     func start(recent: RecentSubject, fallbackKind: String) async {
         await start(key: recent.key,
                     kind: recent.kind ?? fallbackKind,
-                    label: timeSubjectLabel(recent))
+                    label: timeSubjectLabel(recent), trigger: "recents")
     }
 
     /// Stop and log, the same validated path as the main app:
@@ -325,9 +357,11 @@ final class TimerState: ObservableObject {
             kind: running.kind, minutes: elapsedMinutes,
             date: localDayString(at),
             startedAt: formatServerISO8601(at),
-            endedAt: formatServerISO8601(Date()))
+            endedAt: formatServerISO8601(Date()),
+            startedBy: running.startedBy,
+            endedBy: APIClient.clientApp)
         do {
-            _ = try await client.createTimeEntry(body)
+            _ = try await client.createTimeEntry(body, trigger: "stop")
         } catch let apiError as APIError {
             error = apiError.timerMessage ?? "Could not save that entry."
             return
@@ -337,7 +371,8 @@ final class TimerState: ObservableObject {
         }
         error = nil
         self.running = nil
-        try? await client.clearRunningTimer()
+        try? await client.clearRunningTimer(
+            expectedStartedAt: running.startedAt, trigger: "stop")
         await refreshAll()
     }
 
@@ -346,10 +381,12 @@ final class TimerState: ObservableObject {
         guard !busy else { return }
         busy = true
         defer { busy = false }
+        let discarded = running
         running = nil
         error = nil
-        try? await client.clearRunningTimer()
-        await refreshTodayTotal()
+        try? await client.clearRunningTimer(
+            expectedStartedAt: discarded?.startedAt, trigger: "discard")
+        await refreshAll()
     }
 }
 
@@ -542,7 +579,7 @@ struct TimerView: View {
             Text(state.runningLabel)
                 .font(TDS.ui(15, weight: .semibold))
                 .foregroundStyle(TDS.ink)
-            Text("\(state.running?.kind.capitalized ?? "") · started \(startedTimeText)")
+            Text("\(state.running?.kind.capitalized ?? "") · started \(startedTimeText) by \(clientAppLabel(state.running?.startedBy))")
                 .font(TDS.ui(13))
                 .foregroundStyle(TDS.muted)
             HStack(spacing: 10) {

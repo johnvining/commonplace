@@ -75,12 +75,16 @@ public struct TimerMirrorState: Equatable, Sendable {
     public var label: String?
     public var kind: String
     public var startedAt: Date
+    /// Which application started this timer; nil = unknown.
+    public var startedBy: String?
 
-    public init(key: String, label: String? = nil, kind: String, startedAt: Date) {
+    public init(key: String, label: String? = nil, kind: String, startedAt: Date,
+                startedBy: String? = nil) {
         self.key = key
         self.label = label
         self.kind = kind
         self.startedAt = startedAt
+        self.startedBy = startedBy
     }
 
     /// Same timer, allowing the server's millisecond round-trip
@@ -174,5 +178,70 @@ public func timerStopDecision(local: TimerMirrorState,
         let same = local.key == remote.key && local.kind == remote.kind
             && timerActivityStartMatches(local.startedAt, remote.startedAt)
         return same ? .log : .alreadyStoppedElsewhere
+    }
+}
+
+
+// MARK: - Invariant: local state never authorizes a start
+//
+// A timer must never start because a local copy exists and the
+// client has not yet learned it was ended. Only an explicit user
+// start action in the current session may start one, and even then
+// the client checks the server immediately before the PUT: a stale
+// tap must not overwrite a timer started elsewhere, and an
+// unreachable server means no start at all (no PUT, no Live
+// Activity recreation from the mirror).
+
+/// What an explicit Start tap may do once the server has been asked.
+public enum TimerStartDecision: Equatable, Sendable {
+    /// Server answered: nothing running. The explicit start may PUT.
+    case mayStart
+    /// Server answered: a timer is running. Adopt it; never PUT
+    /// over it from a stale screen.
+    case adoptRunning(TimerMirrorState)
+    /// Server unreachable: nothing established, so no start, no PUT,
+    /// no Live Activity recreation.
+    case doNotStart
+}
+
+public func timerStartDecision(server: TimerServerAnswer) -> TimerStartDecision {
+    switch server {
+    case .stopped:
+        return .mayStart
+    case .running(let remote):
+        return .adoptRunning(remote)
+    case .unreachable:
+        return .doNotStart
+    }
+}
+
+/// Plain-words name for a client-app identifier; nil/unknown stays
+/// "unknown app" rather than being guessed.
+public func clientAppLabel(_ app: String?) -> String {
+    switch app {
+    case "commonplace-web": return "Commonplace web"
+    case "commonplace-ios": return "Commonplace iOS"
+    case "commonplace-mac": return "Commonplace Mac"
+    case "timer-ios": return "Timer iOS"
+    case "timer-mac": return "Timer Mac"
+    case "widget": return "widget"
+    case "shortcut": return "shortcut"
+    case "api": return "API"
+    case let other? where !other.isEmpty: return other
+    default: return "unknown app"
+    }
+}
+
+/// This client's provenance identity, derived from the bundle id so
+/// every host app (Commonplace iOS/Mac, Timer iOS/Mac, widget)
+/// identifies itself without per-call-site wiring.
+public func clientAppID(bundleID: String?, isMac: Bool) -> String {
+    switch bundleID {
+    case "com.commonplacejv.app": return "commonplace-ios"
+    case "com.commonplacejv.app.mac": return "commonplace-mac"
+    case "com.commonplacejv.timer": return "timer-ios"
+    case "com.commonplacejv.timer.mac": return "timer-mac"
+    case "com.commonplacejv.app.widgets": return "widget"
+    default: return isMac ? "commonplace-mac" : "commonplace-ios"
     }
 }

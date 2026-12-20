@@ -76,6 +76,9 @@ struct MenuTimerView: View {
                     .tabularDigits()
                     .onReceive(ticker) { now = $0 }
                 KindSubjectLine(kind: state.timerKind, subject: subjectName)
+                Text("Started \(at.formatted(date: .omitted, time: .shortened)) by \(clientAppLabel(state.timerStartedBy))")
+                    .font(DS.ui(DS.FontSize.sm))
+                    .foregroundStyle(DS.muted)
                 if state.todayTotalMinutes > 0 {
                     HStack(spacing: 6) {
                         Text("TODAY")
@@ -199,10 +202,12 @@ struct MenuTimerView: View {
             // Switching subjects logs the running timer first.
             Task {
                 await state.stopAndLogTimer()
-                state.startTimer(key: s.key, kind: kind, label: timeSubjectLabel(s))
+                state.startTimer(key: s.key, kind: kind, label: timeSubjectLabel(s),
+                                 trigger: "switch-subject")
             }
         } else {
-            state.startTimer(key: s.key, kind: kind, label: timeSubjectLabel(s))
+            state.startTimer(key: s.key, kind: kind, label: timeSubjectLabel(s),
+                             trigger: "menu-recents")
         }
     }
 

@@ -43,10 +43,13 @@ public struct TimerWidgetSnapshot: Codable, Sendable {
     public var runningLabel: String?
     public var runningKind: String?
     public var runningStartedAt: String?
+    /// Which application started the running timer; nil = unknown.
+    public var runningStartedBy: String?
 
     public init(serverURL: String, jwt: String? = nil, recents: [WidgetRecent] = [],
                 runningKey: String? = nil, runningLabel: String? = nil,
-                runningKind: String? = nil, runningStartedAt: String? = nil) {
+                runningKind: String? = nil, runningStartedAt: String? = nil,
+                runningStartedBy: String? = nil) {
         self.serverURL = serverURL
         self.jwt = jwt
         self.recents = recents
@@ -54,6 +57,7 @@ public struct TimerWidgetSnapshot: Codable, Sendable {
         self.runningLabel = runningLabel
         self.runningKind = runningKind
         self.runningStartedAt = runningStartedAt
+        self.runningStartedBy = runningStartedBy
     }
 
     public static func load() -> TimerWidgetSnapshot? {
@@ -247,10 +251,13 @@ public struct TimerActivityAttributes: ActivityAttributes {
     public struct ContentState: Codable, Hashable {
         public var kind: String
         public var label: String
+        /// Which application started the timer; nil = unknown.
+        public var startedBy: String?
 
-        public init(kind: String, label: String) {
+        public init(kind: String, label: String, startedBy: String? = nil) {
             self.kind = kind
             self.label = label
+            self.startedBy = startedBy
         }
     }
 

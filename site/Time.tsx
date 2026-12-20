@@ -41,6 +41,79 @@ export function formatElapsed(ms: number): string {
   return h > 0 ? `${h}:${pad(m)}:${pad(sec)}` : `${m}:${pad(sec)}`
 }
 
+// Which application started/ended a timer, in plain words. Null or
+// missing is unknown (legacy/manual) — shown as such, never guessed.
+export function clientAppLabel(app?: string | null): string {
+  switch (app) {
+    case 'commonplace-web': return 'Commonplace web'
+    case 'commonplace-ios': return 'Commonplace iOS'
+    case 'commonplace-mac': return 'Commonplace Mac'
+    case 'timer-ios': return 'Timer iOS'
+    case 'timer-mac': return 'Timer Mac'
+    case 'widget': return 'widget'
+    case 'shortcut': return 'shortcut'
+    case 'api': return 'API'
+    default: return app ? app : 'unknown app'
+  }
+}
+
+export function formatClockTime(isoOrMs: string | number): string {
+  const d = new Date(isoOrMs)
+  if (Number.isNaN(d.getTime())) return ''
+  return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+}
+
+function formatClockDay(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  const day = d.toLocaleDateString([], { month: 'short', day: 'numeric' })
+  return `${day} ${formatClockTime(iso)}`
+}
+
+// "3:22 PM–4:05 PM · started by API · ended by Commonplace web";
+// unknown parts say so instead of disappearing.
+export function entryProvenanceText(entry: any): string {
+  const parts: string[] = []
+  if (entry.startedAt && entry.endedAt) {
+    parts.push(`${formatClockTime(entry.startedAt)}–${formatClockTime(entry.endedAt)}`)
+  } else if (entry.startedAt) {
+    parts.push(`started ${formatClockTime(entry.startedAt)}`)
+  } else if (entry.endedAt) {
+    parts.push(`ended ${formatClockTime(entry.endedAt)}`)
+  }
+  if (entry.startedAt || entry.startedBy) {
+    parts.push(`started by ${clientAppLabel(entry.startedBy)}`)
+  }
+  if (entry.endedAt || entry.endedBy) {
+    parts.push(`ended by ${clientAppLabel(entry.endedBy)}`)
+  }
+  return parts.join(' · ')
+}
+
+// One audit-trail row: "Dec 20 3:22 PM — started by API (explicit
+// start)" / "… discarded by Commonplace web".
+export function auditEventText(event: any): string {
+  const when = formatClockDay(event.at)
+  const by = clientAppLabel(event.clientApp)
+  const label = event.newTimer?.label || event.oldTimer?.label || ''
+  const subject = label ? ` “${label}”` : ''
+  const trigger =
+    event.trigger && event.trigger !== 'unknown'
+      ? ` (${String(event.trigger).replace(/-/g, ' ')})`
+      : ''
+  switch (event.action) {
+    case 'start': return `${when} — started${subject} by ${by}${trigger}`
+    case 'replace': return `${when} — replaced the running timer with${subject} by ${by}${trigger}`
+    case 'start-duplicate': return `${when} — duplicate start of${subject} by ${by}${trigger} (already running)`
+    case 'start-rejected': return `${when} — start of${subject} by ${by}${trigger} rejected`
+    case 'discard': return `${when} — discarded${subject} by ${by}${trigger}`
+    case 'clear-empty': return `${when} — clear by ${by}${trigger} (nothing was running)`
+    case 'clear-rejected': return `${when} — clear by ${by}${trigger} rejected (a different timer is running)`
+    case 'entry-created': return `${when} — logged an entry by ${by}${trigger}`
+    default: return `${when} — ${event.action} by ${by}${trigger}`
+  }
+}
+
 function shiftDay(date: string, delta: number): string {
   const d = new Date(date + 'T12:00:00')
   d.setDate(d.getDate() + delta)
@@ -151,6 +224,8 @@ function Time(props: any) {
   const [timerHighlight, setTimerHighlight] = useState(0)
   const [timerKind, setTimerKind] = useState('writing')
   const [timerStartedAt, setTimerStartedAt] = useState<number | null>(null)
+  const [timerStartedBy, setTimerStartedBy] = useState<string | null>(null)
+  const [auditEvents, setAuditEvents] = useState<any[]>([])
   const [now, setNow] = useState(Date.now())
   const [manualOpen, setManualOpen] = useState(false)
   const formRef = useRef<HTMLDivElement | null>(null)
@@ -182,6 +257,9 @@ function Time(props: any) {
       setSummary(summaryRes.data.data)
       setDayEntries(entriesRes.data.data)
       setSubjects(subjectsRes.data.data)
+      db.getTimerAudit(30)
+        .then((res: any) => setAuditEvents(res.data.data ?? []))
+        .catch(() => {})
     } catch (e: any) {
       console.error(e)
     } finally {
@@ -218,6 +296,7 @@ function Time(props: any) {
         setTimerKey(t.key)
         setTimerKind(t.kind)
         setTimerStartedAt(t.startedAt)
+        setTimerStartedBy(typeof t.startedBy === 'string' ? t.startedBy : null)
         if (t.label) setTimerLabel(t.label)
       }
     } catch {}
@@ -229,11 +308,12 @@ function Time(props: any) {
           setTimerKey(remote.key)
           setTimerKind(remote.kind)
           setTimerStartedAt(startedAt)
+          setTimerStartedBy(remote.startedBy ?? null)
           if (remote.label) setTimerLabel(remote.label)
           try {
             localStorage.setItem(
               TIMER_STORAGE_KEY,
-              JSON.stringify({ key: remote.key, kind: remote.kind, startedAt, label: remote.label ?? '' })
+              JSON.stringify({ key: remote.key, kind: remote.kind, startedAt, label: remote.label ?? '', startedBy: remote.startedBy ?? null })
             )
           } catch {}
         } else {
@@ -248,6 +328,7 @@ function Time(props: any) {
           setTimerKey('')
           setTimerLabel('')
           setTimerStartedAt(null)
+          setTimerStartedBy(null)
         }
       })
       .catch(() => {})
@@ -390,23 +471,68 @@ function Time(props: any) {
     return () => clearTimeout(t)
   }, [timerQuery, timerOpen, timerKey])
 
-  const startTimerFor = (key: string, kind: string) => {
+  // Only an explicit Start tap starts a timer, and only after the
+  // server confirms nothing is running: local state never authorizes
+  // a start, and a stale page must not overwrite or resurrect one.
+  // Server unreachable = no start.
+  const startTimerFor = async (key: string, kind: string, trigger = 'explicit-start') => {
     if (timerStartedAt !== null || !resolveTimerSubject(key)) return
+    let remote: any
+    try {
+      const res: any = await db.getRunningTimer()
+      remote = res.data?.data?.timer
+    } catch {
+      setError('Could not check the server timer, so nothing was started. Try again when the server is reachable.')
+      return
+    }
+    if (remote && remote.key && Number.isFinite(Date.parse(remote.startedAt))) {
+      // A timer is already running (started elsewhere): show it,
+      // never replace it from a stale page.
+      const startedAt = Date.parse(remote.startedAt)
+      setTimerKey(remote.key)
+      setTimerKind(remote.kind)
+      setTimerStartedAt(startedAt)
+      setTimerStartedBy(remote.startedBy ?? null)
+      if (remote.label) setTimerLabel(remote.label)
+      setError(`A timer is already running (started ${formatClockTime(startedAt)} by ${clientAppLabel(remote.startedBy)}). Stop or discard it first.`)
+      return
+    }
     const startedAt = Date.now()
     setTimerKey(key)
     setTimerKind(kind)
     setTimerStartedAt(startedAt)
+    setTimerStartedBy('commonplace-web')
     setNow(startedAt)
+    setError(null)
     try {
-      localStorage.setItem(TIMER_STORAGE_KEY, JSON.stringify({ key, kind, startedAt }))
+      localStorage.setItem(
+        TIMER_STORAGE_KEY,
+        JSON.stringify({ key, kind, startedAt, startedBy: 'commonplace-web' })
+      )
     } catch {}
     // Share it: every client sees this timer running.
-    db.setRunningTimer({
-      key,
-      kind,
-      label: subjectLabelForKey(key),
-      startedAt: new Date(startedAt).toISOString(),
-    }).catch(() => {})
+    try {
+      await db.setRunningTimer(
+        {
+          key,
+          kind,
+          label: subjectLabelForKey(key),
+          startedAt: new Date(startedAt).toISOString(),
+          startedBy: 'commonplace-web',
+        },
+        trigger
+      )
+    } catch (e: any) {
+      // The server refused (409: another timer won the race) or is
+      // unreachable: the local copy must not pretend to be running.
+      setTimerStartedAt(null)
+      setTimerStartedBy(null)
+      try {
+        localStorage.removeItem(TIMER_STORAGE_KEY)
+      } catch {}
+      setError(e?.response?.data?.message ?? 'Could not start the timer on the server, so nothing is running.')
+    }
+    load(selectedDate)
   }
 
   const startTimer = () => startTimerFor(timerKey, timerKind)
@@ -414,7 +540,7 @@ function Time(props: any) {
   const startAgain = (entry: any) => {
     const { key, label } = subjectKeyFor(entry)
     pickTimerSubject(key, label)
-    startTimerFor(key, entry.kind === 'reading' ? 'reading' : 'writing')
+    startTimerFor(key, entry.kind === 'reading' ? 'reading' : 'writing', 'start-again')
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
@@ -463,21 +589,25 @@ function Time(props: any) {
       date: toLocalDay(new Date(timerStartedAt)),
       startedAt: new Date(timerStartedAt).toISOString(),
       endedAt: new Date().toISOString(),
+      startedBy: timerStartedBy,
+      endedBy: 'commonplace-web',
     }
     if (subject.pileId) body.pile = subject.pileId
     if (subject.workId) body.work = subject.workId
     if (subject.title) body.title = subject.title
     try {
-      await db.createTimeEntry(body)
+      await db.createTimeEntry(body, 'stop')
     } catch (e: any) {
       setError(e?.response?.data?.message ?? 'Could not save that entry.')
       return
     }
+    const stoppedStartedAt = new Date(timerStartedAt).toISOString()
     setTimerStartedAt(null)
+    setTimerStartedBy(null)
     try {
       localStorage.removeItem(TIMER_STORAGE_KEY)
     } catch {}
-    db.clearRunningTimer().catch(() => {})
+    db.clearRunningTimer(stoppedStartedAt, 'stop').catch(() => {})
     load(selectedDate)
   }
 
@@ -487,11 +617,15 @@ function Time(props: any) {
   const discardTimer = () => {
     if (timerStartedAt === null) return
     if (!confirm('Discard this timer without logging any time?')) return
+    const discardedStartedAt = new Date(timerStartedAt).toISOString()
     setTimerStartedAt(null)
+    setTimerStartedBy(null)
     try {
       localStorage.removeItem(TIMER_STORAGE_KEY)
     } catch {}
-    db.clearRunningTimer().catch(() => {})
+    db.clearRunningTimer(discardedStartedAt, 'discard')
+      .catch(() => {})
+      .finally(() => load(selectedDate))
   }
 
   // A sidebar star lands here via /time?subject=...: select it in the
@@ -606,7 +740,7 @@ function Time(props: any) {
     if (editingId) {
       await db.updateRecord(db.types.time, editingId, body)
     } else {
-      await db.createTimeEntry(body)
+      await db.createTimeEntry(body, 'stop')
     }
     resetForm()
     load(selectedDate)
@@ -786,11 +920,32 @@ function Time(props: any) {
           )}
         </div>
         {timerStartedAt !== null ? (
-          <div className="sidebar-muted">Timing {timerKind} — stopping logs it to today, discarding logs nothing.</div>
+          <div className="sidebar-muted">
+            Timing {timerKind} — started {formatClockTime(timerStartedAt)} by{' '}
+            {clientAppLabel(timerStartedBy)}. Stopping logs it to today, discarding logs nothing.
+          </div>
         ) : null}
         {error ? <div className="time-error">{error}</div> : null}
       </div>
 
+      {auditEvents.length ? (
+        <details className="time-manual">
+          <summary className="top-level form-label">Timer history</summary>
+          <ul className="time-entry-list">
+            {auditEvents.map((event: any) => (
+              <li key={event._id} className="time-entry">
+                <span>{auditEventText(event)}</span>
+                {event.oldTimer?.startedAt ? (
+                  <span className="sidebar-muted">
+                    timer started {formatClockDay(event.oldTimer.startedAt)} by{' '}
+                    {clientAppLabel(event.oldTimer.startedBy)}
+                  </span>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
 
       {loading || !summary ? (
         <div className="search-empty-state">Loading…</div>
@@ -863,6 +1018,9 @@ function Time(props: any) {
                           e.title || 'Untitled'
                         )}
                       </span>
+                      {entryProvenanceText(e) ? (
+                        <span className="sidebar-muted">{entryProvenanceText(e)}</span>
+                      ) : null}
                       <span className="time-entry-actions">
                         <PinButton
                           type="time"

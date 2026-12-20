@@ -122,8 +122,20 @@ public final class APIClient: Sendable {
         query.map { URLQueryItem(name: $0.key, value: $0.value) }
     }
 
+    /// This client's provenance identity (which application is
+    /// calling), sent on every request so timer mutations are
+    /// attributable in the audit trail.
+    public static var clientApp: String {
+        #if os(macOS)
+        return clientAppID(bundleID: Bundle.main.bundleIdentifier, isMac: true)
+        #else
+        return clientAppID(bundleID: Bundle.main.bundleIdentifier, isMac: false)
+        #endif
+    }
+
     private func request(path: String, method: String, query: [String: String] = [:],
-                         body: (any Encodable)? = nil) throws -> URLRequest {
+                         body: (any Encodable)? = nil,
+                         headers: [String: String] = [:]) throws -> URLRequest {
         var components = URLComponents(url: baseURL.appendingPathComponent(path),
                                        resolvingAgainstBaseURL: false)!
         if !query.isEmpty { components.queryItems = Self.queryItems(query) }
@@ -133,6 +145,10 @@ public final class APIClient: Sendable {
         var req = URLRequest(url: url)
         req.httpMethod = method
         req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue(Self.clientApp, forHTTPHeaderField: "X-Client-App")
+        for (name, value) in headers {
+            req.setValue(value, forHTTPHeaderField: name)
+        }
         if method != "GET" && method != "HEAD" {
             req.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
         }
@@ -226,18 +242,21 @@ public final class APIClient: Sendable {
 
     private func post<T: Decodable, B: Encodable>(_ path: String, body: B? = nil,
                                                  query: [String: String] = [:],
-                                                 quiet: Bool = false) async throws -> T {
-        try await perform(try request(path: path, method: "POST", query: query, body: body), quiet: quiet)
+                                                 quiet: Bool = false,
+                                                 headers: [String: String] = [:]) async throws -> T {
+        try await perform(try request(path: path, method: "POST", query: query, body: body, headers: headers), quiet: quiet)
     }
 
     private func put<T: Decodable, B: Encodable>(_ path: String, body: B? = nil,
                                                 query: [String: String] = [:],
-                                                quiet: Bool = false) async throws -> T {
-        try await perform(try request(path: path, method: "PUT", query: query, body: body), quiet: quiet)
+                                                quiet: Bool = false,
+                                                headers: [String: String] = [:]) async throws -> T {
+        try await perform(try request(path: path, method: "PUT", query: query, body: body, headers: headers), quiet: quiet)
     }
 
-    private func delete<T: Decodable>(_ path: String) async throws -> T {
-        try await perform(try request(path: path, method: "DELETE"))
+    private func delete<T: Decodable>(_ path: String,
+                                      headers: [String: String] = [:]) async throws -> T {
+        try await perform(try request(path: path, method: "DELETE", headers: headers))
     }
 
     private func deleteEmpty(_ path: String) async throws {
@@ -1277,8 +1296,12 @@ public final class APIClient: Sendable {
         return try await get("time/", query: q)
     }
 
-    public func createTimeEntry(_ body: TimeEntryBody) async throws -> TimeEntry {
-        try await post("time/", body: body)
+    public func createTimeEntry(_ body: TimeEntryBody,
+                                trigger: String = "unknown",
+                                clientApp: String? = nil) async throws -> TimeEntry {
+        var headers = ["X-Timer-Trigger": trigger]
+        if let clientApp { headers["X-Client-App"] = clientApp }
+        return try await post("time/", body: body, headers: headers)
     }
 
     public func timeEntry(id: String) async throws -> TimeEntry {
@@ -1298,12 +1321,38 @@ public final class APIClient: Sendable {
         return res.timer
     }
 
-    public func setRunningTimer(_ timer: RunningTimerState) async throws {
-        let _: RunningTimerResponse = try await put("time/timer", body: timer)
+    /// Start the shared timer. Callers must have just checked the
+    /// server (`timerStartDecision`): local state never authorizes
+    /// a start. The explicit-intent + expected-state headers let
+    /// the server reject a stale overwrite/resurrection with 409.
+    public func setRunningTimer(_ timer: RunningTimerState,
+                                trigger: String = "explicit-start",
+                                clientApp: String? = nil) async throws {
+        var headers = [
+            "X-Timer-Trigger": trigger,
+            "X-Timer-Intent": "explicit-start",
+            "X-Timer-Expected-Started-At": "none",
+        ]
+        if let clientApp { headers["X-Client-App"] = clientApp }
+        let _: RunningTimerResponse = try await put("time/timer", body: timer, headers: headers)
     }
 
-    public func clearRunningTimer() async throws {
-        let _: RunningTimerResponse = try await delete("time/timer")
+    /// Discard/stop-clear the shared timer, naming the exact timer
+    /// meant so a stale discard cannot delete a newer one.
+    public func clearRunningTimer(expectedStartedAt: String? = nil,
+                                  trigger: String = "discard",
+                                  clientApp: String? = nil) async throws {
+        var headers = ["X-Timer-Trigger": trigger]
+        if let expectedStartedAt {
+            headers["X-Timer-Expected-Started-At"] = expectedStartedAt
+        }
+        if let clientApp { headers["X-Client-App"] = clientApp }
+        let _: RunningTimerResponse = try await delete("time/timer", headers: headers)
+    }
+
+    /// The timer audit trail, newest first.
+    public func timerAudit(limit: Int = 30) async throws -> [TimerAuditEntry] {
+        try await get("time/timer-audit", query: ["limit": String(limit)])
     }
 
     public func timeSummary(date: String? = nil) async throws -> TimeSummary {

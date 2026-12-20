@@ -2,7 +2,7 @@ import React from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
-import Time from '../Time'
+import Time, { auditEventText, clientAppLabel, entryProvenanceText } from '../Time'
 
 const getTimeSummary = vi.fn()
 const getTimeEntries = vi.fn()
@@ -11,6 +11,7 @@ const getRunningTimer = vi.fn()
 const setRunningTimer = vi.fn().mockResolvedValue({})
 const clearRunningTimer = vi.fn().mockResolvedValue({})
 const createTimeEntry = vi.fn().mockResolvedValue({})
+const getTimerAudit = vi.fn().mockResolvedValue({ data: { data: [] } })
 const getInfo = vi.fn().mockResolvedValue({ data: { data: { name: 'Piece' } } })
 
 vi.mock('../Database', () => ({
@@ -22,6 +23,7 @@ vi.mock('../Database', () => ({
   clearRunningTimer: (...args: any[]) => clearRunningTimer(...args),
   createTimeEntry: (...args: any[]) => createTimeEntry(...args),
   getInfo: (...args: any[]) => getInfo(...args),
+  getTimerAudit: (...args: any[]) => getTimerAudit(...args),
   getSuggestions: vi.fn().mockResolvedValue({ data: { data: [] } }),
   createRecord: vi.fn(),
   updateRecord: vi.fn(),
@@ -173,5 +175,143 @@ describe('Time timer (#417, #418)', () => {
       minutes: 44,
       date: '2026-12-11',
     })
+  })
+  it('invariant: a stale Start tap checks the server first and never overwrites a running timer', async () => {
+    mockLoad()
+    // Page loads with nothing running; by the time Start is tapped a
+    // timer started elsewhere is running on the server.
+    getRunningTimer
+      .mockResolvedValueOnce({ data: { data: { timer: null } } })
+      .mockResolvedValue({
+        data: {
+          data: {
+            timer: {
+              key: PILE_KEY,
+              kind: 'writing',
+              label: 'Piece',
+              startedAt: new Date(Date.now() - 5 * 60000).toISOString(),
+              startedBy: 'commonplace-ios',
+            },
+          },
+        },
+      })
+    getRecentSubjects.mockResolvedValue({
+      data: { data: [{ key: PILE_KEY, pile: { id: PILE_KEY.slice(5), name: 'Piece' }, kind: 'writing', minutes: 30, lastDate: '2026-12-20' }] },
+    })
+
+    render(
+      <MemoryRouter>
+        <Time setPageTitle={() => {}} />
+      </MemoryRouter>
+    )
+
+    const input = await screen.findByPlaceholderText(/Type a name/)
+    fireEvent.focus(input)
+    fireEvent.click(await screen.findByText('Piece'))
+    fireEvent.click(screen.getByText('Start'))
+    await waitFor(() => {
+      const err = document.querySelector('.time-error')
+      expect(err?.textContent).toMatch(/already running/)
+      expect(err?.textContent).toMatch(/Commonplace iOS/)
+    })
+    expect(setRunningTimer).not.toHaveBeenCalled()
+  })
+
+  it('invariant: server unreachable on Start means no start and no PUT', async () => {
+    mockLoad()
+    getRunningTimer
+      .mockResolvedValueOnce({ data: { data: { timer: null } } })
+      .mockRejectedValue(new Error('offline'))
+    getRecentSubjects.mockResolvedValue({
+      data: { data: [{ key: PILE_KEY, pile: { id: PILE_KEY.slice(5), name: 'Piece' }, kind: 'writing', minutes: 30, lastDate: '2026-12-20' }] },
+    })
+
+    render(
+      <MemoryRouter>
+        <Time setPageTitle={() => {}} />
+      </MemoryRouter>
+    )
+
+    const input = await screen.findByPlaceholderText(/Type a name/)
+    fireEvent.focus(input)
+    fireEvent.click(await screen.findByText('Piece'))
+    fireEvent.click(screen.getByText('Start'))
+    await waitFor(() => {
+      const err = document.querySelector('.time-error')
+      expect(err?.textContent).toMatch(/nothing was started/)
+    })
+    expect(setRunningTimer).not.toHaveBeenCalled()
+    expect(screen.queryByText('Stop')).toBeNull()
+  })
+
+  it('running timer shows when it started and which app started it', async () => {
+    mockLoad()
+    getRunningTimer.mockResolvedValue({
+      data: {
+        data: {
+          timer: {
+            key: PILE_KEY,
+            kind: 'writing',
+            label: 'Piece',
+            startedAt: new Date(Date.now() - 10 * 60000).toISOString(),
+            startedBy: 'api',
+          },
+        },
+      },
+    })
+
+    render(
+      <MemoryRouter>
+        <Time setPageTitle={() => {}} />
+      </MemoryRouter>
+    )
+
+    expect(await screen.findByText(/started .* by API/)).toBeTruthy()
+  })
+})
+
+describe('timer provenance labels', () => {
+  it('names each application; unknown stays unknown', () => {
+    expect(clientAppLabel('commonplace-web')).toBe('Commonplace web')
+    expect(clientAppLabel('timer-mac')).toBe('Timer Mac')
+    expect(clientAppLabel('widget')).toBe('widget')
+    expect(clientAppLabel(null)).toBe('unknown app')
+    expect(clientAppLabel(undefined)).toBe('unknown app')
+  })
+
+  it('entry provenance shows start–end and both apps', () => {
+    const text = entryProvenanceText({
+      startedAt: '2026-12-20T21:22:00.000Z',
+      endedAt: '2026-12-20T22:05:00.000Z',
+      startedBy: 'api',
+      endedBy: 'commonplace-web',
+    })
+    expect(text).toMatch(/started by API/)
+    expect(text).toMatch(/ended by Commonplace web/)
+    expect(entryProvenanceText({})).toBe('')
+    expect(
+      entryProvenanceText({ startedAt: '2026-12-20T21:22:00.000Z', startedBy: null })
+    ).toMatch(/started by unknown app/)
+  })
+
+  it('audit rows read as started/discarded by which app', () => {
+    expect(
+      auditEventText({
+        at: '2026-12-20T19:57:00.000Z',
+        action: 'start',
+        clientApp: 'commonplace-ios',
+        trigger: 'explicit-start',
+        newTimer: { label: 'Piece' },
+      })
+    ).toMatch(/started “Piece” by Commonplace iOS/)
+    expect(
+      auditEventText({
+        at: '2026-12-20T21:22:00.000Z',
+        action: 'discard',
+        clientApp: 'commonplace-web',
+        trigger: 'discard',
+        oldTimer: { label: 'Piece' },
+      })
+    ).toMatch(/discarded “Piece” by Commonplace web/)
   })
 })

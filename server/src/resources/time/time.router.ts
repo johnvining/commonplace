@@ -8,6 +8,7 @@ import {
   reqGetTimeSummary,
   reqImportTimeEntries,
   reqListTimeEntries,
+  reqListTimerAudit,
   reqRecentSubjects,
   reqSetRunningTimer,
   reqUpdateTimeEntry,
@@ -25,6 +26,7 @@ router
   .get(asyncWrapper(reqGetRunningTimer, 200))
   .put(asyncWrapper(reqSetRunningTimer, 200))
   .delete(asyncWrapper(reqClearRunningTimer, 200))
+router.route('/timer-audit').get(asyncWrapper(reqListTimerAudit, 200))
 router.route('/import').post(asyncWrapper(reqImportTimeEntries, 201))
 router
   .route('/')

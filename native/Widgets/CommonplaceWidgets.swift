@@ -42,14 +42,15 @@ struct StartTimerIntent: AppIntent {
               let base = URL(string: snap.serverURL) else {
             return .result()
         }
-        // A tap on a stale widget must not overwrite a timer
-        // already running on the server: ask first, and if one
-        // is running, mirror it into the snapshot instead of
-        // starting over it. Only an answered "nothing running"
-        // (or an unreachable server, where the PUT below will
-        // fail honestly) proceeds to the start.
-        if let existing = await fetchRunningTimer(base: base, jwt: jwt),
-           let running = existing {
+        // Invariant: local/snapshot state never authorizes a
+        // start. A tap on a stale widget must not overwrite a
+        // timer already running on the server, and an unreachable
+        // server means no start at all: only an answered "nothing
+        // running" proceeds to the PUT.
+        guard let existing = await fetchRunningTimer(base: base, jwt: jwt) else {
+            return .result()
+        }
+        if let running = existing {
             applyRunningTimer(running, to: &snap)
             snap.save()
             WidgetCenter.shared.reloadAllTimelines()
@@ -61,9 +62,14 @@ struct StartTimerIntent: AppIntent {
         req.httpMethod = "PUT"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
+        req.setValue("widget", forHTTPHeaderField: "X-Client-App")
+        req.setValue("widget-intent", forHTTPHeaderField: "X-Timer-Trigger")
+        req.setValue("explicit-start", forHTTPHeaderField: "X-Timer-Intent")
+        req.setValue("none", forHTTPHeaderField: "X-Timer-Expected-Started-At")
         req.setValue("jwt=\(jwt)", forHTTPHeaderField: "Cookie")
         req.httpBody = try JSONEncoder().encode(
-            RunningTimerState(key: key, kind: kind, label: label, startedAt: iso))
+            RunningTimerState(key: key, kind: kind, label: label, startedAt: iso,
+                              startedBy: "widget"))
         // Honesty (U12): only show the timer running when the PUT
         // actually landed — a failed start must not paint a
         // false-running widget the server knows nothing about.
@@ -76,6 +82,7 @@ struct StartTimerIntent: AppIntent {
         snap.runningLabel = label
         snap.runningKind = kind
         snap.runningStartedAt = iso
+        snap.runningStartedBy = "widget"
         snap.save()
         WidgetCenter.shared.reloadAllTimelines()
         return .result()
@@ -148,11 +155,13 @@ private func applyRunningTimer(_ running: RunningTimerState?,
         snap.runningKey = running.key
         snap.runningKind = running.kind
         snap.runningStartedAt = running.startedAt
+        snap.runningStartedBy = running.startedBy
     } else {
         snap.runningKey = nil
         snap.runningLabel = nil
         snap.runningKind = nil
         snap.runningStartedAt = nil
+        snap.runningStartedBy = nil
     }
 }
 
@@ -167,10 +176,12 @@ private func refreshTimerSnapshotFromServer() {
         // fields are ours to correct.
         guard var fresh = TimerWidgetSnapshot.load() else { return }
         let before = (fresh.runningKey, fresh.runningLabel,
-                      fresh.runningKind, fresh.runningStartedAt)
+                      fresh.runningKind, fresh.runningStartedAt,
+                      fresh.runningStartedBy)
         applyRunningTimer(answer, to: &fresh)
         let after = (fresh.runningKey, fresh.runningLabel,
-                     fresh.runningKind, fresh.runningStartedAt)
+                     fresh.runningKind, fresh.runningStartedAt,
+                     fresh.runningStartedBy)
         guard before != after else { return }
         fresh.save()
         WidgetCenter.shared.reloadAllTimelines()
@@ -230,8 +241,9 @@ struct TimerWidgetView: View {
                 Spacer(minLength: 0)
                 if family != .systemSmall {
                     HStack {
-                        Text("Started")
+                        Text("Started by \(clientAppLabel(snap.runningStartedBy))")
                             .font(.caption2).foregroundStyle(.secondary)
+                            .lineLimit(1)
                         Spacer()
                         Text(started.formatted(date: .omitted, time: .shortened))
                             .font(.caption2.weight(.medium)).foregroundStyle(.secondary)
@@ -870,6 +882,9 @@ struct TimerLiveActivityWidget: Widget {
                     .font(.system(size: 15, design: .serif).weight(.semibold))
                     .lineLimit(2, reservesSpace: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                Text("Started \(context.attributes.startedAt.formatted(date: .omitted, time: .shortened)) by \(clientAppLabel(context.state.startedBy))")
+                    .font(.caption2).foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
@@ -894,8 +909,9 @@ struct TimerLiveActivityWidget: Widget {
                         .frame(width: 84, alignment: .trailing)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    Text(context.state.kind == "reading" ? "Reading" : "Writing")
+                    Text("\(context.state.kind == "reading" ? "Reading" : "Writing") · started \(context.attributes.startedAt.formatted(date: .omitted, time: .shortened)) by \(clientAppLabel(context.state.startedBy))")
                         .font(.caption).foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
             } compactLeading: {
                 Text("C").font(.custom("Georgia", size: 12).weight(.bold))

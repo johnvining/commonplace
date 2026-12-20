@@ -1621,7 +1621,7 @@ struct CompactTimerStrip: View {
                     }
                 }
                 .buttonStyle(DSButtonStyle(size: .labelOnly))
-                .help("Open the Time section")
+                .help("Started \(at.formatted(date: .omitted, time: .shortened)) by \(clientAppLabel(state.timerStartedBy)) — open the Time section")
                 Spacer()
                 DSButton(title: "Stop") { Task { await state.stopAndLogTimer() } }
             }

@@ -7,7 +7,7 @@ import { setTimerTitle } from './pageTitle'
 // and ticking elapsed. Polls the server timer (shared with iOS/Mac)
 // every 5s; clicking goes to the Time page.
 export default function TopBarTimer() {
-  const [timer, setTimer] = useState<{ key: string; kind: string; label?: string; startedAt: number } | null>(null)
+  const [timer, setTimer] = useState<{ key: string; kind: string; label?: string; startedAt: number; startedBy?: string | null } | null>(null)
   const [resolvedLabel, setResolvedLabel] = useState('')
   const [now, setNow] = useState(() => Date.now())
 
@@ -19,7 +19,7 @@ export default function TopBarTimer() {
           if (!alive) return
           const t = res.data?.data?.timer
           if (t && t.key && Number.isFinite(Date.parse(t.startedAt))) {
-            const next = { key: t.key, kind: t.kind, label: t.label, startedAt: Date.parse(t.startedAt) }
+            const next = { key: t.key, kind: t.kind, label: t.label, startedAt: Date.parse(t.startedAt), startedBy: t.startedBy ?? null }
             // Keep the same object when a poll returns the same
             // timer: a fresh identity every 5s fired the title
             // cleanup below, flashing the page title over the
@@ -29,7 +29,8 @@ export default function TopBarTimer() {
               prev.key === next.key &&
               prev.kind === next.kind &&
               prev.label === next.label &&
-              prev.startedAt === next.startedAt
+              prev.startedAt === next.startedAt &&
+              prev.startedBy === next.startedBy
                 ? prev
                 : next
             )
@@ -108,7 +109,11 @@ export default function TopBarTimer() {
   const label = timer.label || resolvedLabel || timer.key.replace(/^(pile|work|title):/, '')
 
   return (
-    <Link to="/time" className="topbar-timer" title="Open the Time page">
+    <Link
+      to="/time"
+      className="topbar-timer"
+      title={`Started ${new Date(timer.startedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} by ${timer.startedBy ?? 'unknown app'} — open the Time page`}
+    >
       <span className="topbar-timer-kind">{timer.kind === 'reading' ? 'Reading' : 'Writing'}</span>
       <span className="topbar-timer-label">{label}</span>
       <span className="topbar-timer-elapsed">{elapsed}</span>

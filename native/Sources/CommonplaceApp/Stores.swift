@@ -236,6 +236,8 @@ final class TimerStore: ObservableObject {
     @Published var timerSubjectLabel: String?
     @Published var timerKind = "writing"
     @Published var timerStartedAt: Date?
+    /// Which application started the mirrored timer; nil = unknown.
+    @Published var timerStartedBy: String?
     /// Minutes logged today (all kinds), shown next to the timer.
     @Published var todayTotalMinutes: Int = 0
     /// The local day (`yyyy-MM-dd`) `todayTotalMinutes` belongs to
@@ -273,7 +275,8 @@ final class TimerStore: ObservableObject {
     private var localMirror: TimerMirrorState? {
         guard let key = timerSubjectKey, let at = timerStartedAt else { return nil }
         return TimerMirrorState(key: key, label: timerSubjectLabel,
-                                kind: timerKind, startedAt: at)
+                                kind: timerKind, startedAt: at,
+                                startedBy: timerStartedBy)
     }
 
     private func enqueueTimerMutation(_ operation: @escaping @MainActor () async -> Void) {
@@ -292,7 +295,8 @@ final class TimerStore: ObservableObject {
             guard let remote = try await client.runningTimer() else { return .stopped }
             guard let at = parseServerISO8601(remote.startedAt) else { return .unreachable }
             return .running(TimerMirrorState(key: remote.key, label: remote.label,
-                                             kind: remote.kind, startedAt: at))
+                                             kind: remote.kind, startedAt: at,
+                                             startedBy: remote.startedBy))
         } catch {
             return .unreachable
         }
@@ -314,6 +318,7 @@ final class TimerStore: ObservableObject {
             timerSubjectLabel = obj["label"]
             timerKind = kind
             timerStartedAt = date
+            timerStartedBy = obj["startedBy"]
             localStartPushFailed = obj["unpushed"] == "1"
         }
         // #443: midnight (and waking up the next day, which can
@@ -340,6 +345,7 @@ final class TimerStore: ObservableObject {
         timerSubjectKey = nil
         timerSubjectLabel = nil
         timerStartedAt = nil
+        timerStartedBy = nil
         todayTotalMinutes = 0
         todayTotalDay = nil
         UserDefaults.standard.removeObject(forKey: "time_timer_v1")
@@ -350,6 +356,7 @@ final class TimerStore: ObservableObject {
         let s = formatServerISO8601(at)
         var obj = ["key": key, "kind": timerKind, "startedAt": s]
         if let label = timerSubjectLabel { obj["label"] = label }
+        if let timerStartedBy { obj["startedBy"] = timerStartedBy }
         if localStartPushFailed { obj["unpushed"] = "1" }
         if let data = try? JSONEncoder().encode(obj) {
             UserDefaults.standard.set(data, forKey: "time_timer_v1")
@@ -367,7 +374,7 @@ final class TimerStore: ObservableObject {
     /// never enters the entry title (web sends only the recent's
     /// own title).
     @discardableResult
-    func stopAndLogTimer() async -> String? {
+    func stopAndLogTimer(source: String? = nil) async -> String? {
         guard let key = timerSubjectKey, let at = timerStartedAt,
               let mirror = localMirror else { return nil }
         // Phantom-stop guard: a mirror the server no longer
@@ -427,14 +434,16 @@ final class TimerStore: ObservableObject {
         // minutes into the new day's total.
         let body = TimeEntryBody(title: subject.title, pile: subject.pileId, work: subject.workId,
                                  kind: timerKind, minutes: elapsedMinutes, date: localDayString(at),
-                                 startedAt: formatServerISO8601(at), endedAt: formatServerISO8601(Date()))
+                                 startedAt: formatServerISO8601(at), endedAt: formatServerISO8601(Date()),
+                                 startedBy: timerStartedBy,
+                                 endedBy: source ?? APIClient.clientApp)
         do {
-            _ = try await client.createTimeEntry(body)
+            _ = try await client.createTimeEntry(body, trigger: "stop", clientApp: source)
         } catch {
             if isCancellation(error) { return nil }
             return timerStopFailed(serverMessage(error) ?? "Could not save that entry.")
         }
-        clearTimer()
+        clearTimer(trigger: "stop", source: source)
         await refreshTodayTotal()
         return nil
     }
@@ -457,18 +466,22 @@ final class TimerStore: ObservableObject {
         }
     }
 
-    func clearTimer(clearServer: Bool = true) {
+    func clearTimer(clearServer: Bool = true, trigger: String = "discard",
+                    source: String? = nil) {
         let discarded = localMirror
         timerSubjectKey = nil
         timerSubjectLabel = nil
         timerStartedAt = nil
+        timerStartedBy = nil
         localStartPushFailed = false
         UserDefaults.standard.removeObject(forKey: "time_timer_v1")
         if clearServer {
             let client = self.client
             enqueueTimerMutation { [weak self] in
                 do {
-                    try await client.clearRunningTimer()
+                    try await client.clearRunningTimer(
+                        expectedStartedAt: discarded.map { formatServerISO8601($0.startedAt) },
+                        trigger: trigger, clientApp: source)
                     if self?.pendingClear == discarded { self?.pendingClear = nil }
                 } catch {
                     // Remember the discard so the next sync
@@ -485,34 +498,83 @@ final class TimerStore: ObservableObject {
     /// Start refuses while a timer is running (web `startTimerFor`
     /// guards on `timerStartedAt !== null`); switching subjects
     /// stops-and-logs first (menu-bar recents do exactly that).
-    func startTimer(key: String, kind: String, label: String? = nil) {
+    ///
+    /// Invariant: only this explicit start action may start a
+    /// timer, and only after the server confirms nothing is
+    /// running (`timerStartDecision`). A stale screen adopts the
+    /// running timer instead of overwriting it; an unreachable
+    /// server means no start and no PUT. The mirror is optimistic
+    /// for responsiveness and rolled back if the server check or
+    /// the PUT refuses.
+    func startTimer(key: String, kind: String, label: String? = nil,
+                    trigger: String = "explicit-start", source: String? = nil) {
         guard timerStartedAt == nil else { return }
+        let startedBy = source ?? APIClient.clientApp
         timerSubjectKey = key
         timerSubjectLabel = label
         timerKind = kind
         timerStartedAt = Date()
+        timerStartedBy = startedBy
         localStartPushFailed = false
         persistTimer()
         let started = timerStartedAt!
-        let iso = formatServerISO8601(started)
         let client = self.client
         enqueueTimerMutation { [weak self] in
-            do {
-                try await client.setRunningTimer(
-                    RunningTimerState(key: key, kind: kind, label: label, startedAt: iso))
-                if self?.timerStartedAt == started, self?.localStartPushFailed == true {
-                    self?.localStartPushFailed = false
-                    self?.persistTimer()
+            guard let self else { return }
+            switch timerStartDecision(server: await self.fetchServerTimerAnswer()) {
+            case .adoptRunning(let remote):
+                // Already running elsewhere: adopt it, never PUT
+                // over it from this stale screen.
+                self.timerSubjectKey = remote.key
+                self.timerSubjectLabel = remote.label
+                self.timerKind = remote.kind
+                self.timerStartedAt = remote.startedAt
+                self.timerStartedBy = remote.startedBy
+                self.persistTimer()
+                self.onSnapshotNeeded?()
+                self.syncLiveActivity()
+                self.showErrorToast?(
+                    "A timer is already running (started by \(clientAppLabel(remote.startedBy))). Stop or discard it first.")
+            case .doNotStart:
+                // Server unreachable: no start, no PUT, no Live
+                // Activity from a local copy.
+                if self.timerStartedAt == started {
+                    self.clearTimer(clearServer: false)
+                    self.showErrorToast?(
+                        "Could not check the server timer, so nothing was started.")
                 }
-            } catch {
-                if self?.timerStartedAt == started {
-                    self?.localStartPushFailed = true
-                    self?.persistTimer()
+            case .mayStart:
+                do {
+                    try await client.setRunningTimer(
+                        RunningTimerState(key: key, kind: kind, label: label,
+                                          startedAt: formatServerISO8601(started),
+                                          startedBy: startedBy),
+                        trigger: trigger, clientApp: source)
+                    self.onSnapshotNeeded?()
+                    self.syncLiveActivity()
+                } catch {
+                    // Refused (409: another timer won) or unreachable:
+                    // the local copy must not pretend to be running.
+                    // Adopt the server's truth directly (not via
+                    // syncRunningTimer, which awaits this mutation).
+                    if case .running(let remote) = await self.fetchServerTimerAnswer() {
+                        self.timerSubjectKey = remote.key
+                        self.timerSubjectLabel = remote.label
+                        self.timerKind = remote.kind
+                        self.timerStartedAt = remote.startedAt
+                        self.timerStartedBy = remote.startedBy
+                        self.persistTimer()
+                        self.onSnapshotNeeded?()
+                        self.syncLiveActivity()
+                    } else if self.timerStartedAt == started {
+                        self.clearTimer(clearServer: false)
+                    }
                 }
             }
         }
-        onSnapshotNeeded?()
-        syncLiveActivity()
+        // No widget/Live Activity publish until the server confirms
+        // the start: a local copy alone must not paint a running
+        // timer anywhere.
     }
 
     private var timerPollTask: Task<Void, Never>?
@@ -566,7 +628,9 @@ final class TimerStore: ObservableObject {
             switch answer {
             case .running(let remote) where remote.isSameTimer(as: pendingClear):
                 do {
-                    try await client.clearRunningTimer()
+                    try await client.clearRunningTimer(
+                        expectedStartedAt: formatServerISO8601(pendingClear.startedAt),
+                        trigger: "discard-retry")
                     self.pendingClear = nil
                 } catch {
                     // Still pending; the next sync retries.
@@ -594,30 +658,18 @@ final class TimerStore: ObservableObject {
             timerSubjectLabel = remote.label
             timerKind = remote.kind
             timerStartedAt = remote.startedAt
+            timerStartedBy = remote.startedBy
             localStartPushFailed = false
             persistTimer()
             onSnapshotNeeded?()
             syncLiveActivity()
             return (true, true)
         case .clearLocal:
-            // Our own start whose push never landed is not a
-            // stale mirror: retry the push with its original
-            // start time instead of dropping the minutes.
-            if localStartPushFailed, let mirror = localMirror {
-                do {
-                    try await client.setRunningTimer(RunningTimerState(
-                        key: mirror.key, kind: mirror.kind, label: mirror.label,
-                        startedAt: formatServerISO8601(mirror.startedAt)))
-                    localStartPushFailed = false
-                    persistTimer()
-                } catch {
-                    // Still unpushed; the next sync retries.
-                }
-                return (false, true)
-            }
             // Server has no timer: the local copy is a stale
-            // mirror of one stopped or discarded elsewhere.
-            // Drop it (#417); never push it back up.
+            // mirror of one stopped or discarded elsewhere (or an
+            // old unpushed start). Invariant: local state never
+            // authorizes a start — drop it (#417), never PUT it
+            // back up.
             clearTimer(clearServer: false)
             return (true, true)
         case .keepLocal:
@@ -663,6 +715,7 @@ final class TimerStore: ObservableObject {
         guard #available(iOS 16.2, *) else { return }
         let startedAt = timerStartedAt
         let kind = timerKind
+        let startedBy = timerStartedBy
         var label = ""
         if startedAt != nil {
             label = timerSubjectLabel
@@ -671,7 +724,8 @@ final class TimerStore: ObservableObject {
         }
         liveActivitySyncTask?.cancel()
         liveActivitySyncTask = Task {
-            await reconcileLiveActivity(startedAt: startedAt, kind: kind, label: label)
+            await reconcileLiveActivity(startedAt: startedAt, kind: kind, label: label,
+                                        startedBy: startedBy)
             if !Task.isCancelled { liveActivitySyncTask = nil }
         }
     }
@@ -688,7 +742,8 @@ final class TimerStore: ObservableObject {
         }
     }
 
-    private func reconcileLiveActivity(startedAt: Date?, kind: String, label: String) async {
+    private func reconcileLiveActivity(startedAt: Date?, kind: String, label: String,
+                                       startedBy: String?) async {
         guard #available(iOS 16.2, *) else { return }
         guard liveActivityStillWants(startedAt) else { return }
         if startedAt != nil && !ActivityAuthorizationInfo().areActivitiesEnabled {
@@ -701,7 +756,8 @@ final class TimerStore: ObservableObject {
             // (#418), so past that the activity can only be a
             // phantom or an unloggable timer, never a live one
             // the user can still stop-and-log as one entry.
-            let state = TimerActivityAttributes.ContentState(kind: kind, label: label)
+            let state = TimerActivityAttributes.ContentState(kind: kind, label: label,
+                                                             startedBy: startedBy)
             if let existing = activities.first(where: {
                 timerActivityStartMatches($0.attributes.startedAt, startedAt)
             }) {

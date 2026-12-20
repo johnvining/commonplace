@@ -26,6 +26,7 @@ struct TimeView: View {
     @State private var kind = "writing"
     @State private var day = localDayString()
     @State private var entries: [TimeEntry] = []
+    @State private var auditEvents: [TimerAuditEntry] = []
     @State private var summary: TimeSummary?
     @State private var isLoading = true
     @State private var error: String?
@@ -89,6 +90,7 @@ struct TimeView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: DS.Space.xl) {
                     timerCard.id("timer-card")
+                    if !auditEvents.isEmpty { auditCard }
                     if isLoading || summary == nil {
                         Text("Loading…")
                             .font(DS.ui(DS.FontSize.md))
@@ -160,8 +162,8 @@ struct TimeView: View {
                 }
             }
             if pickingSubject { subjectPanel }
-            if state.timerIsRunning {
-                Text("Timing \(state.timerKind) — stopping logs it to today.")
+            if state.timerIsRunning, let at = state.timerStartedAt {
+                Text("Timing \(state.timerKind) — started \(at.formatted(date: .omitted, time: .shortened)) by \(clientAppLabel(state.timerStartedBy)). Stopping logs it to today.")
                     .font(DS.ui(DS.FontSize.sm))
                     .foregroundStyle(DS.muted)
             }
@@ -497,7 +499,7 @@ struct TimeView: View {
         let subject = timeSubjectKey(for: e)
         selectSubject(key: subject.key, label: subject.label)
         state.startTimer(key: subject.key, kind: e.kind == "reading" ? "reading" : "writing",
-                         label: subject.label)
+                         label: subject.label, trigger: "start-again")
         scrollTarget = "timer-card"
     }
 
@@ -514,6 +516,54 @@ struct TimeView: View {
             } catch {
                 await MainActor.run { self.error = "Delete failed: \(describe(error))" }
             }
+        }
+    }
+
+    // MARK: - Timer history (audit trail)
+
+    /// Every start/stop/discard/rejection with which application
+    /// did it — the diagnostic trail for a timer that appears,
+    /// vanishes, or restarts unexpectedly.
+    private var auditCard: some View {
+        VStack(alignment: .leading, spacing: DS.Space.sm) {
+            DSLabel(text: "Timer history")
+            ForEach(auditEvents, id: \.auditStableId) { event in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(auditEventText(event))
+                        .font(DS.ui(DS.FontSize.sm))
+                        .foregroundStyle(DS.ink)
+                    if let old = event.oldTimer,
+                       let at = parseServerISO8601(old.startedAt) {
+                        Text("timer started \(at.formatted(date: .abbreviated, time: .shortened)) by \(clientAppLabel(old.startedBy))")
+                            .font(DS.ui(DS.FontSize.sm))
+                            .foregroundStyle(DS.muted)
+                    }
+                }
+            }
+        }
+        .timeCard()
+    }
+
+    private func auditEventText(_ event: TimerAuditEntry) -> String {
+        let when = event.at.map {
+            $0.formatted(date: .abbreviated, time: .shortened)
+        } ?? ""
+        let by = clientAppLabel(event.clientApp)
+        let label = event.newTimer?.label ?? event.oldTimer?.label ?? ""
+        let subject = label.isEmpty ? "" : " “\(label)”"
+        let trigger = (event.trigger == nil || event.trigger == "unknown")
+            ? ""
+            : " (\(event.trigger!.replacingOccurrences(of: "-", with: " ")))"
+        switch event.action {
+        case "start": return "\(when) — started\(subject) by \(by)\(trigger)"
+        case "replace": return "\(when) — replaced the running timer with\(subject) by \(by)\(trigger)"
+        case "start-duplicate": return "\(when) — duplicate start of\(subject) by \(by)\(trigger) (already running)"
+        case "start-rejected": return "\(when) — start of\(subject) by \(by)\(trigger) rejected"
+        case "discard": return "\(when) — discarded\(subject) by \(by)\(trigger)"
+        case "clear-empty": return "\(when) — clear by \(by)\(trigger) (nothing was running)"
+        case "clear-rejected": return "\(when) — clear by \(by)\(trigger) rejected (a different timer is running)"
+        case "entry-created": return "\(when) — logged an entry by \(by)\(trigger)"
+        default: return "\(when) — \(event.action ?? "event") by \(by)\(trigger)"
         }
     }
 
@@ -907,7 +957,9 @@ struct TimeView: View {
                 async let e = state.client.listTimeEntries(from: forDay, to: forDay)
                 async let s = state.client.timeSummary(date: forDay)
                 async let r = state.client.recentSubjects(limit: 20)
+                async let a = try? state.client.timerAudit(limit: 30)
                 let (entriesResult, summaryResult, recentsResult) = try await (e, s, r)
+                let auditResult = await a
                 if Task.isCancelled { return }
                 await MainActor.run {
                     subjects = recentsResult
@@ -918,6 +970,7 @@ struct TimeView: View {
                         entries = entriesResult
                         summary = summaryResult
                     }
+                    if let auditResult { auditEvents = auditResult }
                     isLoading = false
                     applyPreselectIfNeeded()
                 }
@@ -1021,6 +1074,14 @@ private extension View {
     }
 }
 
+private extension TimerAuditEntry {
+    var auditStableId: String {
+        _id ?? [action, clientApp, trigger,
+                at.map { String($0.timeIntervalSince1970) }]
+            .compactMap { $0 }.joined(separator: "|")
+    }
+}
+
 private extension TimeEntry {
     /// Stable across renders (no fresh UUID per evaluation).
     var stableId: String {
@@ -1119,8 +1180,39 @@ private struct TimeEntryRowView: View {
         }
     }
 
+    private var provenanceText: String {
+        var parts: [String] = []
+        if let start = entry.startedAt, let end = entry.endedAt {
+            parts.append("\(start.formatted(date: .omitted, time: .shortened))–\(end.formatted(date: .omitted, time: .shortened))")
+        } else if let start = entry.startedAt {
+            parts.append("started \(start.formatted(date: .omitted, time: .shortened))")
+        } else if let end = entry.endedAt {
+            parts.append("ended \(end.formatted(date: .omitted, time: .shortened))")
+        }
+        if entry.startedAt != nil || entry.startedBy != nil {
+            parts.append("started by \(clientAppLabel(entry.startedBy))")
+        }
+        if entry.endedAt != nil || entry.endedBy != nil {
+            parts.append("ended by \(clientAppLabel(entry.endedBy))")
+        }
+        return parts.joined(separator: " · ")
+    }
+
     @ViewBuilder
     private var subjectLine: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            subjectTitle
+            if !provenanceText.isEmpty {
+                Text(provenanceText)
+                    .font(DS.ui(DS.FontSize.sm))
+                    .foregroundStyle(DS.muted)
+                    .lineLimit(1)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var subjectTitle: some View {
         if let pile = entry.pile {
             HStack(spacing: DS.Space.xs) {
                 Button { router.navigate(to: .pile(id: pile.id)) } label: {

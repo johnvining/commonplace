@@ -569,9 +569,13 @@ export async function createTimeEntry(body: {
   date?: string
   startedAt?: string
   endedAt?: string
+  startedBy?: string | null
+  endedBy?: string | null
   notes?: string
-}) {
-  return axios.post(url_api + 'time/', body)
+}, trigger = 'unknown') {
+  return axios.post(url_api + 'time/', body, {
+    headers: { 'X-Client-App': 'commonplace-web', 'X-Timer-Trigger': trigger },
+  })
 }
 
 export async function getTimeEntry(id: string) {
@@ -584,12 +588,36 @@ export async function getRunningTimer() {
   return axios.get(url_api + 'time/timer')
 }
 
-export async function setRunningTimer(timer: { key: string; kind: string; label?: string; startedAt: string }) {
-  return axios.put(url_api + 'time/timer', timer)
+export async function setRunningTimer(
+  timer: { key: string; kind: string; label?: string; startedAt: string; startedBy?: string },
+  trigger = 'explicit-start'
+) {
+  // Explicit intent + expected state: the server rejects a start
+  // that would silently replace or resurrect a timer (local state
+  // never authorizes a start).
+  return axios.put(
+    url_api + 'time/timer',
+    { ...timer, intent: 'explicit-start', expectedStartedAt: null },
+    { headers: { 'X-Client-App': 'commonplace-web', 'X-Timer-Trigger': trigger } }
+  )
 }
 
-export async function clearRunningTimer() {
-  return axios.delete(url_api + 'time/timer')
+export async function clearRunningTimer(expectedStartedAt?: string, trigger = 'discard') {
+  return axios.delete(url_api + 'time/timer', {
+    headers: {
+      'X-Client-App': 'commonplace-web',
+      'X-Timer-Trigger': trigger,
+      ...(expectedStartedAt
+        ? { 'X-Timer-Expected-Started-At': expectedStartedAt }
+        : {}),
+    },
+  })
+}
+
+// The timer audit trail: every start/stop/discard/rejection with
+// which application did it, newest first.
+export async function getTimerAudit(limit = 30) {
+  return axios.get(url_api + 'time/timer-audit', { params: { limit } })
 }
 
 // Read later: saved articles (the Instapaper-style queue at /articles).

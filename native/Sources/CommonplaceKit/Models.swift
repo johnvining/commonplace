@@ -664,6 +664,10 @@ public struct TimeEntry: Codable, Sendable {
     public var work: PopulatedRef?
     public var startedAt: Date?
     public var endedAt: Date?
+    /// Which application started/ended the session; nil = unknown
+    /// (legacy or manual entry), never guessed.
+    public var startedBy: String?
+    public var endedBy: String?
     public var kind: String?
     public var minutes: Int?
     public var date: Date?
@@ -687,12 +691,15 @@ public struct TimeEntryBody: Codable, Sendable {
     public var date: String?
     public var startedAt: String?
     public var endedAt: String?
+    public var startedBy: String?
+    public var endedBy: String?
     public var notes: String?
 
     public init(title: String? = nil, pile: String? = nil, work: String? = nil, pileIsNull: Bool = false,
                 titleIsNull: Bool = false, workIsNull: Bool = false,
                 kind: String? = nil, minutes: Int? = nil, date: String? = nil,
                 startedAt: String? = nil, endedAt: String? = nil,
+                startedBy: String? = nil, endedBy: String? = nil,
                 notes: String? = nil) {
         self.title = title
         self.pile = pile
@@ -705,11 +712,13 @@ public struct TimeEntryBody: Codable, Sendable {
         self.date = date
         self.startedAt = startedAt
         self.endedAt = endedAt
+        self.startedBy = startedBy
+        self.endedBy = endedBy
         self.notes = notes
     }
 
     enum CodingKeys: String, CodingKey {
-        case title, pile, work, kind, minutes, date, startedAt, endedAt, notes
+        case title, pile, work, kind, minutes, date, startedAt, endedAt, startedBy, endedBy, notes
     }
 
     public init(from decoder: Decoder) throws {
@@ -721,6 +730,8 @@ public struct TimeEntryBody: Codable, Sendable {
         date = try c.decodeIfPresent(String.self, forKey: .date)
         startedAt = try c.decodeIfPresent(String.self, forKey: .startedAt)
         endedAt = try c.decodeIfPresent(String.self, forKey: .endedAt)
+        startedBy = try c.decodeIfPresent(String.self, forKey: .startedBy)
+        endedBy = try c.decodeIfPresent(String.self, forKey: .endedBy)
         notes = try c.decodeIfPresent(String.self, forKey: .notes)
         if let p = try? c.decodeIfPresent(String.self, forKey: .pile) {
             pile = p
@@ -754,6 +765,8 @@ public struct TimeEntryBody: Codable, Sendable {
         try c.encodeIfPresent(date, forKey: .date)
         try c.encodeIfPresent(startedAt, forKey: .startedAt)
         try c.encodeIfPresent(endedAt, forKey: .endedAt)
+        try c.encodeIfPresent(startedBy, forKey: .startedBy)
+        try c.encodeIfPresent(endedBy, forKey: .endedBy)
         try c.encodeIfPresent(notes, forKey: .notes)
     }
 }
@@ -835,13 +848,32 @@ public struct RunningTimerState: Codable, Sendable {
     public var kind: String
     public var label: String?
     public var startedAt: String
+    /// Which application started this timer; nil = unknown.
+    public var startedBy: String?
 
-    public init(key: String, kind: String, label: String? = nil, startedAt: String) {
+    public init(key: String, kind: String, label: String? = nil, startedAt: String,
+                startedBy: String? = nil) {
         self.key = key
         self.kind = kind
         self.label = label
         self.startedAt = startedAt
+        self.startedBy = startedBy
     }
+}
+
+/// One row of the timer audit trail (`GET time/timer-audit`): every
+/// start/replace/discard/rejection/entry with the application and
+/// trigger that did it, so a weird restart is attributable.
+public struct TimerAuditEntry: Codable, Sendable {
+    public var _id: String?
+    public var at: Date?
+    public var action: String?
+    public var clientApp: String?
+    public var trigger: String?
+    public var oldTimer: RunningTimerState?
+    public var newTimer: RunningTimerState?
+    public var entryId: String?
+    public var reason: String?
 }
 
 public struct RunningTimerResponse: Codable, Sendable {
