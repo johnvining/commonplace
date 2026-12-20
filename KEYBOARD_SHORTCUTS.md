@@ -29,7 +29,8 @@ Ctrl chords, and registered Cmd chords (Cmd+K) still work there.
 | `Ctrl+E` | Edit item | commonplace, todo |
 | `p` | Edit piles / project assignment — ruled 2026-12-12: plain key edits assignment, ctrl jumps | commonplace, todo |
 | `Ctrl+T` | Edit ideas / zones — ideas / zones; browser-reserved on web, plain-key alt required | commonplace, todo |
-| `Ctrl+L` | Edit links — chord TBD under plain-edit/ctrl-jump ruling; ctrl+l becomes jump-to-tag in todo | commonplace |
+| `Ctrl+L` | Edit links — native chord; web uses ctrl+shift+l (ctrl+l is browser/global-capture reserved) | commonplace-mac |
+| `Ctrl+Shift+L` | Edit links — web chord; native uses ctrl+l | commonplace-web |
 | `Ctrl+S` | Star, or suggest a title while editing | commonplace |
 | `Ctrl+P` | Jump to assigned pile / project — jump to assigned pile/project | commonplace, todo |
 | `m` | Show more — app-scoped keeper: show-more (Todo m is mark-missed) | commonplace-web |

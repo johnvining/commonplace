@@ -271,11 +271,20 @@
   },
   {
    "apps": [
-    "commonplace"
+    "commonplace-mac"
    ],
    "chord": "ctrl+l",
    "concept": "item.link",
-   "note": "chord TBD under plain-edit/ctrl-jump ruling; ctrl+l becomes jump-to-tag in todo",
+   "note": "native chord; web uses ctrl+shift+l (ctrl+l is browser/global-capture reserved)",
+   "scope": "selected"
+  },
+  {
+   "apps": [
+    "commonplace-web"
+   ],
+   "chord": "ctrl+shift+l",
+   "concept": "item.link",
+   "note": "web chord; native uses ctrl+l",
    "scope": "selected"
   },
   {
@@ -584,7 +593,7 @@
    ],
    "chord": "left",
    "concept": "image.prev",
-   "display": "\u2190",
+   "display": "←",
    "scope": "selected"
   },
   {
@@ -593,7 +602,7 @@
    ],
    "chord": "right",
    "concept": "image.next",
-   "display": "\u2192",
+   "display": "→",
    "scope": "selected"
   },
   {

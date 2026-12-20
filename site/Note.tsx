@@ -1445,7 +1445,7 @@ class Note extends React.Component<any, any> {
                   <NoteButton
                     icon={link}
                     label="Links"
-                    shortcut="Ctrl+L"
+                    shortcut="Ctrl+Shift+L"
                     tabbable={selected}
                     onClick={() => {
                       this.props.setNoteMode(

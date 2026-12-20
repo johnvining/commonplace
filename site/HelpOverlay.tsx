@@ -1,43 +1,172 @@
 import * as constants from './constants'
+import registryJson from '../shortcuts.json'
 
-// Help overlay component that displays context-sensitive keyboard shortcuts
-// Triggered by Ctrl+H globally
+// Help overlay: context-sensitive keyboard shortcuts, rendered
+// from the canonical registry (shortcuts.json at the repo root,
+// #455). Chords, scopes, and which bindings exist on the web
+// surface come from the registry; this file only supplies the
+// human label per concept and which registry scopes each
+// context shows. A binding not in the registry does not appear
+// here. The one exception is the Search Bar section: Enter /
+// Backspace / Escape inside that field are field keys, not
+// registered bindings.
+
+interface Binding {
+  apps: string[]
+  chord: string
+  concept: string
+  display?: string
+  scope: string
+}
+
+const registry = registryJson as unknown as { bindings: Binding[] }
+const webBindings = registry.bindings.filter(
+  (b) => b.apps.includes('commonplace') || b.apps.includes('commonplace-web')
+)
+
+// Human label per concept. Scope-specific overrides live in
+// LABEL_OVERRIDES keyed by `${scope}|${concept}`.
+const LABELS: Record<string, string> = {
+  'quickbar.toggle': 'Search',
+  'quickbar.open': 'Search',
+  'help.toggle': 'Toggle this help',
+  'nav.home': 'Home',
+  'item.create': 'Create a note',
+  'theme.cycle': 'Day / night / system',
+  'view.full': 'Full view',
+  'view.slim': 'Slim view',
+  'view.grid': 'Grid view',
+  'view.tile': 'Tile view',
+  escape: 'Escape / close',
+  'search.quick': 'Quick search',
+  'list.next': 'Next note',
+  'list.prev': 'Previous note',
+  'item.open': 'Select note (again: open it)',
+  'item.edit': 'Edit note',
+  'item.openPage': 'Open selected note',
+  'select.toggle': 'Select focused note',
+  'select.all': 'Select all / none',
+  'item.delete': 'Delete (asks first)',
+  'item.copy': 'Copy as list',
+  'page.prev': 'Previous page',
+  'page.next': 'Next page',
+  'assign.container': 'Edit piles',
+  'assign.tags': 'Edit ideas',
+  'assign.work': 'Add work',
+  'assign.author': 'Add author',
+  'item.link': 'Add link',
+  'item.starOrSuggest': 'Star / unstar',
+  'edit.save': 'Save changes',
+  'item.createInContext': 'Create new note',
+  'jump.container': 'Jump to first pile',
+  'review.fast': 'See again fast',
+  'review.med': 'See again medium',
+  'review.slow': 'See again slow',
+  'review.next': 'Next card (no rating)',
+  'review.prev': 'Previous card',
+  'review.dealAgain': 'Deal again (deck done)',
+  'entity.viewNotes': 'View notes / all',
+  'entity.narrow': 'Narrow (filter)',
+  'entity.read': 'Read (work)',
+  'entity.import': 'Import (work)',
+  'entity.back': 'Back to author',
+  'image.upload': 'Upload images',
+  'item.ocr': 'Run OCR',
+  'edit.format': 'Format text',
+  'image.besideText': 'Image beside text (Esc closes)',
+  'image.prev': 'Previous image',
+  'image.next': 'Next image',
+  'edit.toggleFields': 'Fewer / all fields',
+  'item.showMore': 'Show more',
+  'image.zoom': 'Zoom open image',
+}
+
+const LABEL_OVERRIDES: Record<string, string> = {
+  'entity_page|item.edit': 'Edit details',
+  'entity_page|assign.tags': 'Edit ideas (work)',
+  'entity_page|image.upload': 'Upload images (work)',
+  'list|item.ocr': 'OCR selected',
+  'edit|item.starOrSuggest': 'Suggest title (AI)',
+  'selected|item.copy': 'Copy nick',
+  'selected|item.delete': 'Delete note',
+}
+
+function displayChord(b: Binding): string {
+  if (b.display) return b.display
+  const special: Record<string, string> = { escape: 'Escape', return: 'Enter' }
+  if (special[b.chord]) return special[b.chord]
+  return b.chord
+    .split('+')
+    .map((p) =>
+      p === 'ctrl' ? 'Ctrl'
+        : p === 'cmd' ? 'Cmd'
+          : p === 'shift' ? 'Shift'
+            : p === 'alt' ? 'Alt'
+              : p.length === 1 ? p.toUpperCase()
+                : p
+    )
+    .join('+')
+    .replace(/^([A-Z])$/, (s) => s.toLowerCase())
+}
+
+interface ShortcutRow {
+  key: string
+  action: string
+}
+
+// Rows for one registry scope, grouped by concept (aliases of
+// one concept share a row). Maintenance bindings stay unlisted
+// and form submit is labeled on its buttons, not here.
+function rowsForScope(scope: string, onlyConcepts?: string[]): ShortcutRow[] {
+  const byConcept = new Map<string, Binding[]>()
+  for (const b of webBindings) {
+    if (b.scope !== scope) continue
+    if (b.concept.startsWith('maintenance.') || b.concept === 'form.submit') continue
+    if (onlyConcepts && !onlyConcepts.includes(b.concept)) continue
+    const group = byConcept.get(b.concept) ?? []
+    group.push(b)
+    byConcept.set(b.concept, group)
+  }
+  return [...byConcept.entries()].map(([concept, group]) => ({
+    key: group.map(displayChord).join(' or '),
+    action: LABEL_OVERRIDES[`${scope}|${concept}`] ?? LABELS[concept] ?? concept,
+  }))
+}
+
+// One concept's row from whichever scope registers it, for
+// contexts that surface a binding outside its home scope.
+function rowForConcept(concept: string, labelScope: string): ShortcutRow[] {
+  const group = webBindings.filter((b) => b.concept === concept)
+  if (!group.length) return []
+  // Prefer the chords registered for the label scope's context:
+  // entity rows show the selected-scope chord, not the plain
+  // list key, when both exist.
+  const preferred = group.filter((b) => b.scope === 'selected')
+  const shown = labelScope === 'entity_page' && preferred.length ? preferred : group
+  return [{
+    key: shown.map(displayChord).join(' or '),
+    action: LABEL_OVERRIDES[`${labelScope}|${concept}`] ?? LABELS[concept] ?? concept,
+  }]
+}
 
 function HelpOverlay({ isVisible, onClose, currentContext }: any) {
   if (!isVisible) return null
 
   interface ShortcutSection {
     title: string
-    shortcuts: { key: string; action: string }[]
+    shortcuts: ShortcutRow[]
   }
 
-  // Determine which shortcuts to show based on context
-  const getContextualShortcuts = () => {
+  const getContextualShortcuts = (): ShortcutSection[] => {
     const activeScopes: Set<string> = currentContext.activeScopes instanceof Set
       ? currentContext.activeScopes
       : new Set(currentContext.activeScopes || [])
     const hasScope = (scope: string) => activeScopes.has(scope)
     const sections: ShortcutSection[] = []
 
-    // Always show global shortcuts
-    sections.push({
-      title: 'Global',
-      shortcuts: [
-        { key: '/ or Ctrl+O', action: 'Search' },
-        { key: 'Cmd+K or Ctrl+K', action: 'Quick search' },
-        { key: '? or Ctrl+/', action: 'Toggle this help' },
-        { key: 'h', action: 'Home' },
-        { key: 'c', action: 'Create a note' },
-        { key: 'd', action: 'Day / night / system' },
-        { key: 'Cmd+. or Ctrl+[', action: 'Same as Escape (for keyboards without one)' },
-        { key: 'Ctrl+Shift+1', action: 'Full view' },
-        { key: 'Ctrl+Shift+2', action: 'Slim view' },
-        { key: 'Ctrl+Shift+3', action: 'Grid view' },
-        { key: 'Ctrl+Shift+4', action: 'Tile view' },
-      ],
-    })
+    sections.push({ title: 'Global', shortcuts: rowsForScope('global') })
 
-    // Search bar context
+    // Search bar context: field keys, not registered bindings.
     if (currentContext.searchBarOpen || hasScope(constants.keyboardScopes.SEARCH_BAR)) {
       sections.push({
         title: 'Search Bar',
@@ -49,25 +178,20 @@ function HelpOverlay({ isVisible, onClose, currentContext }: any) {
       })
     }
 
-    // Entity page context
+    // Entity page context: entity_page scope plus the selected /
+    // edit bindings that act on the entity from its page.
     if (currentContext.entityPage || hasScope(constants.keyboardScopes.ENTITY_PAGE) || hasScope(constants.keyboardScopes.ENTITY_EDIT)) {
       sections.push({
         title: `${currentContext.entityPage || 'Entity'} Page`,
         shortcuts: [
-          { key: 'Ctrl+E', action: 'Edit details' },
-          { key: 'Ctrl+A', action: 'Save changes' },
-          { key: 'Ctrl+S', action: 'Star / unstar' },
-          { key: 'Ctrl+N', action: 'Create new note' },
-          { key: 'p', action: 'Edit piles' },
-          { key: 'Ctrl+P', action: 'Jump to first pile' },
-          { key: 'Ctrl+T', action: 'Edit ideas (work)' },
-          { key: 'v', action: 'View notes / all' },
-          { key: 'f', action: 'Narrow (filter)' },
-          { key: 'r / i', action: 'Read / import (work)' },
-          { key: 'Ctrl+U', action: 'Upload images (work)' },
-          { key: 'b', action: 'Back to author' },
-          { key: '#', action: 'Delete (asks first)' },
-          { key: 'Escape', action: 'Exit edit mode' },
+          ...rowForConcept('item.edit', 'entity_page'),
+          ...rowForConcept('edit.save', 'entity_page'),
+          ...rowForConcept('item.starOrSuggest', 'entity_page'),
+          ...rowsForScope('entity_page'),
+          ...rowForConcept('assign.container', 'entity_page'),
+          ...rowForConcept('jump.container', 'entity_page'),
+          ...rowForConcept('assign.tags', 'entity_page'),
+          ...rowForConcept('item.delete', 'entity_page'),
         ],
       })
     }
@@ -81,13 +205,13 @@ function HelpOverlay({ isVisible, onClose, currentContext }: any) {
       sections.push({
         title: 'Selecting Notes',
         shortcuts: [
-          { key: 'x', action: 'Select focused note' },
-          { key: '*', action: 'Select all / none' },
-          { key: '#', action: 'Delete selected' },
-          { key: 'Ctrl+T / w / @ / p', action: 'Add idea / work / author / pile' },
-          { key: 'Ctrl+R / Ctrl+S', action: 'OCR / suggest titles' },
-          { key: 'y', action: 'Copy as list' },
-          { key: '[ / ]', action: 'Previous / next page' },
+          ...rowsForScope('list', [
+            'select.toggle', 'select.all', 'item.delete',
+            'assign.work', 'assign.author', 'item.ocr', 'item.copy',
+            'page.prev', 'page.next',
+          ]),
+          ...rowForConcept('assign.tags', 'list'),
+          ...rowForConcept('assign.container', 'list'),
         ],
       })
     }
@@ -101,80 +225,33 @@ function HelpOverlay({ isVisible, onClose, currentContext }: any) {
       sections.push({
         title: 'Note List (Full View)',
         shortcuts: [
-          { key: 'j / k', action: 'Next / previous note (and page)' },
-          { key: 'Enter', action: 'Select note (again: open it)' },
-          { key: 'Escape', action: 'Deselect note' },
-          { key: 'e', action: 'Edit note' },
-          { key: 'o', action: 'Open selected note' },
-          { key: '[ / ]', action: 'Previous / next page' },
-          { key: 'Ctrl+E', action: 'Edit note' },
-          { key: 'Ctrl+T', action: 'Edit tags/ideas' },
-          { key: 'p', action: 'Edit piles' },
-          { key: 'Ctrl+P', action: 'Jump to first pile' },
+          ...rowsForScope('list'),
+          ...rowForConcept('assign.container', 'list'),
+          ...rowForConcept('jump.container', 'list'),
         ],
       })
     }
 
     if (hasScope(constants.keyboardScopes.FLIP)) {
-      sections.push({
-        title: 'Flip',
-        shortcuts: [
-          { key: '1', action: 'See again fast' },
-          { key: '2', action: 'See again medium' },
-          { key: '3', action: 'See again slow' },
-          { key: 'n', action: 'Next card (no rating)' },
-          { key: 'p', action: 'Previous card' },
-          { key: 'Enter', action: 'Deal again (deck done)' },
-        ],
-      })
+      sections.push({ title: 'Flip', shortcuts: rowsForScope('review') })
     }
 
-    // Note editing context
+    // Note editing / selected context
     if (currentContext.noteMode) {
-      const noteShortcuts = [
-        { key: 'Ctrl+A', action: 'Save changes' },
-        { key: 'Escape', action: 'Exit edit mode' },
-      ]
-
+      const shortcuts: ShortcutRow[] = []
       if (currentContext.noteMode === constants.note_modes.EDIT) {
-        noteShortcuts.push(
-          { key: 'Ctrl+F', action: 'Format text' },
-          { key: 'Ctrl+S', action: 'Suggest title (AI)' },
-          { key: 'Ctrl+R', action: 'Run OCR' },
-          { key: 'Ctrl+U', action: 'Upload images' },
-          { key: 'Ctrl+M', action: 'Fewer / all fields' }
-        )
+        shortcuts.push(...rowsForScope('edit'))
+        shortcuts.push(...rowForConcept('item.starOrSuggest', 'edit'))
       }
-
       if (currentContext.noteMode === constants.note_modes.EDIT_LINKS) {
-        noteShortcuts.push({ key: 'Enter', action: 'Add link' })
+        shortcuts.push({ key: 'Enter', action: 'Add link' })
       }
-
-      // Image shortcuts for selected or edit modes
-      if (
-        currentContext.noteMode === constants.note_modes.SELECTED ||
-        currentContext.noteMode === constants.note_modes.EDIT
-      ) {
-        noteShortcuts.push(
-          { key: 'Ctrl+I', action: 'Image beside text (Esc closes)' },
-          { key: '← or Ctrl+J', action: 'Previous image' },
-          { key: '→ or Ctrl+K', action: 'Next image' }
-        )
-      }
-
       if (currentContext.noteMode === constants.note_modes.SELECTED) {
-        noteShortcuts.push({ key: 'Ctrl+S', action: 'Star / unstar note' })
-        noteShortcuts.push({ key: 'y', action: 'Copy nick' })
-        noteShortcuts.push({ key: 'm', action: 'Show more' })
-        noteShortcuts.push({ key: 'z', action: 'Zoom open image' })
-        noteShortcuts.push({ key: '#', action: 'Delete note' })
-        noteShortcuts.push({ key: 'Ctrl+L', action: 'Add link' })
+        shortcuts.push(...rowsForScope('selected'))
+        shortcuts.push(...rowForConcept('item.copy', 'selected'))
       }
-
-      sections.push({
-        title: 'Note Editing',
-        shortcuts: noteShortcuts,
-      })
+      shortcuts.push(...rowForConcept('escape', 'edit'))
+      sections.push({ title: 'Note Editing', shortcuts })
     }
 
     return sections
