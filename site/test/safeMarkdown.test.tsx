@@ -113,6 +113,101 @@ describe('renderMarkdown footnotes', () => {
     expect(html).toContain('The unmarked note paragraph.')
   })
 
+  it('pairs a trailing numbered list that exactly matches the refs', () => {
+    const md = [
+      'First claim.[1](#ipfootnote0) Second claim.[2](#ipfootnote1) Body continues.',
+      '',
+      'Closing paragraph.',
+      '',
+      '1.  The first unmarked note.',
+      '2.  The second unmarked note,',
+      '    wrapped onto another line.',
+    ].join('\n')
+    const html = renderMarkdown(md)
+    expect(html).toContain('href="#fn-1">1</a>')
+    expect(html).toContain('href="#fn-2">2</a>')
+    expect(html).toContain('<li id="fn-1"><p>The first unmarked note.')
+    expect(html).toContain('<li id="fn-2"><p>The second unmarked note,')
+    expect(html).toContain('wrapped onto another line.')
+    expect(html).not.toContain('ipfootnote')
+  })
+
+  it('pairs across a fenced code block between refs and list', () => {
+    const md = [
+      'First claim.[1](#ipfootnote0) Second claim.[2](#ipfootnote1)',
+      '',
+      '```',
+      'code [9](#ipfootnote9)',
+      '```',
+      '',
+      '1.  The first note.',
+      '2.  The second note.',
+    ].join('\n')
+    const html = renderMarkdown(md)
+    expect(html).toContain('href="#fn-1">1</a>')
+    expect(html).toContain('<li id="fn-2"><p>The second note.')
+    expect(html).toContain('[9](#ipfootnote9)')
+  })
+
+  it('does not pair a trailing list that does not match the refs', () => {
+    // Three list items for two references: an ordinary list, or a
+    // definition list with a note the references lost. Either way
+    // the pairing is not provable, so the list stays body text.
+    const md = [
+      'First claim.[1](#ipfootnote0) Second claim.[2](#ipfootnote1)',
+      '',
+      '1.  One.',
+      '2.  Two.',
+      '3.  Three.',
+    ].join('\n')
+    const html = renderMarkdown(md)
+    expect(html).toContain('<sup class="footnote-ref">1</sup>')
+    expect(html).not.toContain('href="#fn-')
+    expect(html).toContain('<li>One.</li>')
+    expect(html).toContain('<li>Three.</li>')
+  })
+
+  it('does not pair a numbered list that is not at the end', () => {
+    const md = [
+      'First claim.[1](#ipfootnote0) Second claim.[2](#ipfootnote1)',
+      '',
+      '1.  One.',
+      '2.  Two.',
+      '',
+      'A paragraph after the list.',
+    ].join('\n')
+    const html = renderMarkdown(md)
+    expect(html).not.toContain('href="#fn-')
+    expect(html).toContain('A paragraph after the list.')
+  })
+
+  it('shows marked definitions even when no reference survived', () => {
+    const md = [
+      'Body text with no surviving references.',
+      '',
+      '1.  [1.](#ipfootnote5)The orphan note.',
+    ].join('\n')
+    const html = renderMarkdown(md)
+    expect(html).toContain('<li id="fn-1"><p>The orphan note.</p></li>')
+    expect(html).not.toContain('footnote-backref')
+    expect(html).not.toContain('ipfootnote')
+  })
+
+  it('turns a generic dead footnote anchor into a superscript', () => {
+    const html = renderMarkdown('A claim.[1](#footnote-1) More text.')
+    expect(html).toContain('<sup class="footnote-ref">1</sup>')
+    expect(html).not.toContain('#footnote-1')
+  })
+
+  it('drops dead backlinks from unmarked definition paragraphs', () => {
+    const html = renderMarkdown(
+      'Body text.\n\nThe unmarked note paragraph. [↩](#ipfootnote0)',
+    )
+    expect(html).toContain('The unmarked note paragraph.')
+    expect(html).not.toContain('ipfootnote')
+    expect(html).not.toContain('↩')
+  })
+
   it('keeps highlight anchors matching across a footnote ref', () => {
     // The rendered text keeps the same characters the legacy link
     // showed (a bare "1"), so a highlight saved with prefix/suffix
