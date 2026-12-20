@@ -42,6 +42,19 @@ struct StartTimerIntent: AppIntent {
               let base = URL(string: snap.serverURL) else {
             return .result()
         }
+        // A tap on a stale widget must not overwrite a timer
+        // already running on the server: ask first, and if one
+        // is running, mirror it into the snapshot instead of
+        // starting over it. Only an answered "nothing running"
+        // (or an unreachable server, where the PUT below will
+        // fail honestly) proceeds to the start.
+        if let existing = await fetchRunningTimer(base: base, jwt: jwt),
+           let running = existing {
+            applyRunningTimer(running, to: &snap)
+            snap.save()
+            WidgetCenter.shared.reloadAllTimelines()
+            return .result()
+        }
         let started = Date()
         let iso = ISO8601DateFormatter().string(from: started)
         var req = URLRequest(url: base.appendingPathComponent("time/timer"))
@@ -87,10 +100,80 @@ struct TimerProvider: TimelineProvider {
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<TimerEntry>) -> Void) {
         let entry = TimerEntry(date: Date(), snapshot: TimerWidgetSnapshot.load())
+        // The snapshot is a cache, not the truth: a timer
+        // stopped on another client would otherwise tick here
+        // until the app next foregrounds. Ask the server and,
+        // if its answer differs, rewrite the snapshot and
+        // reload — this entry renders the cache meanwhile, the
+        // reload renders the correction. An unreachable server
+        // leaves the cache exactly as it is.
+        refreshTimerSnapshotFromServer()
         // While a timer runs, refresh each minute (elapsed is rendered
         // from the start date, so this is just belt and braces).
         let next = Calendar.current.date(byAdding: .minute, value: 1, to: Date())!
         completion(Timeline(entries: [entry], policy: .after(next)))
+    }
+}
+
+/// `GET time/timer` with the snapshot session. The outer nil
+/// means "no answer" (transport failure, non-2xx, unreadable
+/// body); `.some(nil)` means the server answered that no
+/// timer is running. Callers must not treat the two alike.
+private func fetchRunningTimer(base: URL, jwt: String) async -> RunningTimerState?? {
+    var req = URLRequest(url: base.appendingPathComponent("time/timer"))
+    req.timeoutInterval = 8
+    req.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
+    req.setValue("jwt=\(jwt)", forHTTPHeaderField: "Cookie")
+    guard let (data, response) = try? await URLSession.shared.data(for: req),
+          let http = response as? HTTPURLResponse,
+          (200..<300).contains(http.statusCode),
+          let decoded = try? JSONDecoder().decode(RunningTimerResponse.self, from: data)
+    else { return nil }
+    return .some(decoded.timer)
+}
+
+/// Mirror a server timer (or its absence) into the snapshot.
+/// A server timer without a label keeps the snapshot's label
+/// when it is the same timer, so the widget does not lose the
+/// display name the app resolved.
+private func applyRunningTimer(_ running: RunningTimerState?,
+                               to snap: inout TimerWidgetSnapshot) {
+    if let running {
+        if running.label == nil, snap.runningKey == running.key,
+           snap.runningStartedAt == running.startedAt {
+            // Same timer, keep the known label.
+        } else {
+            snap.runningLabel = running.label
+        }
+        snap.runningKey = running.key
+        snap.runningKind = running.kind
+        snap.runningStartedAt = running.startedAt
+    } else {
+        snap.runningKey = nil
+        snap.runningLabel = nil
+        snap.runningKind = nil
+        snap.runningStartedAt = nil
+    }
+}
+
+private func refreshTimerSnapshotFromServer() {
+    guard let snap = TimerWidgetSnapshot.load(),
+          let jwt = snap.jwt,
+          let base = URL(string: snap.serverURL) else { return }
+    Task {
+        guard let answer = await fetchRunningTimer(base: base, jwt: jwt) else { return }
+        // Re-load: the app may have published a newer snapshot
+        // while the fetch was in flight; only the running
+        // fields are ours to correct.
+        guard var fresh = TimerWidgetSnapshot.load() else { return }
+        let before = (fresh.runningKey, fresh.runningLabel,
+                      fresh.runningKind, fresh.runningStartedAt)
+        applyRunningTimer(answer, to: &fresh)
+        let after = (fresh.runningKey, fresh.runningLabel,
+                     fresh.runningKind, fresh.runningStartedAt)
+        guard before != after else { return }
+        fresh.save()
+        WidgetCenter.shared.reloadAllTimelines()
     }
 }
 

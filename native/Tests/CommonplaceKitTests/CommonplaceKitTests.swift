@@ -287,6 +287,84 @@ final class TimerStateTests: XCTestCase {
     }
 }
 
+final class TimerReconciliationTests: XCTestCase {
+    private let start = Date(timeIntervalSince1970: 1_765_000_000)
+    private var local: TimerMirrorState {
+        TimerMirrorState(key: "pile:abc", label: "Piece", kind: "reading", startedAt: start)
+    }
+
+    /// Stopped elsewhere: the mirror clears and is never pushed
+    /// back up; the Live Activity may reconcile (to ended).
+    func testServerStoppedClearsLocalMirror() {
+        let result = reconcileTimer(local: local, server: .stopped)
+        XCTAssertEqual(result.action, .clearLocal)
+        XCTAssertTrue(result.serverAnswered)
+        XCTAssertTrue(result.mayReconcileLiveActivity)
+    }
+
+    func testServerStoppedWithNoMirrorIsNoOp() {
+        let result = reconcileTimer(local: nil, server: .stopped)
+        XCTAssertEqual(result.action, .keepLocal)
+        XCTAssertTrue(result.serverAnswered)
+    }
+
+    /// Unreachable on wake: keep the mirror on screen, but do
+    /// not re-assert it to the Live Activity / widget — that
+    /// re-assertion is the foreground "restart".
+    func testUnreachableKeepsMirrorWithoutReasserting() {
+        let result = reconcileTimer(local: local, server: .unreachable)
+        XCTAssertEqual(result.action, .keepLocal)
+        XCTAssertFalse(result.serverAnswered)
+        XCTAssertFalse(result.mayReconcileLiveActivity)
+    }
+
+    func testServerTimerAdoptedWhenMirrorDiffers() {
+        let remote = TimerMirrorState(key: "pile:xyz", label: "Other",
+                                      kind: "writing", startedAt: start.addingTimeInterval(600))
+        let result = reconcileTimer(local: local, server: .running(remote))
+        XCTAssertEqual(result.action, .adoptServer)
+        XCTAssertTrue(result.mayReconcileLiveActivity)
+    }
+
+    func testSameTimerAcrossMillisecondRoundTripKeepsLocal() {
+        let remote = TimerMirrorState(key: "pile:abc", label: "Piece", kind: "reading",
+                                      startedAt: start.addingTimeInterval(0.4))
+        let result = reconcileTimer(local: local, server: .running(remote))
+        XCTAssertEqual(result.action, .keepLocal)
+        XCTAssertTrue(result.serverAnswered)
+    }
+
+    func testStopLogsOnlyWhenServerStillHoldsTheTimer() {
+        XCTAssertEqual(timerStopDecision(local: local, server: .running(local)), .log)
+        XCTAssertEqual(timerStopDecision(local: local, server: .stopped),
+                       .alreadyStoppedElsewhere)
+        XCTAssertEqual(timerStopDecision(local: local, server: .unreachable),
+                       .cannotVerify)
+    }
+
+    func testStopIgnoresLabelDifference() {
+        var remote = local
+        remote.label = nil
+        XCTAssertEqual(timerStopDecision(local: local, server: .running(remote)), .log)
+    }
+
+    /// A timer this client started whose start push never
+    /// landed is legitimately absent server-side; Stop still
+    /// logs it instead of discarding the minutes.
+    func testStopLogsWhenLocalStartPushFailed() {
+        XCTAssertEqual(
+            timerStopDecision(local: local, server: .stopped, localStartPushFailed: true),
+            .log)
+    }
+
+    func testStopReplacedTimerDoesNotLog() {
+        let remote = TimerMirrorState(key: "pile:xyz", kind: "reading",
+                                      startedAt: start.addingTimeInterval(600))
+        XCTAssertEqual(timerStopDecision(local: local, server: .running(remote)),
+                       .alreadyStoppedElsewhere)
+    }
+}
+
 final class YearsLabelTests: XCTestCase {
     // Web site/utils.ts formatYear/yearsLabel (plan U3): BC years,
     // author b./d. forms, idea/pile ranges. The dash is U+2013.

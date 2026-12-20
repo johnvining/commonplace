@@ -124,6 +124,9 @@ final class AppState: ObservableObject {
     func startTimerPolling() { timerStore.startTimerPolling() }
     @discardableResult
     func syncRunningTimer() async -> Bool { await timerStore.syncRunningTimer() }
+    func syncRunningTimerDetailed() async -> (changed: Bool, serverAnswered: Bool) {
+        await timerStore.syncRunningTimerDetailed()
+    }
     func refreshTodayTotal() async { await timerStore.refreshTodayTotal() }
     func syncLiveActivity() { timerStore.syncLiveActivity() }
 
@@ -435,12 +438,28 @@ final class AppState: ObservableObject {
     /// caches only when stale.
     func resyncOnForeground() {
         guard isSignedIn else { return }
-        consumePendingShortcutAction()
-        // Reconcile even when the server timer and local mirror
-        // already agree: an app update, relaunch, or a timer
-        // started from the widget can leave no Live Activity
-        // behind for an otherwise unchanged running timer.
-        syncLiveActivity()
+        // Server first, Live Activity second. A timer stopped
+        // on another client while this app was backgrounded
+        // leaves a stale local mirror; reconciling the Live
+        // Activity from that mirror before asking the server
+        // visibly restarted the stopped timer on return. Only
+        // a server answer may re-assert the mirror — when the
+        // server is unreachable on wake, the existing activity
+        // is left exactly as it is. Pending shortcuts run
+        // after the sync too, so a queued start/stop acts on
+        // the server's timer, not the stale mirror.
+        Task {
+            let result = await syncRunningTimerDetailed()
+            if result.serverAnswered {
+                // Reconcile even when the server timer and
+                // local mirror already agree: an app update,
+                // relaunch, or a timer started from the widget
+                // can leave no Live Activity behind for an
+                // otherwise unchanged running timer.
+                syncLiveActivity()
+            }
+            consumePendingShortcutAction()
+        }
         Task { await refreshPins() }
         Task { await refreshNotesWidgetSnapshot() }
         refreshSpotlightIndexIfStale()
@@ -465,7 +484,12 @@ final class AppState: ObservableObject {
     /// The JWT is re-read on **every** publish — including being
     /// cleared when the cookie is gone — so logout and
     /// change-password can never leave a stale token behind.
-    func publishWidgetSnapshot(recents: [WidgetRecent]? = nil) {
+    /// `includeRunningTimer: false` refreshes server/session/
+    /// recents but leaves the snapshot's running-timer fields
+    /// untouched — used before the timer has been synced, so a
+    /// stale local mirror is never published as current.
+    func publishWidgetSnapshot(recents: [WidgetRecent]? = nil,
+                               includeRunningTimer: Bool = true) {
         #if os(iOS)
         var snap = TimerWidgetSnapshot.load()
             ?? TimerWidgetSnapshot(serverURL: serverURLString)
@@ -477,10 +501,12 @@ final class AppState: ObservableObject {
             snap.jwt = nil
         }
         if let recents { snap.recents = recents }
-        snap.runningKey = timerSubjectKey
-        snap.runningLabel = timerSubjectLabel
-        snap.runningKind = timerStartedAt == nil ? nil : timerKind
-        snap.runningStartedAt = timerStartedAt.map { ISO8601DateFormatter().string(from: $0) }
+        if includeRunningTimer {
+            snap.runningKey = timerSubjectKey
+            snap.runningLabel = timerSubjectLabel
+            snap.runningKind = timerStartedAt == nil ? nil : timerKind
+            snap.runningStartedAt = timerStartedAt.map { ISO8601DateFormatter().string(from: $0) }
+        }
         snap.save()
         WidgetCenter.shared.reloadAllTimelines()
         #endif
@@ -519,7 +545,12 @@ final class AppState: ObservableObject {
         do {
             try await client.validateSession()
             isSignedIn = true
-            publishWidgetSnapshot()
+            // Session only: the local timer mirror has not been
+            // synced yet on a cold launch, and publishing it
+            // would re-assert a timer stopped elsewhere into
+            // the widget. Warmup publishes the full snapshot
+            // after `syncRunningTimer()`.
+            publishWidgetSnapshot(includeRunningTimer: false)
             authError = nil
             unreachable = false
         } catch let error as APIError {
@@ -556,8 +587,11 @@ final class AppState: ObservableObject {
         await refreshCounts()
         await refreshRecents()
         await refreshMaintenancePending()
-        await syncRunningTimer()
-        syncLiveActivity()
+        let timerSync = await syncRunningTimerDetailed()
+        if timerSync.serverAnswered { syncLiveActivity() }
+        // Unreachable: leave the snapshot's timer fields as
+        // they are rather than re-asserting the stale mirror.
+        publishWidgetSnapshot(includeRunningTimer: timerSync.serverAnswered)
         await refreshTodayTotal()
         await refreshNotesWidgetSnapshot()
         refreshSpotlightIndexIfStale()
