@@ -259,9 +259,10 @@ struct ReaderPlaylistBar: View {
                     }
                 }
             }
-            .padding(10)
-            .background(RDS.surface, in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(RDS.hairline, lineWidth: 1))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(RDS.surface, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(RDS.hairline, lineWidth: 1))
             .shadow(color: .black.opacity(0.14), radius: 16, y: 4)
         }
     }
@@ -285,6 +286,7 @@ struct ReaderPlaylistView: View {
                         summary
                             .listRowBackground(Color.clear)
                             .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: 8, leading: RDS.contentMargin, bottom: 8, trailing: RDS.contentMargin))
                         ForEach(Array(playlist.items.enumerated()), id: \.element.id) { index, article in
                             playlistRow(index: index, article: article)
                                 .listRowBackground(
@@ -294,6 +296,7 @@ struct ReaderPlaylistView: View {
                         }
                     }
                     .listStyle(.plain)
+                    .rdsListContentMargin()
                     .scrollContentBackground(.hidden)
                 }
             }
@@ -309,7 +312,7 @@ struct ReaderPlaylistView: View {
             }
             .safeAreaInset(edge: .bottom) {
                 ReaderPlaylistBar()
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, RDS.contentMargin)
                     .padding(.bottom, 10)
             }
         }
@@ -328,7 +331,8 @@ struct ReaderPlaylistView: View {
                 .foregroundStyle(RDS.muted)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(24)
+        .padding(.horizontal, RDS.contentMargin)
+        .padding(.vertical, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 

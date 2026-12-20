@@ -31,6 +31,7 @@ struct ReaderApp: App {
             }
             .environmentObject(state)
             .environmentObject(playlist)
+            .transaction { $0.animation = nil }
             .onChange(of: state.isSignedIn) { _, signedIn in
                 if !signedIn { playlist.stop() }
             }
@@ -74,7 +75,7 @@ struct ReaderLoginView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 Text("Read later")
-                    .font(RDS.reading(28, weight: .semibold))
+                    .font(RDS.ui(20, weight: .semibold))
                     .foregroundStyle(RDS.ink)
                 field("Server URL") {
                     TextField("Server URL", text: $state.serverURLString)
@@ -110,7 +111,7 @@ struct ReaderLoginView: View {
                 }
             }
             .padding(24)
-            .frame(maxWidth: 460, alignment: .leading)
+            .frame(maxWidth: 420, alignment: .leading)
             .background(RDS.surface, in: RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(RDS.hairline, lineWidth: 1))
             .padding(24)
@@ -188,7 +189,7 @@ struct ReaderUnreachableView: View {
                 }
             }
             .padding(24)
-            .frame(maxWidth: 460, alignment: .leading)
+            .frame(maxWidth: 420, alignment: .leading)
             .background(RDS.surface, in: RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(RDS.hairline, lineWidth: 1))
             .padding(24)

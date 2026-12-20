@@ -1,0 +1,676 @@
+import CommonplaceKit
+import SwiftUI
+#if os(iOS)
+import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
+
+/// Timer: the separate, dead-simple app for the Commonplace
+/// timer component. One screen: the current (server-shared)
+/// timer with start/stop, and today's logged total. It talks to
+/// the existing timer endpoints through CommonplaceKit
+/// (`time/timer`, `time/`, `time/summary`,
+/// `time/recent-subjects`), so a timer started here is the same
+/// timer the web, Commonplace, and menu bar see.
+///
+/// Style is the Commonplace design system (DS in
+/// DesignSystem.swift), copied because the targets share only
+/// CommonplaceKit: 20pt content margin, standard 28pt buttons,
+/// edit inputs, hairlines, one blue accent.
+enum TDS {
+    static func dynamic(light: (Double, Double, Double),
+                        dark: (Double, Double, Double)) -> Color {
+        #if os(iOS)
+        return Color(UIColor { traits in
+            let c = traits.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: c.0, green: c.1, blue: c.2, alpha: 1)
+        })
+        #elseif os(macOS)
+        return Color(NSColor(name: nil) { appearance in
+            let c = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+            return NSColor(red: c.0, green: c.1, blue: c.2, alpha: 1)
+        })
+        #else
+        return Color(red: light.0, green: light.1, blue: light.2)
+        #endif
+    }
+
+    static let background = dynamic(light: (0.984, 0.984, 0.980),
+                                    dark: (0.067, 0.071, 0.078))
+    static let surface = dynamic(light: (1, 1, 1),
+                                 dark: (0.090, 0.094, 0.106))
+    static let hover = dynamic(light: (0.949, 0.949, 0.937),
+                               dark: (0.114, 0.122, 0.137))
+    /// The one blue accent.
+    static let accent = dynamic(light: (0.145, 0.341, 0.788),
+                                dark: (0.494, 0.643, 1.0))
+    /// One left edge on iPhone/iPad/Mac.
+    static let contentMargin: CGFloat = 20
+    static let ink = dynamic(light: (0.106, 0.106, 0.102),
+                             dark: (0.894, 0.894, 0.878))
+    static let muted = dynamic(light: (0.431, 0.431, 0.420),
+                               dark: (0.608, 0.608, 0.588))
+    static let hairline = dynamic(light: (0.906, 0.906, 0.890),
+                                  dark: (0.149, 0.153, 0.165))
+    static let danger = dynamic(light: (0.898, 0.243, 0.243),
+                                dark: (1.0, 0.55, 0.48))
+    static let disabledOpacity: Double = 0.45
+
+    static func ui(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        .system(size: size, weight: weight)
+    }
+    static func mono(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        .system(size: size, weight: weight, design: .monospaced)
+    }
+}
+
+/// The one standard button (DSButtonStyle standard): height
+/// 28, pad 0/10, 13/500 ink, 1px hairline, r5, hover ground
+/// when pressed (or always, for the primary action, as the
+/// selected state), disabled 0.45.
+struct TimerButtonStyle: ButtonStyle {
+    var primary = false
+    @Environment(\.isEnabled) private var isEnabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(TDS.ui(13, weight: .medium))
+            .foregroundStyle(TDS.ink)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .padding(.horizontal, 10)
+            .frame(minHeight: 28)
+            .background(primary || configuration.isPressed
+                        ? TDS.hover : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 5))
+            .overlay(RoundedRectangle(cornerRadius: 5)
+                .strokeBorder(TDS.hairline, lineWidth: 1))
+            .opacity(isEnabled ? 1 : TDS.disabledOpacity)
+    }
+}
+
+extension APIError {
+    var timerMessage: String? {
+        switch self {
+        case .unauthorized(let m), .forbidden(let m), .notFound(let m):
+            return m
+        case .clientError(_, let m), .serverError(_, let m):
+            return m
+        case .decoding(let m), .transport(let m):
+            return m
+        }
+    }
+}
+
+/// Session + timer state. The server owns the running timer;
+/// this mirrors it and polls every 5 seconds, like the main
+/// app's TimerStore, so starting/stopping on another client
+/// shows up here.
+@MainActor
+final class TimerState: ObservableObject {
+    @Published var serverURLString: String {
+        didSet { UserDefaults.standard.set(serverURLString, forKey: "serverURL") }
+    }
+    @Published var username: String {
+        didSet { UserDefaults.standard.set(username, forKey: "username") }
+    }
+    @Published var isSignedIn = false
+    @Published var authChecking = true
+    @Published var error: String?
+
+    @Published var running: RunningTimerState?
+    @Published var todayTotalMinutes = 0
+    @Published var todayReadingMinutes = 0
+    @Published var todayWritingMinutes = 0
+    @Published var recents: [RecentSubject] = []
+    @Published var busy = false
+
+    private var cachedClient: (url: URL, client: APIClient)?
+    var client: APIClient {
+        let url = URL(string: serverURLString)
+            ?? URL(string: "http://localhost:3000/api")!
+        if let cachedClient, cachedClient.url == url { return cachedClient.client }
+        let made = APIClient(baseURL: url)
+        cachedClient = (url, made)
+        return made
+    }
+
+    var startedAt: Date? {
+        running.flatMap { parseServerISO8601($0.startedAt) }
+    }
+    var isRunning: Bool { running != nil }
+    var runningLabel: String {
+        guard let running else { return "" }
+        return timeSubjectLabel(key: running.key, recents: recents,
+                                pinLabel: running.label)
+    }
+
+    init() {
+        serverURLString = UserDefaults.standard.string(forKey: "serverURL")
+            ?? "http://localhost:3000/api"
+        username = UserDefaults.standard.string(forKey: "username")
+            ?? "commonplace"
+    }
+
+    // MARK: Session
+
+    func validateSession() async {
+        authChecking = true
+        do {
+            try await client.validateSession()
+            isSignedIn = true
+            error = nil
+        } catch let apiError as APIError {
+            if case .unauthorized = apiError {
+                isSignedIn = false
+                error = nil
+            } else {
+                error = apiError.timerMessage
+                    ?? "Could not reach the server."
+            }
+        } catch {
+            self.error = "Could not reach the server."
+        }
+        authChecking = false
+        if isSignedIn { await refreshAll() }
+    }
+
+    func signIn(password: String) async {
+        busy = true
+        defer { busy = false }
+        do {
+            _ = try await client.login(username: username, password: password)
+            isSignedIn = true
+            error = nil
+            await refreshAll()
+        } catch let apiError as APIError {
+            error = apiError.timerMessage ?? "Sign in failed."
+        } catch {
+            self.error = "Sign in failed."
+        }
+    }
+
+    func signOut() async {
+        try? await client.logout()
+        isSignedIn = false
+        running = nil
+        recents = []
+        todayTotalMinutes = 0
+        todayReadingMinutes = 0
+        todayWritingMinutes = 0
+    }
+
+    /// Changing the server drops the old server's cookie and
+    /// session, like the other apps' server switch.
+    func applyServerChange(oldURLString: String) {
+        let old = oldURLString.trimmingCharacters(in: .whitespacesAndNewlines)
+        let submitted = serverURLString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard old != submitted else { return }
+        if let url = URL(string: old) { APIClient.purgeCookies(for: url) }
+        isSignedIn = false
+        running = nil
+        error = nil
+    }
+
+    // MARK: Timer
+
+    func refreshAll() async {
+        await syncRunningTimer()
+        await refreshTodayTotal()
+        if let fetched = try? await client.recentSubjects(limit: 12) {
+            recents = fetched
+        }
+    }
+
+    /// Poll the shared timer (and today's total) every 5s.
+    func startPolling() async {
+        while !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            if Task.isCancelled || !isSignedIn { continue }
+            await syncRunningTimer()
+            await refreshTodayTotal()
+        }
+    }
+
+    func syncRunningTimer() async {
+        guard isSignedIn else { return }
+        // Transport failure changes nothing; the server's answer
+        // (timer or none) is the truth.
+        do {
+            running = try await client.runningTimer()
+        } catch {
+            // Keep the local mirror until the server answers.
+        }
+    }
+
+    func refreshTodayTotal() async {
+        guard isSignedIn else { return }
+        let today = localDayString()
+        if let summary = try? await client.timeSummary(date: today),
+           localDayString() == today {
+            todayTotalMinutes = summary.daily?.totalMinutes ?? 0
+            todayReadingMinutes = summary.daily?.readingMinutes ?? 0
+            todayWritingMinutes = summary.daily?.writingMinutes ?? 0
+        }
+    }
+
+    func start(key: String, kind: String, label: String?) async {
+        guard !isRunning, !busy else { return }
+        busy = true
+        defer { busy = false }
+        let timer = RunningTimerState(
+            key: key, kind: kind, label: label,
+            startedAt: formatServerISO8601(Date()))
+        do {
+            try await client.setRunningTimer(timer)
+            running = timer
+            error = nil
+        } catch let apiError as APIError {
+            error = apiError.timerMessage ?? "Could not start the timer."
+        } catch {
+            self.error = "Could not start the timer."
+        }
+    }
+
+    func start(title: String, kind: String) async {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        await start(key: TimeSubjectKey.titleKey(title: trimmed),
+                    kind: kind, label: trimmed)
+    }
+
+    func start(recent: RecentSubject, fallbackKind: String) async {
+        await start(key: recent.key,
+                    kind: recent.kind ?? fallbackKind,
+                    label: timeSubjectLabel(recent))
+    }
+
+    /// Stop and log, the same validated path as the main app:
+    /// rounded minutes (min 1, entries cap at 24 hours), the
+    /// subject resolved through recents, pile/work existence
+    /// checked, the entry dated to the day the timer started,
+    /// and the timer cleared only after the entry saves.
+    func stopAndLog() async {
+        guard let running, let at = startedAt, !busy else { return }
+        let elapsedMinutes = max(1, Int((Date().timeIntervalSince(at) / 60).rounded()))
+        if elapsedMinutes > 1440 {
+            error = "This timer ran \(formatMinutes(elapsedMinutes)) — past 24 hours, so it cannot be logged as one entry (entries cap at 24 hours). Discard it and log the real minutes in Commonplace."
+            return
+        }
+        busy = true
+        defer { busy = false }
+        let freshRecents = (try? await client.recentSubjects(limit: 20)) ?? recents
+        recents = freshRecents
+        let pinLabel = running.key.hasPrefix("title:") ? running.label : nil
+        guard let subject = resolveTimeSubject(key: running.key,
+                                               recents: freshRecents,
+                                               pinLabel: pinLabel),
+              subject.pileId != nil || subject.workId != nil || subject.title != nil
+        else {
+            error = "Pick what this time was for first."
+            return
+        }
+        if let pileId = subject.pileId,
+           (try? await client.pile(id: pileId)) == nil {
+            error = "That pile is gone; pick something else."
+            return
+        }
+        if let workId = subject.workId,
+           (try? await client.work(id: workId)) == nil {
+            error = "That work is gone; pick something else."
+            return
+        }
+        let body = TimeEntryBody(
+            title: subject.title, pile: subject.pileId, work: subject.workId,
+            kind: running.kind, minutes: elapsedMinutes,
+            date: localDayString(at),
+            startedAt: formatServerISO8601(at),
+            endedAt: formatServerISO8601(Date()))
+        do {
+            _ = try await client.createTimeEntry(body)
+        } catch let apiError as APIError {
+            error = apiError.timerMessage ?? "Could not save that entry."
+            return
+        } catch {
+            self.error = "Could not save that entry."
+            return
+        }
+        error = nil
+        self.running = nil
+        try? await client.clearRunningTimer()
+        await refreshAll()
+    }
+
+    /// Discard without logging.
+    func discard() async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        running = nil
+        error = nil
+        try? await client.clearRunningTimer()
+        await refreshTodayTotal()
+    }
+}
+
+@main
+struct TimerApp: App {
+    @StateObject private var state = TimerState()
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some Scene {
+        WindowGroup {
+            Group {
+                if state.authChecking && !state.isSignedIn {
+                    // No login flash for a signed-in user.
+                    TDS.background
+                } else if state.isSignedIn {
+                    TimerView()
+                } else {
+                    TimerLoginView()
+                }
+            }
+            .environmentObject(state)
+            .transaction { $0.animation = nil }
+            .frame(minWidth: 320, minHeight: 420)
+            .task {
+                await state.validateSession()
+                await state.startPolling()
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active && state.isSignedIn {
+                    Task { await state.refreshAll() }
+                }
+            }
+        }
+        #if os(macOS)
+        .defaultSize(width: 420, height: 560)
+        .commands {
+            CommandGroup(replacing: .newItem) {}
+        }
+        #endif
+    }
+}
+
+struct TimerLoginView: View {
+    @EnvironmentObject var state: TimerState
+    @State private var password = ""
+    @State private var serverAtFocus = ""
+    @FocusState private var passwordFocused: Bool
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Timer")
+                    .font(TDS.ui(20, weight: .semibold))
+                    .foregroundStyle(TDS.ink)
+                field("Server URL") {
+                    TextField("Server URL", text: $state.serverURLString)
+                        .font(TDS.mono(13))
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.URL)
+                        #endif
+                        .onChange(of: state.serverURLString) { old, _ in
+                            if serverAtFocus.isEmpty { serverAtFocus = old }
+                        }
+                        .onSubmit { state.applyServerChange(oldURLString: serverAtFocus) }
+                }
+                field("Username") {
+                    TextField("Username", text: $state.username)
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                }
+                field("Password") {
+                    SecureField("Password", text: $password)
+                        .textContentType(.password)
+                        .focused($passwordFocused)
+                        .onSubmit { signIn() }
+                }
+                if let error = state.error {
+                    Text(error).font(TDS.ui(12)).foregroundStyle(TDS.danger)
+                }
+                HStack {
+                    Button(state.busy ? "Signing in…" : "Sign In") { signIn() }
+                        .buttonStyle(TimerButtonStyle(primary: true))
+                        .disabled(state.busy || password.isEmpty)
+                    Spacer()
+                }
+            }
+            .padding(24)
+            .frame(maxWidth: 420, alignment: .leading)
+            .background(TDS.surface, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(TDS.hairline, lineWidth: 1))
+            .padding(24)
+            .frame(maxWidth: .infinity)
+        }
+        .background(TDS.background)
+        .onAppear {
+            serverAtFocus = state.serverURLString
+            passwordFocused = true
+        }
+    }
+
+    private func field<Content: View>(
+        _ label: String, @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label.uppercased()).font(TDS.ui(12))
+                .tracking(12 * 0.04)
+                .foregroundStyle(TDS.muted)
+            content()
+                .textFieldStyle(.plain)
+                .font(TDS.ui(14))
+                .foregroundStyle(TDS.ink)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background(TDS.background, in: RoundedRectangle(cornerRadius: 3))
+                .overlay(RoundedRectangle(cornerRadius: 3)
+                    .strokeBorder(TDS.hairline, lineWidth: 1))
+        }
+    }
+
+    private func signIn() {
+        state.applyServerChange(oldURLString: serverAtFocus)
+        serverAtFocus = state.serverURLString
+        Task { await state.signIn(password: password) }
+    }
+}
+
+/// The one screen: current timer (or start controls), today's
+/// total at the foot.
+struct TimerView: View {
+    @EnvironmentObject var state: TimerState
+    @State private var subject = ""
+    @State private var kind = "writing"
+    @State private var now = Date()
+    private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                header
+                if state.isRunning {
+                    runningCard
+                } else {
+                    startCard
+                    if !state.recents.isEmpty { recentsList }
+                }
+                if let error = state.error {
+                    Text(error).font(TDS.ui(13)).foregroundStyle(TDS.danger)
+                }
+                todayLine
+            }
+            .padding(.horizontal, TDS.contentMargin)
+            .padding(.vertical, 20)
+            .frame(maxWidth: 520, alignment: .leading)
+            .frame(maxWidth: .infinity)
+        }
+        .background(TDS.background)
+        .onReceive(ticker) { tick in
+            if state.isRunning { now = tick }
+        }
+        .refreshable { await state.refreshAll() }
+    }
+
+    private var header: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text("Timer")
+                .font(TDS.ui(20, weight: .semibold))
+                .foregroundStyle(TDS.ink)
+            Spacer()
+            Button("Sign Out") { Task { await state.signOut() } }
+                .buttonStyle(.plain)
+                .font(TDS.ui(13))
+                .foregroundStyle(TDS.muted)
+        }
+    }
+
+    private var runningCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let at = state.startedAt {
+                Text(formatElapsed(now.timeIntervalSince(at) * 1000))
+                    .font(TDS.mono(56, weight: .semibold))
+                    .foregroundStyle(TDS.accent)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+            }
+            Text(state.runningLabel)
+                .font(TDS.ui(15, weight: .semibold))
+                .foregroundStyle(TDS.ink)
+            Text("\(state.running?.kind.capitalized ?? "") · started \(startedTimeText)")
+                .font(TDS.ui(13))
+                .foregroundStyle(TDS.muted)
+            HStack(spacing: 10) {
+                Button(state.busy ? "Stopping…" : "Stop") {
+                    Task { await state.stopAndLog() }
+                }
+                .buttonStyle(TimerButtonStyle(primary: true))
+                .disabled(state.busy)
+                .keyboardShortcut(.return, modifiers: [])
+                Button("Discard") { Task { await state.discard() } }
+                    .buttonStyle(TimerButtonStyle())
+                    .disabled(state.busy)
+                    .help("Discard the running timer without logging it")
+            }
+            .padding(.top, 6)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(TDS.surface, in: RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6)
+            .strokeBorder(TDS.hairline, lineWidth: 1))
+    }
+
+    private var startedTimeText: String {
+        guard let at = state.startedAt else { return "" }
+        let formatter = DateFormatter()
+        formatter.timeStyle = .short
+        formatter.dateStyle = .none
+        return formatter.string(from: at)
+    }
+
+    private var startCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("No timer running.")
+                .font(TDS.ui(15))
+                .foregroundStyle(TDS.muted)
+            TextField("What is this time for?", text: $subject)
+                .textFieldStyle(.plain)
+                .font(TDS.ui(14))
+                .foregroundStyle(TDS.ink)
+                .autocorrectionDisabled()
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background(TDS.background, in: RoundedRectangle(cornerRadius: 3))
+                .overlay(RoundedRectangle(cornerRadius: 3)
+                    .strokeBorder(TDS.hairline, lineWidth: 1))
+                .onSubmit { startTyped() }
+            HStack(spacing: 10) {
+                Picker("Kind", selection: $kind) {
+                    Text("Writing").tag("writing")
+                    Text("Reading").tag("reading")
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(maxWidth: 220)
+                Spacer()
+                Button(state.busy ? "Starting…" : "Start") { startTyped() }
+                    .buttonStyle(TimerButtonStyle(primary: true))
+                    .disabled(state.busy
+                        || subject.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(TDS.surface, in: RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6)
+            .strokeBorder(TDS.hairline, lineWidth: 1))
+    }
+
+    private func startTyped() {
+        let title = subject
+        Task {
+            await state.start(title: title, kind: kind)
+            if state.isRunning { subject = "" }
+        }
+    }
+
+    private var recentsList: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("RECENT")
+                .font(TDS.ui(12))
+                .tracking(12 * 0.04)
+                .foregroundStyle(TDS.muted)
+                .padding(.bottom, 6)
+            ForEach(state.recents, id: \.key) { recent in
+                Button {
+                    Task { await state.start(recent: recent, fallbackKind: kind) }
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "play.fill")
+                            .font(TDS.ui(11))
+                            .foregroundStyle(TDS.accent)
+                        Text(timeSubjectLabel(recent))
+                            .font(TDS.ui(14))
+                            .foregroundStyle(TDS.ink)
+                            .lineLimit(1)
+                        Spacer()
+                        Text(recent.kind?.capitalized ?? "")
+                            .font(TDS.ui(12))
+                            .foregroundStyle(TDS.muted)
+                    }
+                    .padding(.vertical, 8)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(state.busy)
+                Divider().overlay(TDS.hairline)
+            }
+        }
+    }
+
+    private var todayLine: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text("Today")
+                .font(TDS.ui(13, weight: .semibold))
+                .foregroundStyle(TDS.muted)
+            Text(formatMinutes(state.todayTotalMinutes))
+                .font(TDS.mono(20, weight: .semibold))
+                .foregroundStyle(TDS.ink)
+            if state.todayTotalMinutes > 0 {
+                Text("\(formatMinutes(state.todayWritingMinutes)) writing · \(formatMinutes(state.todayReadingMinutes)) reading")
+                    .font(TDS.ui(13))
+                    .foregroundStyle(TDS.muted)
+            }
+            Spacer()
+        }
+        .padding(.top, 4)
+    }
+}

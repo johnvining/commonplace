@@ -123,7 +123,7 @@ struct ArticleReaderView: View {
                         onNext: usesPlaylistPlayer ? { playlist.next() } : nil,
                         canPrevious: playlist.canGoPrevious,
                         canNext: playlist.canGoNext)
-                        .padding(.horizontal, 12)
+                        .padding(.horizontal, RDS.contentMargin)
                 }
             }
             .padding(.bottom, 10)
@@ -259,7 +259,7 @@ struct ArticleReaderView: View {
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(RDS.hairline, lineWidth: 1))
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .shadow(color: .black.opacity(0.16), radius: 16, y: 4)
-        .padding(.horizontal, 12)
+        .padding(.horizontal, RDS.contentMargin)
         .padding(.top, 10)
     }
 
@@ -1284,11 +1284,11 @@ struct ArticleReaderView: View {
         VStack(alignment: .leading, spacing: 8) { content() }
             .frame(maxWidth: 680, alignment: .leading)
             .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+            .padding(.vertical, 8)
             .background(RDS.surface, in: RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(RDS.hairline, lineWidth: 1))
             .shadow(color: .black.opacity(0.22), radius: 24, y: 6)
-            .padding(.horizontal, 12)
+            .padding(.horizontal, RDS.contentMargin)
             .padding(.bottom, 16)
             .frame(maxWidth: .infinity)
     }

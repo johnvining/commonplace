@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Reach the Commonplace server on this Mac / LAN over plain
+	     HTTP, scoped to local networking like the main app. -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.commonplacejv.timer</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>commonplacetimer</string>
+			</array>
+		</dict>
+	</array>
+	<!-- TestFlight: only OS encryption (HTTPS), no proprietary crypto. -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<!-- TestFlight: iPad multitasking requires all orientations (ITMS-90474). -->
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationPortraitUpsideDown</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+</dict>
+</plist>

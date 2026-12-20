@@ -102,7 +102,7 @@ struct ArticleListView: View {
             }
             .safeAreaInset(edge: .bottom) {
                 ReaderPlaylistBar { showPlaylist = true }
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, RDS.contentMargin)
                     .padding(.bottom, 10)
             }
             .navigationDestination(for: String.self) { id in
@@ -331,6 +331,7 @@ struct ArticleListView: View {
                 }
             }
             .listStyle(.plain)
+            .rdsListContentMargin()
             .scrollContentBackground(.hidden)
             .refreshable { await load(tab) }
         }

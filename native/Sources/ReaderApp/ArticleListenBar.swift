@@ -184,10 +184,10 @@ struct ListenMiniPlayer: View {
                 }
                 .frame(height: 38)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(RDS.surface, in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(RDS.hairline, lineWidth: 1))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(RDS.surface, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(RDS.hairline, lineWidth: 1))
             .shadow(color: .black.opacity(0.14), radius: 16, y: 4)
         }
     }
