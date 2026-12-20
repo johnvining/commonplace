@@ -1007,6 +1007,7 @@
 				INFOPLIST_FILE = "Commonplace-Info.plist";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				MARKETING_VERSION = 1.0;
+				INFOPLIST_KEY_CFBundleDisplayName = Commonplace;
 				PRODUCT_BUNDLE_IDENTIFIER = com.commonplacejv.app.mac;
 				PRODUCT_NAME = Commonplace;
 				SDKROOT = macosx;
@@ -1128,6 +1129,7 @@
 				INFOPLIST_FILE = "Commonplace-Info.plist";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				MARKETING_VERSION = 1.0;
+				INFOPLIST_KEY_CFBundleDisplayName = Commonplace;
 				PRODUCT_BUNDLE_IDENTIFIER = com.commonplacejv.app.mac;
 				PRODUCT_NAME = Commonplace;
 				SDKROOT = macosx;
@@ -1158,7 +1160,7 @@
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.commonplacejv.reader.mac;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_NAME = "Read Later";
 				REGISTER_APP_GROUPS = YES;
 				SDKROOT = iphoneos;
 				SUPPORTED_PLATFORMS = macosx;
@@ -1190,7 +1192,7 @@
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.commonplacejv.reader.mac;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_NAME = "Read Later";
 				SDKROOT = iphoneos;
 				SUPPORTED_PLATFORMS = macosx;
 				SUPPORTS_MACCATALYST = NO;
@@ -1232,8 +1234,8 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.commonplacejv.reader;
 				PRODUCT_NAME = Reader;
 				SDKROOT = iphoneos;
-				SUPPORTS_MACCATALYST = YES;
-				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = YES;
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) READER_TARGET";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -1260,8 +1262,8 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.commonplacejv.reader;
 				PRODUCT_NAME = Reader;
 				SDKROOT = iphoneos;
-				SUPPORTS_MACCATALYST = YES;
-				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = YES;
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) READER_TARGET";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
