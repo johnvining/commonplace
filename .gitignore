@@ -29,3 +29,6 @@ server/.env
 /parity/shots/*
 !/parity/shots/.gitkeep
 .env
+
+# Xcode workspace state
+**/contents.xcworkspacedata

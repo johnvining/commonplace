@@ -16,7 +16,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "DD2811E830D7173700501980"
-               BuildableName = "ReaderMac.app"
+               BuildableName = "Read Later.app"
                ReferencedContainer = "container:Commonplace.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
@@ -45,7 +45,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "DD2811E830D7173700501980"
-            BuildableName = "ReaderMac.app"
+            BuildableName = "Read Later.app"
             ReferencedContainer = "container:Commonplace.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
@@ -61,7 +61,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "DD2811E830D7173700501980"
-            BuildableName = "ReaderMac.app"
+            BuildableName = "Read Later.app"
             ReferencedContainer = "container:Commonplace.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>

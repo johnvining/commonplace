@@ -16,6 +16,14 @@
     {
       "id" : "a338056e-c09e-47a8-9a5c-1ca354d9262f",
       "name" : "ReaderMac"
+    },
+    {
+      "id" : "48b5a018-8d74-42ff-aa43-e67123c2e785",
+      "name" : "Timer"
+    },
+    {
+      "id" : "b67a3ae4-1bc3-4c8d-933c-02a00f6219f0",
+      "name" : "TimerMac"
     }
   ]
 }
