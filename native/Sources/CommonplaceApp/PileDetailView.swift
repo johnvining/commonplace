@@ -169,6 +169,7 @@ struct PileDetailView: View {
             }
         }
         .listStyle(.plain)
+        .dsListContentMargin()
         .listSectionSeparator(.hidden)
         .background {
             EntityKeyboardScope(

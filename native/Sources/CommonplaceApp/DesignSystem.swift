@@ -801,6 +801,18 @@ extension View {
             .modifier(DSInputModifier(variant: variant, isFocused: focused.wrappedValue))
     }
 
+    /// Pin a content List to the one 20pt margin on every device.
+    /// SwiftUI adds a readable-content margin in regular width
+    /// (iPad/Mac) on top of row insets, so headers and forms sat
+    /// further right than embedded note rows (EdgeInsets() + 20
+    /// internal) and than the same page on iPhone. Zeroing the
+    /// scroll-content margin leaves the row insets — standardRow,
+    /// readingRow, or the system 20 — as the only margin. Sidebar
+    /// and login-card Lists keep system margins on purpose.
+    func dsListContentMargin() -> some View {
+        contentMargins(.horizontal, 0, for: .scrollContent)
+    }
+
     /// Tabular digits (web font-variant-numeric: tabular-nums): the
     /// one named way to keep counts/elapsed times from jittering.
     func tabularDigits() -> some View {

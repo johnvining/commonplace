@@ -466,6 +466,7 @@ struct NoteDetailView: View {
             }
         }
         .listStyle(.plain)
+        .dsListContentMargin()
         .listSectionSeparator(.hidden)
         .listRowSeparator(.hidden)
         .navigationDestination(item: $cardRoute) { route in

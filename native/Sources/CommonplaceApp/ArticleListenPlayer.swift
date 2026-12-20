@@ -1207,6 +1207,7 @@ struct ListenPlaylistView: View {
                     }
                 }
                 .listStyle(.plain)
+                .dsListContentMargin()
             }
         }
         .background(DS.background)

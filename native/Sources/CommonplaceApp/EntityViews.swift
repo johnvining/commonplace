@@ -59,7 +59,7 @@ struct MissingEntityView: View {
             }
             .frame(maxWidth: 480)
             .frame(maxWidth: .infinity)
-            .padding(.horizontal, DS.Space.mainPad)
+            .padding(.horizontal, DS.Space.contentMargin)
         .navigationTitle("\(label) does not exist")
         .task {
             homeSection = router.section
@@ -616,6 +616,7 @@ struct WorkDetailView: View {
             }
         }
         .listStyle(.plain)
+        .dsListContentMargin()
         .listSectionSeparator(.hidden)
         .sheet(item: $openPdfTarget) { target in
             PdfReaderView(
@@ -1535,6 +1536,7 @@ struct AuthorDetailView: View {
             }
         }
         .listStyle(.plain)
+        .dsListContentMargin()
         .listSectionSeparator(.hidden)
         .background {
             EntityKeyboardScope(
@@ -1782,6 +1784,7 @@ struct IdeaDetailView: View {
             }
         }
         .listStyle(.plain)
+        .dsListContentMargin()
         .listSectionSeparator(.hidden)
         .background {
             EntityKeyboardScope(

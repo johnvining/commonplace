@@ -99,7 +99,8 @@ struct TimeView: View {
                         manualCard.id("manual-form")
                     }
                 }
-                .padding(DS.Space.mainPad)
+                .padding(.horizontal, DS.Space.contentMargin)
+                .padding(.vertical, DS.Space.mainPad)
                 .frame(maxWidth: DS.maxContentWidth, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .center)
             }

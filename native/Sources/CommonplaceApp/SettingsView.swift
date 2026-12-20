@@ -146,6 +146,7 @@ struct SettingsView: View {
             }
         }
         .listStyle(.plain)
+        .dsListContentMargin()
         .navigationTitle("Settings")
     }
 

@@ -1625,7 +1625,7 @@ struct CompactTimerStrip: View {
                 Spacer()
                 DSButton(title: "Stop") { Task { await state.stopAndLogTimer() } }
             }
-            .padding(.horizontal, DS.Space.lg)
+            .padding(.horizontal, DS.Space.contentMargin)
             .padding(.vertical, DS.Space.sm)
             .background(DS.hover)
             .overlay(Rectangle().fill(DS.hairline).frame(height: 1), alignment: .bottom)

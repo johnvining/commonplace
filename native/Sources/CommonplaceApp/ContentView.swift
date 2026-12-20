@@ -22,7 +22,7 @@ struct ContentView: View {
                     Button("Retry") { Task { await state.validateSession(); await state.refreshPins() } }
                         .font(DS.ui(12, weight: .medium))
                 }
-                .padding(.horizontal, DS.Space.lg).padding(.vertical, DS.Space.sm)
+                .padding(.horizontal, DS.Space.contentMargin).padding(.vertical, DS.Space.sm)
                 .background(DS.hover)
             }
             // Compact widths have no sidebar timer: the running
@@ -107,7 +107,7 @@ struct ContentView: View {
         .overlay(alignment: .bottomTrailing) {
             if state.isSignedIn && router.stacks.values.allSatisfy(\.isEmpty) {
                 newNoteButton
-                    .padding(.trailing, DS.Space.lg)
+                    .padding(.trailing, DS.Space.contentMargin)
                     .padding(.bottom, 64)
             }
         }
@@ -193,6 +193,7 @@ struct MoreView: View {
                 }
             }
         }
+        .dsListContentMargin()
         .navigationTitle("More")
     }
 }
