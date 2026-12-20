@@ -764,21 +764,32 @@ struct ShowPileWidget: Widget {
 struct TimerLiveActivityWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: TimerActivityAttributes.self) { context in
-            HStack(spacing: 10) {
-                Text("C").font(.custom("Georgia", size: 20).weight(.bold))
-                VStack(alignment: .leading, spacing: 1) {
+            // Two rows, taller than the old single row: kind and
+            // elapsed time on top, the label full-width below at a
+            // smaller size over two reserved lines, so long titles
+            // stop truncating and the height never changes. The
+            // elapsed time sits in a fixed-width, trailing-aligned
+            // frame: its right edge is anchored and extra digits
+            // (9:59 -> 1:00:00) grow leftward instead of shoving
+            // the layout around every minute.
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("C").font(.custom("Georgia", size: 17).weight(.bold))
                     Text(context.state.kind == "reading" ? "READING" : "WRITING")
                         .font(.system(size: 9, weight: .semibold)).tracking(0.7).foregroundStyle(.secondary)
-                    Text(context.state.label)
-                        .font(.system(.body, design: .serif).weight(.semibold))
+                    Spacer(minLength: 12)
+                    Text(context.attributes.startedAt, style: .timer)
+                        .font(.system(size: 21, weight: .semibold)).monospacedDigit()
                         .lineLimit(1)
+                        .frame(width: 104, alignment: .trailing)
                 }
-                Spacer()
-                Text(context.attributes.startedAt, style: .timer)
-                    .font(.system(size: 22, weight: .semibold)).monospacedDigit()
-                    .frame(maxWidth: 90)
+                Text(context.state.label)
+                    .font(.system(size: 15, design: .serif).weight(.semibold))
+                    .lineLimit(2, reservesSpace: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(14)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
             // DS tokens (DesignSystem.swift light values; the
             // widget target cannot import the app's DS).
             .activityBackgroundTint(Color(red: 0.984, green: 0.984, blue: 0.980))
@@ -790,13 +801,14 @@ struct TimerLiveActivityWidget: Widget {
                         Text("C").font(.custom("Georgia", size: 15).weight(.bold))
                         Text(context.state.label)
                             .font(.system(.footnote, design: .serif).weight(.semibold))
-                            .lineLimit(1)
+                            .lineLimit(2)
                     }
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     Text(context.attributes.startedAt, style: .timer)
                         .font(.system(size: 18, weight: .semibold)).monospacedDigit()
-                        .frame(maxWidth: 80)
+                        .lineLimit(1)
+                        .frame(width: 84, alignment: .trailing)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     Text(context.state.kind == "reading" ? "Reading" : "Writing")
@@ -807,7 +819,8 @@ struct TimerLiveActivityWidget: Widget {
             } compactTrailing: {
                 Text(context.attributes.startedAt, style: .timer)
                     .font(.system(size: 12, weight: .semibold)).monospacedDigit()
-                    .frame(maxWidth: 60)
+                    .lineLimit(1)
+                    .frame(width: 52, alignment: .trailing)
             } minimal: {
                 Text("C").font(.custom("Georgia", size: 11).weight(.bold))
             }
