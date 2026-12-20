@@ -1,5 +1,49 @@
 import CommonplaceKit
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
+
+#if os(iOS)
+/// Home-screen icon long-press actions arrive through the
+/// scene delegate, not SwiftUI: cold launch carries the item
+/// in the connection options, a warm app gets
+/// `performActionFor`. Both queue on ReaderState for the
+/// queue view to land once it is up and signed in.
+final class ReaderSceneDelegate: NSObject, UIWindowSceneDelegate {
+    func scene(
+        _ scene: UIScene,
+        willConnectTo session: UISceneSession,
+        options connectionOptions: UIScene.ConnectionOptions
+    ) {
+        if let item = connectionOptions.shortcutItem {
+            ReaderState.enqueueHomeAction(type: item.type)
+        }
+    }
+
+    func windowScene(
+        _ windowScene: UIWindowScene,
+        performActionFor shortcutItem: UIApplicationShortcutItem,
+        completionHandler: @escaping (Bool) -> Void
+    ) {
+        ReaderState.enqueueHomeAction(type: shortcutItem.type)
+        completionHandler(true)
+    }
+}
+
+final class ReaderAppDelegate: NSObject, UIApplicationDelegate {
+    func application(
+        _ application: UIApplication,
+        configurationForConnecting connectingSceneSession: UISceneSession,
+        options: UIScene.ConnectionOptions
+    ) -> UISceneConfiguration {
+        let configuration = UISceneConfiguration(
+            name: nil, sessionRole: connectingSceneSession.role)
+        configuration.delegateClass = ReaderSceneDelegate.self
+        return configuration
+    }
+}
+#endif
 
 /// Read Later: the separate reading app for Commonplace saved
 /// articles (web /articles + /article/:id). Opens on the queue;
@@ -8,6 +52,10 @@ import SwiftUI
 /// the fuller audio work lands separately.
 @main
 struct ReaderApp: App {
+    #if os(iOS)
+    @UIApplicationDelegateAdaptor(ReaderAppDelegate.self)
+    private var appDelegate
+    #endif
     @StateObject private var state = ReaderState()
     @StateObject private var playlist = ReaderPlaylistController()
     @Environment(\.scenePhase) private var scenePhase
@@ -40,6 +88,12 @@ struct ReaderApp: App {
             }
             .task {
                 await state.validateSession()
+            }
+            // Warm home-screen icon action: hand the queued ask
+            // to the queue view (cold launches load it there).
+            .onReceive(NotificationCenter.default.publisher(
+                for: ReaderState.homeActionNotification)) { _ in
+                state.loadPendingHomeAction()
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active && state.isSignedIn {

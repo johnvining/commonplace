@@ -5,8 +5,54 @@ import CommonplaceKit
 import UIKit
 #endif
 
+#if os(iOS)
+/// Home-screen icon long-press actions arrive through the
+/// scene delegate, not SwiftUI: cold launch carries the item
+/// in the connection options, a warm app gets
+/// `performActionFor`. Both queue a PendingShortcutAction,
+/// which AppState consumes once signed in and warmed up
+/// (cold) or at once via its queued notification (warm).
+final class CommonplaceSceneDelegate: NSObject, UIWindowSceneDelegate {
+    func scene(
+        _ scene: UIScene,
+        willConnectTo session: UISceneSession,
+        options connectionOptions: UIScene.ConnectionOptions
+    ) {
+        if let item = connectionOptions.shortcutItem {
+            PendingShortcutAction.enqueueHomeShortcut(type: item.type)
+        }
+    }
+
+    func windowScene(
+        _ windowScene: UIWindowScene,
+        performActionFor shortcutItem: UIApplicationShortcutItem,
+        completionHandler: @escaping (Bool) -> Void
+    ) {
+        PendingShortcutAction.enqueueHomeShortcut(type: shortcutItem.type)
+        completionHandler(true)
+    }
+}
+
+final class CommonplaceAppDelegate: NSObject, UIApplicationDelegate {
+    func application(
+        _ application: UIApplication,
+        configurationForConnecting connectingSceneSession: UISceneSession,
+        options: UIScene.ConnectionOptions
+    ) -> UISceneConfiguration {
+        let configuration = UISceneConfiguration(
+            name: nil, sessionRole: connectingSceneSession.role)
+        configuration.delegateClass = CommonplaceSceneDelegate.self
+        return configuration
+    }
+}
+#endif
+
 @main
 struct CommonplaceApp: App {
+    #if os(iOS)
+    @UIApplicationDelegateAdaptor(CommonplaceAppDelegate.self)
+    private var appDelegate
+    #endif
     @StateObject private var state = AppState()
     @Environment(\.scenePhase) private var scenePhase
 
@@ -141,6 +187,12 @@ struct CommonplaceApp: App {
             .task {
                 await state.validateSession()
                 await state.warmupAfterLogin()
+            }
+            // Warm home-screen icon action: consume the queued
+            // ask now (cold launches consume in warmup above).
+            .onReceive(NotificationCenter.default.publisher(
+                for: PendingShortcutAction.queuedNotification)) { _ in
+                state.consumePendingShortcutAction()
             }
             // Pins resync on foreground/focus (plan §2.6): stars made
             // on another client land without a relaunch; sidebar

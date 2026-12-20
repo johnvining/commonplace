@@ -321,6 +321,39 @@ final class ReaderState: ObservableObject {
     /// refreshes from the server itself (like Show Pile); this
     /// snapshot is its offline fallback and first paint.
     @Published var pendingArticleId: String?
+
+    // MARK: Home-screen icon actions
+
+    /// A home-screen long-press ask (continue-reading, search,
+    /// to-read) waiting for the queue view, which owns the tab,
+    /// navigation path, and search sheet it lands on. The scene
+    /// delegate queues it in defaults (cold launch has no view
+    /// yet, and a signed-out launch must keep it until sign-in)
+    /// and posts the notification for the warm case.
+    @Published var pendingHomeAction: String?
+    static let homeActionDefaultsKey = "readerPendingHomeActionV1"
+    static let homeActionNotification =
+        Notification.Name("ReaderHomeActionQueued")
+
+    nonisolated static func enqueueHomeAction(type: String) {
+        guard ["continue-reading", "search", "to-read"].contains(type)
+        else { return }
+        UserDefaults.standard.set(type, forKey: homeActionDefaultsKey)
+        NotificationCenter.default.post(
+            name: homeActionNotification, object: nil)
+    }
+
+    func loadPendingHomeAction() {
+        guard let action = UserDefaults.standard.string(
+            forKey: Self.homeActionDefaultsKey) else { return }
+        pendingHomeAction = action
+    }
+
+    func clearPendingHomeAction() {
+        pendingHomeAction = nil
+        UserDefaults.standard.removeObject(
+            forKey: Self.homeActionDefaultsKey)
+    }
     private var queueItems: [ReaderQueueItem]?
     private var queueCount: Int?
 

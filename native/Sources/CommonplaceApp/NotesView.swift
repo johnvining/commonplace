@@ -704,13 +704,7 @@ struct NoteListView: View {
             .id(n.stableId)
             .accessibilityIdentifier(A11yID.noteRow)
             .onAppear { prefetchNoteImages(state: state, note: n) }
-            .contextMenu {
-                #if os(macOS)
-                Button("Open in New Window") {
-                    if let id = n._id { openWindow(value: id) }
-                }
-                #endif
-            }
+            .contextMenu { noteContextMenu(n, index: idx) }
         }
     }
 
@@ -752,13 +746,7 @@ struct NoteListView: View {
                 .id(n.stableId)
                 .accessibilityIdentifier(A11yID.noteRow)
                 .onAppear { prefetchNoteImages(state: state, note: n) }
-                .contextMenu {
-                    #if os(macOS)
-                    Button("Open in New Window") {
-                        if let id = n._id { openWindow(value: id) }
-                    }
-                    #endif
-                }
+                .contextMenu { noteContextMenu(n, index: idx) }
             }
         }
         .padding(.horizontal, DS.Space.contentMargin)
@@ -1023,6 +1011,85 @@ struct NoteListView: View {
         NSPasteboard.general.setString(nick, forType: .string)
         #endif
         showNotice("Copied \(nick)")
+    }
+
+    // MARK: Row long-press / right-click menu
+
+    /// The same actions the note page and bulk bar carry, on
+    /// the row: copy the text, copy the web link, file into a
+    /// pile (the bulk picker with this one note selected), and
+    /// edit (inline in Full, the note page editor elsewhere).
+    @ViewBuilder
+    private func noteContextMenu(_ note: Note, index: Int) -> some View {
+        Button("Copy text", systemImage: "doc.on.doc") {
+            copyNoteText(note)
+        }
+        .disabled(noteCopyText(note) == nil)
+        Button("Copy link", systemImage: "link") {
+            copyNoteLink(note)
+        }
+        .disabled(noteLink(note) == nil)
+        Button("Add to pile", systemImage: "tray.full") {
+            addNoteToPile(note, index: index)
+        }
+        .disabled(note._id == nil)
+        Button("Edit", systemImage: "pencil") {
+            focusedIndex = index
+            if mode == .full {
+                beginInlineEdit(note, mode: .edit, index: index)
+            } else {
+                open(note, edit: true)
+            }
+        }
+        #if os(macOS)
+        Divider()
+        Button("Open in New Window") {
+            if let id = note._id { openWindow(value: id) }
+        }
+        #endif
+    }
+
+    private func noteCopyText(_ note: Note) -> String? {
+        for candidate in [note.text, note.take, note.title] {
+            if let candidate,
+               !candidate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return candidate
+            }
+        }
+        return nil
+    }
+
+    private func noteLink(_ note: Note) -> URL? {
+        guard let id = note._id else { return nil }
+        return state.webURL(path: "note/\(id)")
+    }
+
+    private func copyToPasteboard(_ text: String, notice: String) {
+        #if os(iOS)
+        UIPasteboard.general.string = text
+        #elseif os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        #endif
+        showNotice(notice)
+    }
+
+    private func copyNoteText(_ note: Note) {
+        guard let text = noteCopyText(note) else { return }
+        copyToPasteboard(text, notice: "Copied text")
+    }
+
+    private func copyNoteLink(_ note: Note) {
+        guard let link = noteLink(note) else { return }
+        copyToPasteboard(link.absoluteString, notice: "Copied link")
+    }
+
+    private func addNoteToPile(_ note: Note, index: Int) {
+        guard let id = note._id else { return }
+        focusedIndex = index
+        selectedIds = [id]
+        anchorIndex = index
+        startBulk("pile")
     }
 
     private func showNotice(_ text: String) {

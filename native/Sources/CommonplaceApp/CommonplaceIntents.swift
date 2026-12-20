@@ -14,9 +14,25 @@ struct PendingShortcutAction: Codable {
 
     static let defaultsKey = "pendingShortcutActionV1"
 
+    /// Posted when a home-screen icon action queues while the
+    /// app is already running, so the root view consumes it at
+    /// once instead of waiting for the next foreground resync.
+    /// Cold launches have no subscriber yet; the defaults queue
+    /// plus post-login warmup covers those.
+    static let queuedNotification = Notification.Name("PendingShortcutActionQueued")
+
     static func enqueue(_ action: PendingShortcutAction) {
         guard let data = try? JSONEncoder().encode(action) else { return }
         UserDefaults.standard.set(data, forKey: defaultsKey)
+    }
+
+    /// Home-screen icon actions (UIApplicationShortcutItems):
+    /// the item type is the action name. Unknown types (a stale
+    /// item from a newer build) queue nothing.
+    static func enqueueHomeShortcut(type: String) {
+        guard ["new-note", "search", "recent"].contains(type) else { return }
+        enqueue(PendingShortcutAction(action: type))
+        NotificationCenter.default.post(name: queuedNotification, object: nil)
     }
 }
 
