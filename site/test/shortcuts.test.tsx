@@ -76,6 +76,7 @@ describe('Escape stand-ins (#340)', () => {
 
 import HelpOverlay from '../HelpOverlay'
 import registryJson from '../../shortcuts.json'
+import siteRegistryJson from '../shortcutRegistry.json'
 
 // Registry conformance (#457): every binding registered for the
 // web surface exists as a matcher doing the registered chord;
@@ -169,6 +170,10 @@ const MATCHERS: Record<string, Matcher> = {
 }
 
 describe('registry conformance (#457)', () => {
+  it('site registry copy matches the canonical registry (#455)', () => {
+    expect(siteRegistryJson).toEqual(registryJson)
+  })
+
   it('every web-registered binding has a matcher for its chord', () => {
     expect(webBindings.length).toBeGreaterThanOrEqual(60)
     for (const b of webBindings) {

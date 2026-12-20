@@ -1,9 +1,11 @@
 import * as constants from './constants'
-import registryJson from '../shortcuts.json'
+import registryJson from './shortcutRegistry.json'
 
 // Help overlay: context-sensitive keyboard shortcuts, rendered
-// from the canonical registry (shortcuts.json at the repo root,
-// #455). Chords, scopes, and which bindings exist on the web
+// from the canonical registry (#455): shortcutRegistry.json is
+// a byte-identical copy of the repo-root shortcuts.json, kept
+// in sync by scripts/gen-shortcuts-md.py because the site
+// image build context is site/ only. Chords, scopes, and which bindings exist on the web
 // surface come from the registry; this file only supplies the
 // human label per concept and which registry scopes each
 // context shows. A binding not in the registry does not appear

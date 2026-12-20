@@ -3,6 +3,10 @@
 
 The registry is the source of truth (SHORTCUT_SYSTEM.md); this
 doc is its human-readable rendering for Commonplace surfaces.
+Also copies the registry byte-identical to
+site/shortcutRegistry.json: the web help overlay renders from
+it (#455), and the site image build context is site/ only, so
+it cannot import the repo-root file.
 Run after editing shortcuts.json; --check exits 1 if stale.
 """
 import json
@@ -11,6 +15,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).parent.parent
 OUT = ROOT / "KEYBOARD_SHORTCUTS.md"
+SITE_COPY = ROOT / "site" / "shortcutRegistry.json"
 
 # Human action per concept. Concepts without an entry display
 # humanized; add new concepts here so the doc stays readable.
@@ -155,14 +160,19 @@ def generate():
 
 def main():
     text = generate()
+    registry = (ROOT / "shortcuts.json").read_bytes()
     if "--check" in sys.argv:
         if not OUT.exists() or OUT.read_text() != text:
             print("KEYBOARD_SHORTCUTS.md is stale; run scripts/gen-shortcuts-md.py", file=sys.stderr)
             return 1
-        print("KEYBOARD_SHORTCUTS.md in sync with shortcuts.json")
+        if not SITE_COPY.exists() or SITE_COPY.read_bytes() != registry:
+            print("site/shortcutRegistry.json is stale; run scripts/gen-shortcuts-md.py", file=sys.stderr)
+            return 1
+        print("KEYBOARD_SHORTCUTS.md and site/shortcutRegistry.json in sync with shortcuts.json")
         return 0
     OUT.write_text(text)
-    print(f"wrote {OUT.name}")
+    SITE_COPY.write_bytes(registry)
+    print(f"wrote {OUT.name} and site/{SITE_COPY.name}")
     return 0
 
 
