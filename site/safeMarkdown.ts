@@ -38,26 +38,107 @@ const renderedCache = new Map<string, string>()
 //   Instapaper: [1](#ipfootnote0) inline (dead anchor); definitions
 //              as numbered-list items "3. [3.](#ipfootnote7)Note…"
 //              pair by their displayed number, and bare-ref tail
-//              list items ("6. [1](#ipfootnote0)") drop out.
-// Unmarked definition paragraphs cannot be paired and stay as body
-// text; their inline references still become superscripts instead
-// of links that leave the reader or go nowhere.
+//              list items ("6. [1](#ipfootnote0)") drop out. When
+//              no marked definitions survive, a trailing numbered
+//              list whose items are exactly the referenced numbers
+//              (nothing after it, starting after the last reference)
+//              is the definition list with its markers stripped.
+//   Generic:   [1](#footnote-1) inline (dead anchor); pairs with a
+//              [^1]: definition when one exists, else superscript.
+// Anything less exact (a trailing list longer or shorter than the
+// references, unmarked definition paragraphs) cannot be paired and
+// stays as body text; its inline references still become
+// superscripts instead of links that leave the reader or go nowhere.
+
+// Pair a trailing numbered list with Instapaper references when it
+// is exactly the definition list: every block from some point to
+// the end starts with a numbered item, the item numbers are
+// exactly the referenced numbers in order, and the list starts
+// after the last inline reference. Any mismatch leaves the text
+// untouched. Runs on the whole article (a fenced code block
+// between the references and the list must not split the pairing),
+// ignoring references and lists inside fenced code.
+function pairTrailingNumberedList(md: string): string {
+  if (!md.includes('#ipfootnote')) return md
+  // Marked definitions pair by number in normalizeLegacyFootnotes;
+  // a trailing list next to them is not needed and might not be notes.
+  if (/^[ \t]*\d+[.)][ \t]+\[\d+\.\]\(#ipfootnote\d+\)/m.test(md)) return md
+  const fences = [...md.matchAll(/```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)/g)].map(
+    (m) => [m.index ?? 0, (m.index ?? 0) + m[0].length] as const,
+  )
+  const inFence = (index: number) => fences.some(([a, b]) => index >= a && index < b)
+  // Inline references, excluding the junk tail list of bare refs.
+  const junkLines = [
+    ...md.matchAll(/^[ \t]*\d+[.)][ \t]+\[\d+\]\(#ipfootnote\d+\)[ \t]*$/gm),
+  ].map((m) => [m.index ?? 0, (m.index ?? 0) + m[0].length] as const)
+  const refMatches = [...md.matchAll(/\[(\d+)\]\(#ipfootnote\d+\)/g)].filter(
+    (m) =>
+      !inFence(m.index ?? 0) &&
+      !junkLines.some(([a, b]) => (m.index ?? 0) >= a && (m.index ?? 0) < b),
+  )
+  if (!refMatches.length) return md
+  const want = [...new Set(refMatches.map((m) => Number(m[1])))].sort((a, b) => a - b)
+  const lastRef = refMatches[refMatches.length - 1]
+  const lastRefEnd = (lastRef.index ?? 0) + lastRef[0].length
+  const blocks = md.split(/\n{2,}/)
+  // Character offset of each block in the original text.
+  const starts: number[] = []
+  let offset = 0
+  for (const block of blocks) {
+    starts.push(offset)
+    offset += block.length + 2
+  }
+  for (let s = 0; s < blocks.length; s++) {
+    if (starts[s] <= lastRefEnd || inFence(starts[s])) continue
+    const tail = blocks.slice(s).filter((b) => b.trim())
+    if (!tail.length || !tail.every((b) => /^[ \t]{0,3}\d+[.)][ \t]/.test(b))) {
+      continue
+    }
+    const numbers = tail.flatMap((b) =>
+      [...b.matchAll(/^[ \t]{0,3}(\d+)[.)][ \t]+/gm)].map((m) => Number(m[1])),
+    )
+    if (numbers.length !== want.length || numbers.some((n, i) => n !== want[i])) {
+      continue
+    }
+    const converted = tail.map((block) =>
+      block
+        .split('\n')
+        .map((line) => {
+          const item = line.match(/^[ \t]{0,3}(\d+)[.)][ \t]+(.*)$/)
+          if (item) return `[^${item[1]}]: ${item[2]}`
+          // Continuation of the definition above it.
+          return line.trim() ? `    ${line.trim()}` : line
+        })
+        .join('\n'),
+    )
+    return [...blocks.slice(0, s), ...converted].join('\n\n')
+  }
+  return md
+}
+
 function normalizeLegacyFootnotes(md: string): string {
   let out = md
 
-  // Instapaper definition list items pair by displayed number when
-  // an inline reference with that number exists.
+  // Instapaper. Marked definition items convert even when no inline
+  // reference survived: an orphan definition still shows in the
+  // definitions section, without a backlink, instead of as a list
+  // of dead links.
+  const ipMarkedDefs = /^[ \t]*\d+[.)][ \t]+\[\d+\.\]\(#ipfootnote\d+\)/m.test(out)
   const ipRefs = new Set(
     [...out.matchAll(/\[(\d+)\]\(#ipfootnote\d+\)/g)].map((m) => m[1]),
   )
-  if (ipRefs.size) {
+  if (ipRefs.size || ipMarkedDefs) {
     out = out.replace(
       /^[ \t]*\d+[.)][ \t]+\[(\d+)\.\]\(#ipfootnote\d+\)[ \t]*/gm,
-      (whole, n: string) => (ipRefs.has(n) ? `[^${n}]: ` : whole),
+      '[^$1]: ',
     )
     // Junk tail list of bare references: no text, drop the lines.
     out = out.replace(/^[ \t]*\d+[.)][ \t]+\[\d+\]\(#ipfootnote\d+\)[ \t]*\n?/gm, '')
     out = out.replace(/\[(\d+)\]\(#ipfootnote\d+\)/g, '[^$1]')
+  }
+  // Dead backlinks at the end of unmarked definition paragraphs.
+  if (out.includes('#ipfootnote')) {
+    out = out.replace(/[ \t]*\[↩\]\(#ipfootnote\d+\)/g, '')
   }
 
   // WordPress endnotes.
@@ -73,6 +154,10 @@ function normalizeLegacyFootnotes(md: string): string {
     /\[(\d+)\]\((?:https?:\/\/[^)\s]*)?#footnote-(\d+)-[^)\s]*\)/g,
     (whole, _text: string, n: string) => `[^${n}]`,
   )
+
+  // Generic dead anchors: [1](#footnote-1). Pairs with a [^1]:
+  // definition when one exists, else a plain superscript.
+  out = out.replace(/\[(\d+)\]\(#footnote-\1\)/g, '[^$1]')
 
   // Substack definition markers: a marker paragraph, then the note
   // paragraph. Consume exactly one following block — a longer note's
@@ -150,8 +235,10 @@ function extractFootnoteDefinitions(md: string): {
 // character the legacy link showed, so saved highlight anchors
 // (text + prefix/suffix over rendered text) keep matching.
 function renderWithFootnotes(input: string): string {
-  // Protect fenced code from every footnote transform.
-  const segments = input.split(/(```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$))/g)
+  // Trailing-list pairing sees the whole article; the other legacy
+  // transforms run per segment so fenced code stays untouched.
+  const paired = pairTrailingNumberedList(input)
+  const segments = paired.split(/(```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$))/g)
   const normalized = segments
     .map((seg, i) => (i % 2 === 1 ? seg : normalizeLegacyFootnotes(seg)))
     .join('')
