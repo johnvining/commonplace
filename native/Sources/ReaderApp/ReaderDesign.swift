@@ -10,7 +10,7 @@ import AppKit
 /// tokens as the main app's DS (site/_minimal.scss via
 /// DesignSystem.swift), copied because the targets share only
 /// CommonplaceKit. Article sizes are the reader CSS values
-/// (site/style.scss .articles/.article): title 28 reading serif,
+/// (site/style.scss .articles/.article): title 26 reading serif (reading-title token),
 /// row title 19/1.35, reader title 32, body 18/1.6 (17 narrow).
 enum RDS {
 #if os(iOS)
@@ -58,7 +58,7 @@ enum RDS {
     static let pile = dynamic(light: (0.482, 0.247, 0.639), dark: (0.776, 0.604, 0.902))
     static let pileSoft = dynamic(light: (0.961, 0.933, 0.976), dark: (0.141, 0.102, 0.173))
     static let background = dynamic(light: (0.984, 0.984, 0.980), dark: (0.067, 0.071, 0.078))
-    static let danger = dynamic(light: (0.898, 0.243, 0.243), dark: (1.0, 0.55, 0.48))
+    static let danger = dynamic(light: (0.702, 0.149, 0.118), dark: (0.949, 0.722, 0.710))
     /// Web row-error red (#b3261e light, #f2b8b5 dark).
     static let rowError = dynamic(light: (179 / 255, 38 / 255, 30 / 255), dark: (242 / 255, 184 / 255, 181 / 255))
     /// Web mark: #f6e27a light, #66591c dark.

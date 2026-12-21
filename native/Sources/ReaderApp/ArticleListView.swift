@@ -49,7 +49,7 @@ struct ArticleListView: View {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
                     Text("Read later")
-                        .font(RDS.reading(28, weight: .semibold))
+                        .font(RDS.reading(26, weight: .semibold))
                         .foregroundStyle(RDS.ink)
                         .padding(.top, 12)
                         .padding(.bottom, 8)
@@ -835,7 +835,7 @@ private struct ReaderSearchSheet: View {
                             } label: {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(article.title ?? article.url)
-                                        .font(RDS.reading(16))
+                                        .font(RDS.reading(17))
                                         .foregroundStyle(RDS.ink)
                                         .multilineTextAlignment(.leading)
                                     Text(articleQueueMetaLine(article))
@@ -892,7 +892,7 @@ struct ReaderAddToPileSheet: View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 12) {
                 Text(article.title ?? article.url)
-                    .font(RDS.reading(16))
+                    .font(RDS.reading(17))
                     .foregroundStyle(RDS.ink)
                 if loaded {
                     ReaderPillList(

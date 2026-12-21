@@ -53,8 +53,8 @@ enum TDS {
                                dark: (0.608, 0.608, 0.588))
     static let hairline = dynamic(light: (0.906, 0.906, 0.890),
                                   dark: (0.149, 0.153, 0.165))
-    static let danger = dynamic(light: (0.898, 0.243, 0.243),
-                                dark: (1.0, 0.55, 0.48))
+    static let danger = dynamic(light: (0.702, 0.149, 0.118),
+                                dark: (0.949, 0.722, 0.710))
     static let disabledOpacity: Double = 0.45
 
     static func ui(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {

@@ -473,7 +473,7 @@ struct ArticleReaderView: View {
             saved.map { "saved \(articleDateString($0))" },
             article.readingMinutes.map { "\(max(1, Int($0.rounded()))) min read" },
         ].compactMap { $0 }.joined(separator: " \u{00B7} ")
-        let titleSize: CGFloat = columnWidth < 500 ? 24 : 32
+        let titleSize: CGFloat = 26
         return VStack(alignment: .leading, spacing: 0) {
             Button("Read later") { dismiss() }
                 .font(RDS.ui(12))
@@ -608,7 +608,7 @@ struct ArticleReaderView: View {
             TextField("Title", text: $pasteTitle)
                 .font(RDS.ui(14)).readerInput()
             TextEditor(text: $pasteText)
-                .font(RDS.reading(16))
+                .font(RDS.reading(17))
                 .frame(height: 220)
                 .scrollContentBackground(.hidden)
                 .background(RDS.surface, in: RoundedRectangle(cornerRadius: 4))
@@ -616,7 +616,7 @@ struct ArticleReaderView: View {
                 .overlay(alignment: .topLeading) {
                     if pasteText.isEmpty {
                         Text("Paste the article text (markdown works)")
-                            .font(RDS.reading(16)).foregroundStyle(RDS.faint)
+                            .font(RDS.reading(17)).foregroundStyle(RDS.faint)
                             .padding(10)
                             .allowsHitTesting(false)
                     }

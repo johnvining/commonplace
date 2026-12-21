@@ -393,7 +393,7 @@ struct ReaderPlaylistView: View {
                     .frame(width: 28)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(article.title ?? article.url)
-                            .font(RDS.reading(16, weight: isCurrent ? .semibold : .regular))
+                            .font(RDS.reading(17, weight: isCurrent ? .semibold : .regular))
                             .foregroundStyle(RDS.ink)
                             .multilineTextAlignment(.leading)
                         Text(rowMeta(article))

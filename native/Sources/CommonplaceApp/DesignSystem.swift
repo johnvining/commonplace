@@ -44,10 +44,10 @@ enum DS {
     static let background = dynamic(light: (0.984, 0.984, 0.980), dark: (0.067, 0.071, 0.078))
     /// Removal/danger tint (--semantic-removal).
     static let removalSoft = dynamic(light: (0.984, 0.914, 0.906), dark: (0.227, 0.114, 0.106))
-    static let danger = dynamic(light: (0.898, 0.243, 0.243), dark: (1.0, 0.55, 0.48))
-    /// Worn-stripe amber (web wornClass rgba 196,140,60). Same hue in
-    /// both themes; only opacity varies (see wornOpacity).
-    static let worn = Color(red: 196 / 255, green: 140 / 255, blue: 60 / 255)
+    static let danger = dynamic(light: (0.702, 0.149, 0.118), dark: (0.949, 0.722, 0.710))
+    /// Worn-stripe amber: the warning token family; only opacity
+    /// varies (see wornOpacity).
+    static let worn = dynamic(light: (0.698, 0.416, 0.0), dark: (1.0, 0.718, 0.302))
     /// Inverse surface (web --inverse-*): ink ground, background text.
     static var inverseBackground: Color { ink }
     static var inverseForeground: Color { background }
