@@ -44,13 +44,17 @@ final class SessionStore: ObservableObject {
 
     init() {
         let stored = UserDefaults.standard.string(forKey: "serverURL")
-        serverURLString = UITestConfig.serverURLString ?? stored ?? "http://localhost:3000/api"
+        // Fresh install: no server entered yet (Kit ServerConfig
+        // rule) — the unreachable gate's editable field is the
+        // first-run setup prompt. No localhost is substituted.
+        serverURLString = UITestConfig.serverURLString ?? stored ?? ""
         username = UserDefaults.standard.string(forKey: "username") ?? "commonplace"
     }
 
     private var cachedClient: (url: URL, client: APIClient)?
     var client: APIClient {
-        let url = URL(string: serverURLString) ?? URL(string: "http://localhost:3000/api")!
+        let url = validServerURL(from: serverURLString)
+            ?? URL(string: "https://example.invalid/api")!
         if let cachedClient, cachedClient.url == url { return cachedClient.client }
         let made = APIClient(baseURL: url)
         cachedClient = (url, made)
@@ -121,7 +125,8 @@ final class PinStore: ObservableObject {
     private var pinSyncAgain = false
 
     private var client: APIClient {
-        clientProvider?() ?? APIClient(baseURL: URL(string: "http://localhost:3000/api")!)
+        // Pre-wiring transient only; inert host, never localhost.
+        clientProvider?() ?? APIClient(baseURL: URL(string: "https://example.invalid/api")!)
     }
 
     init() {
@@ -303,7 +308,8 @@ final class TimerStore: ObservableObject {
     }
 
     private var client: APIClient {
-        clientProvider?() ?? APIClient(baseURL: URL(string: "http://localhost:3000/api")!)
+        // Pre-wiring transient only; inert host, never localhost.
+        clientProvider?() ?? APIClient(baseURL: URL(string: "https://example.invalid/api")!)
     }
     private var isSignedIn: Bool { isSignedInProvider?() ?? false }
 

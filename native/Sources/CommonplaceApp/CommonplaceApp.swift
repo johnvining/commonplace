@@ -49,7 +49,7 @@ struct CommonplaceApp: App {
                         // Cold launch offline (or a cold 5xx): the web
                         // shows Retry, not a login form. Native must
                         // ALSO let the user fix the Server URL here —
-                        // a fresh install defaults to localhost and
+                        // a fresh install has no server entered and
                         // Settings/Login sit behind this very gate.
                         UnreachableView()
                             .environmentObject(state)
@@ -341,9 +341,9 @@ struct ToastHostView: View {
 }
 
 /// Cold-launch unreachable gate. Unlike the web's bare Retry, this
-/// is also the first-run setup screen: a fresh install defaults to
-/// localhost, so the Server URL must be editable right here (and
-/// via Settings) or the app can never be configured at all.
+/// is also the first-run setup screen: a fresh install has no
+/// server entered, so the Server URL must be editable right here
+/// (and via Settings) or the app can never be configured at all.
 /// Editing the URL debounces into a server switch, which clears
 /// `unreachable` and reveals the login form; Retry/Enter applies
 /// the switch at once and re-checks the session.

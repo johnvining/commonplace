@@ -275,7 +275,7 @@ final class AppState: ObservableObject {
     @Published var helpOpen = false
     /// Settings sheet for the pre-auth gates (login + unreachable):
     /// the in-app Settings section is unreachable until signed in,
-    /// so a fresh install pointing at localhost could never fix
+    /// so a fresh install with no server entered could never fix
     /// its Server URL. The sheet hosts the same SettingsView;
     /// once signed in, the section/route remains the one host.
     @Published var settingsPresented = false
@@ -312,11 +312,11 @@ final class AppState: ObservableObject {
             }
         }
         pinStore.clientProvider = { [weak self] in
-            self?.client ?? APIClient(baseURL: URL(string: "http://localhost:3000/api")!)
+            self?.client ?? APIClient(baseURL: URL(string: "https://example.invalid/api")!)
         }
         pinStore.onTransportFailure = { [weak self] failed in self?.unreachable = failed }
         timerStore.clientProvider = { [weak self] in
-            self?.client ?? APIClient(baseURL: URL(string: "http://localhost:3000/api")!)
+            self?.client ?? APIClient(baseURL: URL(string: "https://example.invalid/api")!)
         }
         timerStore.isSignedInProvider = { [weak self] in self?.isSignedIn ?? false }
         timerStore.pinLabelProvider = { [weak self] key in
@@ -553,6 +553,14 @@ final class AppState: ObservableObject {
     // MARK: Session check + warmup
 
     func validateSession() async {
+        guard hasValidServerURL(session.serverURLString) else {
+            // First run: no server entered yet, so there is
+            // nothing to validate. Show the setup gate (its
+            // field is the prompt) without any network attempt.
+            unreachable = true
+            authChecking = false
+            return
+        }
         authChecking = true
         defer { authChecking = false }
         do {
