@@ -198,6 +198,29 @@ struct PileDetailView: View {
             if startNotesOnly { notesOnly = true }
             load()
         }
+        // Silent 45s poll (#543/#544): header, works, and the
+        // time-on-pile totals, skipped while editing,
+        // confirming delete, the new-note sheet is up, or a
+        // text selection is active.
+        .task {
+            var lastRun: Date?
+            while !Task.isCancelled {
+                try? await Task.sleep(
+                    nanoseconds: UInt64(silentRefreshInterval * 1_000_000_000))
+                if Task.isCancelled { break }
+                let blocked = silentRefreshBlock(
+                    context: SilentRefreshContext(
+                        isEditing: editor.editing,
+                        isConfirming: confirmingDelete,
+                        isPicking: showingNewNote,
+                        hasTextSelection: hasActiveTextSelection(),
+                        lastRunAt: lastRun),
+                    now: Date())
+                if blocked != nil { continue }
+                lastRun = Date()
+                await silentLoad()
+            }
+        }
         .onChange(of: editor.editing) { if editor.editing { focusedField = .name } }
     }
 
@@ -248,6 +271,39 @@ struct PileDetailView: View {
             await MainActor.run {
                 timeTotals = (totals.total, totals.reading, totals.writing, totals.count)
             }
+        }
+    }
+
+    /// One silent cycle: the header publishes through the
+    /// editor's load path (re-checked not-editing after the
+    /// fetch), works on signature, totals on value. Failures
+    /// keep stale data and say nothing.
+    private func silentLoad() async {
+        guard loaded, !missing, let current = pile,
+              let fresh = try? await state.client.pile(id: pileId)
+        else { return }
+        guard !editor.editing else { return }
+        if silentShouldPublish(
+            old: silentContentSignature(current),
+            new: silentContentSignature(fresh)) {
+            pile = fresh
+            editor.load(PileDraft(fresh))
+        }
+        if let w = try? await state.client.pileWorks(id: pileId),
+           silentShouldPublish(old: silentContentSignature(works),
+                               new: silentContentSignature(w)) {
+            works = w
+            worksLoaded = true
+            #if os(iOS)
+            PilesWidgetRefresher.cacheWorks(w, forPile: pileId)
+            #endif
+        }
+        let tt = (try? await state.client.listTimeEntries(pile: pileId, limit: 1000)) ?? []
+        let totals = pileTimeTotals(tt)
+        let freshTotals = (totals.total, totals.reading, totals.writing, totals.count)
+        if timeTotals.map({ [$0.total, $0.reading, $0.writing, $0.count] })
+            != [freshTotals.0, freshTotals.1, freshTotals.2, freshTotals.3] {
+            timeTotals = freshTotals
         }
     }
 

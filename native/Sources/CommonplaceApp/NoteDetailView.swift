@@ -556,6 +556,39 @@ struct NoteDetailView: View {
         // Pull-to-refresh (#449); never over unsaved edits.
         .refreshable { if !dirty && !mode.isEditing { load() } }
         .task { load() }
+        // Silent 45s poll (#543/#544): this is an editing
+        // surface, so the gate is the strictest of the set —
+        // any edit mode, unsaved edits, a focused field (Mac
+        // NSTextView editing included), an in-flight upload/
+        // OCR/title/suggest mutation, an open confirmation or
+        // picker/reader/lightbox, or an active text selection
+        // all skip the cycle, and silentLoad re-checks before
+        // publishing so drafts are never reseeded mid-edit.
+        .task {
+            var lastRun: Date?
+            while !Task.isCancelled {
+                try? await Task.sleep(
+                    nanoseconds: UInt64(silentRefreshInterval * 1_000_000_000))
+                if Task.isCancelled { break }
+                let blocked = silentRefreshBlock(
+                    context: SilentRefreshContext(
+                        isEditing: mode.isEditing || dirty
+                            || focusedField != nil || macEditingField != nil
+                            || uploading || fetchingOcr || fetchingTitle
+                            || suggestBusy,
+                        isConfirming: confirming || confirmingDismiss
+                            || confirmingImageIndex != nil,
+                        isPicking: showUploader || showFullscreenImage
+                            || showReader || lightboxIndex != nil
+                            || focusEditIndex != nil,
+                        hasTextSelection: hasActiveTextSelection(),
+                        lastRunAt: lastRun),
+                    now: Date())
+                if blocked != nil { continue }
+                lastRun = Date()
+                await silentLoad()
+            }
+        }
     }
 
     /// Enter an edit mode from Selected: seed the staged drafts
@@ -1219,6 +1252,47 @@ struct NoteDetailView: View {
         }
     }
 
+    /// One silent cycle (#543/#544): mirror load() without its
+    /// side effects — no opened-count bump, no mode reset, no
+    /// error surface. The note publishes on signature change
+    /// only, with the editing guards re-checked after the
+    /// fetch, because seedDrafts() would destroy typed text.
+    /// A note deleted elsewhere flips to Missing like load().
+    /// Linked notes publish on their own signature; related
+    /// previews recompute only when the linked set moved.
+    private func silentLoad() async {
+        guard loaded, !missing, let current = note,
+              let rows = try? await state.client.note(id: noteId)
+        else { return }
+        guard !mode.isEditing, !dirty,
+              focusedField == nil, macEditingField == nil
+        else { return }
+        guard let fresh = rows.first else {
+            state.entities.remove(noteId: noteId)
+            note = nil
+            missing = true
+            return
+        }
+        let noteChanged = silentShouldPublish(
+            old: silentContentSignature(current),
+            new: silentContentSignature(fresh))
+        if noteChanged {
+            let oldImages = current.images ?? []
+            state.entities.upsert(fresh)
+            note = fresh
+            seedDrafts()
+            if (fresh.images ?? []) != oldImages {
+                loadImages(silent: true)
+            }
+        }
+        if let links = try? await state.client.linkedNotes(noteId: noteId),
+           silentShouldPublish(old: silentContentSignature(linked),
+                               new: silentContentSignature(links)) {
+            linked = links
+            await loadRelated(excluding: Set(links.compactMap(\._id)))
+        }
+    }
+
     private func save() {
         // The one staged PUT (web handleAccept): scalars +
         // authors + people + work in a single request, work:null
@@ -1264,7 +1338,7 @@ struct NoteDetailView: View {
         }
     }
 
-    private func loadImages() {
+    private func loadImages(silent: Bool = false) {
         // Fetch images concurrently; preserving index order matters
         // (lightbox and delete address images by position).
         Task {
@@ -1279,7 +1353,12 @@ struct NoteDetailView: View {
                     return collected.sorted { $0.0 < $1.0 }.map(\.1)
                 }
                 await MainActor.run { imageDatas = datas }
-            } catch { await MainActor.run { self.error = "Images failed: \(describe(error))" } }
+            } catch {
+                // Silent cycles never surface errors (contract).
+                if !silent {
+                    await MainActor.run { self.error = "Images failed: \(describe(error))" }
+                }
+            }
         }
     }
 

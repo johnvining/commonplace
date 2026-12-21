@@ -120,6 +120,24 @@ struct WorksListView: View {
         .navigationTitle("Works")
         .keyboardTextInput(searchFocused)
         .task { await reload() }
+        // Silent 45s poll (#543/#544): the recent list only — an
+        // active query already refetches by debounce, and a
+        // cycle must not publish over typing. Signature-gated;
+        // failures keep the stale list with no error surface.
+        .task {
+            var lastRun: Date?
+            while !Task.isCancelled {
+                try? await Task.sleep(
+                    nanoseconds: UInt64(silentRefreshInterval * 1_000_000_000))
+                if Task.isCancelled { break }
+                let blocked = silentRefreshBlock(
+                    context: SilentRefreshContext(lastRunAt: lastRun),
+                    now: Date())
+                if blocked != nil { continue }
+                lastRun = Date()
+                await silentReload()
+            }
+        }
     }
 
     /// Pull-to-refresh and first load (#449): re-run the active
@@ -131,6 +149,22 @@ struct WorksListView: View {
                               : try await state.client.autocompleteWorks(q)
             error = nil
         } catch { self.error = "Load failed: \(describe(error))" }
+    }
+
+    /// One silent cycle: recent list only, publish on signature
+    /// change, re-checked against the query after the fetch so
+    /// typing that started mid-cycle is never overwritten.
+    private func silentReload() async {
+        guard query.trimmingCharacters(in: .whitespaces).isEmpty,
+              let current = works,
+              let fresh = try? await state.client.recentWorks()
+        else { return }
+        guard query.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        if silentShouldPublish(
+            old: silentContentSignature(current),
+            new: silentContentSignature(fresh)) {
+            works = fresh
+        }
     }
 
     private func scheduleSearch() {
@@ -184,6 +218,22 @@ struct AuthorsListView: View {
         .navigationTitle("Authors")
         .keyboardTextInput(searchFocused)
         .task { await reload() }
+        // Silent 45s poll (#543/#544), same rule as Works:
+        // recent list only, signature-gated, quiet failures.
+        .task {
+            var lastRun: Date?
+            while !Task.isCancelled {
+                try? await Task.sleep(
+                    nanoseconds: UInt64(silentRefreshInterval * 1_000_000_000))
+                if Task.isCancelled { break }
+                let blocked = silentRefreshBlock(
+                    context: SilentRefreshContext(lastRunAt: lastRun),
+                    now: Date())
+                if blocked != nil { continue }
+                lastRun = Date()
+                await silentReload()
+            }
+        }
     }
 
     /// Pull-to-refresh and first load (#449): re-run the active
@@ -195,6 +245,20 @@ struct AuthorsListView: View {
                                 : try await state.client.autocompleteAuthors(q)
             error = nil
         } catch { self.error = "Load failed: \(describe(error))" }
+    }
+
+    /// One silent cycle; same rule as Works.
+    private func silentReload() async {
+        guard query.trimmingCharacters(in: .whitespaces).isEmpty,
+              let current = authors,
+              let fresh = try? await state.client.recentAuthors()
+        else { return }
+        guard query.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        if silentShouldPublish(
+            old: silentContentSignature(current),
+            new: silentContentSignature(fresh)) {
+            authors = fresh
+        }
     }
 
     private func scheduleSearch() {
@@ -248,6 +312,22 @@ struct IdeasListView: View {
         .navigationTitle("Ideas")
         .keyboardTextInput(searchFocused)
         .task { await reload() }
+        // Silent 45s poll (#543/#544), same rule as Works:
+        // recent list only, signature-gated, quiet failures.
+        .task {
+            var lastRun: Date?
+            while !Task.isCancelled {
+                try? await Task.sleep(
+                    nanoseconds: UInt64(silentRefreshInterval * 1_000_000_000))
+                if Task.isCancelled { break }
+                let blocked = silentRefreshBlock(
+                    context: SilentRefreshContext(lastRunAt: lastRun),
+                    now: Date())
+                if blocked != nil { continue }
+                lastRun = Date()
+                await silentReload()
+            }
+        }
     }
 
     /// Pull-to-refresh and first load (#449): re-run the active
@@ -259,6 +339,20 @@ struct IdeasListView: View {
                               : try await state.client.autocompleteIdeas(q)
             error = nil
         } catch { self.error = "Load failed: \(describe(error))" }
+    }
+
+    /// One silent cycle; same rule as Works.
+    private func silentReload() async {
+        guard query.trimmingCharacters(in: .whitespaces).isEmpty,
+              let current = ideas,
+              let fresh = try? await state.client.recentIdeas()
+        else { return }
+        guard query.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        if silentShouldPublish(
+            old: silentContentSignature(current),
+            new: silentContentSignature(fresh)) {
+            ideas = fresh
+        }
     }
 
     private func scheduleSearch() {
@@ -348,6 +442,23 @@ struct RecentListView: View {
         .refreshable { await load() }
         .navigationTitle(title)
         .task { await load() }
+        // Silent 45s poll (#543/#544): no editing on this
+        // surface, so the gate is cadence-only. Signature-gated
+        // publish; failures keep stale rows and say nothing.
+        .task {
+            var lastRun: Date?
+            while !Task.isCancelled {
+                try? await Task.sleep(
+                    nanoseconds: UInt64(silentRefreshInterval * 1_000_000_000))
+                if Task.isCancelled { break }
+                let blocked = silentRefreshBlock(
+                    context: SilentRefreshContext(lastRunAt: lastRun),
+                    now: Date())
+                if blocked != nil { continue }
+                lastRun = Date()
+                await silentLoad()
+            }
+        }
     }
 
     private func load() async {
@@ -363,6 +474,45 @@ struct RecentListView: View {
             self.error = "Load failed: \(describe(error))"
         }
         loaded = true
+    }
+
+    /// One silent cycle: refetch this type's recents and
+    /// publish only on signature change. A publish also clears
+    /// a stale load error, since the data is fresh again.
+    private func silentLoad() async {
+        guard loaded else { return }
+        switch type {
+        case "works":
+            guard let fresh = try? await state.client.recentWorks() else { return }
+            if silentShouldPublish(old: silentContentSignature(works),
+                                   new: silentContentSignature(fresh)) {
+                works = fresh; error = nil
+            }
+        case "authors":
+            guard let fresh = try? await state.client.recentAuthors() else { return }
+            if silentShouldPublish(old: silentContentSignature(authors),
+                                   new: silentContentSignature(fresh)) {
+                authors = fresh; error = nil
+            }
+        case "ideas":
+            guard let fresh = try? await state.client.recentIdeas() else { return }
+            if silentShouldPublish(old: silentContentSignature(ideas),
+                                   new: silentContentSignature(fresh)) {
+                ideas = fresh; error = nil
+            }
+        case "piles":
+            guard let fresh = try? await state.client.recentPilesList() else { return }
+            if silentShouldPublish(old: silentContentSignature(piles),
+                                   new: silentContentSignature(fresh)) {
+                piles = fresh; error = nil
+            }
+        default:
+            guard let fresh = try? await state.client.recentItemsNotes() else { return }
+            if silentShouldPublish(old: silentContentSignature(notes),
+                                   new: silentContentSignature(fresh)) {
+                notes = fresh; error = nil
+            }
+        }
     }
 }
 
@@ -705,6 +855,31 @@ struct WorkDetailView: View {
             await load()
             if startScanOnAppear && work != nil { startScanCapture() }
         }
+        // Silent 45s poll (#543/#544): the header re-fetches
+        // while viewing only — every edit mode, the delete
+        // confirmation, open pickers/sheets, an in-flight
+        // upload, and an active text selection skip the cycle.
+        .task {
+            var lastRun: Date?
+            while !Task.isCancelled {
+                try? await Task.sleep(
+                    nanoseconds: UInt64(silentRefreshInterval * 1_000_000_000))
+                if Task.isCancelled { break }
+                let blocked = silentRefreshBlock(
+                    context: SilentRefreshContext(
+                        isEditing: mode.keyboardIsEditing || uploading,
+                        isConfirming: confirmingDelete,
+                        isPicking: showUploader || showScanPhotoPicker
+                            || showScanImporter || showingNewNote
+                            || showingScanReady,
+                        hasTextSelection: hasActiveTextSelection(),
+                        lastRunAt: lastRun),
+                    now: Date())
+                if blocked != nil { continue }
+                lastRun = Date()
+                await silentLoad()
+            }
+        }
         .onChange(of: mode) { focusModeField() }
     }
 
@@ -883,6 +1058,30 @@ struct WorkDetailView: View {
                 if mode != .editing { editor.load(WorkDraft(w)) }
                 syncSelections()
             }
+        }
+    }
+
+    /// One silent cycle: publish a changed header through the
+    /// same path as refreshWork (drafts re-seed only because
+    /// the gate guaranteed viewing mode; re-checked after the
+    /// fetch in case editing began mid-cycle). The PDF list
+    /// rides along so pdfCount changes stay truthful. A
+    /// failure keeps the stale header and says nothing.
+    private func silentLoad() async {
+        guard loaded, !missing, let current = work,
+              let fresh = try? await state.client.work(id: workId)
+        else { return }
+        guard mode == .viewing else { return }
+        guard silentShouldPublish(
+            old: silentContentSignature(current),
+            new: silentContentSignature(fresh)) else { return }
+        work = fresh
+        editor.load(WorkDraft(fresh))
+        syncSelections()
+        if (fresh.pdfCount ?? 0) > 0 {
+            pdfs = (try? await state.client.pdfsForWork(id: workId)) ?? pdfs
+        } else {
+            pdfs = []
         }
     }
 
@@ -1556,6 +1755,28 @@ struct AuthorDetailView: View {
         // Pull-to-refresh (#449); never over a staged edit.
         .refreshable { if !editor.editing { await load() } }
         .task { await load() }
+        // Silent 45s poll (#543/#544): header plus the works/
+        // notes/credits/notes-about lists behind it, skipped
+        // while editing, confirming delete, or holding a text
+        // selection. Each payload publishes only on change.
+        .task {
+            var lastRun: Date?
+            while !Task.isCancelled {
+                try? await Task.sleep(
+                    nanoseconds: UInt64(silentRefreshInterval * 1_000_000_000))
+                if Task.isCancelled { break }
+                let blocked = silentRefreshBlock(
+                    context: SilentRefreshContext(
+                        isEditing: editor.editing,
+                        isConfirming: confirmingDelete,
+                        hasTextSelection: hasActiveTextSelection(),
+                        lastRunAt: lastRun),
+                    now: Date())
+                if blocked != nil { continue }
+                lastRun = Date()
+                await silentLoad()
+            }
+        }
         .onChange(of: editor.editing) { if editor.editing { focusedField = .name } }
     }
 
@@ -1616,6 +1837,53 @@ struct AuthorDetailView: View {
             translatedWorks = credits.translated ?? []
         }
         if let about = try? await state.client.notesAboutAuthorPaged(id: authorId) {
+            notesAbout = about.value
+            notesAboutTotal = about.total ?? about.value.count
+        }
+    }
+
+    /// One silent cycle: the header publishes through the
+    /// editor's load path (the gate guaranteed not editing;
+    /// re-checked after the fetch), and each list behind it
+    /// publishes on its own signature. Failures keep stale
+    /// data and say nothing.
+    private func silentLoad() async {
+        guard loaded, !missing, let current = author,
+              let fresh = try? await state.client.author(id: authorId)
+        else { return }
+        guard !editor.editing else { return }
+        if silentShouldPublish(
+            old: silentContentSignature(current),
+            new: silentContentSignature(fresh)) {
+            author = fresh
+            editor.load(AuthorDraft(fresh))
+        }
+        if let w = try? await state.client.authorWorks(id: authorId),
+           silentShouldPublish(old: silentContentSignature(works),
+                               new: silentContentSignature(w)) {
+            works = w
+        }
+        if let page = try? await state.client.authorNotesPaged(id: authorId),
+           silentShouldPublish(old: silentContentSignature(authorNotes),
+                               new: silentContentSignature(page.value)) {
+            authorNotes = page.value
+            unfetchedNotes = unfetchedCount(total: page.total, fetched: page.value.count)
+        }
+        if let credits = try? await state.client.authorCredits(id: authorId) {
+            let edited = credits.edited ?? []
+            let translated = credits.translated ?? []
+            if silentShouldPublish(old: silentContentSignature(editedWorks),
+                                   new: silentContentSignature(edited)) {
+                editedWorks = edited
+            }
+            if silentShouldPublish(old: silentContentSignature(translatedWorks),
+                                   new: silentContentSignature(translated)) {
+                translatedWorks = translated
+            }
+        }
+        if let about = try? await state.client.notesAboutAuthorPaged(id: authorId),
+           silentShouldPublish(old: silentContentSignature(notesAbout),
+                               new: silentContentSignature(about.value)) {
             notesAbout = about.value
             notesAboutTotal = about.total ?? about.value.count
         }
@@ -1805,6 +2073,28 @@ struct IdeaDetailView: View {
         // Pull-to-refresh (#449); never over a staged edit.
         .refreshable { if !editor.editing { await load() } }
         .task { await load() }
+        // Silent 45s poll (#543/#544): header plus works,
+        // skipped while editing, confirming delete, the new-
+        // note sheet is up, or a text selection is active.
+        .task {
+            var lastRun: Date?
+            while !Task.isCancelled {
+                try? await Task.sleep(
+                    nanoseconds: UInt64(silentRefreshInterval * 1_000_000_000))
+                if Task.isCancelled { break }
+                let blocked = silentRefreshBlock(
+                    context: SilentRefreshContext(
+                        isEditing: editor.editing,
+                        isConfirming: confirmingDelete,
+                        isPicking: showingNewNote,
+                        hasTextSelection: hasActiveTextSelection(),
+                        lastRunAt: lastRun),
+                    now: Date())
+                if blocked != nil { continue }
+                lastRun = Date()
+                await silentLoad()
+            }
+        }
         .onChange(of: editor.editing) { if editor.editing { focusedField = .name } }
     }
 
@@ -1867,6 +2157,28 @@ struct IdeaDetailView: View {
         nick = await state.nick(type: "idea", id: ideaId)
         works = (try? await state.client.ideaWorks(id: ideaId)) ?? []
         // Notes fetch themselves in the shared list below.
+    }
+
+    /// One silent cycle: the header publishes through the
+    /// editor's load path (re-checked not-editing after the
+    /// fetch), works on their own signature. Failures keep
+    /// stale data and say nothing.
+    private func silentLoad() async {
+        guard loaded, !missing, let current = idea,
+              let fresh = try? await state.client.idea(id: ideaId)
+        else { return }
+        guard !editor.editing else { return }
+        if silentShouldPublish(
+            old: silentContentSignature(current),
+            new: silentContentSignature(fresh)) {
+            idea = fresh
+            editor.load(IdeaDraft(fresh))
+        }
+        if let w = try? await state.client.ideaWorks(id: ideaId),
+           silentShouldPublish(old: silentContentSignature(works),
+                               new: silentContentSignature(w)) {
+            works = w
+        }
     }
 
     private func toggleStar() {

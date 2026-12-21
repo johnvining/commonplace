@@ -2680,3 +2680,19 @@ struct NoteText: View {
         return value
     }
 }
+
+/// True while the user holds a non-empty selection in an AppKit
+/// text view (the Mac note Text/Take editors). SwiftUI
+/// static-text selection exposes no API on either platform and
+/// iOS has no first-responder text view to ask, so those read
+/// as no selection. Feeds the silent-refresh gate so a publish
+/// never lands mid-selection in a real editor (#543/#544).
+func hasActiveTextSelection() -> Bool {
+    #if os(macOS)
+    guard let textView = NSApp.keyWindow?.firstResponder as? NSTextView
+    else { return false }
+    return textView.selectedRange().length > 0
+    #else
+    return false
+    #endif
+}
