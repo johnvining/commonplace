@@ -521,22 +521,66 @@ export default function Edition({
       .catch(() => setPayload({ edition: null }))
   }, [date, setPageTitle])
 
+  // No front-page jumble (John, 2026-12-21): the lead,
+  // secondaries and briefs fold back into their own sections.
+  // Each section is a 3x3 grid of nine (Weird six, 3x2);
+  // overflow joins also-in-feeds so nothing is lost or
+  // duplicated. Order within a section is ranking score.
+  const { displaySections, overflow } = useMemo(() => {
+    const front = [
+      ...(payload?.frontLead ? [payload.frontLead] : []),
+      ...(payload?.frontSecondary ?? []),
+      ...(payload?.frontBriefs ?? []),
+    ]
+    const seen = new Set<string>()
+    const overflow: EditionStory[] = []
+    const displaySections = (payload?.sections ?? []).map((section) => {
+      const merged = [
+        ...(section.lead ? [section.lead] : []),
+        ...section.stories,
+        ...front.filter((s) => s.section === section.section),
+      ].filter((s) => {
+        if (seen.has(s._id)) return false
+        seen.add(s._id)
+        return true
+      })
+      merged.sort(
+        (a, b) =>
+          (b.why?.score ?? b.score ?? 0) - (a.why?.score ?? a.score ?? 0)
+      )
+      const cap = section.section === 'Weird' ? 6 : 9
+      overflow.push(...merged.slice(cap))
+      return { section: section.section, stories: merged.slice(0, cap) }
+    })
+    // Front stories whose section is absent today still show:
+    // they join also-in-feeds rather than vanishing.
+    for (const s of front) {
+      if (!seen.has(s._id)) {
+        seen.add(s._id)
+        overflow.push(s)
+      }
+    }
+    return { displaySections, overflow }
+  }, [payload])
+  const alsoStories = useMemo(() => {
+    const seen = new Set<string>()
+    return [...overflow, ...(payload?.alsoInFeeds ?? [])].filter((s) => {
+      if (seen.has(s._id)) return false
+      seen.add(s._id)
+      return true
+    })
+  }, [overflow, payload])
+
   const allStories = useMemo(() => {
     if (!payload?.edition) return []
     const list: EditionStory[] = []
     if (payload.sundayLongRead) list.push(payload.sundayLongRead)
     list.push(...(payload.stillToRead ?? []))
-    if (payload.frontLead) list.push(payload.frontLead)
-    list.push(...(payload.frontSecondary ?? []))
-    list.push(...(payload.frontBriefs ?? []))
-    for (const section of payload.sections ?? []) {
-      if (section.lead) list.push(section.lead)
-      list.push(...section.stories)
-    }
+    for (const section of displaySections) list.push(...section.stories)
     // Also-in-feeds is always checkable, keyboard included.
-    list.push(...(payload.alsoInFeeds ?? []))
+    list.push(...alsoStories)
     return list
-  }, [payload])
+  }, [payload, displaySections, alsoStories])
   storiesRef.current = allStories
 
   // First story selected on open, like every list surface.
@@ -624,15 +668,15 @@ export default function Edition({
   // the section's first story and scroll the section to the top.
   const jumpToSection = useCallback(
     (index: number) => {
-      const section = payload?.sections?.[index]
-      const first = section?.lead ?? section?.stories[0]
+      const section = displaySections[index]
+      const first = section?.stories[0]
       if (!section || !first) return
       setSelectedId(first._id)
       document
         .querySelector(`[data-section="${section.section}"]`)
         ?.scrollIntoView({ block: 'start' })
     },
-    [payload]
+    [displaySections]
   )
 
   useEffect(() => {
@@ -823,7 +867,7 @@ export default function Edition({
     (s) =>
       !stillToRead.some((m) => m._id === s._id) &&
       s._id !== payload.sundayLongRead?._id &&
-      !(payload.alsoInFeeds ?? []).some((m) => m._id === s._id)
+      !alsoStories.some((m) => m._id === s._id)
   )
   const lookedAt = ephemeral.filter((s) => s.lookedAt).length
 
@@ -841,9 +885,9 @@ export default function Edition({
           { to: '/edition/feeds', label: 'Feeds' },
         ]}
       />
-      {(payload.sections ?? []).length ? (
+      {displaySections.length ? (
         <nav className="edition-sections" aria-label="Sections">
-          {(payload.sections ?? []).map((section, i) => (
+          {displaySections.map((section, i) => (
             <button
               key={section.section}
               title={`${section.section} (${i + 1})`}
@@ -942,134 +986,14 @@ export default function Edition({
         </section>
       ) : null}
 
-      <div className="edition-front">
-        <div>
-          {payload.frontLead ? (
-            <StoryBlock
-              story={payload.frontLead}
-              level="lead"
-              selected={selectedId === payload.frontLead._id}
-              onSelect={() => setSelectedId(payload.frontLead!._id)}
-              onChange={(patch) => patchStory(payload.frontLead!._id, patch)}
-            />
-          ) : null}
-          {(payload.frontSecondary ?? []).slice(0, 2).map((s) => (
-            <StoryBlock
-              key={s._id}
-              story={s}
-              level="secondary"
-              selected={selectedId === s._id}
-              onSelect={() => setSelectedId(s._id)}
-              onChange={(patch) => patchStory(s._id, patch)}
-            />
-          ))}
-        </div>
-        <div>
-          {(payload.frontSecondary ?? []).slice(2).map((s) => (
-            <StoryBlock
-              key={s._id}
-              story={s}
-              level="secondary"
-              selected={selectedId === s._id}
-              onSelect={() => setSelectedId(s._id)}
-              onChange={(patch) => patchStory(s._id, patch)}
-            />
-          ))}
-        </div>
-        <div className="edition-briefs">
-          <h4>More stories</h4>
-          {(payload.frontBriefs ?? []).map((s) => (
-            <div
-              key={s._id}
-              data-story-id={s._id}
-              className={
-                'edition-brief' + (selectedId === s._id ? ' selected' : '')
-              }
-              onClick={() => setSelectedId(s._id)}
-            >
-              <button
-                type="button"
-                className="edition-title-button"
-                title="Read in Read Later (Enter)"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  setSelectedId(s._id)
-                  const now = new Date().toISOString()
-                  openInReadLater(s, navigate, location.pathname).then(
-                    (opened) => {
-                      if (opened) {
-                        patchStory(s._id, {
-                          readLaterAt: now,
-                          handled: true,
-                        })
-                      }
-                    }
-                  )
-                }}
-              >
-                {s.title}
-              </button>{' '}
-              <span className="src">— {s.outlet ?? s.section}</span>{' '}
-              <span className="edition-feedback">
-                <button
-                  aria-label="More like this"
-                  title="More like this (+)"
-                  aria-pressed={s.feedback === 1}
-                  className={s.feedback === 1 ? 'active' : ''}
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    const value = s.feedback === 1 ? 0 : 1
-                    api
-                      .setFeedback(s._id, value as 1 | 0)
-                      .then(() =>
-                        patchStory(s._id, { feedback: value || undefined })
-                      )
-                      .catch(() => {})
-                  }}
-                >
-                  <ThumbIcon />
-                </button>
-                <button
-                  aria-label="Less like this"
-                  title="Less like this (-)"
-                  aria-pressed={s.feedback === -1}
-                  className={s.feedback === -1 ? 'active' : ''}
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    const value = s.feedback === -1 ? 0 : -1
-                    api
-                      .setFeedback(s._id, value as -1 | 0)
-                      .then(() =>
-                        patchStory(s._id, { feedback: value || undefined })
-                      )
-                      .catch(() => {})
-                  }}
-                >
-                  <ThumbIcon down />
-                </button>
-              </span>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {(payload.sections ?? []).map((section) => (
+      {displaySections.map((section) => (
         <section
           className="edition-section"
           key={section.section}
           data-section={section.section}
         >
           <h2>{section.section}</h2>
-          <div className="edition-cols">
-            {section.lead ? (
-              <StoryBlock
-                story={section.lead}
-                level="section"
-                selected={selectedId === section.lead._id}
-                onSelect={() => setSelectedId(section.lead!._id)}
-                onChange={(patch) => patchStory(section.lead!._id, patch)}
-              />
-            ) : null}
+          <div className="edition-grid">
             {section.stories.map((s) => (
               <StoryBlock
                 key={s._id}
@@ -1084,15 +1008,15 @@ export default function Edition({
         </section>
       ))}
 
-      {(payload.alsoInFeeds ?? []).length ? (
+      {alsoStories.length ? (
         <section className="edition-section">
           <details className="edition-also-details">
             <summary>
               Also in today&apos;s feeds (
-              {payload.alsoInFeedsCount ?? payload.alsoInFeeds?.length})
+              {alsoStories.length})
             </summary>
           <ul className="edition-also">
-            {(payload.alsoInFeeds ?? []).map((s) => (
+            {alsoStories.map((s) => (
               <li key={s._id}>
                 <button
                   type="button"

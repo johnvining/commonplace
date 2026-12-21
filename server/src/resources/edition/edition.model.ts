@@ -314,7 +314,7 @@ const settingsSchema = new Schema<EditionSettingsDoc>(
       default: [1, 2, 3, 4, 5],
     },
     skipHolidays: { type: Boolean, default: true },
-    perSectionCap: { type: Number, default: 10, min: 1, max: 50 },
+    perSectionCap: { type: Number, default: 9, min: 1, max: 50 },
     vitriolWeight: { type: Number, default: 1, min: 0, max: 4 },
     sectionOrder: [{ type: String }],
     weights: { type: Schema.Types.Mixed, default: {} },
@@ -322,7 +322,7 @@ const settingsSchema = new Schema<EditionSettingsDoc>(
     weatherLat: { type: Number, min: -90, max: 90 },
     weatherLon: { type: Number, min: -180, max: 180 },
     weatherPlace: { type: String, trim: true },
-    weirdCap: { type: Number, default: 5, min: 0, max: 20 },
+    weirdCap: { type: Number, default: 6, min: 0, max: 20 },
     weirdThreshold: { type: Number, default: 50, min: 0, max: 100 },
     followedTopics: [
       { _id: false, topic: String, expiresAt: String },

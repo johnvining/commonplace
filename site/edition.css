@@ -159,12 +159,6 @@
   cursor: pointer;
 }
 .edition-sections button:hover { background: var(--hover); color: var(--ink); }
-.edition-front {
-  display: grid;
-  grid-template-columns: 2fr 1fr 1fr;
-  gap: var(--space-xl);
-  margin-top: var(--space-lg);
-}
 .edition-section {
   margin-top: var(--space-xxl);
   border-top: 1px solid var(--hairline);
@@ -184,21 +178,25 @@
   color: var(--muted);
   margin: 0 0 var(--space-md);
 }
-.edition-cols {
+/* Section grid: 3x3 on desktop (nine stories, Weird six),
+   two columns under 1024, one on phone. Cells are plain
+   stories on the page ground with a hairline below — discrete
+   units, never boxed cards. */
+.edition-cols, .edition-grid {
   display: grid;
   grid-template-columns: 1fr 1fr 1fr;
   gap: var(--space-xl);
   align-items: start;
 }
+.edition-grid .edition-story { margin: 0; }
 /* Breakpoint tokens: phone <768, desktop >=1024. Media queries
    cannot read custom properties, so the token values are spelled
    here and nowhere else. */
 @media (max-width: 1023px) {
-  .edition-front { grid-template-columns: 1fr 1fr; }
-  .edition-cols { grid-template-columns: 1fr 1fr; }
+  .edition-cols, .edition-grid { grid-template-columns: 1fr 1fr; }
 }
 @media (max-width: 767px) {
-  .edition-front, .edition-cols { grid-template-columns: 1fr; }
+  .edition-cols, .edition-grid { grid-template-columns: 1fr; }
   /* Phone header keeps brand + full date + actions; the counts
      after the date would only truncate, so they drop. */
   .edition-brand .brand-meta-rest { display: none; }
