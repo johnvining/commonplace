@@ -35,9 +35,16 @@ final class ReaderState: ObservableObject {
     /// creates it, so the share extension can use it.
     @Published var storedSaveToken: String?
 
+    /// True only when a complete server URL has been entered
+    /// (Kit ServerConfig rule). First launch prompts for it on
+    /// the sign-in screen instead of failing against a
+    /// substituted placeholder/localhost address.
+    var hasServer: Bool { hasValidServerURL(serverURLString) }
+
     private var cachedClient: (url: URL, client: APIClient)?
     var client: APIClient {
-        let url = URL(string: serverURLString) ?? URL(string: "http://localhost:3000/api")!
+        let url = validServerURL(from: serverURLString)
+            ?? URL(string: "https://example.invalid/api")!
         if let cachedClient, cachedClient.url == url { return cachedClient.client }
         let made = APIClient(baseURL: url)
         cachedClient = (url, made)
@@ -86,7 +93,7 @@ final class ReaderState: ObservableObject {
 
     init() {
         serverURLString = UserDefaults.standard.string(forKey: "serverURL")
-            ?? "http://localhost:3000/api"
+            ?? ""
         username = UserDefaults.standard.string(forKey: "username") ?? "commonplace"
         storedSaveToken = ReaderShareSnapshot.load()?.saveToken
         // API failures toast here, as in the main app (401 excepted).
@@ -251,6 +258,15 @@ final class ReaderState: ObservableObject {
     /// Web validateAuth: 401 signs out, transport failure keeps
     /// the user signed in and offers the unreachable gate.
     func validateSession() async {
+        guard hasServer else {
+            // No server configured yet: straight to first-run
+            // setup on the sign-in screen, no request made.
+            isSignedIn = false
+            unreachable = false
+            authError = nil
+            authChecking = false
+            return
+        }
         authChecking = true
         do {
             try await client.validateSession()

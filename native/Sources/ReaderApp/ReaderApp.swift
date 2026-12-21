@@ -70,6 +70,7 @@ struct ReaderLoginView: View {
     @State private var busy = false
     @State private var error: String?
     @FocusState private var passwordFocused: Bool
+    @FocusState private var serverFocused: Bool
 
     var body: some View {
         ScrollView {
@@ -78,9 +79,10 @@ struct ReaderLoginView: View {
                     .font(RDS.ui(20, weight: .semibold))
                     .foregroundStyle(RDS.ink)
                 field("Server URL") {
-                    TextField("Server URL", text: $state.serverURLString)
+                    TextField("https://example.invalid/api", text: $state.serverURLString)
                         .font(RDS.mono(13))
                         .autocorrectionDisabled()
+                        .focused($serverFocused)
 #if os(iOS)
 .textInputAutocapitalization(.never)
                         .keyboardType(.URL)
@@ -100,13 +102,17 @@ struct ReaderLoginView: View {
                         .focused($passwordFocused)
                         .onSubmit { signIn() }
                 }
+                if !state.hasServer {
+                    Text("First time here? Set your server above (include /api), then sign in.")
+                        .font(RDS.ui(12)).foregroundStyle(RDS.muted)
+                }
                 if let error {
                     Text(error).font(RDS.ui(12)).foregroundStyle(RDS.danger)
                 }
                 HStack {
                     Button(busy ? "Signing in…" : "Sign In") { signIn() }
                         .buttonStyle(ReaderButtonStyle())
-                        .disabled(busy || password.isEmpty)
+                        .disabled(busy || password.isEmpty || !state.hasServer)
                     Spacer()
                 }
             }
@@ -118,7 +124,10 @@ struct ReaderLoginView: View {
             .frame(maxWidth: .infinity)
         }
         .background(RDS.background)
-        .onAppear { passwordFocused = true }
+        .onAppear {
+            if state.hasServer { passwordFocused = true }
+            else { serverFocused = true }
+        }
     }
 
     @ViewBuilder
@@ -133,6 +142,10 @@ struct ReaderLoginView: View {
     }
 
     private func signIn() {
+        guard state.hasServer else {
+            error = "Set the server URL first."
+            return
+        }
         busy = true
         error = nil
         Task {
@@ -152,8 +165,9 @@ struct ReaderLoginView: View {
     }
 }
 
-/// Cold-launch unreachable gate, with the server URL editable
-/// (a fresh install defaults to localhost).
+/// Cold-launch unreachable gate for a configured server that
+/// did not answer, with the server URL editable. A fresh
+/// install has no server and goes to sign-in setup instead.
 struct ReaderUnreachableView: View {
     @EnvironmentObject var state: ReaderState
     @State private var serverOnAppear = ""
