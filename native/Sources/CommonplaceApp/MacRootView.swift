@@ -220,7 +220,7 @@ struct MacRootView: View {
             // counts + long labels ("Notes to file") need the room,
             // and finger targets on iPad read better. The token
             // still anchors detailContentMaxWidth's web math.
-            .navigationSplitViewColumnWidth(min: 215, ideal: 240, max: 300)
+            .navigationSplitViewColumnWidth(min: 215, ideal: 250, max: 300)
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 0) {
                     // No New Note / Refresh entries on Mac (#469):

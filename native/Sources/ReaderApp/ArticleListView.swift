@@ -153,6 +153,28 @@ struct ArticleListView: View {
         .task(id: preparingAudioKey) {
             await pollPreparingAudio()
         }
+        // Silent 45s poll (#543/#544): publishes only on change
+        // (see load), and skips while a sheet, the delete
+        // confirmation, or an open article is up.
+        .task {
+            var lastRun: Date?
+            while !Task.isCancelled {
+                try? await Task.sleep(
+                    nanoseconds: UInt64(silentRefreshInterval * 1_000_000_000))
+                if Task.isCancelled { break }
+                let blocked = silentRefreshBlock(
+                    context: SilentRefreshContext(
+                        surfaceIsActive: path.isEmpty,
+                        isConfirming: confirmingDelete != nil,
+                        isPicking: showSaveSheet || showSearch
+                            || showPlaylist || pileTarget != nil,
+                        lastRunAt: lastRun),
+                    now: Date())
+                if blocked != nil { continue }
+                lastRun = Date()
+                await load(tab)
+            }
+        }
         .onChange(of: tab) { _, newTab in
             Task { await load(newTab) }
         }
@@ -609,12 +631,17 @@ struct ArticleListView: View {
         // cancellation then landed here as a fake failure.
         if !hasLoaded { loading = true }
         do {
-            articles = try await state.client.articles(state: which.apiValue)
+            let fresh = try await state.client.articles(state: which.apiValue)
             hasLoaded = true
             loadError = ""
-            if which == .unread {
-                state.publishQueueSnapshot(articles)
-                playlist.updateQueue(playlistArticles)
+            // Publish only on change: an identical poll must not
+            // touch rows, the queue snapshot, or the playlist.
+            if silentShouldPublish(old: articles, new: fresh) {
+                articles = fresh
+                if which == .unread {
+                    state.publishQueueSnapshot(articles)
+                    playlist.updateQueue(playlistArticles)
+                }
             }
         } catch is CancellationError {
             // An interrupted load is not a failed queue.

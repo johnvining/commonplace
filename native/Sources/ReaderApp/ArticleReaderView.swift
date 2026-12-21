@@ -211,11 +211,9 @@ struct ArticleReaderView: View {
     private func followWord(_ rect: CGRect, fraction: CGFloat, proxy: ScrollViewProxy) {
         guard viewportHeight > 0 else { return }
         if rect.minY < 90 || rect.maxY > viewportHeight - 170 {
-            withAnimation(.easeInOut(duration: 0.35)) {
-                proxy.scrollTo(
-                    "article-body",
-                    anchor: UnitPoint(x: 0.5, y: min(max(fraction, 0), 1)))
-            }
+            proxy.scrollTo(
+                "article-body",
+                anchor: UnitPoint(x: 0.5, y: min(max(fraction, 0), 1)))
         }
     }
 
@@ -310,11 +308,9 @@ struct ArticleReaderView: View {
                                             followWord(rect, fraction: fraction, proxy: proxy)
                                         },
                                         onJumpToFraction: { fraction in
-                                            withAnimation(.easeInOut(duration: 0.35)) {
-                                                proxy.scrollTo(
-                                                    "article-body",
-                                                    anchor: UnitPoint(x: 0.5, y: min(max(fraction, 0), 1)))
-                                            }
+                                            proxy.scrollTo(
+                                                "article-body",
+                                                anchor: UnitPoint(x: 0.5, y: min(max(fraction, 0), 1)))
                                         }
                                     )
                                 } else {
@@ -324,11 +320,9 @@ struct ArticleReaderView: View {
                                         onSettledSelection: { settle($0) },
                                         onTapNote: { mark in openMark(mark) },
                                         onJumpToFraction: { fraction in
-                                            withAnimation(.easeInOut(duration: 0.35)) {
-                                                proxy.scrollTo(
-                                                    "article-body",
-                                                    anchor: UnitPoint(x: 0.5, y: min(max(fraction, 0), 1)))
-                                            }
+                                            proxy.scrollTo(
+                                                "article-body",
+                                                anchor: UnitPoint(x: 0.5, y: min(max(fraction, 0), 1)))
                                         }
                                     )
                                 }
@@ -365,11 +359,9 @@ struct ArticleReaderView: View {
                     // it sits inside followWord's comfort band
                     // math against a stale viewport.
                     guard let fraction = lastWordFraction else { return }
-                    withAnimation(.easeInOut(duration: 0.35)) {
-                        proxy.scrollTo(
-                            "article-body",
-                            anchor: UnitPoint(x: 0.5, y: min(max(fraction, 0), 1)))
-                    }
+                    proxy.scrollTo(
+                        "article-body",
+                        anchor: UnitPoint(x: 0.5, y: min(max(fraction, 0), 1)))
                 }
                 .onPreferenceChange(ReaderScrollKey.self) { metrics in
                     scrollOffset = metrics.offset

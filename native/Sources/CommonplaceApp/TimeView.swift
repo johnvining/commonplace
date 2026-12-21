@@ -111,7 +111,7 @@ struct TimeView: View {
             .refreshable { reload(); await reloadTask?.value }
             .onChange(of: scrollTarget) { _, target in
                 guard let target else { return }
-                withAnimation { proxy.scrollTo(target, anchor: .top) }
+                proxy.scrollTo(target, anchor: .top)
                 scrollTarget = nil
             }
         }
