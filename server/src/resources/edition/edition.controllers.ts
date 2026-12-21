@@ -569,11 +569,17 @@ export const reqUpdateFeed = async (req: Request) => {
     'enabled',
     'mustRead',
   ])
-  const feed = await EditionFeed.findByIdAndUpdate(
-    req.params.id,
-    feedFields(body, true),
-    { new: true }
-  ).lean()
+  const fields = feedFields(body, true)
+  // Empty folder means no folder: $unset, since an undefined
+  // value in an update is ignored and would keep the old folder.
+  let update: Record<string, unknown> = fields
+  if (body.folder !== undefined && fields.folder === undefined) {
+    const { folder: _cleared, ...rest } = fields
+    update = { $set: rest, $unset: { folder: 1 } }
+  }
+  const feed = await EditionFeed.findByIdAndUpdate(req.params.id, update, {
+    new: true,
+  }).lean()
   if (!feed) throw httpError(404, 'Feed not found')
   // Toggling must-read applies to the feed's unhandled stories
   // already in editions, not just future fetches: marking a source
