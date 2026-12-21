@@ -638,3 +638,33 @@
   cursor: pointer;
 }
 .edition-title-button:hover { text-decoration: underline; }
+
+/* Disagreement line, thin-day note, also-in-feeds expander,
+   intake example: quiet, tokens only. */
+.edition-disagreement {
+  color: var(--muted);
+  font-size: var(--text-sm);
+  margin: 0 0 var(--space-xs);
+}
+.edition-thin {
+  color: var(--muted);
+  font-size: var(--text-sm);
+  margin: var(--space-md) 0 0;
+}
+.edition-also-details summary {
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+  min-height: var(--button-height);
+}
+.edition-example {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  color: var(--muted);
+  background: var(--surface-muted, var(--hover));
+  border: var(--header-hairline-width) solid var(--hairline);
+  border-radius: var(--radius-button);
+  padding: var(--space-md);
+  overflow-x: auto;
+  white-space: pre;
+}

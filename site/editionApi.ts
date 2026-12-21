@@ -29,6 +29,27 @@ export interface EditionStory {
   vitriol?: number
   vitriolScore?: number
   vitriolRationale?: string
+  weirdness?: number | null
+  disagreement?: string | null
+  isUpdate?: boolean
+  updateOfDate?: string | null
+  novelty?: number | null
+  followedTopic?: string | null
+  correction?: boolean
+  sourceKind?: string
+  why?: {
+    score: number | null
+    longTermImportance: number | null
+    vitriol: number | null
+    weirdness: number | null
+    affinity: number | null
+    novelty: number | null
+    followedTopic: string | null
+    updateOfDate: string | null
+    rationale: string | null
+    reasons: string[]
+    breakdown: Record<string, number>
+  }
   feedback?: number
   score?: number
   breakdown?: Record<string, number>
@@ -58,7 +79,12 @@ export interface EditionPayload {
     storyCount: number
     failures: Array<{ feedTitle: string; error: string }>
     grouping?: string
+    weather?: { label: string } | null
+    thinDay?: boolean
   } | null
+  weather?: { label: string; condition: string; highF: number; lowF: number } | null
+  thinDay?: boolean
+  sundayLongRead?: EditionStory | null
   stillToRead?: EditionStory[]
   stillToReadCount?: number
   frontLead?: EditionStory | null
@@ -70,6 +96,7 @@ export interface EditionPayload {
     stories: EditionStory[]
   }>
   alsoInFeeds?: EditionStory[]
+  alsoInFeedsCount?: number
   lookedAt?: number
   total?: number
   /** Today payload only: date key, whether today publishes, the
@@ -88,13 +115,23 @@ export interface EditionPayload {
 export interface EditionFeed {
   _id: string
   title: string
+  /** 'rss' fetched feed or 'intake' pseudo-feed (scheduled-job
+   *  source, listed distinctly in Feeds). */
+  type?: string
   xmlUrl: string
   folder?: string
   sourceWeight: number
   mustRead: boolean
   enabled: boolean
   lastFetchedAt?: string
+  lastIntakeAt?: string
   lastError?: string
+  health?: {
+    lastSuccessAt: string | null
+    contributed: number
+    inPaper: number
+    paperShare: number
+  }
 }
 
 const data = <T,>(p: Promise<{ data: { data: T } }>) =>
@@ -170,6 +207,12 @@ export interface EditionSettings {
   sectionCaps?: Record<string, number>
   /** Optional: vitriol ranking weight (or weights.vitriol). */
   vitriolWeight?: number
+  weatherLat?: number | null
+  weatherLon?: number | null
+  weatherPlace?: string
+  weirdCap?: number
+  weirdThreshold?: number
+  followedTopics?: Array<{ topic: string; expiresAt: string }>
   feedbackSummary: {
     liked: Array<{ kind: string; label: string; value: number }>
     disliked: Array<{ kind: string; label: string; value: number }>
@@ -250,4 +293,9 @@ export const getSettings = () =>
   data<EditionSettings>(axios.get(url_api + 'settings'))
 export const updateSettings = (body: Record<string, unknown>) =>
   data(axios.put(url_api + 'settings', body))
-export const fetchNow = () => data(axios.post(url_api + 'fetch', {}))
+// No fetch-now/regenerate UI by design; POST /fetch is API-only
+// and regenerate is the server CLI.
+export const followTopic = (topic: string, days?: number) =>
+  data(axios.post(url_api + 'topics/follow', { topic, days }))
+export const unfollowTopic = (topic: string) =>
+  data(axios.post(url_api + 'topics/unfollow', { topic }))

@@ -345,6 +345,24 @@ function StoryActions({
           </span>
         ) : null}
       </span>
+      {story.topic ? (
+        story.followedTopic ? (
+          <span className="done">Following {story.followedTopic}</span>
+        ) : (
+          <button
+            disabled={!!busy}
+            title="Pin this topic for about a week"
+            onClick={() =>
+              act('follow', async () => {
+                await api.followTopic(story.topic as string)
+                onChange({ followedTopic: story.topic })
+              })
+            }
+          >
+            Follow topic
+          </button>
+        )
+      ) : null}
     </div>
   )
 }
@@ -366,33 +384,33 @@ function StoryBlock({
   const navigate = useNavigate()
   const location = useLocation()
   const Head = level === 'lead' ? 'h2' : 'h3'
-  const vitriol =
-    story.vitriol ?? story.vitriolScore ?? story.breakdown?.vitriol
-  const whyParts: string[] = [...(story.reasons ?? [])]
-  if (story.longTermImportance != null || story.longTermRationale) {
-    whyParts.push(
-      'long-term' +
-        (story.longTermImportance != null
-          ? ` ${story.longTermImportance.toFixed(2)}`
-          : '') +
-        (story.longTermRationale ? `: ${story.longTermRationale}` : '')
-    )
-  }
-  if (vitriol != null || story.vitriolRationale) {
-    whyParts.push(
-      'vitriol' +
-        (vitriol != null ? ` ${vitriol.toFixed(2)}` : '') +
-        (story.vitriolRationale ? `: ${story.vitriolRationale}` : '')
-    )
-  }
-  // Breakdown keys already spelled out above are not repeated.
-  const breakdown = Object.entries(story.breakdown ?? {}).filter(
-    ([k]) =>
-      !(
-        (story.longTermImportance != null && /long/i.test(k)) ||
-        (vitriol != null && /vitriol/i.test(k))
+  // Why this rank, complete and quiet: importance, vitriol,
+  // affinity/thumbs effect, every blend part, rationale.
+  const whyData = story.why
+  const whyLines: string[] = []
+  if (whyData) {
+    if (whyData.longTermImportance != null) {
+      whyLines.push(`long-term importance ${whyData.longTermImportance}/100`)
+    }
+    if (whyData.vitriol != null) whyLines.push(`vitriol ${whyData.vitriol}/100`)
+    if (whyData.weirdness != null && whyData.weirdness >= 50) {
+      whyLines.push(`weirdness ${whyData.weirdness}/100`)
+    }
+    if (whyData.affinity != null && Math.abs(whyData.affinity) >= 0.05) {
+      whyLines.push(
+        `your thumbs ${whyData.affinity > 0 ? '+' : ''}${whyData.affinity.toFixed(2)}`
       )
-  )
+    }
+    if (whyData.novelty != null) whyLines.push(`novelty ${whyData.novelty}/100`)
+    if (whyData.rationale) whyLines.push(whyData.rationale)
+    const parts = Object.entries(whyData.breakdown)
+      .filter(([, v]) => Math.abs(v) >= 0.01)
+      .map(([k, v]) => `${k} ${v > 0 ? '+' : ''}${v.toFixed(2)}`)
+    if (parts.length) whyLines.push(parts.join(', '))
+    if (whyData.score != null) whyLines.push(`score ${whyData.score.toFixed(2)}`)
+  } else if (story.reasons?.length) {
+    whyLines.push(...story.reasons)
+  }
   return (
     <article
       className={
@@ -407,6 +425,9 @@ function StoryBlock({
       <div className="edition-kicker">
         {story.section}
         {story.topic ? ` · ${story.topic}` : ''}
+        {story.correction ? ' · Corrected' : ''}
+        {story.isUpdate && !story.correction ? ' · Update' : ''}
+        {story.followedTopic ? ` · Following ${story.followedTopic}` : ''}
         {story.mustRead && story.ageLabel && story.ageLabel !== 'today'
           ? ` · ${story.ageLabel}`
           : ''}
@@ -436,9 +457,12 @@ function StoryBlock({
         </button>
       </Head>
       {story.dek ? <p className="edition-dek">{story.dek}</p> : null}
+      {story.disagreement ? (
+        <p className="edition-disagreement">{story.disagreement}</p>
+      ) : null}
       <div className="edition-byline">{byline(story)}</div>
       <StoryActions story={story} onChange={onChange} />
-      {whyParts.length || breakdown.length ? (
+      {whyLines.length ? (
         <div className="edition-why">
           <button
             className="edition-why-toggle"
@@ -449,19 +473,7 @@ function StoryBlock({
           >
             why this rank
           </button>
-          {why ? (
-            <span>
-              {' — '}
-              {whyParts.join('; ')}
-              {breakdown.length
-                ? (whyParts.length ? ' (' : '(') +
-                  breakdown
-                    .map(([k, v]) => `${k} ${v.toFixed(2)}`)
-                    .join(', ') +
-                  ')'
-                : ''}
-            </span>
-          ) : null}
+          {why ? <span>{' — '}{whyLines.join(' · ')}</span> : null}
         </div>
       ) : null}
     </article>
@@ -493,6 +505,7 @@ export default function Edition({
   const allStories = useMemo(() => {
     if (!payload?.edition) return []
     const list: EditionStory[] = []
+    if (payload.sundayLongRead) list.push(payload.sundayLongRead)
     list.push(...(payload.stillToRead ?? []))
     if (payload.frontLead) list.push(payload.frontLead)
     list.push(...(payload.frontSecondary ?? []))
@@ -501,6 +514,8 @@ export default function Edition({
       if (section.lead) list.push(section.lead)
       list.push(...section.stories)
     }
+    // Also-in-feeds is always checkable, keyboard included.
+    list.push(...(payload.alsoInFeeds ?? []))
     return list
   }, [payload])
   storiesRef.current = allStories
@@ -569,6 +584,7 @@ export default function Edition({
           s && s._id === id ? { ...s, ...patch } : s
         return {
           ...p,
+          sundayLongRead: map(p.sundayLongRead) as EditionStory | null,
           stillToRead: p.stillToRead?.map((s) => map(s) as EditionStory),
           frontLead: map(p.frontLead),
           frontSecondary: p.frontSecondary?.map((s) => map(s) as EditionStory),
@@ -757,6 +773,18 @@ export default function Edition({
             </Link>
           </p>
         ) : null}
+        {payload.sundayLongRead ? (
+          <section className="edition-still">
+            <h2>Sunday long read</h2>
+            <StoryBlock
+              story={payload.sundayLongRead}
+              level="section"
+              selected={false}
+              onSelect={() => {}}
+              onChange={() => {}}
+            />
+          </section>
+        ) : null}
       </div>
     )
   }
@@ -769,7 +797,10 @@ export default function Edition({
   const stillToRead = payload.stillToRead ?? []
   const stillRemaining = stillToRead.filter((s) => !s.handled).length
   const ephemeral = allStories.filter(
-    (s) => !stillToRead.some((m) => m._id === s._id)
+    (s) =>
+      !stillToRead.some((m) => m._id === s._id) &&
+      s._id !== payload.sundayLongRead?._id &&
+      !(payload.alsoInFeeds ?? []).some((m) => m._id === s._id)
   )
   const lookedAt = ephemeral.filter((s) => s.lookedAt).length
 
@@ -781,7 +812,7 @@ export default function Edition({
     >
       <EditionHeader
         date={dateLabel}
-        details={`· ${plural(edition.storyCount, 'story', 'stories')} · ${plural(edition.feedCount, 'feed', 'feeds')}${stillRemaining ? ` · ${stillRemaining} still to read` : ''}${payload.showingLatest ? ` · no edition today${payload.holidayName ? ` (${payload.holidayName})` : ''}${payload.nextEditionDate ? ` · next edition ${dateKeyLabel(payload.nextEditionDate, { weekday: 'short', month: 'short', day: 'numeric' })}` : ''}` : ''}${edition.failures.length ? ` · ${plural(edition.failures.length, 'feed', 'feeds')} unreachable` : ''}${edition.grouping === 'basic' ? ' · grouping was basic' : ''}`}
+        details={`${payload.weather?.label ?? edition.weather?.label ? `· ${payload.weather?.label ?? edition.weather?.label} ` : ''}· ${plural(edition.storyCount, 'story', 'stories')} · ${plural(edition.feedCount, 'feed', 'feeds')}${stillRemaining ? ` · ${stillRemaining} still to read` : ''}${payload.showingLatest ? ` · no edition today${payload.holidayName ? ` (${payload.holidayName})` : ''}${payload.nextEditionDate ? ` · next edition ${dateKeyLabel(payload.nextEditionDate, { weekday: 'short', month: 'short', day: 'numeric' })}` : ''}` : ''}${edition.failures.length ? ` · ${plural(edition.failures.length, 'feed', 'feeds')} unreachable` : ''}${edition.grouping === 'basic' ? ' · grouping was basic' : ''}`}
         links={[
           { to: '/edition/archive', label: 'Archive' },
           { to: '/edition/feeds', label: 'Feeds' },
@@ -846,6 +877,29 @@ export default function Edition({
         </div>
       ) : null}
 
+      {payload.thinDay || edition.thinDay ? (
+        <p className="edition-thin">
+          A thin day — {plural(ephemeral.length, 'story', 'stories')}{' '}
+          made the paper. Everything else is in Also in today&apos;s
+          feeds below.
+        </p>
+      ) : null}
+      {payload.sundayLongRead ? (
+        <section className="edition-still">
+          <h2>Sunday long read</h2>
+          <div className="edition-cols">
+            <StoryBlock
+              story={payload.sundayLongRead}
+              level="section"
+              selected={selectedId === payload.sundayLongRead._id}
+              onSelect={() => setSelectedId(payload.sundayLongRead!._id)}
+              onChange={(patch) =>
+                patchStory(payload.sundayLongRead!._id, patch)
+              }
+            />
+          </div>
+        </section>
+      ) : null}
       {stillToRead.length ? (
         <section className="edition-still">
           <h2>Still to read</h2>
@@ -1008,7 +1062,11 @@ export default function Edition({
 
       {(payload.alsoInFeeds ?? []).length ? (
         <section className="edition-section">
-          <h2>Also in today&apos;s feeds</h2>
+          <details className="edition-also-details">
+            <summary>
+              Also in today&apos;s feeds (
+              {payload.alsoInFeedsCount ?? payload.alsoInFeeds?.length})
+            </summary>
           <ul className="edition-also">
             {(payload.alsoInFeeds ?? []).map((s) => (
               <li key={s._id}>
@@ -1034,10 +1092,39 @@ export default function Edition({
                 </button>{' '}
                 <span className="edition-byline">
                   {s.outlet ?? s.section}
+                </span>{' '}
+                <span className="edition-feedback">
+                  <button
+                    aria-label="More like this"
+                    aria-pressed={s.feedback === 1}
+                    className={s.feedback === 1 ? 'active' : ''}
+                    onClick={() => {
+                      const value = s.feedback === 1 ? 0 : 1
+                      api.setFeedback(s._id, value as 1 | 0).then(() =>
+                        patchStory(s._id, { feedback: value || undefined })
+                      ).catch(() => {})
+                    }}
+                  >
+                    <ThumbIcon />
+                  </button>
+                  <button
+                    aria-label="Less like this"
+                    aria-pressed={s.feedback === -1}
+                    className={s.feedback === -1 ? 'active' : ''}
+                    onClick={() => {
+                      const value = s.feedback === -1 ? 0 : -1
+                      api.setFeedback(s._id, value as -1 | 0).then(() =>
+                        patchStory(s._id, { feedback: value || undefined })
+                      ).catch(() => {})
+                    }}
+                  >
+                    <ThumbIcon down />
+                  </button>
                 </span>
               </li>
             ))}
           </ul>
+          </details>
         </section>
       ) : null}
 
@@ -1056,7 +1143,7 @@ export default function Edition({
 export function EditionArchive() {
   useEditionFavicon()
   const [editions, setEditions] = useState<
-    Array<{ date: string; number: number; storyCount: number }>
+    Array<{ date: string; number: number; storyCount: number; weather?: { label: string } | null }>
   >([])
   useEffect(() => {
     api.getArchive().then((r) => setEditions(r.editions)).catch(() => {})
@@ -1079,6 +1166,7 @@ export function EditionArchive() {
             </Link>{' '}
             <span className="edition-byline">
               {plural(e.storyCount, 'story', 'stories')}
+              {e.weather?.label ? ` · ${e.weather.label}` : ''}
             </span>
           </li>
         ))}
@@ -1165,6 +1253,9 @@ export function EditionFeeds() {
             <th>Must read</th>
             <th>Weight</th>
             <th>On</th>
+            <th>Last success</th>
+            <th>Contributed</th>
+            <th>Share of paper</th>
             <th></th>
           </tr>
         </thead>
@@ -1173,7 +1264,13 @@ export function EditionFeeds() {
             <tr key={f._id}>
               <td>
                 {f.title}
-                <div className="edition-why">{f.xmlUrl}</div>
+                {f.type === 'intake' ? (
+                  <div className="edition-why">
+                    Intake source — posted by a scheduled job, not fetched
+                  </div>
+                ) : (
+                  <div className="edition-why">{f.xmlUrl}</div>
+                )}
                 {f.lastError ? (
                   <div className="edition-why">Last fetch: {f.lastError}</div>
                 ) : null}
@@ -1224,6 +1321,17 @@ export function EditionFeeds() {
                 />
               </td>
               <td>
+                {f.health?.lastSuccessAt
+                  ? f.health.lastSuccessAt.slice(0, 10)
+                  : 'never'}
+              </td>
+              <td>{f.health?.contributed ?? 0}</td>
+              <td>
+                {f.health
+                  ? `${Math.round(f.health.paperShare * 100)}%`
+                  : '0%'}
+              </td>
+              <td>
                 <button className="edition-button"
                   onClick={() => api.deleteFeed(f._id).then(reload)}
                 >
@@ -1245,7 +1353,7 @@ export function EditionFeeds() {
         />
       </label>
       <label>
-        Folder (section hint, e.g. Sports)
+        Folder (section hint, e.g. Arts and Culture)
         <input
           value={folder}
           onChange={(e) => setFolder(e.target.value)}
@@ -1302,6 +1410,25 @@ export function EditionFeeds() {
         Import
       </button>{' '}
       <a href="/api/edition/feeds.opml">Export OPML</a>
+
+      <h2>Intake</h2>
+      <p className="edition-why">
+        A scheduled job can post candidates to{' '}
+        <code>POST /api/edition/intake</code> with the same signed-in
+        session auth as the rest of the API. Items compete exactly
+        like feed items (dedupe by URL, grouping, ranking, sections,
+        thumbs); the named source appears above as an intake source
+        with its own weight and must-read setting, and is shown as
+        the outlet. Posting after today&apos;s edition is frozen
+        waits for the next published edition. Re-posting the same
+        URL is idempotent. Full text, when provided, is stored and
+        used for Read / Read Later instead of refetching.
+      </p>
+      <pre className="edition-example">{`curl -X POST https://<host>/api/edition/intake \
+  -H 'Content-Type: application/json' \
+  -H 'X-Requested-With: XMLHttpRequest' \
+  -H 'Cookie: jwt=<session cookie>' \
+  -d '{"items":[{"title":"Headline","url":"https://example.com/story","source":"Example Wire","author":"Jane Doe","summary":"One line.","fullText":"Full story text...","mustRead":false,"sectionHint":"World"}]}'`}</pre>
 
       {settings ? (
         <>
@@ -1365,8 +1492,90 @@ export function EditionFeeds() {
           </label>
           <p className="edition-why">
             No edition on non-publish days; stories accumulate into
-            the next edition. Fetch now below works any day.
+            the next edition. Sunday surfaces one long read from the
+            prior week, not a full edition.
           </p>
+          <label>
+            Weather place (city name; blank = no weather)
+            <input
+              defaultValue={settings.weatherPlace ?? ''}
+              onBlur={(e) =>
+                api
+                  .updateSettings({ weatherPlace: e.target.value })
+                  .then(reload)
+                  .catch(() => {})
+              }
+            />
+          </label>
+          <label>
+            Weather latitude (optional, with longitude)
+            <input
+              type="number"
+              step="any"
+              defaultValue={settings.weatherLat ?? ''}
+              onBlur={(e) => {
+                const lat = e.target.value === '' ? null : Number(e.target.value)
+                api
+                  .updateSettings({
+                    weatherLat: lat,
+                    weatherLon: lat == null ? null : settings.weatherLon,
+                  })
+                  .then(reload)
+                  .catch(() => {})
+              }}
+            />
+          </label>
+          <label>
+            Weather longitude
+            <input
+              type="number"
+              step="any"
+              defaultValue={settings.weatherLon ?? ''}
+              onBlur={(e) => {
+                const lon = e.target.value === '' ? null : Number(e.target.value)
+                api
+                  .updateSettings({
+                    weatherLon: lon,
+                    weatherLat: lon == null ? null : settings.weatherLat,
+                  })
+                  .then(reload)
+                  .catch(() => {})
+              }}
+            />
+          </label>
+          <label>
+            Weird stories per edition
+            <input
+              type="number"
+              min={0}
+              max={20}
+              value={settings.weirdCap ?? 5}
+              onChange={(e) =>
+                api
+                  .updateSettings({ weirdCap: Number(e.target.value) })
+                  .then(reload)
+                  .catch(() => {})
+              }
+            />
+          </label>
+          {(settings.followedTopics ?? []).length ? (
+            <p>
+              Following:{' '}
+              {(settings.followedTopics ?? []).map((t) => (
+                <span key={t.topic}>
+                  {t.topic} until {t.expiresAt.slice(0, 10)}{' '}
+                  <button
+                    className="edition-button"
+                    onClick={() =>
+                      api.unfollowTopic(t.topic).then(reload).catch(() => {})
+                    }
+                  >
+                    Stop
+                  </button>{' '}
+                </span>
+              ))}
+            </p>
+          ) : null}
           {settings.sectionCap != null ||
           settings.perSectionCap != null ? (
             <label>
@@ -1511,18 +1720,6 @@ export function EditionFeeds() {
             Email button opens your mail app with the story filled in
             (mailto); edition sends nothing itself.
           </p>
-          <button className="edition-button"
-            onClick={() =>
-              api
-                .fetchNow()
-                .then(() =>
-                  showToast({ kind: 'info', message: 'Fetch done.' })
-                )
-                .catch(() => {})
-            }
-          >
-            Fetch now
-          </button>
         </>
       ) : null}
     </div>
