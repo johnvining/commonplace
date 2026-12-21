@@ -27,6 +27,7 @@ import type { PositionSnapshot } from './articlePosition'
 import IdeasPillList from './IdeasPillList'
 import PilesPillList from './PilesPillList'
 import { showToast } from './Toast'
+import { SendToLooseEndsButton } from './SendToLooseEnds'
 import { isEditingFocus, sameData, useSilentPoll } from './silentRefresh'
 
 type PendingSelection = SelectionAnchor
@@ -1059,6 +1060,16 @@ function Article(props: any) {
             Work
           </Link>
         ) : null}
+        <SendToLooseEndsButton
+          className="button compact"
+          payload={{
+            kind: 'article',
+            title: article.title || undefined,
+            url: article.url,
+            outlet: article.workOutlet || article.siteName || undefined,
+            source: 'read-later',
+          }}
+        />
         {article.markdown ? (
           <ArticleListen
             articleId={id}
@@ -1221,6 +1232,19 @@ function Article(props: any) {
               Note
             </Link>
           ) : null}
+          <SendToLooseEndsButton
+            key={active.highlight._id}
+            className="button compact"
+            title="Send highlight to Loose Ends"
+            payload={{
+              kind: 'highlight',
+              text: active.anchor.text,
+              title: article.title || undefined,
+              url: article.url,
+              outlet: article.workOutlet || article.siteName || undefined,
+              source: 'read-later',
+            }}
+          />
           <span className="article-selection-text">
             {active.anchor.text.length > 90
               ? active.anchor.text.slice(0, 90) + '…'

@@ -4,13 +4,15 @@ import * as api from './editionApi'
 import type { EditionPayload, EditionStory } from './editionApi'
 import { storyMailto } from './editionMailto'
 import { showToast } from './Toast'
+import { SendToLooseEndsButton } from './SendToLooseEnds'
 import './edition.css'
 import editionFavicon from 'url:./favicon-edition.svg'
 
 // edition: the weekday newspaper (publish days default Mon-Fri,
 // skipping US federal holidays). Front page + sections, frozen
 // at fetch. Keyboard: j/k move, Enter read (saves to Read Later and
-// opens it there), e email, r read later, x dismiss, + / - thumbs
+// opens it there), e email, l loose ends, r read later, x dismiss,
+// + / - thumbs
 // up/down, 1-9 section, ? help. No refresh button — the edition
 // does not change during the day. There is no edition reader:
 // reading happens in Read Later (/article/:id), and Back returns
@@ -261,6 +263,19 @@ function StoryActions({
         Email<span className="edition-hint">e</span>
       </a>
       {story.emailedAt ? <span className="done">Email opened</span> : null}
+      <SendToLooseEndsButton
+        payload={{
+          kind: 'article',
+          title: story.title,
+          url: story.url,
+          outlet: story.outlet,
+          source: 'edition',
+        }}
+        hint="l"
+        title="Send to Loose Ends (l)"
+        doneClassName="done"
+        triggerId={story._id}
+      />
       {story.readLaterAt ? (
         <>
           <span className="done">In read later</span>
@@ -680,6 +695,10 @@ export default function Edition({
         patchStory(current._id, {
           emailedAt: new Date().toISOString(),
         })
+      } else if (e.key === 'l' && current && !e.repeat) {
+        window.dispatchEvent(
+          new CustomEvent('send-to-loose-ends', { detail: current._id })
+        )
       } else if (e.key === 'r' && current && !current.readLaterAt) {
         api
           .readLater(current._id)
@@ -852,6 +871,7 @@ export default function Edition({
                 <tr><td>Previous story</td><td className="key">k</td></tr>
                 <tr><td>Read in Read Later</td><td className="key">Enter</td></tr>
                 <tr><td>Email</td><td className="key">e</td></tr>
+                <tr><td>Send to Loose Ends</td><td className="key">l</td></tr>
                 <tr><td>Read later</td><td className="key">r</td></tr>
                 <tr><td>Dismiss</td><td className="key">x</td></tr>
                 <tr><td>More like this</td><td className="key">+</td></tr>

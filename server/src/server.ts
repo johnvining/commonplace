@@ -23,6 +23,7 @@ import timeRouter from './resources/time/time.router'
 import scanRouter from './resources/scan/scan.router'
 import articleRouter from './resources/article/article.router'
 import editionRouter from './resources/edition/edition.router'
+import looseEndsRouter from './resources/looseEnds/looseEnds.router'
 import { scheduleEdition } from './resources/edition/edition.service.js'
 import pdfRouter from './resources/pdf/pdf.router'
 import { reqPublicSaveArticle } from './resources/article/article.controllers.js'
@@ -129,6 +130,7 @@ app.use('/api/maintenance', maintenanceRouter)
 app.use('/api/scan', scanRouter)
 app.use('/api/article', articleRouter)
 app.use('/api/edition', editionRouter)
+app.use('/api/loose-ends', looseEndsRouter)
 app.use('/api/pdf', pdfRouter)
 
 export const start = async () => {

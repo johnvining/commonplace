@@ -59,6 +59,15 @@ services:
       # the server already normalizes; set auto or on to re-enable.
       - TTS_ELEVENLABS_NORMALIZE=${TTS_ELEVENLABS_NORMALIZE:-}
       - TTS_CACHE_DIR=/usr/src/app/tts-cache
+      # Send to Loose Ends (server-to-server). Set LOOSE_ENDS_URL
+      # in the shell/.env next to this file to the Loose Ends
+      # server base URL reachable from this container (e.g. via
+      # host.docker.internal); LOOSE_ENDS_TOKEN only if that
+      # server requires one. Empty URL = feature off (503).
+      - LOOSE_ENDS_URL=${LOOSE_ENDS_URL:-}
+      - LOOSE_ENDS_TOKEN=${LOOSE_ENDS_TOKEN:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     networks:
       - app-network
   mongo:
