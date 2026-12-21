@@ -2878,8 +2878,8 @@ body {
 }
 
 .main {
-  max-width: 1180px;
-  padding: 0 16px;
+  max-width: var(--content-width);
+  padding: 0 var(--main-pad);
 }
 
 .app-links {
@@ -2911,10 +2911,10 @@ body {
   }
 }
 div .top-bar {
-  height: 44px;
+  height: var(--topbar-height);
   flex-wrap: nowrap;
   gap: 12px;
-  border-bottom: 1px solid var(--hairline);
+  border-bottom: var(--header-hairline-width) solid var(--hairline);
 }
 
 .top-bar .title-bar {
@@ -2923,7 +2923,7 @@ div .top-bar {
 }
 .top-bar .title-bar .title,
 .top-bar .title-bar .title-link .title {
-  font-size: 15px;
+  font-size: var(--text-title);
   font-weight: 600;
   letter-spacing: -0.01em;
   padding: 0;
@@ -2931,7 +2931,7 @@ div .top-bar {
 @media (min-width: 768px) {
   .top-bar .title-bar .title,
   .top-bar .title-bar .title-link .title {
-    font-size: 15px;
+    font-size: var(--text-title);
   }
 }
 .top-bar .stats-center {

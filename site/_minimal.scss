@@ -43,8 +43,8 @@ body {
 }
 
 .main {
-  max-width: 1180px;
-  padding: 0 16px;
+  max-width: var(--content-width);
+  padding: 0 var(--main-pad);
 }
 
 // ---- Top bar --------------------------------------------------------------
@@ -54,10 +54,10 @@ body {
 @media (min-width:1540px){.app-links{display:flex;flex-direction:column;align-items:flex-end;gap:2px;position:absolute;top:10px;right:16px;z-index:30;font-size:12px;line-height:1.45}.app-links a{color:var(--muted);text-decoration:none;padding:1px 6px;border-radius:4px}.app-links a:hover{color:var(--ink);background:var(--hover)}}
 
 div .top-bar {
-  height: 44px;
+  height: var(--topbar-height);
   flex-wrap: nowrap;
   gap: 12px;
-  border-bottom: 1px solid var(--hairline);
+  border-bottom: var(--header-hairline-width) solid var(--hairline);
 }
 
 .top-bar {
@@ -67,13 +67,13 @@ div .top-bar {
 
     .title,
     .title-link .title {
-      font-size: 15px;
+      font-size: var(--text-title);
       font-weight: 600;
       letter-spacing: -0.01em;
       padding: 0;
 
       @include tablet-plus {
-        font-size: 15px;
+        font-size: var(--text-title);
       }
     }
   }
