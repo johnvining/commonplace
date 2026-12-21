@@ -1083,11 +1083,32 @@ struct NoteDetailView: View {
 
     private func copyNick() {
         guard let nick = note?.nick else { return }
+        copyToPasteboard(nick)
+    }
+
+    /// The row long-press menu's copy actions, on the page too
+    /// so neither is long-press-only.
+    private func copyText(_ note: Note) {
+        for candidate in [note.text, note.take, note.title] {
+            if let candidate,
+               !candidate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                copyToPasteboard(candidate)
+                return
+            }
+        }
+    }
+
+    private func copyLink() {
+        guard let web = state.webURL(path: "note/\(noteId)") else { return }
+        copyToPasteboard(web.absoluteString)
+    }
+
+    private func copyToPasteboard(_ text: String) {
         #if os(iOS)
-        UIPasteboard.general.string = nick
+        UIPasteboard.general.string = text
         #elseif os(macOS)
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(nick, forType: .string)
+        NSPasteboard.general.setString(text, forType: .string)
         #endif
     }
 
@@ -1128,6 +1149,8 @@ struct NoteDetailView: View {
             case .editIdeas, .editPiles, .editLinks:
                 DSIconButton(systemImage: "checkmark", label: "Done", shortcut: "Esc") { exitToSelected(discarding: false) }
             case .view, .selected:
+                DSIconButton(systemImage: "doc.on.doc", label: "Copy text") { copyText(note) }
+                DSIconButton(systemImage: "link", label: "Copy link") { copyLink() }
                 DSIconButton(systemImage: "tray.full", label: "Piles", shortcut: "p") { enterMode(.editPiles) }
                 DSIconButton(systemImage: "tag", label: "Ideas", shortcut: "Ctrl+T") { enterMode(.editIdeas) }
                 DSIconButton(systemImage: "link", label: "Links", shortcut: "Ctrl+L") { enterMode(.editLinks) }

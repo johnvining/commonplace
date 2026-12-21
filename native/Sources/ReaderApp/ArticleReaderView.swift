@@ -40,6 +40,7 @@ struct ArticleReaderView: View {
     @State private var pasteText = ""
     @State private var pasteTitle = ""
     @State private var selectedMark: NoteSheetItem?
+    @State private var showPileSheet = false
 
     // Highlight-on-select state (web Article.tsx refs).
     private struct ActiveHighlight {
@@ -166,6 +167,12 @@ struct ArticleReaderView: View {
                 // bring the highlighted passage back on screen
                 // at the current playback position (#467).
                 foregroundTick += 1
+            }
+        }
+        .sheet(isPresented: $showPileSheet) {
+            if let article {
+                ReaderAddToPileSheet(article: article)
+                    .environmentObject(state)
             }
         }
         .sheet(item: $selectedMark) { item in
@@ -513,6 +520,31 @@ struct ArticleReaderView: View {
                     Button("Work") { openInCommonplace(path: "/work/\(workId)") }
                         .buttonStyle(ReaderButtonStyle())
                 }
+                // The row long-press menu's copy/pile actions,
+                // on the page too so neither is long-press-only.
+                Menu {
+                    Button("Copy link", systemImage: "link") {
+                        copyLink(article)
+                    }
+                    Button("Add to pile", systemImage: "tray.full") {
+                        showPileSheet = true
+                    }
+                    .disabled(article.workId == nil)
+                } label: {
+                    // ReaderButtonStyle's shape, spelled out:
+                    // a Menu label does not take a ButtonStyle.
+                    Text("More")
+                        .font(RDS.ui(13, weight: .medium))
+                        .foregroundStyle(RDS.ink)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 28)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 5)
+                                .strokeBorder(RDS.hairline, lineWidth: 1))
+                }
+                .accessibilityLabel("More actions")
                 Spacer(minLength: 8)
                 listenControls(article)
             }
@@ -559,6 +591,16 @@ struct ArticleReaderView: View {
         } else if let web = state.webURL(path: String(webPath.dropFirst())) {
             openURL(web)
         }
+    }
+
+    private func copyLink(_ article: Article) {
+        #if os(iOS)
+        UIPasteboard.general.string = article.url
+        #elseif os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(article.url, forType: .string)
+        #endif
+        state.showToast(.success, "Copied link.")
     }
 
     // MARK: Paste box (failed or partial fetch)

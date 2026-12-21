@@ -28,6 +28,36 @@
 			</array>
 		</dict>
 	</array>
+	<!-- Home-screen icon long-press actions (iOS). Types match
+	     the pending home actions ReaderState queues for the
+	     queue view, cold launch included. -->
+	<key>UIApplicationShortcutItems</key>
+	<array>
+		<dict>
+			<key>UIApplicationShortcutItemType</key>
+			<string>continue-reading</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Continue reading</string>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>book</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemType</key>
+			<string>search</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Search</string>
+			<key>UIApplicationShortcutItemIconType</key>
+			<string>UIApplicationShortcutIconTypeSearch</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemType</key>
+			<string>to-read</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>To Read</string>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>tray.full</string>
+		</dict>
+	</array>
 	<!-- TestFlight: only OS encryption (HTTPS), no proprietary crypto. -->
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>

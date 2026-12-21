@@ -216,7 +216,23 @@ final class AppState: ObservableObject {
         UserDefaults.standard.removeObject(forKey: PendingShortcutAction.defaultsKey)
         switch pending.action {
         case "new-note":
+            quickBarOpen = false
+            helpOpen = false
             router.requestNewNote()
+        case "search":
+            // Home-screen Search lands on the Search section
+            // root, not wherever its stack was left.
+            quickBarOpen = false
+            helpOpen = false
+            router.stacks[.search] = []
+            router.navigate(to: .search)
+        case "recent":
+            // Home-screen Recent is the Notes home (recent
+            // list) at its root.
+            quickBarOpen = false
+            helpOpen = false
+            router.stacks[.notes] = []
+            router.navigate(to: .notes)
         case "quick-search":
             quickBarOpen = true
         case "review":

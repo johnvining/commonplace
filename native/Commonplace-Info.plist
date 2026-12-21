@@ -34,6 +34,36 @@
 			</array>
 		</dict>
 	</array>
+	<!-- Home-screen icon long-press actions (iOS). Types match
+	     the PendingShortcutAction names AppState consumes, so a
+	     cold launch queues exactly like an App Shortcut. -->
+	<key>UIApplicationShortcutItems</key>
+	<array>
+		<dict>
+			<key>UIApplicationShortcutItemType</key>
+			<string>new-note</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>New note</string>
+			<key>UIApplicationShortcutItemIconType</key>
+			<string>UIApplicationShortcutIconTypeCompose</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemType</key>
+			<string>search</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Search</string>
+			<key>UIApplicationShortcutItemIconType</key>
+			<string>UIApplicationShortcutIconTypeSearch</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemType</key>
+			<string>recent</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Recent</string>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>clock.arrow.circlepath</string>
+		</dict>
+	</array>
 	<!-- TestFlight: only OS encryption (HTTPS), no proprietary crypto. -->
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>

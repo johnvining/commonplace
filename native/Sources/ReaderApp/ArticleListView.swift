@@ -35,6 +35,8 @@ struct ArticleListView: View {
     @State private var saving = false
     @State private var showSaveSheet = false
     @State private var showPlaylist = false
+    @State private var showSearch = false
+    @State private var pileTarget: Article?
     @State private var confirmingDelete: Article?
     @State private var path: [String] = []
     /// Audio status polled locally while a row is rendering, so
@@ -74,6 +76,12 @@ struct ArticleListView: View {
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
                     Button {
+                        showSearch = true
+                    } label: {
+                        Label("Search", systemImage: "magnifyingglass")
+                    }
+                    .accessibilityLabel("Search")
+                    Button {
                         showSaveSheet = true
                     } label: {
                         Label("Save a URL", systemImage: "plus")
@@ -86,6 +94,17 @@ struct ArticleListView: View {
                     }
                     .accessibilityLabel("Settings")
                 }
+            }
+            .sheet(isPresented: $showSearch) {
+                ReaderSearchSheet { id in
+                    showSearch = false
+                    if path.last != id { path.append(id) }
+                }
+                .environmentObject(state)
+            }
+            .sheet(item: $pileTarget) { article in
+                ReaderAddToPileSheet(article: article)
+                    .environmentObject(state)
             }
             .sheet(isPresented: $showSaveSheet) {
                 SaveURLSheet(saving: saving) { url in
@@ -111,7 +130,12 @@ struct ArticleListView: View {
         }
         .task {
             consumePendingArticle()
+            state.loadPendingHomeAction()
+            await consumeHomeAction()
             await load(tab)
+        }
+        .onChange(of: state.pendingHomeAction) { _, _ in
+            Task { await consumeHomeAction() }
         }
         .onChange(of: state.pendingArticleId) { _, _ in
             consumePendingArticle()
@@ -247,6 +271,71 @@ struct ArticleListView: View {
         playlist.play(article: article, in: playlistArticles, client: state.client)
     }
 
+    // MARK: Row long-press actions
+
+    private func isPreparingAudio(_ article: Article) -> Bool {
+        if case .preparing = articleAudioView(audioSummary(for: article)) {
+            return true
+        }
+        return false
+    }
+
+    /// Listen from the row: ready audio plays in the playlist;
+    /// anything else starts (or retries) the render, exactly
+    /// like the reader header's Listen.
+    private func listen(_ article: Article) {
+        switch articleAudioView(audioSummary(for: article)) {
+        case .ready:
+            playFromPlaylist(article)
+        case .prepare, .failed:
+            Task { await startAudio(article) }
+        case .preparing:
+            break
+        }
+    }
+
+    private func copyLink(_ article: Article) {
+        #if os(iOS)
+        UIPasteboard.general.string = article.url
+        #elseif os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(article.url, forType: .string)
+        #endif
+        state.showToast(.success, "Copied link.")
+    }
+
+    // MARK: Home-screen icon actions
+
+    /// Land a queued icon action. Cleared before acting so a
+    /// re-render or tab change cannot run it twice.
+    private func consumeHomeAction() async {
+        guard let action = state.pendingHomeAction else { return }
+        state.clearPendingHomeAction()
+        switch action {
+        case "to-read":
+            path = []
+            if tab != .unread { tab = .unread }
+        case "search":
+            showSearch = true
+        case "continue-reading":
+            // The first partly-read unread article, else the
+            // top of the queue; an empty queue lands on To Read.
+            let queue = (try? await state.client.articles(state: "unread")) ?? []
+            let target = queue.first {
+                let progress = $0.progress ?? 0
+                return progress > 0 && progress < 1
+            } ?? queue.first
+            if tab != .unread { tab = .unread }
+            if let id = target?._id {
+                path = [id]
+            } else {
+                path = []
+            }
+        default:
+            break
+        }
+    }
+
     // MARK: List
 
     @ViewBuilder
@@ -295,38 +384,40 @@ struct ArticleListView: View {
                             }
                         }
                         .contextMenu {
-                            if article.fetchStatus != "failed" {
-                                switch articleAudioView(audioSummary(for: article)) {
-                                case .prepare:
-                                    Button("Prepare audio", systemImage: "waveform.badge.plus") {
-                                        Task { await startAudio(article) }
-                                    }
-                                    .disabled(article._id.map { startingAudio.contains($0) } ?? false)
-                                case .failed:
-                                    Button("Retry audio", systemImage: "arrow.clockwise") {
-                                        Task { await startAudio(article) }
-                                    }
-                                    .disabled(article._id.map { startingAudio.contains($0) } ?? false)
-                                case .preparing:
-                                    EmptyView()
-                                case .ready:
-                                    Button("Play from here", systemImage: "play.fill") {
-                                        playFromPlaylist(article)
-                                    }
+                            Button(
+                                article.state == "archived"
+                                    ? "Mark unread" : "Mark read",
+                                systemImage: article.state == "archived"
+                                    ? "envelope.badge" : "checkmark.circle"
+                            ) {
+                                Task {
+                                    await setArchived(
+                                        article,
+                                        article.state != "archived")
                                 }
                             }
-                            if article.state == "archived" {
-                                Button("Unarchive", systemImage: "tray.and.arrow.up") {
-                                    Task { await setArchived(article, false) }
-                                }
-                            } else {
-                                Button("Archive", systemImage: "archivebox") {
-                                    Task { await setArchived(article, true) }
-                                }
+                            Button("Listen", systemImage: "play.fill") {
+                                listen(article)
                             }
+                            .disabled(
+                                article.fetchStatus == "failed"
+                                || isPreparingAudio(article)
+                                || (article._id.map {
+                                    startingAudio.contains($0)
+                                } ?? false))
+                            Button("Copy link", systemImage: "link") {
+                                copyLink(article)
+                            }
+                            Button("Add to pile", systemImage: "tray.full") {
+                                pileTarget = article
+                            }
+                            .disabled(article.workId == nil)
+                            #if os(macOS)
+                            Divider()
                             Button("Delete", systemImage: "trash", role: .destructive) {
                                 confirmingDelete = article
                             }
+                            #endif
                         }
                 }
             }
@@ -655,5 +746,213 @@ private struct SaveURLSheet: View {
     private func submit() {
         let url = urlText
         Task { await onSave(url) }
+    }
+}
+
+/// Search the saved articles by title, byline, outlet, or
+/// URL. The queue endpoint returns the whole list, so this
+/// filters locally over the All tab's payload; no separate
+/// search endpoint exists. Reached from the toolbar Search
+/// button and the home-screen Search action alike.
+private struct ReaderSearchSheet: View {
+    @EnvironmentObject var state: ReaderState
+    @Environment(\.dismiss) private var dismiss
+    var onPick: (String) -> Void
+
+    @State private var query = ""
+    @State private var articles: [Article] = []
+    @State private var loading = true
+    @FocusState private var focused: Bool
+
+    private var results: [Article] {
+        let needle = query.trimmingCharacters(in: .whitespaces)
+            .lowercased()
+        guard !needle.isEmpty else { return articles }
+        return articles.filter { article in
+            [article.title, article.byline, article.siteName,
+             article.workOutlet, article.url]
+                .compactMap { $0?.lowercased() }
+                .contains { $0.contains(needle) }
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 0) {
+                TextField("Search saved articles", text: $query)
+                    .font(RDS.ui(14))
+                    .autocorrectionDisabled()
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    #endif
+                    .focused($focused)
+                    .readerInput()
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 12)
+                    .accessibilityLabel("Search saved articles")
+                if loading {
+                    Text("Loading…")
+                        .font(RDS.ui(13)).foregroundStyle(RDS.muted)
+                        .padding(.horizontal, 20)
+                    Spacer()
+                } else if results.isEmpty {
+                    Text("No saved articles match.")
+                        .font(RDS.ui(13)).foregroundStyle(RDS.muted)
+                        .padding(.horizontal, 20)
+                    Spacer()
+                } else {
+                    List {
+                        ForEach(results) { article in
+                            Button {
+                                if let id = article._id { onPick(id) }
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(article.title ?? article.url)
+                                        .font(RDS.reading(16))
+                                        .foregroundStyle(RDS.ink)
+                                        .multilineTextAlignment(.leading)
+                                    Text(articleQueueMetaLine(article))
+                                        .font(RDS.ui(12))
+                                        .foregroundStyle(RDS.muted)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(
+                                top: 6, leading: 20, bottom: 6, trailing: 20))
+                        }
+                    }
+                    .listStyle(.plain)
+                    .rdsListContentMargin()
+                    .scrollContentBackground(.hidden)
+                }
+            }
+            .background(RDS.background)
+            .navigationTitle("Search")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { dismiss() }
+                }
+            }
+        }
+        .task {
+            articles = (try? await state.client.articles(state: "all")) ?? []
+            loading = false
+            focused = true
+        }
+    }
+}
+
+/// Add the article's Work to a pile (and remove it again):
+/// the highlight-note pill editor over the Work's piles.
+/// Reached from the row long-press menu and the reader
+/// header's More menu alike.
+struct ReaderAddToPileSheet: View {
+    @EnvironmentObject var state: ReaderState
+    @Environment(\.dismiss) private var dismiss
+    let article: Article
+
+    @State private var piles: [PopulatedRef] = []
+    @State private var loaded = false
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(article.title ?? article.url)
+                    .font(RDS.reading(16))
+                    .foregroundStyle(RDS.ink)
+                if loaded {
+                    ReaderPillList(
+                        kind: .pile,
+                        value: piles,
+                        suggestions: { query in
+                            ((try? await state.client
+                                .autocompletePiles(query)) ?? [])
+                                .compactMap { pile in
+                                    pile._id.map {
+                                        PopulatedRef(id: $0, name: pile.name)
+                                    }
+                                }
+                        },
+                        onAddExisting: { pill in add(pill) },
+                        onCreateNew: { name in create(name) },
+                        onRemove: { id in remove(id) }
+                    )
+                } else {
+                    Text("Loading…")
+                        .font(RDS.ui(13)).foregroundStyle(RDS.muted)
+                }
+                Spacer()
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RDS.background)
+            .navigationTitle("Add to pile")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium])
+        .task {
+            if let id = article._id,
+               let full = try? await state.client.article(id: id) {
+                piles = full.workPiles ?? []
+            }
+            loaded = true
+        }
+    }
+
+    private func add(_ pill: PopulatedRef) {
+        guard let workId = article.workId,
+              !piles.contains(where: { $0.id == pill.id }) else { return }
+        piles.append(pill)
+        Task {
+            do {
+                _ = try await state.client.addPileToWork(
+                    workId: workId, pileId: pill.id)
+            } catch {
+                piles.removeAll { $0.id == pill.id }
+            }
+        }
+    }
+
+    private func create(_ name: String) {
+        guard let workId = article.workId else { return }
+        let existingIds = Set(piles.map(\.id))
+        Task {
+            if let work = try? await state.client.createPileForWork(
+                workId: workId, name: name),
+               let found = (work.piles ?? []).first(where: { pile in
+                   (pile.name ?? "").lowercased() == name.lowercased()
+                       && !existingIds.contains(pile.id)
+               }) {
+                piles.append(found)
+            }
+        }
+    }
+
+    private func remove(_ id: String) {
+        guard let workId = article.workId else { return }
+        let removed = piles.first { $0.id == id }
+        piles.removeAll { $0.id == id }
+        Task {
+            do {
+                _ = try await state.client.removePileFromWork(
+                    workId: workId, pileId: id)
+            } catch {
+                if let removed { piles.append(removed) }
+            }
+        }
     }
 }
