@@ -37,6 +37,9 @@ import {
   serializePosition,
 } from './articlePosition.controllers.js'
 import { outletForUrl } from '../../utils/outlet.js'
+// Edition archive hook (below). Model only — importing the edition
+// service here would be circular (it imports saveArticle from here).
+import { EditionItem } from '../edition/edition.model.js'
 import { guessYearFromUrl } from '../../utils/urls.js'
 
 // Queue state lives on the Work's piles, never on the Article (see
@@ -45,6 +48,8 @@ export const READ_LATER_PILE = 'Read Later'
 export const READ_LATER_ARCHIVE_PILE = 'Read Later: Archive'
 
 export type ArticleState = 'unread' | 'archived'
+// Edition highlight saves use 'none': Work+Article exist, queue piles untouched.
+export type ArticleSaveState = ArticleState | 'none'
 
 export const httpError = (status: number, message: string) =>
   Object.assign(new Error(message), { status })
@@ -158,6 +163,29 @@ async function moveWorkToState(workId: Types.ObjectId, state: ArticleState) {
   // Two updates: $addToSet and $pull on the same path conflict in Mongo.
   if (remove) await Work.updateOne({ _id: workId }, { $pull: { piles: remove } })
   if (add) await Work.updateOne({ _id: workId }, { $addToSet: { piles: add } })
+}
+
+// Archiving in Read Later marks the matching edition story read
+// (handled: clears must-read carryover). Match by the article/work
+// the edition recorded when it saved the story, or by canonical
+// URL for a story saved independently before the edition ensured
+// it. Un-archiving does not unmark: it was read. Failure here must
+// not fail the archive itself.
+async function markEditionStoryRead(article: LeanArticle) {
+  const urls = [article.canonicalUrl, article.url].filter(
+    (u): u is string => Boolean(u)
+  )
+  await EditionItem.updateMany(
+    {
+      readAt: { $exists: false },
+      $or: [
+        { article: article._id },
+        { work: article.work },
+        ...(urls.length ? [{ canonicalUrl: { $in: urls } }] : []),
+      ],
+    },
+    { readAt: new Date() }
+  ).catch(() => {})
 }
 
 type LeanArticle = ArticleDoc & { _id: Types.ObjectId }
@@ -346,8 +374,8 @@ function importOptions(body: Record<string, unknown>) {
   const workId = typeof body.workId === 'string' ? body.workId.trim() : ''
   if (workId && !isValidObjectId(workId)) throw httpError(400, 'workId is not a valid id')
   const state = body.state === undefined ? 'unread' : body.state
-  if (state !== 'unread' && state !== 'archived') {
-    throw httpError(400, 'state must be unread or archived')
+  if (state !== 'unread' && state !== 'archived' && state !== 'none') {
+    throw httpError(400, 'state must be unread, archived, or none')
   }
   let savedAt = new Date()
   if (body.savedAt !== undefined) {
@@ -366,10 +394,11 @@ function importOptions(body: Record<string, unknown>) {
     publishedAt = new Date(body.publishedAt as string)
     if (Number.isNaN(publishedAt.getTime())) throw httpError(400, 'publishedAt is not a valid date')
   }
-  return { workId: workId || null, state: state as ArticleState, savedAt, progress, publishedAt }
+  return { workId: workId || null, state: state as ArticleSaveState, savedAt, progress, publishedAt }
 }
 
-async function saveArticle(body: Record<string, unknown>): Promise<SaveResult> {
+// Exported for edition: same save path as Read Later, in-process.
+export async function saveArticle(body: Record<string, unknown>): Promise<SaveResult> {
   const rawUrl = typeof body.url === 'string' ? body.url.trim() : ''
   const normalized = normalizeUrl(rawUrl)
   if (!normalized) throw httpError(400, 'Give an http(s) url to save')
@@ -412,7 +441,7 @@ async function saveArticle(body: Record<string, unknown>): Promise<SaveResult> {
     if (!hasSuppliedContent(body) || keptExisting) {
       await applyDatedYear(existing.work, datedYear(null, opts.publishedAt, normalized))
     }
-    await moveWorkToState(existing.work, opts.state)
+    if (opts.state !== 'none') await moveWorkToState(existing.work, opts.state)
     const updated = await Article.findByIdAndUpdate(
       existing._id,
       {
@@ -482,7 +511,7 @@ async function saveArticle(body: Record<string, unknown>): Promise<SaveResult> {
     if (createdWork) await Work.deleteOne({ _id: work._id }).catch(() => {})
     throw e
   }
-  await moveWorkToState(work._id, opts.state)
+  if (opts.state !== 'none') await moveWorkToState(work._id, opts.state)
   const serialized = await serialize(article.toObject() as LeanArticle, piles, {
     full: true,
   })
@@ -678,6 +707,7 @@ export const reqUpdateArticle = async (req: Request) => {
       throw httpError(400, 'state must be unread or archived')
     }
     await moveWorkToState(article.work, body.state)
+    if (body.state === 'archived') await markEditionStoryRead(article)
   }
   let progressInput: number | null = null
   if (body.progress !== undefined) {
@@ -896,3 +926,4 @@ export const reqDeleteHighlight = async (req: Request) => {
     noteDeleted,
   }
 }
+
