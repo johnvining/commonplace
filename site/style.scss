@@ -7,8 +7,8 @@
 /*
  * TEXT ROLES — 4 styles, used consistently throughout
  *
- * Title   30px  serif             Page titles (.top-level.title)
- * Heading 18px  serif             Entity names, result items, list content
+ * Title   var(--text-reading-title)  serif             Page titles (.top-level.title)
+ * Heading var(--text-reading-heading)  serif             Entity names, result items, list content
  * Body    14px  serif             Note text, descriptions, form inputs
  * Label   12px  sans, grey        Section headers, form labels, metadata, dates
  *                                 uppercase, letter-spacing: 0.04em
@@ -53,7 +53,7 @@ html {
 }
 
 .login-error {
-  color: #e53e3e;
+  color: var(--danger);
   font-size: 0.875rem;
   margin: 4px 0 8px;
 }
@@ -765,7 +765,7 @@ a {
 
 .search-bar-error {
   font-size: 0.8rem;
-  color: #e53e3e;
+  color: var(--danger);
   padding: 2px 8px;
   align-self: center;
 }
@@ -1262,7 +1262,7 @@ a.grid-link {
   right: 12px;
   background: none;
   border: none;
-  font-size: 22px;
+  font-size: var(--text-reading-heading);
   cursor: pointer;
   color: $font_color;
   opacity: 0.5;
@@ -1305,7 +1305,7 @@ a.grid-link {
   background: rgba(255, 255, 255, 0.12);
   border: none;
   color: #fff;
-  font-size: 28px;
+  font-size: var(--text-reading-title);
   width: 40px;
   height: 40px;
   border-radius: 50%;
@@ -1364,7 +1364,7 @@ a.grid-link {
   }
 
   .work {
-    font-size: 18px;
+    font-size: var(--text-reading-body);
     padding: 4px;
     margin: 4px;
 
@@ -1535,12 +1535,12 @@ mark.search-highlight {
   }
 
   &.title {
-    font-size: 30px;
+    font-size: var(--text-reading-title);
     text-align: center;
   }
 
   &.sub-title {
-    font-size: 22px;
+    font-size: var(--text-reading-heading);
   }
 
   &.post-button-content {
@@ -1588,7 +1588,7 @@ mark.search-highlight {
     border-width: 1px;
     color: $font_color;
     font-family: $main_font;
-    font-size: 20px;
+    font-size: var(--text-xl);
     padding: 4px;
     width: 100%;
 
@@ -1616,7 +1616,7 @@ mark.search-highlight {
       color: $font_color;
       display: inline-block;
       font-family: $main_font;
-      font-size: 20px;
+      font-size: var(--text-xl);
       padding: 4px;
 
       &:focus {
@@ -1652,7 +1652,7 @@ mark.search-highlight {
       color: $font_color;
       display: inline;
       font-family: $main_font;
-      font-size: 20px;
+      font-size: var(--text-xl);
       margin: 4px 0px 4px 0px;
       padding: 4px;
 
@@ -2108,13 +2108,13 @@ mark.search-highlight {
 }
 
 .entity-page-title {
-  font-size: 26px;
+  font-size: var(--text-reading-title);
   font-family: $main_font;
   line-height: 1.2;
 }
 
 .entity-page-byline {
-  font-size: 24px;
+  font-size: var(--text-reading-heading);
   font-family: $main_font;
   color: $font_color;
   opacity: 0.8;
@@ -2132,7 +2132,7 @@ mark.search-highlight {
 
 // Secondary byline row — used on Author for usernames beneath b./d. years.
 .entity-page-byline-secondary {
-  font-size: 16px;
+  font-size: var(--text-xl);
   font-family: $main_font;
   color: $font_color;
   opacity: 0.55;
@@ -2313,15 +2313,15 @@ mark.search-highlight {
 }
 
 .worn-1 {
-  --worn-color: rgba(196, 140, 60, 0.3);
+  --worn-color: color-mix(in srgb, var(--warning) 30%, transparent);
 }
 
 .worn-2 {
-  --worn-color: rgba(196, 140, 60, 0.6);
+  --worn-color: color-mix(in srgb, var(--warning) 60%, transparent);
 }
 
 .worn-3 {
-  --worn-color: rgba(196, 140, 60, 0.95);
+  --worn-color: color-mix(in srgb, var(--warning) 95%, transparent);
 }
 
 // How-to line above the taggable list of search-result notes (#319).
@@ -2393,7 +2393,7 @@ mark.search-highlight {
   display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 10px;
 }
 .time-scope-when { margin-left: auto; font-size: var(--font-size-sm); color: var(--muted); }
-.time-total { font-family: $reading_font; font-size: 19px; }
+.time-total { font-family: $reading_font; font-size: var(--text-reading-body); }
 .time-table th { font-size: var(--font-size-sm); }
 .time-table td { font-size: var(--font-size-md); }
 .time-table td:nth-child(n+2) { font-family: $sans_font; }
@@ -2523,10 +2523,10 @@ mark.search-highlight {
 .time-subject-empty { padding: 7px 9px; opacity: 0.65; }
 .time-kind-toggle { display: flex; gap: 8px; }
 .time-elapsed {
-  font-size: 20px; font-variant-numeric: tabular-nums;
+  font-size: var(--text-reading-heading); font-variant-numeric: tabular-nums;
   min-width: 64px; text-align: right;
 }
-.time-error { color: #e53e3e; margin-bottom: 8px; }
+.time-error { color: var(--danger); margin-bottom: 8px; }
 .top-level.input.compact { font-size: 14px; padding: 6px 8px; }
 .button.compact {
   height: auto; min-height: 32px; padding: 4px 12px; font-size: 13px;
@@ -2629,7 +2629,7 @@ mark.search-highlight {
   display: flex; gap: 8px 20px; flex-wrap: wrap; align-items: baseline; margin: 8px 0 4px;
 }
 .time-analysis .time-kind-totals { margin: 0; }
-.time-total { font-family: $reading_font; font-size: 19px; }
+.time-total { font-family: $reading_font; font-size: var(--text-reading-body); }
 /* Faint meta is one treatment site-wide (#414): 12px, faint, full opacity. */
 .time-count { color: var(--faint); font-size: var(--font-size-sm); }
 .time-split {
@@ -2685,8 +2685,8 @@ mark.search-highlight {
 .time-pile-pick {
   display: inline-flex; gap: 8px; align-items: center;
   background: $input_background; border: 1px solid $low_intensity_border;
-  border-radius: 4px; padding: 4px 4px 4px 10px; font-size: 20px;
-  &.compact { font-size: 14px; }
+  border-radius: 4px; padding: 4px 4px 4px 10px; font-size: var(--text-xl);
+  &.compact { font-size: var(--text-lg); }
 }
 .time-pile-results { position: static; box-shadow: none; }
 .time-shortcuts { margin-bottom: 20px; max-width: 720px; }
@@ -2704,7 +2704,7 @@ mark.search-highlight {
   display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: baseline;
   font-size: var(--font-size-md); color: var(--muted); margin: 4px 0 8px;
 }
-.scan-missing-page { color: #9a5b00; font-weight: 600; }
+.scan-missing-page { color: var(--warning); font-weight: 600; }
 .scan-review-body {
   display: grid; grid-template-columns: minmax(320px, 1fr) minmax(340px, 1fr);
   gap: 20px; align-items: start; margin-top: 8px;
@@ -2720,7 +2720,7 @@ mark.search-highlight {
   border: 1px solid var(--hairline); border-radius: 3px; padding: 2px 8px; cursor: pointer;
   &.selected { border-color: var(--accent); background: var(--accent-soft); }
 }
-.scan-page-note { font-size: var(--font-size-sm); color: #9a5b00; margin: 0 0 6px; }
+.scan-page-note { font-size: var(--font-size-sm); color: var(--warning); margin: 0 0 6px; }
 .scan-page-image-wrap { position: relative; border: 1px solid var(--hairline); }
 .scan-page-image { display: block; width: 100%; height: auto; }
 .scan-overlay {
@@ -2756,10 +2756,10 @@ mark.search-highlight {
   width: 72px; font-family: $main_font; font-size: var(--font-size-md);
   background: var(--input-background); border: 1px solid var(--hairline);
   border-radius: 3px; padding: 2px 6px; color: var(--ink);
-  &.missing { border-color: #c07f13; border-width: 2px; }
+  &.missing { border-color: var(--warning); border-width: 2px; }
 }
-.scan-guessed { color: #9a5b00; }
-.scan-dirty { color: #9a5b00; }
+.scan-guessed { color: var(--warning); }
+.scan-dirty { color: var(--warning); }
 .scan-draft-text, .scan-draft-take {
   display: block; width: 100%; box-sizing: border-box; resize: none;
   overflow: hidden; height: auto;
@@ -2832,9 +2832,9 @@ mark.search-highlight {
   font-family: $reading_font; font-weight: 600; color: var(--ink);
   margin: 12px 0 8px; line-height: 1.25;
 }
-.articles-title { font-size: 34px; margin-bottom: 14px; }
+.articles-title { font-size: var(--text-reading-title); margin-bottom: 14px; }
 .article { max-width: 38em; margin: 0 auto; }
-.article-title { font-size: 34px; line-height: 1.2; margin: 6px 0 10px; }
+.article-title { font-size: var(--text-reading-title); line-height: 1.2; margin: 6px 0 10px; }
 .article-back { font-family: $main_font; font-size: var(--font-size-sm); margin: 8px 0 0;
   a { color: var(--muted); text-decoration: none;
     &:hover { text-decoration: underline; text-underline-offset: 2px; } } }
@@ -2887,7 +2887,7 @@ mark.search-highlight {
 .article-listen-button { margin-left: auto; }
 .article-listen-icon { width: 11px; height: 11px; flex: none; }
 @media (max-width: 640px) {
-  .article-title { font-size: 30px; }
+  .article-title { font-size: var(--text-reading-title); }
 }
 
 .articles-save { display: flex; gap: 8px; margin: 14px 0 6px;
@@ -2909,7 +2909,7 @@ mark.search-highlight {
   a { color: var(--accent); cursor: grab; }
 }
 .articles-save-token-title {
-  font-family: $reading_font; font-size: 19px; margin: 0 0 4px;
+  font-family: $reading_font; font-size: var(--text-reading-body); margin: 0 0 4px;
 }
 .articles-save-token-meta { font-size: var(--font-size-sm); color: var(--muted); }
 .articles-save-token-actions { display: flex; gap: 8px; margin: 8px 0; }
@@ -2950,7 +2950,7 @@ mark.search-highlight {
 }
 .articles-listen-banner-icon {
   width: 28px; flex: none; display: flex; justify-content: center;
-  color: var(--accent); font-size: 18px;
+  color: var(--accent); font-size: var(--text-reading-body);
 }
 .articles-listen-banner-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .articles-listen-banner-title { font-size: 14px; font-weight: 600; }
@@ -2967,12 +2967,12 @@ mark.search-highlight {
 .articles-listen-empty {
   padding: 24px; font-family: $main_font;
   h2 {
-    font-family: $reading_font; font-size: 20px; font-weight: 600;
+    font-family: $reading_font; font-size: var(--text-reading-heading); font-weight: 600;
     color: var(--ink); margin: 10px 0;
   }
   p { font-size: 13px; color: var(--muted); margin: 0; max-width: 34em; }
 }
-.articles-listen-empty-icon { font-size: 30px; color: var(--muted); display: block; }
+.articles-listen-empty-icon { font-size: var(--text-reading-title); color: var(--muted); display: block; }
 .articles-listen-summary {
   display: flex; align-items: center; gap: 12px;
   padding: 10px 0; font-family: $main_font;
@@ -3063,7 +3063,7 @@ mark.search-highlight {
 // Mini-player transport (iOS ListenMiniPlayer).
 .listen-mini { font-family: $main_font; }
 .listen-mini-status { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
-.listen-mini-error { color: var(--danger, #b3261e); }
+.listen-mini-error { color: var(--danger); }
 .listen-mini-seek {
   width: 100%; margin: 0; accent-color: var(--ink); display: block;
 }
@@ -3108,17 +3108,15 @@ mark.search-highlight {
 }
 .articles-row-main { flex: 1; min-width: 0; }
 .articles-row-title {
-  font-family: $reading_font; font-size: 20px; line-height: 1.35;
+  font-family: $reading_font; font-size: var(--text-reading-heading); line-height: 1.35;
   color: var(--ink); text-decoration: none;
   &:hover { text-decoration: underline; text-underline-offset: 2px; }
 }
 .articles-row-meta { margin-top: 3px; }
 .articles-row-error {
-  font-size: var(--font-size-sm); color: #b3261e; margin-top: 4px;
+  font-size: var(--font-size-sm); color: var(--danger); margin-top: 4px;
   a { color: inherit; text-decoration: underline; }
-  @media (prefers-color-scheme: dark) { color: #f2b8b5; }
 }
-:root[data-theme='dark'] .articles-row-error { color: #f2b8b5; }
 .articles-progress {
   height: 4px; border-radius: 2px; background: var(--hairline);
   margin-top: 9px; overflow: hidden;
@@ -3152,10 +3150,10 @@ mark.search-highlight {
 }
 
 .article-body {
-  font-family: $reading_font; font-size: 18px; line-height: 1.6; color: var(--ink);
+  font-family: $reading_font; font-size: var(--text-reading-body); line-height: 1.6; color: var(--ink);
   p { margin: 0 0 1em; }
   h1, h2, h3, h4 { line-height: 1.3; margin: 1.4em 0 0.5em; font-weight: 600; }
-  h1 { font-size: 26px; } h2 { font-size: 23px; } h3 { font-size: 20px; }
+  h1 { font-size: var(--text-reading-title); } h2 { font-size: var(--text-reading-heading); } h3 { font-size: var(--text-xl); }
   a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
   blockquote {
     margin: 1em 0; padding: 0 0 0 16px;
@@ -3179,7 +3177,7 @@ mark.search-highlight {
     background: #f6e27a; color: inherit;
     border-radius: 2px; padding: 0 1px; cursor: pointer;
   }
-  @media (max-width: 640px) { font-size: 17px; }
+  @media (max-width: 640px) { font-size: var(--text-xl); }
 }
 
 // Footnotes (safeMarkdown): superscript reference numbers, then a
@@ -3286,7 +3284,7 @@ sup.footnote-ref {
   flex-basis: 100%; font-family: $main_font;
   font-size: var(--font-size-sm); color: var(--muted);
 }
-.article-tts-error { color: var(--danger, #b3261e); }
+.article-tts-error { color: var(--danger); }
 
 // While playing (or paused mid-article) the player bar pins to the
 // bottom of the viewport: highlight auto-scroll moves down the
@@ -3399,7 +3397,7 @@ sup.footnote-ref {
 }
 .pdf-annotation-note { display: inline-block; padding: 0 12px 8px; }
 .pdf-search-rect {
-  position: absolute; background: rgba(255, 140, 0, 0.45);
+  position: absolute; background: color-mix(in srgb, var(--warning) 45%, transparent);
   border-radius: 2px; z-index: 2;
 }
 .pdf-flash-rect {
@@ -3618,4 +3616,74 @@ a.pdf-note-chip:hover, a.pdf-note-chip:focus-visible {
   display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
   margin: 2px 0 8px;
   .button { margin: 0; text-decoration: none; }
+}
+
+// ---- Entity header vertical alignment + modifier-hold hints -------------
+// One row track per header line: every control in a row is the same
+// height (--button-height) with centered content, so stars, pills,
+// quiet actions and bordered buttons share a baseline instead of
+// sitting at 28px / 21px / 19px heights with inline-image descenders.
+.entity-page-header {
+  .entity-page-title { line-height: 1.25; }
+  .entity-page-byline { margin-top: 4px; line-height: 1.3; }
+  .entity-page-byline-secondary, .entity-page-nick { margin-top: 4px; line-height: 1.35; }
+  .top-level-button-container {
+    display: inline-flex; align-items: center; flex-wrap: wrap; gap: 0;
+    .button {
+      display: inline-flex; align-items: center; justify-content: center;
+      gap: 5px; height: var(--button-height); line-height: 1; margin: 0;
+      img, .pin-button-icon { display: block; width: 13px; height: 13px; }
+    }
+  }
+}
+.work-page-header { gap: 8px; }
+.work-meta-line { line-height: 1.4; }
+.work-pills-line, .work-pills-edit {
+  min-height: var(--button-height); align-items: center;
+  .pile.label, .idea.label { height: var(--tag-height); line-height: 1; margin: 0; }
+  .work-quiet-action {
+    display: inline-flex; align-items: center; height: var(--button-height);
+    padding: 0 2px; line-height: 1;
+  }
+}
+.work-action-row, .work-reading-row, .work-add-row {
+  align-items: center;
+  .button, a.button {
+    display: inline-flex; align-items: center; justify-content: center;
+    gap: 5px; height: var(--button-height); line-height: 1; margin: 0;
+    img, .pin-button-icon { display: block; width: 13px; height: 13px; }
+  }
+}
+.work-quiet-actions {
+  align-items: center; min-height: var(--button-height);
+  .button, .work-quiet-action {
+    display: inline-flex; align-items: center; gap: 5px;
+    height: var(--button-height); padding: 0 2px; line-height: 1;
+  }
+}
+// Result rows (works on author/idea/pile, search): icon, title and the
+// star share one centered track; the meta line's pills match tag height.
+.result-box {
+  &.header {
+    display: flex; align-items: center; gap: 10px; line-height: 1.35;
+    > img { display: block; flex: none; }
+    .pin-button-inline {
+      display: inline-flex; align-items: center; justify-content: center;
+      flex: none; height: 22px; width: 22px; margin-left: auto; line-height: 1;
+      .pin-button-icon { display: block; width: 15px; height: 15px; }
+    }
+  }
+  .result-meta { align-items: center; min-height: var(--tag-height); }
+}
+// Modifier-hold shortcut hints: holding Ctrl/Cmd reveals each control's
+// shortcut as an overlay badge (absolute, so no layout shift).
+html.modifier-hints [aria-keyshortcuts] { position: relative; }
+html.modifier-hints [aria-keyshortcuts]::after {
+  content: attr(aria-keyshortcuts);
+  position: absolute; left: 50%; bottom: calc(100% + 3px);
+  transform: translateX(-50%); z-index: 60; pointer-events: none;
+  padding: 1px 5px; border: 1px solid var(--hairline); border-radius: 3px;
+  background: var(--surface); color: var(--muted);
+  font-family: $monospace; font-size: var(--text-micro); line-height: 1.4;
+  white-space: nowrap;
 }

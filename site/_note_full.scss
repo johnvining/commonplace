@@ -186,7 +186,7 @@
   }
 
   .title {
-    font-size: 18px;
+    font-size: var(--text-xl);
   }
 
   .note-text,
@@ -215,7 +215,7 @@
     width: 100%;
     border: none;
     font-family: $main_font;
-    font-size: 18px;
+    font-size: var(--text-xl);
     padding: 4px 4px 4px 8px;
     margin: 0px;
     color:$font_color;
@@ -234,7 +234,7 @@
       width: 100%;
       border: none;
       font-family: $main_font;
-      font-size: 18px;
+      font-size: var(--text-xl);
       padding: 4px 4px 4px 8px;
       margin: 0px;
       text-decoration: none;
@@ -350,7 +350,7 @@
   border-style: none;
   cursor: pointer;
   display: inline-block;
-  font-size: 18px;
+  font-size: var(--text-xl);
   margin: 4px;
   padding: 4px;
   text-decoration: none;
