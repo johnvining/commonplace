@@ -58,6 +58,10 @@ import {
   SECTIONS,
 } from '../src/resources/edition/edition.pure.js'
 import { storyMailto } from '../../site/editionMailto.js'
+import {
+  feedFolderOptions,
+  normalizeFolderInput,
+} from '../../site/editionFolders.js'
 
 const item = (over = {}) => ({
   id: over.id ?? Math.random().toString(36).slice(2),
@@ -1213,5 +1217,33 @@ describe('CLI regenerate args (G)', () => {
     expect(parseEditionCliArgs(['regenerate', '--date=2026-12-21']).date).toBe('2026-12-21')
     expect(() => parseEditionCliArgs(['fetch'])).toThrow()
     expect(() => parseEditionCliArgs(['regenerate', '--date', 'Dec 21'])).toThrow()
+  })
+})
+
+
+describe('feed folders', () => {
+  it('normalizes typed folder names, empty means none', () => {
+    expect(normalizeFolderInput('  Arts   and  Culture ')).toBe(
+      'Arts and Culture'
+    )
+    expect(normalizeFolderInput('')).toBeNull()
+    expect(normalizeFolderInput('   ')).toBeNull()
+    expect(normalizeFolderInput(null)).toBeNull()
+    expect(normalizeFolderInput('x'.repeat(100))).toHaveLength(80)
+  })
+  it('lists existing folders sorted, deduped case-insensitively', () => {
+    expect(
+      feedFolderOptions(
+        [
+          { folder: 'World' },
+          { folder: 'technology' },
+          { folder: 'Technology' },
+          { folder: '' },
+          {},
+          { folder: ' Local ' },
+        ],
+        'Essays'
+      )
+    ).toEqual(['Essays', 'Local', 'technology', 'World'])
   })
 })

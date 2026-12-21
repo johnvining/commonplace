@@ -513,7 +513,7 @@ function feedFields(body: Record<string, unknown>, partial: boolean) {
   if (body.folder !== undefined) {
     out.folder =
       typeof body.folder === 'string' && body.folder.trim()
-        ? body.folder.trim()
+        ? body.folder.trim().replace(/\s+/g, ' ').slice(0, 80)
         : undefined
   }
   if (body.sourceWeight !== undefined) {
@@ -554,14 +554,12 @@ export const reqUpdateFeed = async (req: Request) => {
   if (
     before &&
     isIntakeFeed(before) &&
-    (req.body?.xmlUrl !== undefined ||
-      req.body?.title !== undefined ||
-      req.body?.folder !== undefined)
+    (req.body?.xmlUrl !== undefined || req.body?.title !== undefined)
   ) {
     // Renaming would split the source: future posts under the
     // original name would mint a second pseudo-feed. Weight,
     // must-read, and enabled stay editable.
-    throw httpError(400, 'Intake sources: only weight, must-read, and enabled can change')
+    throw httpError(400, 'Intake sources: only folder, weight, must-read, and enabled can change')
   }
   const body = pickAllowed(req.body, [
     'xmlUrl',
