@@ -234,7 +234,7 @@ div .top-bar {
 }
 
 .sidebar {
-  width: 190px;
+  width: var(--sidebar-width);
   top: 56px;
   padding: 0;
   border: none;

@@ -1,20 +1,13 @@
-/* Design tokens: the single source of truth.
-   Consumed by Commonplace (linked from site/index.html before style.css)
-   and synced to todo-v0 by its sync-design.sh, which copies this file
-   verbatim. Edit tokens here, then sync. */
-
+/* Design tokens — vendored from the shared design system.
+   Source: https://github.com/johnvining/design-system (tokens/tokens.css)
+   Pinned version: v0.3.0. See DESIGN.md.
+   Synced verbatim to not-busy by its sync-design.sh; edit the
+   design system first, then re-pin here and sync.
+   Do not edit values here: change the design system first, then
+   re-pin and copy the new tokens.css. The legacy aliases at the
+   bottom preserve this app's older token names; new code should
+   use the canonical names above them. */
 :root {
-  --font-size-xs: 11px;
-  --font-size-sm: 12px;
-  --font-size-md: 13px;
-  --font-size-lg: 14px;
-  --font-size-xl: 16px;
-  --font-size-xxl: 20px;
-
-  --font-interface: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
-  --font-reading: 'Iowan Old Style', Charter, 'Source Serif Pro', Georgia, serif;
-  --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
-
   --ink: #1b1b1a;
   --muted: #6e6e6b;
   --faint: #a3a39f;
@@ -23,17 +16,125 @@
   --hover: #f2f2ef;
   --accent: #2557c9;
   --accent-soft: #eef3fd;
-  --idea: #2557c9;
-  --pile: #7b3fa3;
+  --category: #7b3fa3;
+  --category-soft: #f5eef9;
+  --background: #fbfbfa;
+  --danger: #b3261e;
+  --danger-soft: #fbe9e7;
+  --success: #2e7d32;
+  --warning: #b26a00;
+  --icon-background: #fdf4e0;
+  --icon-surface: #fffcf5;
+  --icon-accent: #1d4e79;
+  --widget-background: #fbfbfa;
+  --font-ui: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  --font-reading: 'Iowan Old Style', Charter, 'Source Serif Pro', Georgia, serif;
+  --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --text-micro: 10px;
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-md: 13px;
+  --text-lg: 14px;
+  --text-title: 15px;
+  --text-xl: 16px;
+  --text-xxl: 20px;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --leading-body: 1.45;
+  --leading-reading: 1.5;
+  --leading-title: 1.3;
+  --tracking-label: 0.04em;
+  --tracking-label-wide: 0.06em;
+  --tracking-title: -0.01em;
+  --space-xxs: 2px;
+  --space-xs: 4px;
+  --space-sm: 6px;
+  --space-md: 8px;
+  --space-lg: 12px;
+  --space-xl: 16px;
+  --space-xxl: 20px;
+  --radius-tag: 0px;
+  --radius-pill: 2px;
+  --radius-input: 3px;
+  --radius-panel: 8px;
+  --radius-card: 8px;
+  --radius-button: 6px;
+  --radius-overlay: 10px;
+  --content-width: 1180px;
+  --main-pad: 16px;
+  --content-margin: 20px;
+  --topbar-height: 44px;
+  --sidebar-width: 190px;
+  --button-height: 28px;
+  --tag-height: 19px;
+  --opacity-disabled: 0.45;
+  color-scheme: light;
+}
 
-  /* Re-map the base palette onto the new tokens so existing rules follow. */
-  --background-color: #fbfbfa;
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --ink: #e4e4e0;
+    --muted: #9b9b96;
+    --faint: #6b6b67;
+    --hairline: #26272a;
+    --surface: #17181b;
+    --hover: #1d1f23;
+    --accent: #7ea4ff;
+    --accent-soft: #1a2338;
+    --category: #c69ae6;
+    --category-soft: #241a2c;
+    --background: #111214;
+    --danger: #f2b8b5;
+    --danger-soft: #3a1d1b;
+    --success: #81c784;
+    --warning: #ffb74d;
+    --icon-background: #000000;
+    --icon-surface: #141414;
+    --icon-accent: #5b9bd5;
+    --widget-background: #111214;
+    color-scheme: dark;
+  }
+}
+
+:root[data-theme='dark'] {
+  --ink: #e4e4e0;
+  --muted: #9b9b96;
+  --faint: #6b6b67;
+  --hairline: #26272a;
+  --surface: #17181b;
+  --hover: #1d1f23;
+  --accent: #7ea4ff;
+  --accent-soft: #1a2338;
+  --category: #c69ae6;
+  --category-soft: #241a2c;
+  --background: #111214;
+  --danger: #f2b8b5;
+  --danger-soft: #3a1d1b;
+  --success: #81c784;
+  --warning: #ffb74d;
+  --icon-background: #000000;
+  --icon-surface: #141414;
+  --icon-accent: #5b9bd5;
+  --widget-background: #111214;
+  color-scheme: dark;
+}
+
+/* Legacy aliases: older local names, mapped onto canonical tokens.
+   Values are identical to the canonical tokens they reference. */
+:root {
+  --font-size-xs: var(--text-xs);
+  --font-size-sm: var(--text-sm);
+  --font-size-md: var(--text-md);
+  --font-size-lg: var(--text-lg);
+  --font-size-xl: var(--text-xl);
+  --font-size-xxl: var(--text-xxl);
+  --font-interface: var(--font-ui);
+  --idea: var(--accent);
+  --pile: var(--category);
+  --background-color: var(--background);
   --font-color: var(--ink);
   --link-color: var(--ink);
-  /* Opaque: dropdowns, the login box and search boxes paint with this.
-     Note rows set their own transparent background in the component rules. */
   --note-background: var(--surface);
-  /* Only note rows use this (the others while one is selected): flat. */
   --note-background-not-selected: transparent;
   --note-background-edit: var(--surface);
   --note-border: var(--hairline);
@@ -49,52 +150,20 @@
   --button-shadow-color: var(--accent-soft);
   --input-background: var(--hover);
   --semantic-idea: var(--accent-soft);
-  --semantic-pile: #f5eef9;
+  --semantic-pile: var(--category-soft);
   --semantic-selection: var(--hover);
-  --semantic-removal: #fbe9e7;
+  --semantic-removal: var(--danger-soft);
   --inverse-background-color: var(--ink);
   --inverse-font-color: var(--background-color);
   --icon-filter: none;
-  color-scheme: light;
 }
 
-/* Night follows the system unless the theme toggle forces day or night. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
-    --ink: #e4e4e0;
-    --muted: #9b9b96;
-    --faint: #6b6b67;
-    --hairline: #26272a;
-    --surface: #17181b;
-    --hover: #1d1f23;
-    --accent: #7ea4ff;
-    --accent-soft: #1a2338;
-    --idea: #7ea4ff;
-    --pile: #c69ae6;
-
-    --background-color: #111214;
-    --semantic-pile: #241a2c;
-    --semantic-removal: #3a1d1b;
     --icon-filter: invert(1);
-    color-scheme: dark;
   }
 }
 
 :root[data-theme='dark'] {
-  --ink: #e4e4e0;
-  --muted: #9b9b96;
-  --faint: #6b6b67;
-  --hairline: #26272a;
-  --surface: #17181b;
-  --hover: #1d1f23;
-  --accent: #7ea4ff;
-  --accent-soft: #1a2338;
-  --idea: #7ea4ff;
-  --pile: #c69ae6;
-
-  --background-color: #111214;
-  --semantic-pile: #241a2c;
-  --semantic-removal: #3a1d1b;
   --icon-filter: invert(1);
-  color-scheme: dark;
 }
