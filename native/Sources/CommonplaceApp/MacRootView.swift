@@ -300,6 +300,7 @@ struct MacRootView: View {
             #endif
         }
         .onChange(of: scenePhase) { _, phase in
+            state.setAppActive(phase == .active)
             // Cmd-Tab back: restore list focus so J/K work immediately.
             if phase == .active { keyboardRouter?.requestRootFocus() }
         }

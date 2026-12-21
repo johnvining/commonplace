@@ -442,7 +442,7 @@ public func pdfChipLabel(_ anchors: [PdfNoteAnchor]) -> String {
     return "Show in PDF · p. " + pages.map(String.init).joined(separator: ", ")
 }
 
-public struct Idea: Codable, Sendable {
+public struct Idea: Codable, Sendable, Equatable {
     public var _id: String?
     public var name: String?
     public var text: String?
@@ -454,7 +454,7 @@ public struct Idea: Codable, Sendable {
     public var updatedAt: Date?
 }
 
-public struct Pile: Codable, Sendable {
+public struct Pile: Codable, Sendable, Equatable {
     public var _id: String?
     public var name: String?
     public var text: String?
@@ -494,7 +494,7 @@ public struct NickKey: Codable, Sendable {
 
 /// Wire shape used by the site: `{ type, id, label, href, pinnedAt(ms) }`
 /// (`server/src/resources/pin/pin.controllers.ts` `toItem`).
-public struct PinItem: Codable, Sendable {
+public struct PinItem: Codable, Sendable, Equatable {
     public var type: String
     public var id: String
     public var label: String?
@@ -557,7 +557,7 @@ public struct Link: Codable, Sendable {
 
 // MARK: - Stats
 
-public struct StatsCounts: Codable, Sendable {
+public struct StatsCounts: Codable, Sendable, Equatable {
     public var notes: Int?
     public var authors: Int?
     public var ideas: Int?

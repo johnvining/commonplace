@@ -146,6 +146,7 @@ struct CommonplaceApp: App {
             // on another client land without a relaunch; sidebar
             // counts/recents revalidate only when stale (U14 TTL).
             .onChange(of: scenePhase) { _, phase in
+                state.setAppActive(phase == .active)
                 if phase == .active && state.isSignedIn {
                     state.resyncOnForeground()
                 }

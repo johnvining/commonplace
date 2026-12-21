@@ -127,6 +127,45 @@ final class AppState: ObservableObject {
                               trigger: trigger, source: source)
     }
     func startTimerPolling() { timerStore.startTimerPolling() }
+
+    // MARK: Silent sidebar poll (#543/#544)
+    //
+    // One 45s loop for the app-wide sidebar surfaces (pins,
+    // recents, counts, maintenance dot): the contract's first
+    // native surface set. Publish-only-on-change happens in the
+    // refresh functions themselves; failures are silent and keep
+    // the stale values; cycles never overlap (one task, serial
+    // awaits). Per-list/detail surfaces adopt the same Kit gate
+    // as they are wired.
+    private var sidebarPollTask: Task<Void, Never>?
+    private var lastSidebarPollAt: Date?
+    /// Fed by the shells' scenePhase; hidden apps skip cycles.
+    private var appIsActive = true
+
+    func setAppActive(_ active: Bool) { appIsActive = active }
+
+    func startSilentSidebarPoll() {
+        guard sidebarPollTask == nil else { return }
+        sidebarPollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(
+                    nanoseconds: UInt64(silentRefreshInterval * 1_000_000_000))
+                guard let self, !Task.isCancelled else { break }
+                let blocked = silentRefreshBlock(
+                    context: SilentRefreshContext(
+                        surfaceIsActive: self.appIsActive && self.isSignedIn,
+                        lastRunAt: self.lastSidebarPollAt),
+                    now: Date())
+                if blocked != nil { continue }
+                self.lastSidebarPollAt = Date()
+                await self.refreshPins()
+                await self.refreshCounts()
+                await self.refreshRecents()
+                await self.refreshMaintenancePending()
+            }
+            self?.sidebarPollTask = nil
+        }
+    }
     @discardableResult
     func syncRunningTimer() async -> Bool { await timerStore.syncRunningTimer() }
     func syncRunningTimerDetailed() async -> (changed: Bool, serverAnswered: Bool) {
@@ -396,7 +435,10 @@ final class AppState: ObservableObject {
     func refreshMaintenancePending() async {
         guard isSignedIn else { return }
         if let tasks = try? await client.maintenanceList() {
-            maintenancePending = tasks.filter { $0.pending == true }.count
+            let fresh = tasks.filter { $0.pending == true }.count
+            if silentShouldPublish(old: maintenancePending, new: fresh) {
+                maintenancePending = fresh
+            }
         }
     }
 
@@ -404,7 +446,9 @@ final class AppState: ObservableObject {
     func refreshCounts() async {
         guard isSignedIn else { return }
         if let fresh = try? await client.stats() {
-            counts = fresh
+            if silentShouldPublish(old: counts, new: fresh) {
+                counts = fresh
+            }
             countsFetchedAt = Date()
         }
     }
@@ -422,8 +466,20 @@ final class AppState: ObservableObject {
         async let ideas = try? client.recentIdeas()
         async let piles = try? client.recentPilesList()
         var landed = false
-        if let ideas = await ideas { recentIdeasList = Array(ideas.prefix(15)); landed = true }
-        if let piles = await piles { recentPiles = Array(piles.prefix(15)); landed = true }
+        if let ideas = await ideas {
+            let fresh = Array(ideas.prefix(15))
+            if silentShouldPublish(old: recentIdeasList, new: fresh) {
+                recentIdeasList = fresh
+            }
+            landed = true
+        }
+        if let piles = await piles {
+            let fresh = Array(piles.prefix(15))
+            if silentShouldPublish(old: recentPiles, new: fresh) {
+                recentPiles = fresh
+            }
+            landed = true
+        }
         if landed { recentsFetchedAt = Date() }
     }
 
@@ -617,6 +673,7 @@ final class AppState: ObservableObject {
         await refreshNotesWidgetSnapshot()
         refreshSpotlightIndexIfStale()
         startTimerPolling()
+        startSilentSidebarPoll()
         consumePendingShortcutAction()
     }
 }

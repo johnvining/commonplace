@@ -203,7 +203,10 @@ final class PinStore: ObservableObject {
                 if let data = try? JSONEncoder().encode(confirmed) {
                     UserDefaults.standard.set(data, forKey: pinConfirmedKey)
                 }
-                pins = applyPinOps(confirmed: confirmed, queue: pinQueue)
+                let rebuilt = applyPinOps(confirmed: confirmed, queue: pinQueue)
+                if silentShouldPublish(old: pins, new: rebuilt) {
+                    pins = rebuilt
+                }
                 onTransportFailure?(false)
                 lastPinError = nil
             } catch let error as APIError {
