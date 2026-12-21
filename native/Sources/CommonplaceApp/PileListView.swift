@@ -59,6 +59,7 @@ struct PileListView: View {
         .alert("New Pile", isPresented: $showingCreate) {
             TextField("Pile name", text: $newName)
             Button("Create") { create() }
+                .keyboardShortcut("a", modifiers: .command)
             Button("Cancel", role: .cancel) {}
         }
         .task { load() }

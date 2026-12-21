@@ -2120,3 +2120,58 @@ final class RelatedPickTests: XCTestCase {
         XCTAssertEqual(picked.map(\._id), ["x"])
     }
 }
+
+/// Dialog accept + modifier-hold (design-system v0.14.0):
+/// Ctrl+A / Cmd+A accepts an open dialog, destructive
+/// confirms excluded unless sole primary; hints track the
+/// held modifier only.
+final class DialogAcceptPolicyTests: XCTestCase {
+    func testDialogScopeOutranksEverything() {
+        let order = KeyboardScopeID.dispatchOrder([.global, .noteEdit, .dialog, .autocomplete])
+        XCTAssertEqual(order.first, .dialog)
+        let hit = KeyboardResolver.resolve(
+            chord: .ctrl("a"), activeScopes: [.dialog, .noteEdit])
+        XCTAssertEqual(hit?.id, ShortcutID.dialogAccept)
+        let cmdHit = KeyboardResolver.resolve(
+            chord: .cmd("a"), activeScopes: [.dialog, .global])
+        XCTAssertEqual(cmdHit?.id, ShortcutID.dialogAcceptCmd)
+    }
+
+    func testAcceptChordsAreExact() {
+        XCTAssertTrue(KeyChord.ctrl("a").isDialogAccept)
+        XCTAssertTrue(KeyChord.cmd("a").isDialogAccept)
+        XCTAssertFalse(KeyChord.plain("a").isDialogAccept)
+        XCTAssertFalse(KeyChord.shift("a").isDialogAccept)
+        XCTAssertFalse(KeyChord(key: "a", modifiers: [.command, .shift]).isDialogAccept)
+        XCTAssertFalse(KeyChord(key: "a", modifiers: [.control, .option]).isDialogAccept)
+        XCTAssertFalse(KeyChord.ctrl("b").isDialogAccept)
+    }
+
+    func testDestructiveExclusionAndSolePrimaryException() {
+        XCTAssertTrue(DialogAcceptPolicy.allows(chord: .ctrl("a")))
+        XCTAssertFalse(DialogAcceptPolicy.allows(chord: .cmd("a"), isDestructive: true))
+        XCTAssertTrue(DialogAcceptPolicy.allows(
+            chord: .cmd("a"), isDestructive: true, isSolePrimary: true))
+        XCTAssertFalse(DialogAcceptPolicy.allows(chord: .ctrl("a"), isEnabled: false))
+        XCTAssertFalse(DialogAcceptPolicy.allows(chord: .returnKey))
+    }
+
+    func testAcceptEscapesTextInputShieldBothSpellings() {
+        XCTAssertTrue(KeyboardResolver.shouldDispatch(.ctrl("a"), inTextInput: true))
+        XCTAssertTrue(KeyboardResolver.shouldDispatch(.cmd("a"), inTextInput: true))
+        // Select-all outside a dialog is untouched at table
+        // level only when the dialog scope is not live.
+        XCTAssertNil(KeyboardResolver.resolve(chord: .cmd("a"), activeScopes: [.global]))
+    }
+
+    func testModifierHoldReveal() {
+        XCTAssertTrue(ModifierHold.hintsRevealed(
+            command: true, control: false, commandAvailable: true))
+        XCTAssertFalse(ModifierHold.hintsRevealed(
+            command: false, control: true, commandAvailable: true))
+        XCTAssertTrue(ModifierHold.hintsRevealed(
+            command: false, control: true, commandAvailable: false))
+        XCTAssertFalse(ModifierHold.hintsRevealed(
+            command: false, control: false, commandAvailable: false))
+    }
+}

@@ -689,6 +689,7 @@ struct WorkDetailView: View {
         #endif
         .confirmationDialog("Pages scanned", isPresented: $showingScanReady) {
             Button("Review scans") { openScanReview() }
+                .keyboardShortcut("a", modifiers: .command)
             Button("Later", role: .cancel) {}
         } message: {
             Text("The pages are uploaded and extraction has started. Review the drafts on the web.")

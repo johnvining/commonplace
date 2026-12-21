@@ -14,6 +14,10 @@ import Foundation
 /// One keyboard context. Raw values match the web scope names
 /// (`site/constants.ts` keyboardScopes).
 public enum KeyboardScopeID: String, CaseIterable, Hashable, Sendable {
+    /// An open dialog (sheet/alert/confirm): topmost, so its
+    /// accept chord wins over every page scope behind it.
+    /// Declared first so it also wins the priority-0 tie.
+    case dialog
     case autocomplete
     case searchBar = "search_bar"
     case noteEdit = "note_edit"
@@ -30,7 +34,7 @@ public enum KeyboardScopeID: String, CaseIterable, Hashable, Sendable {
     /// Web scopePriority: lower wins (more specific first).
     public var priority: Int {
         switch self {
-        case .autocomplete: return 0
+        case .dialog, .autocomplete: return 0
         case .searchBar, .noteEdit, .noteEditIdeas, .noteEditPiles, .noteEditLinks: return 1
         case .noteSelected: return 2
         case .noteList: return 4
@@ -116,6 +120,13 @@ public struct KeyChord: Hashable, Sendable, CustomStringConvertible {
     /// before any scope sees them (web redispatchEscapeAlias).
     public var normalized: KeyChord { isEscapeAlias ? .escape : self }
 
+    /// Dialog accept (design-system keyboard rule): Ctrl+A or
+    /// Cmd+A exactly — no Shift/Option variants, and never a
+    /// plain or shifted "a", which must keep typing/selecting.
+    public var isDialogAccept: Bool {
+        key == "a" && (modifiers == [.control] || modifiers == [.command])
+    }
+
     public var description: String {
         var parts: [String] = []
         if modifiers.contains(.control) { parts.append("ctrl") }
@@ -133,6 +144,8 @@ public struct KeyChord: Hashable, Sendable, CustomStringConvertible {
 /// overlay renders rows from the same table, so help cannot drift
 /// from what keys do.
 public enum ShortcutID {
+    public static let dialogAccept = "dialog.accept"
+    public static let dialogAcceptCmd = "dialog.acceptCmd"
     public static let globalToggleSearch = "global.toggleSearch"
     public static let globalSearch = "global.search"
     public static let globalQuickSearch = "global.quickSearch"
@@ -321,7 +334,7 @@ public struct ShortcutBinding: Hashable, Sendable {
 /// omitted rather than advertised.
 public enum ShortcutTable {
     public static let all: [ShortcutBinding] =
-        globalBindings + searchBindings + autocompleteBindings + entityBindings
+        dialogBindings + globalBindings + searchBindings + autocompleteBindings + entityBindings
         + noteListBindings + noteEditBindings + noteModeBindings + noteSelectedBindings + flipBindings
         + maintenanceBindings
 
@@ -332,6 +345,19 @@ public enum ShortcutTable {
     public static func binding(id: String) -> ShortcutBinding? {
         all.first { $0.id == id }
     }
+
+    /// Dialog accept, both modifier spellings, one action id.
+    /// The Cmd row doubles as the shield pass: Cmd chords only
+    /// dispatch when some binding claims the exact chord, so
+    /// Cmd+A reaches an open dialog even from a text field
+    /// inside it, and stays select-all everywhere else because
+    /// no live registration claims it outside a dialog.
+    static let dialogBindings: [ShortcutBinding] = [
+        .init(id: ShortcutID.dialogAccept, scope: .dialog, chord: .ctrl("a"),
+              display: "Ctrl+A / ⌘A", action: "Accept open dialog", help: [.global]),
+        .init(id: ShortcutID.dialogAcceptCmd, scope: .dialog, chord: .cmd("a"),
+              display: "⌘A", action: "Accept open dialog"),
+    ]
 
     static let globalBindings: [ShortcutBinding] = [
         .init(id: ShortcutID.globalToggleSearch, scope: .global, chord: .ctrl("o"),
@@ -684,6 +710,37 @@ public enum KeyboardResolver {
         if chord.modifiers.contains(.control) { return true }
         if chord == .delete && allowInputShortcuts { return true }
         return false
+    }
+}
+
+// MARK: - Dialog accept + modifier-hold policies
+
+/// Whether Ctrl+A / Cmd+A may accept the open dialog
+/// (design-system keyboard rule): always for ordinary accepts;
+/// for destructive confirmations only when the destructive
+/// action is the dialog's sole primary action; never when the
+/// accept is disabled, and never for any other chord.
+public enum DialogAcceptPolicy {
+    public static func allows(
+        chord: KeyChord,
+        isEnabled: Bool = true,
+        isDestructive: Bool = false,
+        isSolePrimary: Bool = false
+    ) -> Bool {
+        guard isEnabled, chord.isDialogAccept else { return false }
+        if isDestructive && !isSolePrimary { return false }
+        return true
+    }
+}
+
+/// Modifier-hold shortcut hints: revealed while Command is
+/// held, or while Control is held on keyboards with no
+/// Command key; hidden the moment the modifier releases.
+public enum ModifierHold {
+    public static func hintsRevealed(
+        command: Bool, control: Bool, commandAvailable: Bool
+    ) -> Bool {
+        commandAvailable ? command : control
     }
 }
 

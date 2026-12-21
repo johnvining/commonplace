@@ -284,7 +284,11 @@ struct MacRootView: View {
                     "Reload? Anything you are editing will be lost.",
                     isPresented: $confirmingRefresh
                 ) {
+                    // Sole primary action beside Cancel, so the
+                    // dialog-accept chord may take it even though
+                    // a refresh drops in-progress edits.
                     Button("Refresh") { state.requestRefresh() }
+                        .keyboardShortcut("a", modifiers: .command)
                     Button("Cancel", role: .cancel) {}
                 }
             }

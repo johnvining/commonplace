@@ -137,6 +137,7 @@ struct CommonplaceApp: App {
                             }
                         }
                 }
+                .dialogAccept { state.settingsPresented = false }
                 .environmentObject(state)
                 .environmentObject(state.router)
                 #if os(macOS)

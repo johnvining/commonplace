@@ -69,14 +69,21 @@ struct StarButton: View {
     var tabbable: Bool = true
     var shortcut: String? = nil
     var action: () -> Void
+    @Environment(\.shortcutHintsRevealed) private var hintsRevealed
 
-    private var labelText: String { starred ? "Starred" : "Star" }
+    private var baseLabel: String { starred ? "Starred" : "Star" }
+    /// Held-modifier hint joins with one space, no parentheses;
+    /// absent entirely when no shortcut is bound.
+    private var labelText: String {
+        guard hintsRevealed, let shortcut else { return baseLabel }
+        return "\(baseLabel) \(shortcut)"
+    }
     private var showsLabel: Bool {
         if let showLabel { return showLabel }
         return variant == .standard || variant == .compact
     }
     private var helpText: String {
-        shortcut.map { "\(labelText) (\($0))" } ?? labelText
+        shortcut.map { "\(baseLabel) (\($0))" } ?? baseLabel
     }
 
     var body: some View {
@@ -663,7 +670,15 @@ struct EntityPageHeader<Title: View, Actions: View>: View {
                 stacked
             } else {
                 ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .top, spacing: DS.Space.lg) {
+                    // One vertical track: the title's first
+                    // baseline and the first action row's label
+                    // baseline (star included) share it, instead
+                    // of top edges that put the button text below
+                    // the title glyphs. Button boxes are already
+                    // one fixed height (DS.Space.buttonHeight),
+                    // and the nick pill under the title keeps its
+                    // own fixed 26pt row.
+                    HStack(alignment: .firstTextBaseline, spacing: DS.Space.lg) {
                         titleColumn
                         Spacer(minLength: DS.Space.lg)
                         actions

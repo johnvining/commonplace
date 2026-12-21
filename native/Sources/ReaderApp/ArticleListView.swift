@@ -760,6 +760,21 @@ private struct SaveURLSheet: View {
             }
         }
         .presentationDetents([.medium])
+        // Reader has no keyboard router; the Kit dialog-accept
+        // policy still decides (Ctrl+A / Cmd+A, exact chords).
+        .onKeyPress(phases: .down) { press in
+            var mods: KeyModifiers = []
+            if press.modifiers.contains(.control) { mods.insert(.control) }
+            if press.modifiers.contains(.shift) { mods.insert(.shift) }
+            if press.modifiers.contains(.option) { mods.insert(.option) }
+            if press.modifiers.contains(.command) { mods.insert(.command) }
+            let chord = KeyChord(key: String(press.key.character), modifiers: mods)
+            guard DialogAcceptPolicy.allows(chord: chord, isEnabled: !saving),
+                  !urlText.trimmingCharacters(in: .whitespaces).isEmpty
+            else { return .ignored }
+            submit()
+            return .handled
+        }
         .onAppear {
             if urlText.isEmpty, let clip = clipboardString,
                let url = URL(string: clip.trimmingCharacters(in: .whitespacesAndNewlines)),

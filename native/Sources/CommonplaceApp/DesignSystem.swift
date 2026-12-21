@@ -646,10 +646,19 @@ struct DSButton: View {
     var action: () -> Void
     @FocusState private var focused: Bool
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.shortcutHintsRevealed) private var hintsRevealed
 
     private var helpText: String? {
         if let help { return help }
         return shortcut.map { "\(title) (\($0))" }
+    }
+
+    /// While the hint modifier is held, the shortcut joins the
+    /// label with exactly one space and no parentheses; with
+    /// no shortcut there is no hint element at all.
+    private var labelText: String {
+        guard hintsRevealed, let shortcut else { return title }
+        return "\(title) \(shortcut)"
     }
 
     var body: some View {
@@ -659,7 +668,7 @@ struct DSButton: View {
                 // Buttons never break their labels mid-word: a row
                 // that cannot fit must choose a wrapped layout of
                 // whole buttons, not squeeze text (#434).
-                Text(title)
+                Text(labelText)
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
             }

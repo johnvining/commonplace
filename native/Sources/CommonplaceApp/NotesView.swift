@@ -563,11 +563,13 @@ struct NoteListView: View {
             "Process \(selectedIds.count) notes with OCR? This will update notes that have no text.",
             isPresented: $confirmingBulkOcr) {
             Button("OCR") { runBulkOcr() }
+                .keyboardShortcut("a", modifiers: .command)
         }
         .confirmationDialog(
             "Suggest titles for \(selectedIds.count) notes?",
             isPresented: $confirmingBulkSuggest) {
             Button("Suggest titles") { runBulkSuggestTitles() }
+                .keyboardShortcut("a", modifiers: .command)
         }
         .confirmationDialog(
             "Are you sure you want to delete this note?",

@@ -1,5 +1,8 @@
 import SwiftUI
 import CommonplaceKit
+#if os(macOS)
+import AppKit
+#endif
 
 // MARK: - KeyboardScope router (plan §2.7, U4)
 //
@@ -161,6 +164,7 @@ struct KeyboardRouterHost<Content: View>: View {
 
     var body: some View {
         content
+            .modifier(ModifierHoldTracking())
             .environment(\.keyboardRouter, router)
             .environmentObject(router)
             .focusable()
@@ -273,6 +277,138 @@ private struct KeyboardTextInputModifier: ViewModifier {
     }
 }
 
+// MARK: - Modifier-hold hint tracking
+
+private struct ShortcutHintsRevealedKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// True only while the hint modifier is physically held
+    /// (Kit ModifierHold policy). Labels with a shortcut show
+    /// it inline as "Label Shortcut" — exactly one space, no
+    /// parentheses — and only while this is true; controls
+    /// without a shortcut never grow a hint element at all.
+    var shortcutHintsRevealed: Bool {
+        get { self[ShortcutHintsRevealedKey.self] }
+        set { self[ShortcutHintsRevealedKey.self] = newValue }
+    }
+}
+
+@MainActor
+final class ModifierHoldState: ObservableObject {
+    @Published private(set) var hintsRevealed = false
+
+    func update(command: Bool, control: Bool) {
+        // Apple keyboards always provide Command; the Control
+        // fallback in the Kit policy is for keyboards without.
+        let revealed = ModifierHold.hintsRevealed(
+            command: command, control: control, commandAvailable: true)
+        if revealed != hintsRevealed { hintsRevealed = revealed }
+    }
+
+    #if os(macOS)
+    private var monitor: Any?
+
+    func startMacMonitor() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+            guard let self else { return event }
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            Task { @MainActor in
+                self.update(command: flags.contains(.command),
+                            control: flags.contains(.control))
+            }
+            return event
+        }
+    }
+
+    func stopMacMonitor() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        if hintsRevealed { hintsRevealed = false }
+    }
+    #endif
+}
+
+/// Feeds ModifierHoldState from the platform: SwiftUI modifier
+/// tracking on macOS 15+, an AppKit flags monitor on older
+/// macOS, nothing on iOS (no flags-only key events exist
+/// there, so hints simply stay hidden on iOS for now).
+struct ModifierHoldTracking: ViewModifier {
+    @StateObject private var state = ModifierHoldState()
+
+    func body(content: Content) -> some View {
+        tracked(content)
+            .environment(\.shortcutHintsRevealed, state.hintsRevealed)
+    }
+
+    @ViewBuilder
+    private func tracked(_ content: Content) -> some View {
+        #if os(macOS)
+        if #available(macOS 15, *) {
+            content.onModifierKeysChanged(mask: [.command, .control], initial: false) { _, new in
+                state.update(command: new.contains(.command), control: new.contains(.control))
+            }
+        } else {
+            content
+                .onAppear { state.startMacMonitor() }
+                .onDisappear { state.stopMacMonitor() }
+        }
+        #else
+        content
+        #endif
+    }
+}
+
+// MARK: - Dialog accept
+
+private final class DialogAcceptBox {
+    var isEnabled = true
+    var isDestructive = false
+    var isSolePrimary = false
+    var action: () -> Void = {}
+
+    func handle(_ chord: KeyChord) -> Bool {
+        guard DialogAcceptPolicy.allows(
+            chord: chord, isEnabled: isEnabled,
+            isDestructive: isDestructive, isSolePrimary: isSolePrimary
+        ) else { return false }
+        action()
+        return true
+    }
+}
+
+/// Ctrl+A / Cmd+A accepts the dialog this is applied to. Two
+/// deliveries of the one Kit policy: registration in the
+/// topmost `.dialog` scope for in-window content, and a local
+/// key handler so sheet windows (which the scene root's
+/// handler never sees) accept too, including from a focused
+/// text field where the shield lets both spellings through.
+/// Denied chords are ignored, so select-all still happens
+/// outside dialogs and in destructive confirms.
+private struct DialogAcceptModifier: ViewModifier {
+    var isEnabled: Bool
+    var isDestructive: Bool
+    var isSolePrimary: Bool
+    var action: () -> Void
+    @State private var box = DialogAcceptBox()
+
+    func body(content: Content) -> some View {
+        box.isEnabled = isEnabled
+        box.isDestructive = isDestructive
+        box.isSolePrimary = isSolePrimary
+        box.action = action
+        let box = self.box
+        return content
+            .keyboardScope(.dialog) { box.handle($0) }
+            .onKeyPress(phases: .down) { press in
+                guard let chord = KeyChord(press), box.handle(chord) else { return .ignored }
+                return .handled
+            }
+    }
+}
+
 extension View {
     /// Register a raw chord handler in a scope while this view is
     /// mounted, `isActive`, and actively visible. For scopes whose
@@ -300,6 +436,20 @@ extension View {
             isActive: isActive,
             handler: KeyboardRouter.actionHandler(scope: scope, actions: actions)
         ))
+    }
+
+    /// Ctrl+A / Cmd+A accepts this dialog (Kit
+    /// DialogAcceptPolicy): ordinary accepts always,
+    /// destructive confirms only when `isSolePrimary`.
+    func dialogAccept(
+        isEnabled: Bool = true,
+        isDestructive: Bool = false,
+        isSolePrimary: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        modifier(DialogAcceptModifier(
+            isEnabled: isEnabled, isDestructive: isDestructive,
+            isSolePrimary: isSolePrimary, action: action))
     }
 
     /// Tell the router a text field/editor inside is being typed
