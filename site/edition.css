@@ -1,0 +1,640 @@
+/* edition — daily stories on the shared design system.
+   Tokens come from site/tokens.css (vendored design-system
+   v0.14.0, linked globally in index.html); this file defines no
+   palette or scale of its own. Serif headlines/reading, sans UI,
+   small-caps labels, hairline rules. No animations; selection is
+   a straight 2px accent bar on square corners with hover ground.
+   The front page is a scanned list surface, so headlines/deks
+   are UI roles (lead xxl 20, story title 15, dek detail 12
+   muted, sans); reading roles (26/20/17 serif) belong to the
+   reader only. No new tokens (John, 2026-12-21). */
+
+.edition-page, .edition-reader, .edition-settings {
+  /* Derived from tokens, not a new token: section-row height is
+     button height + its vertical padding + hairline; the sticky
+     header + section row together offset anchor jumps. */
+  --edition-sections-height:
+    calc(var(--button-height) + var(--space-sm) * 2 + 1px);
+  --edition-sticky-height:
+    calc(var(--topbar-height) + var(--edition-sections-height));
+}
+.edition-page {
+  box-sizing: border-box;
+  max-width: var(--content-width);
+  margin: 0 auto;
+  padding: 0 var(--main-pad) var(--space-xxl);
+  font-family: var(--font-ui);
+  font-size: var(--text-md);
+  line-height: var(--leading-body);
+  color: var(--ink);
+  background: var(--background);
+}
+.edition-page *, .edition-reader *, .edition-settings * { box-sizing: border-box; }
+.edition-page :focus-visible,
+.edition-reader :focus-visible,
+.edition-settings :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.edition-page ::selection,
+.edition-reader ::selection { background: var(--accent-soft); }
+
+/* Header: the standard row inside the content column — lowercase
+   brand 15/600 + muted tabular system details left, global view
+   actions right, 44px including the 1px hairline. The full
+   date leads the system details (John, 2026-12-21); no
+   separate date line, no nameplate or paper dressing.
+   Sticky at the top while content scrolls under it — the
+   .topbar treatment from components.css (John, 2026-12-21:
+   "shouldnt the header stay at the top?"). */
+.edition-brand {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: var(--background);
+  height: var(--topbar-height);
+  display: flex;
+  align-items: center;
+  gap: var(--space-lg);
+  border-bottom: var(--header-hairline-width) solid var(--hairline);
+  font-family: var(--font-ui);
+}
+/* The sticky background extends into the page padding gutter so
+   scrolled content never shows beside the header or section
+   row; the hairlines themselves stay confined to the content
+   column. Box-shadow, not a pseudo-element: it paints the
+   gutter without creating scrollable overflow in the section
+   row (which scrolls within itself on phone). */
+.edition-brand, .edition-sections {
+  box-shadow:
+    calc(-1 * var(--main-pad)) 0 0 var(--background),
+    var(--main-pad) 0 0 var(--background);
+}
+.edition-brand .brand {
+  font-size: var(--text-title);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-title);
+  color: var(--ink);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.edition-brand .brand-date {
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex: none;
+  margin-right: calc(-1 * var(--space-sm));
+}
+.edition-brand .brand-meta {
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.edition-brand nav {
+  margin-left: auto;
+  display: flex;
+  gap: var(--space-xxs);
+  align-items: center;
+  flex: none;
+}
+.edition-brand nav a {
+  font-size: var(--text-sm);
+  color: var(--muted);
+  text-decoration: none;
+  border-radius: var(--radius-button);
+  padding: 0 var(--space-md);
+  height: var(--button-height);
+  display: inline-flex;
+  align-items: center;
+}
+.edition-brand nav a:hover { background: var(--hover); color: var(--ink); }
+
+/* Shortcut hints: never shown by default; holding Cmd/Ctrl
+   reveals them (class set from Edition.tsx), ? is the overlay. */
+.edition-hint { display: none; }
+.edition-show-hints .edition-hint {
+  display: inline;
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  color: var(--muted);
+  margin-left: var(--space-xs);
+}
+
+/* Section nav: newspaper-style section buttons in a row under
+   the header, only sections present today. Quiet buttons
+   (components.css); first label aligns to the content edge.
+   Scrolls within itself on phone, never the page. Sticky
+   directly under the header: it is the section nav for a
+   one-page edition, so it stays reachable while scrolling. */
+.edition-sections {
+  position: sticky;
+  top: var(--topbar-height);
+  z-index: 5;
+  background: var(--background);
+  display: flex;
+  gap: var(--space-xxs);
+  overflow-x: auto;
+  margin-left: calc(-1 * var(--space-md) - 1px);
+  padding: var(--space-sm) 0;
+  border-bottom: 1px solid var(--hairline);
+}
+.edition-sections button {
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-button);
+  padding: 0 var(--space-md);
+  min-height: var(--button-height);
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  flex: none;
+  cursor: pointer;
+}
+.edition-sections button:hover { background: var(--hover); color: var(--ink); }
+.edition-front {
+  display: grid;
+  grid-template-columns: 2fr 1fr 1fr;
+  gap: var(--space-xl);
+  margin-top: var(--space-lg);
+}
+.edition-section {
+  margin-top: var(--space-xxl);
+  border-top: 1px solid var(--hairline);
+  padding-top: var(--space-lg);
+  /* Anchor jumps land below the sticky header + section row,
+     never hidden under them. */
+  scroll-margin-top:
+    calc(var(--edition-sticky-height) + var(--space-md));
+}
+.edition-section > h2,
+.edition-still > h2 {
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-label-wide);
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 0 0 var(--space-md);
+}
+.edition-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: var(--space-xl);
+  align-items: start;
+}
+/* Breakpoint tokens: phone <768, desktop >=1024. Media queries
+   cannot read custom properties, so the token values are spelled
+   here and nowhere else. */
+@media (max-width: 1023px) {
+  .edition-front { grid-template-columns: 1fr 1fr; }
+  .edition-cols { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 767px) {
+  .edition-front, .edition-cols { grid-template-columns: 1fr; }
+  /* Phone header keeps brand + full date + actions; the counts
+     after the date would only truncate, so they drop. */
+  .edition-brand .brand-meta-rest { display: none; }
+}
+
+/* Stories are rows, never cards: plain on the page ground,
+   hairline below, square corners. Selected = hover ground +
+   straight 2px accent bar (inset shadow so nothing shifts). */
+.edition-story, .edition-brief {
+  /* Keyboard selection scrolling also clears the sticky bar. */
+  scroll-margin-top:
+    calc(var(--edition-sticky-height) + var(--space-md));
+}
+.edition-story {
+  /* Negative inline margin: text left edge = column left edge,
+     selection ground/bar sit in the gutter, nothing shifts. */
+  padding: var(--space-md);
+  margin: 0 calc(-1 * var(--space-md));
+  border-bottom: 1px solid var(--hairline);
+  border-radius: 0;
+}
+.edition-story.selected,
+.edition-brief.selected {
+  background: var(--hover);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.edition-story.dismissed, .edition-story.read {
+  /* Structural literal: no read-fade opacity token exists and
+     none will be added (John, 2026-12-21). */
+  opacity: 0.55;
+}
+.edition-kicker {
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.edition-story h2 {
+  font-size: var(--text-xxl);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-title);
+  letter-spacing: var(--tracking-title);
+  margin: var(--space-xs) 0 var(--space-sm);
+}
+.edition-story h3 {
+  font-size: var(--text-title);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-title);
+  letter-spacing: var(--tracking-title);
+  margin: var(--space-xs) 0 var(--space-sm);
+}
+.edition-story h2 a, .edition-story h3 a { color: inherit; text-decoration: none; }
+.edition-dek {
+  font-size: var(--text-sm);
+  line-height: var(--leading-body);
+  color: var(--muted);
+  margin: 0 0 var(--space-sm);
+}
+.edition-lead .edition-dek {
+  font-size: var(--text-lg);
+  color: var(--ink);
+}
+.edition-byline {
+  font-size: var(--text-sm);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.edition-actions {
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  margin: var(--space-xs) 0 0 calc(-1 * var(--space-md));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs) var(--space-lg);
+  /* Reserve the row so state labels appearing do not shift the
+     story below. */
+  min-height: var(--button-height);
+}
+/* Quiet buttons, components.css treatment: muted, transparent
+   border, radius-button, hover ground + ink. Never blue links. */
+.edition-actions button,
+.edition-actions a {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-button);
+  padding: 3px 8px;
+  font: inherit;
+  color: var(--muted);
+  cursor: pointer;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--button-height);
+}
+.edition-actions button:hover,
+.edition-actions a:hover { background: var(--hover); color: var(--ink); }
+.edition-actions button:disabled { opacity: var(--opacity-disabled); cursor: default; }
+.edition-actions .done {
+  color: var(--muted);
+  font-size: var(--text-sm);
+  padding: 0 var(--space-md);
+}
+.edition-briefs h4 {
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-label-wide);
+  text-transform: uppercase;
+  color: var(--muted);
+  border-bottom: 1px solid var(--hairline);
+  padding-bottom: var(--space-xs);
+  margin: 0 0 var(--space-sm);
+}
+.edition-brief {
+  font-size: var(--text-md);
+  line-height: var(--leading-body);
+  padding: var(--space-sm) var(--space-md);
+  margin: 0 calc(-1 * var(--space-md));
+  border-bottom: 1px solid var(--hairline);
+  border-radius: 0;
+}
+.edition-brief a { color: inherit; text-decoration: none; }
+.edition-brief .edition-actions { flex-wrap: nowrap; gap: 0; }
+.edition-brief .edition-actions button,
+.edition-brief .edition-actions a { padding: 3px 6px; }
+.edition-brief .src { color: var(--muted); font-size: var(--text-sm); }
+.edition-also {
+  font-family: var(--font-ui);
+  font-size: var(--text-md);
+  line-height: var(--leading-body);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.edition-also li {
+  padding: var(--space-sm) 0;
+  border-bottom: 1px solid var(--hairline);
+}
+.edition-also a { color: var(--ink); text-decoration: none; }
+.edition-also a:hover { text-decoration: underline; }
+.edition-why { font-size: var(--text-sm); color: var(--muted); margin-top: var(--space-xs); }
+.edition-why-toggle {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+}
+.edition-progress {
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  margin-top: var(--space-lg);
+}
+.edition-loading {
+  font-family: var(--font-ui);
+  font-size: var(--text-md);
+  color: var(--muted);
+  padding: var(--space-xl) 0;
+}
+.edition-page-title {
+  font-family: var(--font-ui);
+  font-size: var(--text-xxl);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-title);
+  margin: var(--space-xl) 0 var(--space-lg);
+}
+
+/* Reader: reading measure, serif roles only. */
+.edition-reader {
+  max-width: 65ch;
+  margin: 0 auto;
+  padding: 0 var(--main-pad) var(--space-xxl);
+  font-family: var(--font-reading);
+  color: var(--ink);
+  background: var(--background);
+}
+.edition-reader h1 {
+  font-size: var(--text-reading-title);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-title);
+  letter-spacing: var(--tracking-title);
+  margin: var(--space-lg) 0 var(--space-md);
+}
+.edition-reader-body { font-size: var(--text-reading-body); line-height: var(--leading-reading); }
+.edition-reader .edition-kicker { margin-top: var(--space-xl); }
+.edition-highlight-bar {
+  position: sticky;
+  bottom: var(--space-lg);
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-overlay);
+  padding: var(--space-md) var(--space-lg);
+  font-family: var(--font-ui);
+  font-size: var(--text-md);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-md) var(--space-lg);
+  align-items: center;
+}
+.edition-highlight-bar input { flex: 1; min-width: 160px; }
+
+/* Settings/feeds: plain UI surface, data table scrolls inside
+   its wrapper on phone, never page-level horizontal scroll. */
+.edition-settings {
+  font-family: var(--font-ui);
+  font-size: var(--text-md);
+  line-height: var(--leading-body);
+  max-width: var(--content-width);
+  margin: 0 auto;
+  padding: 0 var(--main-pad) var(--space-xxl);
+  color: var(--ink);
+  background: var(--background);
+}
+.edition-settings h2 {
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  margin: var(--space-xl) 0 var(--space-md);
+}
+.edition-table-wrap { overflow-x: auto; }
+.edition-settings table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.edition-settings td, .edition-settings th {
+  border-bottom: 1px solid var(--hairline);
+  padding: var(--space-xs) var(--space-md);
+  text-align: left;
+  vertical-align: top;
+  font-size: var(--text-sm);
+}
+.edition-settings th {
+  color: var(--muted);
+  font-weight: var(--weight-medium);
+  font-size: var(--text-xs);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.edition-settings label {
+  display: block;
+  margin: var(--space-lg) 0 var(--space-xs);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.edition-settings label.checkbox-label {
+  font-size: var(--text-md);
+  font-weight: normal;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--ink);
+}
+.edition-settings input,
+.edition-settings select,
+.edition-settings textarea,
+.edition-highlight-bar input {
+  font: inherit;
+  font-size: var(--text-md);
+  color: var(--ink);
+  background: var(--background);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-input);
+  padding: var(--space-sm) var(--space-md);
+  max-width: 100%;
+}
+.edition-settings input:focus,
+.edition-settings select:focus,
+.edition-settings textarea:focus,
+.edition-highlight-bar input:focus {
+  background: var(--surface);
+  border-color: var(--accent);
+  outline: none;
+}
+.edition-settings label input,
+.edition-settings label select,
+.edition-settings label textarea {
+  display: block;
+  margin-top: var(--space-xs);
+  font-size: var(--text-md);
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--ink);
+}
+.edition-settings label.checkbox-label input {
+  display: inline;
+  margin: 0 var(--space-sm) 0 0;
+}
+.edition-button {
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-button);
+  min-height: var(--button-height);
+  padding: var(--space-xs) var(--space-md);
+  cursor: pointer;
+}
+.edition-button:hover { background: var(--hover); color: var(--ink); }
+.edition-button:disabled { opacity: var(--opacity-disabled); cursor: default; }
+.edition-settings a { color: var(--accent); }
+
+/* Help overlay: Label (shortcut), grouped, same shape as the
+   other apps. Hidden until ?, Escape or Ctrl/Cmd-A closes. */
+.edition-help-backdrop {
+  position: fixed;
+  inset: 0;
+  background: transparent;
+  z-index: 20;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: var(--space-xxl) var(--main-pad);
+}
+.edition-help {
+  font-family: var(--font-ui);
+  font-size: var(--text-md);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-overlay);
+  background: var(--surface);
+  color: var(--ink);
+  padding: var(--space-lg);
+  max-width: 520px;
+  width: 100%;
+  max-height: calc(100vh - var(--space-xxl) - var(--space-xxl));
+  overflow-y: auto;
+}
+.edition-help h2 {
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  margin: 0 0 var(--space-md);
+}
+.edition-help h3 {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-label-wide);
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: var(--space-lg) 0 var(--space-sm);
+}
+.edition-help table { width: 100%; border-collapse: collapse; }
+.edition-help td {
+  padding: var(--space-xxs) 0;
+  vertical-align: top;
+}
+.edition-help td.key {
+  font-family: var(--font-mono);
+  text-align: right;
+  color: var(--muted);
+  white-space: nowrap;
+  padding-left: var(--space-lg);
+}
+.edition-help p { color: var(--muted); font-size: var(--text-sm); }
+
+/* Still to read: plain labeled group above the lead, same
+   columns as sections, hairlines only. */
+.edition-still {
+  margin-top: var(--space-lg);
+  border-bottom: 1px solid var(--hairline);
+  padding-bottom: var(--space-sm);
+}
+
+/* Thumbs feedback: fixed-size icon buttons, muted stroke,
+   active filled in accent; state word accompanies color. */
+.edition-feedback { display: inline-flex; gap: var(--space-xxs); align-items: center; }
+.edition-feedback button {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-button);
+  padding: 0;
+  color: var(--muted);
+  cursor: pointer;
+  width: var(--button-height);
+  height: var(--button-height);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.edition-feedback button:hover { color: var(--ink); background: var(--hover); }
+.edition-feedback button svg { display: block; }
+.edition-feedback button.active {
+  background: var(--hover);
+  color: var(--ink);
+  border-color: var(--hairline);
+}
+.edition-feedback button.active svg { fill: currentColor; }
+.edition-feedback button:disabled { opacity: var(--opacity-disabled); cursor: default; }
+
+/* Touch: targets >=44px at touch widths (44px is the guideline
+   value, untokenized; structural literal per John's 2026-12-21
+   no-new-tokens ruling); hover actions are already visible
+   text, so nothing is hover-only. */
+@media (pointer: coarse) {
+  /* Section buttons grow to the 44px touch target, so the
+     sticky row and the jump offset grow with them. */
+  .edition-page, .edition-reader, .edition-settings {
+    --edition-sections-height:
+      calc(44px + var(--space-sm) * 2 + 1px);
+  }
+  .edition-actions a,
+  .edition-actions button,
+  .edition-brand nav a,
+  .edition-sections button,
+  .edition-button {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+  }
+  .edition-feedback button { min-width: 44px; min-height: 44px; }
+  .edition-settings input[type='checkbox'] {
+    width: 20px;
+    height: 20px;
+  }
+}
+
+/* Story titles are buttons now (Read opens Read Later, there is
+   no edition reader page to link to): inherit the headline/list
+   type around them, no button chrome. */
+.edition-title-button {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+}
+.edition-title-button:hover { text-decoration: underline; }

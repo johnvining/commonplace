@@ -1,0 +1,240 @@
+import axios from 'axios'
+// Side-effect import: Database sets axios credentials + CSRF header.
+import './Database'
+
+// Edition API client. Same origin in prod, dev server locally —
+// mirrors Database.ts url_api.
+const url_api =
+  process.env.NODE_ENV === 'production'
+    ? '/api/edition/'
+    : 'http://localhost:3000/api/edition/'
+
+export interface EditionStory {
+  _id: string
+  title: string
+  url: string
+  author?: string
+  outlet?: string
+  publishedAt?: string
+  summary: string
+  markdown?: string
+  dek: string
+  wordCount: number
+  summaryOnly: boolean
+  section?: string
+  topic?: string
+  longTermImportance?: number
+  longTermRationale?: string
+  /** Optional ranking signals; absent in older payloads. */
+  vitriol?: number
+  vitriolScore?: number
+  vitriolRationale?: string
+  feedback?: number
+  score?: number
+  breakdown?: Record<string, number>
+  reasons: string[]
+  alsoCovered: Array<{ title: string; url: string; outlet?: string }>
+  placement?: string
+  readAt?: string
+  dismissedAt?: string
+  emailedAt?: string
+  readLaterAt?: string
+  highlightCount: number
+  lookedAt: boolean
+  /** Must-read story: carries across editions until handled. */
+  mustRead?: boolean
+  handled?: boolean
+  firstEditionDate?: string | null
+  ageLabel?: string
+  work?: string
+  article?: string
+}
+
+export interface EditionPayload {
+  edition: {
+    date: string
+    number: number
+    fetchedAt: string
+    feedCount: number
+    storyCount: number
+    failures: Array<{ feedTitle: string; error: string }>
+    grouping?: string
+  } | null
+  stillToRead?: EditionStory[]
+  stillToReadCount?: number
+  frontLead?: EditionStory | null
+  frontSecondary?: EditionStory[]
+  frontBriefs?: EditionStory[]
+  sections?: Array<{
+    section: string
+    lead: EditionStory | null
+    stories: EditionStory[]
+  }>
+  alsoInFeeds?: EditionStory[]
+  lookedAt?: number
+  total?: number
+  fetchTime?: string
+  latestDate?: string | null
+  feedCount?: number
+}
+
+export interface EditionFeed {
+  _id: string
+  title: string
+  xmlUrl: string
+  folder?: string
+  sourceWeight: number
+  mustRead: boolean
+  enabled: boolean
+  lastFetchedAt?: string
+  lastError?: string
+}
+
+const data = <T,>(p: Promise<{ data: { data: T } }>) =>
+  p.then((r) => r.data.data)
+
+/**
+ * Result of saving a story to Read Later (POST .../read-later) or
+ * opening it (POST .../read). The read endpoint is gaining the
+ * save-to-Read-Later behaviour server-side; until it returns an
+ * article id, callers fall back to the read-later endpoint, which
+ * already returns { articleId, workId }. All id/route fields are
+ * optional so older payloads keep working.
+ */
+export interface EditionReadResult {
+  read?: boolean
+  inReadLater?: boolean
+  articleId?: string
+  workId?: string
+  article?: string | { _id?: string }
+  route?: string
+  path?: string
+  readerRoute?: string
+  readLaterRoute?: string
+}
+
+/**
+ * Read Later reader route for a save/read result, or null when the
+ * result carries nothing routable. The reader is /article/:id
+ * (App.tsx); /articles is its queue list. Only internal article
+ * routes are trusted from route-shaped fields — a story's original
+ * external URL must never be mistaken for the reader.
+ */
+export function readLaterRoute(
+  result: EditionReadResult | null | undefined,
+  fallbackArticleId?: string
+): string | null {
+  const r = (result ?? {}) as Record<string, unknown>
+  for (const key of ['readerPath', 'route', 'path', 'readerRoute', 'readLaterRoute']) {
+    const v = r[key]
+    if (
+      typeof v === 'string' &&
+      (v === '/articles' || /^\/article\/[^/?#]+([?#].*)?$/.test(v))
+    ) {
+      return v
+    }
+  }
+  const article = r.article
+  const id =
+    (typeof r.articleId === 'string' && r.articleId) ||
+    (typeof r.article_id === 'string' && r.article_id) ||
+    (typeof article === 'string' && article) ||
+    (article && typeof article === 'object'
+      ? (article as { _id?: string })._id
+      : undefined) ||
+    fallbackArticleId
+  return id ? '/article/' + encodeURIComponent(id) : null
+}
+
+export interface EditionSettings {
+  fetchTime: string
+  sections: string[]
+  sectionOrder: string[]
+  weights: Record<string, number>
+  /** Optional: per-section story cap, when the server supports it. */
+  sectionCap?: number
+  perSectionCap?: number
+  sectionCaps?: Record<string, number>
+  /** Optional: vitriol ranking weight (or weights.vitriol). */
+  vitriolWeight?: number
+  feedbackSummary: {
+    liked: Array<{ kind: string; label: string; value: number }>
+    disliked: Array<{ kind: string; label: string; value: number }>
+  }
+}
+
+export const getToday = () =>
+  data<EditionPayload>(axios.get(url_api + 'today'))
+export const getEdition = (date: string) =>
+  data<EditionPayload>(axios.get(url_api + date))
+export const getArchive = () =>
+  data<{ editions: Array<{ date: string; number: number; storyCount: number }> }>(
+    axios.get(url_api + 'archive')
+  )
+export const getStory = (id: string) =>
+  data<EditionStory>(axios.get(url_api + 'story/' + id))
+export const markRead = (id: string) =>
+  data<EditionReadResult>(axios.post(url_api + `story/${id}/read`, {}))
+// Read = save to Read Later and open it there; same endpoint as
+// markRead, named for the action. May return the article id/route.
+export const readStory = (id: string) =>
+  data<EditionReadResult>(axios.post(url_api + `story/${id}/read-now`, {}))
+export const dismiss = (id: string, undo = false) =>
+  data(axios.post(url_api + `story/${id}/dismiss`, { undo }))
+// Record-only marker: email itself is a mailto: link (editionMailto.ts)
+// sent from the user's mail app; this just records it was opened.
+export const markEmailOpened = (id: string) =>
+  data<{ emailOpened: boolean }>(axios.post(url_api + `story/${id}/email`, {}))
+export const readLater = (id: string) =>
+  data<EditionReadResult & { inReadLater: boolean }>(
+    axios.post(url_api + `story/${id}/read-later`, {})
+  )
+export const undoReadLater = (id: string) =>
+  data(axios.delete(url_api + `story/${id}/read-later`))
+export const highlight = (
+  id: string,
+  body: {
+    text: string
+    prefix?: string
+    suffix?: string
+    take?: string
+    ideaIds?: string[]
+    pileIds?: string[]
+  }
+) =>
+  data<{ highlight: { _id: string; note: string }; existed: boolean }>(
+    axios.post(url_api + `story/${id}/highlight`, body)
+  )
+export const deleteHighlight = (id: string, highlightId: string) =>
+  data(
+    axios.delete(url_api + `story/${id}/highlight/${highlightId}`, {
+      params: { deleteNote: 1 },
+    })
+  )
+export const reassignSection = (id: string, section: string) =>
+  data(axios.post(url_api + `story/${id}/section`, { section }))
+// Thumbs up/down; 0 clears. Applies from tomorrow's edition.
+export const setFeedback = (id: string, value: 1 | -1 | 0) =>
+  data<{ feedback?: number }>(
+    axios.post(url_api + `story/${id}/feedback`, { value })
+  )
+export const resetFeedback = () =>
+  data<{ cleared: number }>(axios.post(url_api + 'feedback/reset', {}))
+
+export const listFeeds = () =>
+  data<{ feeds: EditionFeed[] }>(axios.get(url_api + 'feeds'))
+export const createFeed = (body: Record<string, unknown>) =>
+  data(axios.post(url_api + 'feeds', body))
+export const updateFeed = (id: string, body: Record<string, unknown>) =>
+  data(axios.put(url_api + 'feeds/' + id, body))
+export const deleteFeed = (id: string) =>
+  data(axios.delete(url_api + 'feeds/' + id))
+export const importOpml = (opml: string) =>
+  data<{ added: number; existed: number; total: number }>(
+    axios.post(url_api + 'feeds/opml', { opml })
+  )
+export const getSettings = () =>
+  data<EditionSettings>(axios.get(url_api + 'settings'))
+export const updateSettings = (body: Record<string, unknown>) =>
+  data(axios.put(url_api + 'settings', body))
+export const fetchNow = () => data(axios.post(url_api + 'fetch', {}))

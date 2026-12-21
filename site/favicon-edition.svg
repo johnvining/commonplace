@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- Icon palette tokens: light icon-background #fdf4e0 /
+       icon-surface #fffcf5 / icon-accent #1d4e79; dark
+       #000000 / #141414 / #5b9bd5. Glyph: folded page. -->
+  <style>
+    .ground { fill: #fdf4e0; }
+    .page { fill: #fffcf5; stroke: #1d4e79; }
+    .line { stroke: #1d4e79; }
+    @media (prefers-color-scheme: dark) {
+      .ground { fill: #000000; }
+      .page { fill: #141414; stroke: #5b9bd5; }
+      .line { stroke: #5b9bd5; }
+    }
+  </style>
+  <rect class="ground" width="64" height="64" rx="12"/>
+  <path class="page" d="M14 12h30l8 8v32H14z" stroke-width="3"/>
+  <path class="line" d="M44 12v8h8" fill="none" stroke-width="3"/>
+  <path class="line" d="M20 28h24M20 36h24M20 44h15" fill="none" stroke-width="3" stroke-linecap="round"/>
+</svg>
