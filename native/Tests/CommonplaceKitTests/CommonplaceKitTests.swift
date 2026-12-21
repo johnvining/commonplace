@@ -749,7 +749,10 @@ final class KeyboardResolverTests: XCTestCase {
             "review": [.flip],
             "entity_edit": [.entityEdit],
             "entity_page": [.entityPage],
-            "global": [.global],
+            // The registry scopes dialog.accept as global (one
+            // web handler); native checks it in the topmost
+            // dialog scope, active here alongside global.
+            "global": [.global, .dialog],
         ]
         // Concepts with one native id regardless of chord; the
         // two-alias concepts are keyed by chord underneath.
@@ -792,6 +795,8 @@ final class KeyboardResolverTests: XCTestCase {
             "maintenance.run": ShortcutID.maintenanceRun,
         ]
         let byConceptChord: [String: String] = [
+            "dialog.accept|ctrl+a": ShortcutID.dialogAccept,
+            "dialog.accept|cmd+a": ShortcutID.dialogAcceptCmd,
             "help.toggle|shift+/": ShortcutID.globalHelpQuestion,
             "help.toggle|ctrl+/": ShortcutID.globalHelpCtrlSlash,
             "search.quick|cmd+k": ShortcutID.globalQuickSearch,
