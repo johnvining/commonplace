@@ -68,6 +68,16 @@ public func silentShouldPublish<T: Equatable>(old: T, new: T) -> Bool {
     old != new
 }
 
+/// Canonical-JSON content signature for payloads that are
+/// Codable but not Equatable: two fetches of the same content
+/// produce the same bytes, so `silentShouldPublish` works on
+/// signatures exactly as on Equatable values.
+public func silentContentSignature<T: Encodable>(_ value: T) -> Data {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys]
+    return (try? encoder.encode(value)) ?? Data()
+}
+
 /// True when publishing `newIds` would remove the row the user is
 /// focused on: the cycle defers (data stays stale one cycle)
 /// rather than moving focus out from under the keyboard.

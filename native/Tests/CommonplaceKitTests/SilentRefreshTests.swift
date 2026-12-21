@@ -12,6 +12,21 @@ final class SilentRefreshTests: XCTestCase {
         XCTAssertLessThanOrEqual(silentRefreshInterval, 60)
     }
 
+    func testContentSignatureStableAcrossKeyOrder() throws {
+        // Same content decoded from differently-ordered JSON
+        // must signature-equal, or every poll would republish.
+        let a = try JSONDecoder().decode(
+            Pile.self, from: Data(#"{"_id":"p1","name":"Novel"}"#.utf8))
+        let b = try JSONDecoder().decode(
+            Pile.self, from: Data(#"{"name":"Novel","_id":"p1"}"#.utf8))
+        XCTAssertFalse(silentShouldPublish(
+            old: silentContentSignature([a]), new: silentContentSignature([b])))
+        let c = try JSONDecoder().decode(
+            Pile.self, from: Data(#"{"_id":"p1","name":"Novel II"}"#.utf8))
+        XCTAssertTrue(silentShouldPublish(
+            old: silentContentSignature([a]), new: silentContentSignature([c])))
+    }
+
     func testFirstCycleMayRunImmediately() {
         XCTAssertNil(silentRefreshBlock(context: SilentRefreshContext(), now: t0))
     }

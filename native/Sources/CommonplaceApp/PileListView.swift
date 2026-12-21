@@ -63,6 +63,28 @@ struct PileListView: View {
             Button("Cancel", role: .cancel) {}
         }
         .task { load() }
+        // Silent 45s poll (#543/#544): unfiltered list only —
+        // a live search owns its results — and never while the
+        // New Pile alert is up or a pile page covers the list.
+        .task {
+            var lastRun: Date?
+            while !Task.isCancelled {
+                try? await Task.sleep(
+                    nanoseconds: UInt64(silentRefreshInterval * 1_000_000_000))
+                if Task.isCancelled { break }
+                let blocked = silentRefreshBlock(
+                    context: SilentRefreshContext(
+                        surfaceIsActive: isActiveSection
+                            && router.currentStack.isEmpty
+                            && query.trimmingCharacters(in: .whitespaces).isEmpty,
+                        isConfirming: showingCreate,
+                        lastRunAt: lastRun),
+                    now: Date())
+                if blocked != nil { continue }
+                lastRun = Date()
+                await silentLoad()
+            }
+        }
     }
 
     /// While the search field is active (the list is filtered) a
@@ -126,6 +148,16 @@ struct PileListView: View {
             } catch {
                 await MainActor.run { self.error = "Load failed — retry." }
             }
+        }
+    }
+
+    /// One silent cycle: publish only on change; a failure
+    /// keeps the stale list and paints no error.
+    private func silentLoad() async {
+        guard piles != nil, let fresh = try? await state.client.allPiles()
+        else { return }
+        if silentShouldPublish(old: piles ?? [], new: fresh) {
+            piles = fresh
         }
     }
 }

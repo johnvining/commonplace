@@ -56,6 +56,23 @@ struct LibraryTimelineView: View {
         .navigationTitle("Timeline")
         .refreshable { await load() }
         .task(id: pileId) { await load() }
+        // Silent 45s poll (#543/#544): signature-gated publish,
+        // failures keep the stale chart. No editing happens on
+        // this surface, so the gate is cadence-only.
+        .task {
+            var lastRun: Date?
+            while !Task.isCancelled {
+                try? await Task.sleep(
+                    nanoseconds: UInt64(silentRefreshInterval * 1_000_000_000))
+                if Task.isCancelled { break }
+                let blocked = silentRefreshBlock(
+                    context: SilentRefreshContext(lastRunAt: lastRun),
+                    now: Date())
+                if blocked != nil { continue }
+                lastRun = Date()
+                await silentLoad()
+            }
+        }
     }
 
     private func isEmpty(_ data: TimelineData) -> Bool {
@@ -290,5 +307,19 @@ struct LibraryTimelineView: View {
             self.error = "Could not load the timeline."
         }
         loading = false
+    }
+
+    /// One silent cycle: publish only on signature change
+    /// (TimelineData is Codable, not Equatable); a failure
+    /// keeps the stale chart and paints no error.
+    private func silentLoad() async {
+        guard let current = data,
+              let fresh = try? await state.client.timeline(pileId: pileId)
+        else { return }
+        if silentShouldPublish(
+            old: silentContentSignature(current),
+            new: silentContentSignature(fresh)) {
+            data = fresh
+        }
     }
 }

@@ -118,6 +118,26 @@ struct TimeView: View {
         .navigationTitle("Timer")
         .inlineNavigationTitleOnIOS()
         .task { syncControlsFromRunningTimer(); initialLoad() }
+        // Silent 45s poll (#543/#544) for entries/summary/recents
+        // (the running timer itself already syncs faster via
+        // AppState): skip while the entry form is open or the
+        // subject picker is up, publish only on signature change.
+        .task {
+            var lastRun: Date?
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: UInt64(silentRefreshInterval * 1_000_000_000))
+                if Task.isCancelled { break }
+                let blocked = silentRefreshBlock(
+                    context: SilentRefreshContext(
+                        isEditing: manualOpen,
+                        isPicking: pickingSubject,
+                        lastRunAt: lastRun),
+                    now: Date())
+                if blocked != nil { continue }
+                lastRun = Date()
+                await silentReload()
+            }
+        }
         // A timer started on web/phone must show ITS subject/kind
         // here, not whatever the picker last held.
         .onChange(of: state.timerSubjectKey) { syncControlsFromRunningTimer() }
@@ -983,6 +1003,43 @@ struct TimeView: View {
                 }
             }
         }
+    }
+
+    /// One silent cycle against the shown day: same fetches as
+    /// reload(), but no loading UI, no error surface, and no
+    /// publish at all when the combined signature is unchanged.
+    /// A manual reload in flight (reloadTask) is never raced.
+    private func silentReload() async {
+        guard summary != nil, !isLoading else { return }
+        let forDay = day
+        async let e = try? state.client.listTimeEntries(from: forDay, to: forDay)
+        async let s = try? state.client.timeSummary(date: forDay)
+        async let r = try? state.client.recentSubjects(limit: 20)
+        async let a = try? state.client.timerAudit(limit: 30)
+        let (entriesResult, summaryResult, recentsResult) = await (e, s, r)
+        let auditResult = await a
+        guard let entriesResult, let summaryResult, let recentsResult,
+              day == forDay else { return }
+        func signature(
+            _ entries: [TimeEntry], _ summary: TimeSummary?,
+            _ subjects: [RecentSubject], _ audit: [TimerAuditEntry]
+        ) -> Data {
+            silentContentSignature(entries) + silentContentSignature(summary)
+                + silentContentSignature(subjects) + silentContentSignature(audit)
+        }
+        let changed = silentShouldPublish(
+            old: signature(entries, summary, subjects, auditEvents),
+            new: signature(entriesResult, summaryResult, recentsResult,
+                           auditResult ?? auditEvents))
+        guard changed else { return }
+        subjects = recentsResult
+        state.publishWidgetSnapshot(recents: recentsResult.map {
+            WidgetRecent(key: $0.key, label: timeSubjectLabel($0), kind: $0.kind ?? "writing")
+        })
+        entries = entriesResult
+        summary = summaryResult
+        if let auditResult { auditEvents = auditResult }
+        applyPreselectIfNeeded()
     }
 
     /// DatePicker bound to the LOCAL day: parse to local noon and
