@@ -121,6 +121,9 @@ final class TimerState: ObservableObject {
     @Published var running: RunningTimerState?
     @Published var todayTotalMinutes = 0
     @Published var todayReadingMinutes = 0
+    @Published var weekTotalMinutes = 0
+    @Published var weekReadingMinutes = 0
+    @Published var weekWritingMinutes = 0
     @Published var todayWritingMinutes = 0
     @Published var recents: [RecentSubject] = []
     @Published var busy = false
@@ -222,6 +225,9 @@ final class TimerState: ObservableObject {
         todayTotalMinutes = 0
         todayReadingMinutes = 0
         todayWritingMinutes = 0
+        weekTotalMinutes = 0
+        weekReadingMinutes = 0
+        weekWritingMinutes = 0
     }
 
     /// Changing the server drops the old server's cookie and
@@ -275,6 +281,9 @@ final class TimerState: ObservableObject {
             todayTotalMinutes = summary.daily?.totalMinutes ?? 0
             todayReadingMinutes = summary.daily?.readingMinutes ?? 0
             todayWritingMinutes = summary.daily?.writingMinutes ?? 0
+            weekTotalMinutes = summary.weekly?.totalMinutes ?? 0
+            weekReadingMinutes = summary.weekly?.readingMinutes ?? 0
+            weekWritingMinutes = summary.weekly?.writingMinutes ?? 0
         }
     }
 
@@ -420,7 +429,7 @@ struct TimerApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
-        WindowGroup {
+        WindowGroup(id: "timer-main") {
             Group {
                 if state.authChecking && !state.isSignedIn {
                     // No login flash for a signed-in user.
@@ -450,8 +459,126 @@ struct TimerApp: App {
             CommandGroup(replacing: .newItem) {}
         }
         #endif
+        #if os(macOS)
+        // Menu-bar presence (#528): elapsed at a glance, stop
+        // or quick-start without raising the window. Starting
+        // still goes through TimerState.start, so the
+        // server-confirmed no-resurrection check applies here
+        // exactly as in the window.
+        MenuBarExtra {
+            TimerMenuView()
+                .environmentObject(state)
+                .transaction { $0.animation = nil }
+        } label: {
+            TimerMenuLabel()
+                .environmentObject(state)
+        }
+        .menuBarExtraStyle(.window)
+        #endif
     }
 }
+
+#if os(macOS)
+private struct TimerMenuLabel: View {
+    @EnvironmentObject var state: TimerState
+    @State private var now = Date()
+    private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        Group {
+            if state.isSignedIn, let at = state.startedAt {
+                Label(formatElapsed(now.timeIntervalSince(at) * 1000),
+                      systemImage: "timer")
+            } else {
+                Image(systemName: "timer")
+            }
+        }
+        .onReceive(ticker) { tick in
+            if state.isRunning { now = tick }
+        }
+    }
+}
+
+private struct TimerMenuView: View {
+    @EnvironmentObject var state: TimerState
+    @Environment(\.openWindow) private var openWindow
+    @State private var now = Date()
+    private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if !state.isSignedIn {
+                Text("Sign in in the Timer window to use the timer.")
+                    .font(TDS.ui(13))
+                    .foregroundStyle(TDS.muted)
+            } else if let at = state.startedAt {
+                Text(formatElapsed(now.timeIntervalSince(at) * 1000))
+                    .font(TDS.mono(28, weight: .semibold))
+                    .foregroundStyle(TDS.accent)
+                    .lineLimit(1)
+                Text(state.runningLabel)
+                    .font(TDS.ui(13, weight: .semibold))
+                    .foregroundStyle(TDS.ink)
+                    .lineLimit(1)
+                HStack(spacing: 10) {
+                    Button(state.busy ? "Stopping…" : "Stop") {
+                        Task { await state.stopAndLog() }
+                    }
+                    .buttonStyle(TimerButtonStyle(primary: true))
+                    .disabled(state.busy)
+                    Button("Discard") { Task { await state.discard() } }
+                        .buttonStyle(TimerButtonStyle())
+                        .disabled(state.busy)
+                }
+            } else {
+                Text("No timer running.")
+                    .font(TDS.ui(13))
+                    .foregroundStyle(TDS.muted)
+                ForEach(Array(state.recents.prefix(5)), id: \.key) { recent in
+                    Button {
+                        Task { await state.start(recent: recent, fallbackKind: "writing") }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "play.fill")
+                                .font(TDS.ui(10))
+                                .foregroundStyle(TDS.accent)
+                            Text(timeSubjectLabel(recent))
+                                .font(TDS.ui(13))
+                                .foregroundStyle(TDS.ink)
+                                .lineLimit(1)
+                            Spacer()
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(state.busy)
+                }
+            }
+            if state.isSignedIn {
+                Divider().overlay(TDS.hairline)
+                Text("today \(formatMinutes(state.todayTotalMinutes)) · week \(formatMinutes(state.weekTotalMinutes))")
+                    .font(TDS.ui(12))
+                    .foregroundStyle(TDS.muted)
+                    .monospacedDigit()
+                if let error = state.error {
+                    Text(error)
+                        .font(TDS.ui(12))
+                        .foregroundStyle(TDS.danger)
+                }
+            }
+            Button("Open Timer") { openWindow(id: "timer-main") }
+                .buttonStyle(TimerButtonStyle())
+        }
+        .padding(14)
+        .frame(width: 300, alignment: .leading)
+        .background(TDS.background)
+        .onReceive(ticker) { tick in
+            if state.isRunning { now = tick }
+        }
+        .task { if state.isSignedIn { await state.refreshAll() } }
+    }
+}
+#endif
 
 struct TimerLoginView: View {
     @EnvironmentObject var state: TimerState
@@ -586,6 +713,7 @@ struct TimerView: View {
                 if let error = state.error {
                     Text(error).font(TDS.ui(13)).foregroundStyle(TDS.danger)
                 }
+                weekLine
             }
             .padding(.horizontal, TDS.contentMargin)
             .padding(.vertical, 16)
@@ -618,6 +746,24 @@ struct TimerView: View {
                 .font(TDS.ui(13))
                 .foregroundStyle(TDS.muted)
         }
+    }
+
+    private var weekLine: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text("This week")
+                .font(TDS.ui(13, weight: .semibold))
+                .foregroundStyle(TDS.muted)
+            Text(formatMinutes(state.weekTotalMinutes))
+                .font(TDS.mono(15, weight: .semibold))
+                .foregroundStyle(TDS.ink)
+            if state.weekTotalMinutes > 0 {
+                Text("\(formatMinutes(state.weekWritingMinutes)) writing · \(formatMinutes(state.weekReadingMinutes)) reading")
+                    .font(TDS.ui(13))
+                    .foregroundStyle(TDS.muted)
+            }
+            Spacer()
+        }
+        .padding(.top, 2)
     }
 
     private var headerDetails: String {
@@ -877,6 +1023,13 @@ struct TimerView: View {
                             .font(TDS.ui(14))
                             .foregroundStyle(TDS.ink)
                             .lineLimit(1)
+                        // Per-subject total, main Time parity.
+                        if let minutes = recent.minutes, minutes > 0 {
+                            Text("· \(formatMinutes(minutes)) in the last 7 days")
+                                .font(TDS.ui(12))
+                                .foregroundStyle(TDS.muted)
+                                .lineLimit(1)
+                        }
                         Spacer()
                         Text(recent.kind?.capitalized ?? "")
                             .font(TDS.ui(12))
