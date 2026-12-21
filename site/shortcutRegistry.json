@@ -279,8 +279,7 @@
   },
   {
    "apps": [
-    "commonplace",
-    "todo"
+    "commonplace"
    ],
    "chord": "ctrl+t",
    "concept": "assign.tags",
@@ -289,20 +288,11 @@
   },
   {
    "apps": [
-    "commonplace-mac"
+    "commonplace"
    ],
    "chord": "ctrl+l",
    "concept": "item.link",
-   "note": "native chord; web uses ctrl+shift+l (ctrl+l is browser/global-capture reserved)",
-   "scope": "selected"
-  },
-  {
-   "apps": [
-    "commonplace-web"
-   ],
-   "chord": "ctrl+shift+l",
-   "concept": "item.link",
-   "note": "web chord; native uses ctrl+l",
+   "note": "chord TBD under plain-edit/ctrl-jump ruling; ctrl+l becomes jump-to-tag in todo",
    "scope": "selected"
   },
   {
@@ -324,8 +314,7 @@
   },
   {
    "apps": [
-    "commonplace",
-    "todo"
+    "commonplace"
    ],
    "chord": "ctrl+n",
    "concept": "item.createInContext",
@@ -353,8 +342,7 @@
   },
   {
    "apps": [
-    "commonplace",
-    "todo"
+    "commonplace"
    ],
    "chord": "ctrl+p",
    "concept": "jump.container",
@@ -374,8 +362,9 @@
    "apps": [
     "todo"
    ],
-   "chord": "ctrl+l",
+   "chord": "ctrl+shift+l",
    "concept": "jump.tags",
+   "display": "Ctrl+Shift+L",
    "note": "jump to zone",
    "scope": "selected"
   },
@@ -611,7 +600,7 @@
    ],
    "chord": "left",
    "concept": "image.prev",
-   "display": "←",
+   "display": "\u2190",
    "scope": "selected"
   },
   {
@@ -620,7 +609,7 @@
    ],
    "chord": "right",
    "concept": "image.next",
-   "display": "→",
+   "display": "\u2192",
    "scope": "selected"
   },
   {
@@ -639,15 +628,6 @@
    "concept": "item.editNotes",
    "display": "Alt+E",
    "note": "Todoist description",
-   "scope": "selected"
-  },
-  {
-   "apps": [
-    "todo"
-   ],
-   "chord": "alt+p",
-   "concept": "item.priority",
-   "display": "Alt+P",
    "scope": "selected"
   },
   {
@@ -789,36 +769,9 @@
    "apps": [
     "todo"
    ],
-   "chord": "cmd+n",
-   "concept": "item.create",
-   "note": "OmniFocus new task; c/n plain (2026-12-13: no capital-letter shortcuts in todo)",
-   "scope": "global"
-  },
-  {
-   "apps": [
-    "todo"
-   ],
-   "chord": "cmd+shift+n",
-   "concept": "goal.create",
-   "note": "OmniFocus new project/goal (2026-12-13: no capital-letter shortcuts in todo)",
-   "scope": "global"
-  },
-  {
-   "apps": [
-    "todo"
-   ],
    "chord": "cmd+delete",
    "concept": "item.delete",
    "note": "OmniFocus delete; # plain (2026-12-13: no capital-letter shortcuts in todo)",
-   "scope": "selected"
-  },
-  {
-   "apps": [
-    "todo"
-   ],
-   "chord": "cmd+d",
-   "concept": "item.duplicate",
-   "note": "OmniFocus duplicate (2026-12-13: no capital-letter shortcuts in todo)",
    "scope": "selected"
   },
   {
@@ -837,15 +790,6 @@
    "chord": "cmd+alt+d",
    "concept": "item.deadline",
    "note": "deadline overlay (2026-12-13: no capital-letter shortcuts in todo)",
-   "scope": "selected"
-  },
-  {
-   "apps": [
-    "todo"
-   ],
-   "chord": "cmd+l",
-   "concept": "item.flag",
-   "note": "flag = Todoist P1 (2026-12-13: no capital-letter shortcuts in todo)",
    "scope": "selected"
   },
   {
@@ -933,6 +877,6 @@
    "priority": 10
   }
  ],
- "updated": "2026-12-16",
+ "updated": "2026-12-21",
  "version": 1
 }
