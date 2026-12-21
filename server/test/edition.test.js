@@ -28,6 +28,7 @@ import {
   parseOpml,
   resolvePublishSchedule,
   scoreStory,
+  selectAiCandidates,
   selectStillToRead,
   titleSimilarity,
   validateAiAssessments,
@@ -1245,5 +1246,33 @@ describe('feed folders', () => {
         'Essays'
       )
     ).toEqual(['Essays', 'Local', 'technology', 'World'])
+  })
+})
+
+describe('AI candidate cap', () => {
+  const cluster = (id, over = {}) => {
+    const it0 = item({ id, title: `Story ${id} about harbors`, ...over.item })
+    return {
+      item: it0,
+      alsoCovered: [],
+      mustRead: Boolean(over.mustRead),
+      memberIds: [id],
+      members: [it0],
+    }
+  }
+  it('passes small pools through untouched', () => {
+    const cs = [cluster('a'), cluster('b')]
+    expect(selectAiCandidates(cs)).toBe(cs)
+  })
+  it('caps the pool, keeps must-read and per-section best', () => {
+    const cs = Array.from({ length: 400 }, (_, i) =>
+      cluster(`c${i}`, { item: { wordCount: 100 + i, sourceWeight: i === 399 ? 3 : 1 } })
+    )
+    cs.push(cluster('must', { mustRead: true, item: { wordCount: 10 } }))
+    const out = selectAiCandidates(cs, {}, { cap: 50, perSection: 10 })
+    expect(out.length).toBeLessThanOrEqual(50)
+    expect(out.some((c) => c.item.id === 'must')).toBe(true)
+    // longest (highest fallback score) survives the cap
+    expect(out.some((c) => c.item.id === 'c399')).toBe(true)
   })
 })

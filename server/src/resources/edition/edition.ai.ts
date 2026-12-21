@@ -34,10 +34,10 @@ function openai(): OpenAI {
   if (!_openai) {
     _openai = new OpenAI({
       apiKey: config.secrets.openaikey,
-      // A daily build can wait a little, not forever: one retry,
-      // 45s cap per chunk, then deterministic fallback publishes.
-      timeout: 45_000,
-      maxRetries: 1,
+      // No retry: a timed-out chunk retried just doubles the wait.
+      // 60s cap, chunks run in parallel, pool capped upstream.
+      timeout: 60_000,
+      maxRetries: 0,
     })
   }
   return _openai
@@ -59,7 +59,7 @@ export function aiInputForCluster(cluster: Cluster): AiStoryInput {
   return {
     id: item.id,
     title: item.title,
-    dek: dekFrom(item.summary, item.markdown, 220),
+    dek: dekFrom(item.summary, item.markdown, 160),
     source: item.outlet ?? item.feedTitle,
     author: item.author,
     folder: item.folder,
@@ -77,7 +77,7 @@ const PROMPT = [
   '4. VITRIOL: score each story 0-100 for heated, vitriolic language — the tone of the writing itself, not how important or contentious the topic is. Measured, neutral reporting is near 0. Pointed or opinionated writing is around 30. Angry, contemptuous, or loaded language (insults, name-calling, outrage framing) is 60 or more. A rant is 90 or more. Judge the author\'s own voice; heated words quoted from a source count for less than the author using them. A calm story about a furious event scores low.',
   '5. WEIRDNESS: score each story 0-100 for strangeness — how odd, incongruous, or delightful it is, entirely apart from importance. A bizarre animal incident or an absurd record scores high even though it matters little; a major policy story scores near 0 however important. This fills a small Weird section and never boosts normal ranking.',
   '6. NOVELTY: the input may include priorCoverage (topics/headlines from recent editions). Score each story 0-100 for how much is genuinely new compared with that prior coverage: a repeat or minor incremental update is low, a real development is high. With no matching prior coverage, score 100.',
-  'Also give each story a short topic label (2-5 words) and a one-line rationale covering the scores.',
+  'Also give each story a short topic label (2-5 words) and a rationale of at most 10 words covering the scores. Keep the reply compact.',
   'Reply with one JSON object only:',
   '{"groups":[{"ids":["<id>",...],"topic":"short label","disagreement":"one line, only when framing differs"}],',
   '"stories":[{"id":"<id>","section":"<section>","longTermImportance":0,"vitriol":0,"weirdness":0,"novelty":0,"rationale":"one line","topic":"short label"}]}',
@@ -102,13 +102,13 @@ const fetchFromAi: AiFetcher = async (inputs, context) => {
         role: 'user',
         content: JSON.stringify({
           stories: inputs,
-          priorCoverage: context?.priorCoverage ?? [],
+          priorCoverage: (context?.priorCoverage ?? []).slice(0, 60),
         }),
       },
     ],
     model: EDITION_AI_MODEL,
     response_format: { type: 'json_object' },
-    max_tokens: 4000,
+    max_tokens: 2600,
   })
   return JSON.parse(completion.choices[0]?.message.content ?? '')
 }
@@ -139,23 +139,51 @@ export async function analyzeClusters(
   const groups: AiGroup[] = []
   const assessments = new Map<string, AiAssessment>()
   let allOk = true
-  for (const part of chunk(clusters)) {
-    const inputs = part.map(aiInputForCluster)
-    const validIds = new Set(inputs.map((i) => i.id))
-    try {
-      const raw = (await fetcher(inputs, context)) as Record<string, unknown> | null
-      if (!raw || typeof raw !== 'object') throw new Error('bad AI reply')
-      groups.push(...validateAiGroups(raw.groups, validIds))
-      for (const [id, assessment] of validateAiAssessments(
-        raw.stories,
-        validIds
-      )) {
-        assessments.set(id, assessment)
+  const parts = chunk(clusters)
+  const started = Date.now()
+  console.log(
+    `[edition] AI grouping: ${clusters.length} candidates, ${parts.length} chunks`
+  )
+  // Bounded concurrency: sequential chunks made worst case
+  // chunks x timeout; 6 at a time bounds it to a few minutes.
+  let next = 0
+  const worker = async () => {
+    while (next < parts.length) {
+      const index = next++
+      const part = parts[index]
+      const inputs = part.map(aiInputForCluster)
+      const validIds = new Set(inputs.map((i) => i.id))
+      const t = Date.now()
+      try {
+        const raw = (await fetcher(inputs, context)) as Record<
+          string,
+          unknown
+        > | null
+        if (!raw || typeof raw !== 'object') throw new Error('bad AI reply')
+        groups.push(...validateAiGroups(raw.groups, validIds))
+        for (const [id, assessment] of validateAiAssessments(
+          raw.stories,
+          validIds
+        )) {
+          assessments.set(id, assessment)
+        }
+        console.log(
+          `[edition] AI chunk ${index + 1}/${parts.length} ok ${Date.now() - t}ms`
+        )
+      } catch (e) {
+        allOk = false
+        console.error(
+          `[edition] AI chunk ${index + 1}/${parts.length} failed ${Date.now() - t}ms, using basic`,
+          e
+        )
       }
-    } catch (e) {
-      allOk = false
-      console.error('[edition] AI grouping chunk failed, using basic', e)
     }
   }
+  await Promise.all(
+    Array.from({ length: Math.min(6, parts.length) }, worker)
+  )
+  console.log(
+    `[edition] AI grouping done in ${Date.now() - started}ms, aiUsed=${allOk}`
+  )
   return { groups, assessments, aiUsed: allOk }
 }

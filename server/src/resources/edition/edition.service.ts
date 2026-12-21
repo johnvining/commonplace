@@ -37,6 +37,7 @@ import {
   resolvePublishSchedule,
   saveArticleBodyForItem,
   scoreStory,
+  selectAiCandidates,
   selectSundayLongRead,
   validLatLon,
   DEFAULT_PER_SECTION_CAP,
@@ -657,7 +658,14 @@ export async function buildEdition(dateKey: string) {
   // clusters and fallback scores publish the paper, and the
   // edition records grouping: 'basic' for the colophon.
   const deterministic = clusterItems(dedupeItems(storyItems))
-  const ai = await analyzeClusters(deterministic, undefined, { priorCoverage })
+  const aiCandidates = selectAiCandidates(
+    deterministic,
+    settings.learnedSections ?? {}
+  )
+  console.log(
+    `[edition] ${deterministic.length} clusters, AI pool ${aiCandidates.length}`
+  )
+  const ai = await analyzeClusters(aiCandidates, undefined, { priorCoverage })
   const clusters = applyAiGroups(deterministic, ai.groups)
   const freshStories: Story[] = clusters.map((cluster) => {
     const { item, alsoCovered, mustRead, memberIds, members } = cluster

@@ -606,7 +606,12 @@ export function assignSection(
 // the edition whenever AI is unconfigured, fails, or times out.
 
 export const AI_GROUP_MAX = 8
-export const AI_CHUNK_SIZE = 50
+// 20, not 50: a 50-story chunk's reply (~80 tokens/story with
+// rationale) took 78s and hit the token cap, so every chunk timed
+// out at 45s and retried. 20 keeps a chunk well inside the cap.
+export const AI_CHUNK_SIZE = 20
+export const AI_CANDIDATE_CAP = 240
+export const AI_CANDIDATES_PER_SECTION = 30
 
 export interface AiGroup {
   ids: string[]
@@ -1726,6 +1731,69 @@ export function fallbackWeirdness(item: {
     score += 15
   }
   return Math.round(Math.max(0, Math.min(95, score)))
+}
+
+/** Cap the AI pool. A first day can carry 1,000+ items; AI-assessing
+ *  all of them is slow and pointless — sections print top 10. Pre-rank
+ *  deterministically (fallback importance, coverage, source, a little
+ *  weirdness), keep the best per provisional section plus the weirdest
+ *  overall, must-read always. The rest publish on fallback scores.
+ *  Returned sorted by section then score so same-event stories land
+ *  in the same chunk. */
+export function selectAiCandidates(
+  clusters: Cluster[],
+  learned: Record<string, string> = {},
+  opts: { cap?: number; perSection?: number } = {}
+): Cluster[] {
+  const cap = opts.cap ?? AI_CANDIDATE_CAP
+  const perSection = opts.perSection ?? AI_CANDIDATES_PER_SECTION
+  if (clusters.length <= cap) return clusters
+  const scored = clusters.map((cluster) => {
+    const section = assignSection(cluster.item, learned)
+    const score =
+      fallbackLongTermImportance({
+        item: cluster.item,
+        clusterSize: cluster.members.length,
+        section,
+      }) +
+      Math.min(15, (cluster.members.length - 1) * 5) +
+      cluster.item.sourceWeight * 4 +
+      fallbackWeirdness(cluster.item) * 0.15
+    return { cluster, section, score }
+  })
+  const keep = new Set<string>()
+  for (const s of scored) if (s.cluster.mustRead) keep.add(s.cluster.item.id)
+  const bySection = new Map<string, typeof scored>()
+  for (const s of scored) {
+    const list = bySection.get(s.section) ?? []
+    list.push(s)
+    bySection.set(s.section, list)
+  }
+  for (const list of bySection.values()) {
+    list.sort((a, b) => b.score - a.score)
+    for (const s of list.slice(0, perSection)) keep.add(s.cluster.item.id)
+  }
+  const weirdest = [...scored].sort(
+    (a, b) =>
+      fallbackWeirdness(b.cluster.item) - fallbackWeirdness(a.cluster.item)
+  )
+  for (const s of weirdest.slice(0, 20)) keep.add(s.cluster.item.id)
+  let selected = scored.filter((s) => keep.has(s.cluster.item.id))
+  if (selected.length > cap) {
+    const must = selected.filter((s) => s.cluster.mustRead)
+    const rest = selected
+      .filter((s) => !s.cluster.mustRead)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, Math.max(0, cap - must.length))
+    selected = [...must, ...rest]
+  }
+  const order = new Map<string, number>(SECTIONS.map((s, i) => [s, i]))
+  selected.sort(
+    (a, b) =>
+      (order.get(a.section) ?? 99) - (order.get(b.section) ?? 99) ||
+      b.score - a.score
+  )
+  return selected.map((s) => s.cluster)
 }
 
 // --- followed topics ------------------------------------------------------
