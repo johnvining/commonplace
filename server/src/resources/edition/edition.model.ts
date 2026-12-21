@@ -11,6 +11,10 @@ import mongoose, { Schema, Types } from 'mongoose'
 export interface EditionFeedDoc {
   _id: Types.ObjectId
   title: string
+  /** 'rss' (fetched) or 'intake' (pseudo-feed for a named
+   *  scheduled-job source; xmlUrl holds intake://<slug> and is
+   *  never fetched). Absent on legacy docs = rss. */
+  type?: string
   xmlUrl: string
   htmlUrl?: string
   folder?: string
@@ -23,6 +27,8 @@ export interface EditionFeedDoc {
   etag?: string
   lastModified?: string
   lastFetchedAt?: Date
+  /** Last successful intake POST for an intake source. */
+  lastIntakeAt?: Date
   lastError?: string
   createdAt: Date
   updatedAt: Date
@@ -31,6 +37,7 @@ export interface EditionFeedDoc {
 const feedSchema = new Schema<EditionFeedDoc>(
   {
     title: { type: String, required: true, trim: true },
+    type: { type: String, enum: ['rss', 'intake'], default: 'rss' },
     xmlUrl: { type: String, required: true, unique: true },
     htmlUrl: String,
     folder: { type: String, trim: true },
@@ -40,6 +47,7 @@ const feedSchema = new Schema<EditionFeedDoc>(
     etag: String,
     lastModified: String,
     lastFetchedAt: Date,
+    lastIntakeAt: Date,
     lastError: String,
   },
   { timestamps: true }
@@ -66,8 +74,14 @@ export interface EditionItemDoc {
   /** Snapshot at placement: story (or its cluster) came from a
    *  must-read feed. Unhandled must-read items carry over. */
   mustRead: boolean
-  /** Fixed newspaper section (Politics, Technology, Sports, ...). */
+  /** Fixed newspaper section (Technology, Business, Politics,
+   *  World, Local, Arts and Culture, Essays, Weird). Legacy
+   *  Science/Culture/Sports values migrate on read/build. */
   section?: string
+  /** Intake sectionHint, migrated; a prior, not a placement. */
+  sectionHint?: string
+  /** 'rss' or 'intake', snapshotted from the source. */
+  sourceKind?: string
   /** AI topic label for the cluster, when grouped/assessed. */
   topic?: string
   /** 0-100 long-term importance; AI-scored, fallback estimated. */
@@ -76,6 +90,24 @@ export interface EditionItemDoc {
   /** 0-100 heated/vitriolic language; AI-scored, fallback
    *  estimated. Ranking penalizes it (settings.vitriolWeight). */
   vitriol?: number
+  /** 0-100 strangeness (Weird section), distinct from importance. */
+  weirdness?: number
+  /** How grouped outlets frame the story differently, one line. */
+  disagreement?: string
+  /** Prior edition date this story updates (developing story). */
+  updateOfDate?: string
+  updateTopic?: string
+  /** 0-100 how much is new vs prior coverage. */
+  novelty?: number
+  /** Followed topic matched at build (capped jump, labeled). */
+  followedTopic?: string
+  /** Correction/retraction resurface: placed once in Still to
+   *  read, never carried like must-read. */
+  correction?: boolean
+  /** Same-URL correction of an already-handled story, waiting
+   *  for the next build to resurface it once. */
+  pendingCorrection?: boolean
+  correctionSurfacedAt?: Date
   /** Item ids folded into this story by dedupe/clustering/AI group. */
   memberIds: string[]
   score?: number
@@ -123,10 +155,21 @@ const itemSchema = new Schema<EditionItemDoc>(
     editionDate: String,
     mustRead: { type: Boolean, default: false },
     section: String,
+    sectionHint: String,
+    sourceKind: String,
     topic: String,
     longTermImportance: Number,
     longTermRationale: String,
     vitriol: { type: Number, min: 0, max: 100 },
+    weirdness: { type: Number, min: 0, max: 100 },
+    disagreement: String,
+    updateOfDate: String,
+    updateTopic: String,
+    novelty: { type: Number, min: 0, max: 100 },
+    followedTopic: String,
+    correction: { type: Boolean, default: false },
+    pendingCorrection: { type: Boolean, default: false },
+    correctionSurfacedAt: Date,
     memberIds: [{ type: String }],
     score: Number,
     breakdown: { type: Schema.Types.Mixed },
@@ -178,6 +221,17 @@ export interface EditionDoc {
    *  Shown in the colophon; frozen with the edition. */
   grouping: string
   leadSection?: string
+  /** Weather frozen at publish (Open-Meteo). Absent when no
+   *  location is set or the fetch failed — never blocks. */
+  weather?: {
+    label: string
+    condition: string
+    highF: number
+    lowF: number
+    place?: string
+  }
+  /** Quiet day: the paper ran short and says so. */
+  thinDay?: boolean
   createdAt: Date
   updatedAt: Date
 }
@@ -195,6 +249,15 @@ const editionSchema = new Schema<EditionDoc>(
     ],
     grouping: { type: String, default: 'basic' },
     leadSection: String,
+    weather: {
+      _id: false,
+      label: String,
+      condition: String,
+      highF: Number,
+      lowF: Number,
+      place: String,
+    },
+    thinDay: { type: Boolean, default: false },
   },
   { timestamps: true }
 )
@@ -223,6 +286,21 @@ export interface EditionSettingsDoc {
   weights: Record<string, number>
   /** feed:<id> / author:<lower> -> section, learned from reassigns. */
   learnedSections: Record<string, string>
+  /** Weather location, set by the user in settings/DB. Empty by
+   *  default — no home location is hardcoded in the repo.
+   *  weatherPlace is a city/place name (geocoded server-side);
+   *  lat/lon win when both are set. */
+  weatherLat?: number
+  weatherLon?: number
+  weatherPlace?: string
+  /** Weird section size (default 5) and minimum weirdness. */
+  weirdCap?: number
+  weirdThreshold?: number
+  /** Pinned topics (~1 week, auto-expire). */
+  followedTopics?: Array<{ topic: string; expiresAt: string }>
+  /** Frozen Sunday long-read pick for a date (no Sunday edition
+   *  doc exists to freeze it on). */
+  sundayLongRead?: { date: string; itemId: string }
   createdAt: Date
   updatedAt: Date
 }
@@ -241,6 +319,19 @@ const settingsSchema = new Schema<EditionSettingsDoc>(
     sectionOrder: [{ type: String }],
     weights: { type: Schema.Types.Mixed, default: {} },
     learnedSections: { type: Schema.Types.Mixed, default: {} },
+    weatherLat: { type: Number, min: -90, max: 90 },
+    weatherLon: { type: Number, min: -180, max: 180 },
+    weatherPlace: { type: String, trim: true },
+    weirdCap: { type: Number, default: 5, min: 0, max: 20 },
+    weirdThreshold: { type: Number, default: 50, min: 0, max: 100 },
+    followedTopics: [
+      { _id: false, topic: String, expiresAt: String },
+    ],
+    sundayLongRead: {
+      _id: false,
+      date: String,
+      itemId: String,
+    },
   },
   { timestamps: true }
 )

@@ -10,7 +10,9 @@ import {
   reqExportOpml,
   reqFetchNow,
   reqGetSettings,
+  reqFollowTopic,
   reqHighlight,
+  reqIntake,
   reqImportOpml,
   reqListFeeds,
   reqFeedback,
@@ -21,6 +23,7 @@ import {
   reqResetFeedback,
   reqStory,
   reqToday,
+  reqUnfollowTopic,
   reqUndoReadLater,
   reqUpdateFeed,
   reqUpdateSettings,
@@ -34,7 +37,11 @@ router.route('/archive').get(asyncWrapper(reqArchive, 200))
 router.route('/settings')
   .get(asyncWrapper(reqGetSettings, 200))
   .put(asyncWrapper(reqUpdateSettings, 200))
+// API-only manual fetch; no UI button by design.
 router.route('/fetch').post(asyncWrapper(reqFetchNow, 200))
+router.route('/intake').post(asyncWrapper(reqIntake, 200))
+router.route('/topics/follow').post(asyncWrapper(reqFollowTopic, 200))
+router.route('/topics/unfollow').post(asyncWrapper(reqUnfollowTopic, 200))
 
 router.route('/feeds')
   .get(asyncWrapper(reqListFeeds, 200))

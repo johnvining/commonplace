@@ -41,6 +41,11 @@ export interface StoryItem {
   markdown: string
   wordCount: number
   summaryOnly: boolean
+  /** 'rss' feed item or 'intake' pseudo-feed item (scheduled-job
+   *  POST). Ranking/placement treat them identically. */
+  sourceKind?: 'rss' | 'intake'
+  /** Intake sectionHint, already migrated to a fixed section. */
+  sectionHint?: string | null
 }
 
 export interface Story {
@@ -58,6 +63,23 @@ export interface Story {
   /** 0-100 heated/vitriolic language. AI-scored, fallback estimated.
    *  Ranking penalizes it (weights.vitriol); it never hides a story. */
   vitriol?: number
+  /** 0-100 strangeness, distinct from importance. Drives the
+   *  Weird section only; never boosts normal ranking. */
+  weirdness?: number
+  /** One line naming how grouped outlets frame the story
+   *  differently, when they do. */
+  disagreement?: string | null
+  /** Prior edition date this story updates (developing story). */
+  updateOfDate?: string | null
+  updateTopic?: string | null
+  /** 0-100 how much is new vs prior coverage; low novelty on an
+   *  update is penalized in ranking. */
+  novelty?: number
+  /** Followed topic this story matched (capped ranking jump). */
+  followedTopic?: string | null
+  /** Correction/retraction of a story already read or saved:
+   *  resurfaces once in Still to read. */
+  correction?: boolean
   /** Any member feed is must-read; cluster inherits the guarantee. */
   mustRead: boolean
   /** Read, dismissed, or saved to Read Later. Highlight/email do not count. */
@@ -94,21 +116,23 @@ export const DEFAULT_WEIGHTS: RankWeights = {
 export const DEFAULT_PER_SECTION_CAP = 10
 
 /**
- * Fixed newspaper sections, in front-to-back order. This is the
+ * Fixed newspaper sections, in front-to-back order (John,
+ * 2026-12-21). Science folds into Technology; sports lives inside
+ * Arts and Culture; Weird is always last and is filled by
+ * weirdness score, not by section assignment. This is the
  * primary sort after Still to read and the front page — not a
  * freeform theme list. AI assigns the section (feed folder is a
  * prior); deterministic keywords are the fallback.
  */
 export const SECTIONS = [
+  'Technology',
+  'Business',
   'Politics',
   'World',
-  'Business',
-  'Technology',
-  'Science',
-  'Culture',
-  'Sports',
   'Local',
+  'Arts and Culture',
   'Essays',
+  'Weird',
 ] as const
 export type Section = (typeof SECTIONS)[number]
 export const DEFAULT_SECTION_ORDER: string[] = [...SECTIONS]
@@ -423,6 +447,7 @@ export function clusterItems(
   memberIds: string[]
   members: StoryItem[]
   topic?: string | null
+  disagreement?: string | null
 }> {
   const clusters: StoryItem[][] = []
   for (const item of items) {
@@ -467,28 +492,64 @@ export function clusterItems(
 // service passes in.
 
 const SECTION_KEYWORDS: Record<string, string[]> = {
+  Technology: ['software', 'chip', 'ai', 'computer', 'internet', 'app', 'data', 'phone', 'algorithm', 'semiconductor', 'study', 'research', 'climate', 'species', 'physics', 'vaccine', 'space', 'telescope', 'genome'],
+  Business: ['market', 'stocks', 'earnings', 'merger', 'bank', 'inflation', 'jobs report', 'revenue', 'investors', 'tariff'],
   Politics: ['election', 'senate', 'congress', 'president', 'governor', 'legislature', 'campaign', 'vote', 'voters', 'policy', 'court', 'supreme court', 'democrat', 'republican'],
   World: ['war', 'minister', 'border', 'treaty', 'summit', 'ceasefire', 'refugees', 'diplomat'],
-  Business: ['market', 'stocks', 'earnings', 'merger', 'bank', 'inflation', 'jobs report', 'revenue', 'investors', 'tariff'],
-  Technology: ['software', 'chip', 'ai', 'computer', 'internet', 'app', 'data', 'phone', 'algorithm', 'semiconductor'],
-  Science: ['study', 'research', 'climate', 'species', 'physics', 'vaccine', 'space', 'telescope', 'genome'],
-  Culture: ['film', 'book', 'music', 'art', 'novel', 'theatre', 'theater', 'museum', 'album', 'poet'],
-  Sports: ['game', 'season', 'league', 'coach', 'tournament', 'championship', 'goal', 'touchdown', 'playoffs', 'athlete'],
   Local: ['city council', 'county', 'school board', 'mayor', 'zoning', 'neighborhood'],
+  'Arts and Culture': ['film', 'book', 'music', 'art', 'novel', 'theatre', 'theater', 'museum', 'album', 'poet', 'game', 'season', 'league', 'coach', 'tournament', 'championship', 'goal', 'touchdown', 'playoffs', 'athlete'],
   Essays: ['essay', 'meditation', 'notes on', 'in praise', 'on the'],
+  // Weird is never keyword-assigned; it is filled by weirdness
+  // score in layoutEdition. Empty list keeps the record complete.
+  Weird: [],
 }
 
-/** Folder names people actually use, mapped to sections. */
+/** Folder names people actually use, mapped to sections. Old
+ *  section names migrate here too (Science, Culture, Sports). */
 const FOLDER_ALIASES: Record<string, string> = {
+  tech: 'Technology', technology: 'Technology', computing: 'Technology',
+  science: 'Technology', sci: 'Technology',
+  business: 'Business', biz: 'Business', economy: 'Business', finance: 'Business', markets: 'Business',
   pol: 'Politics', politics: 'Politics', gov: 'Politics', government: 'Politics',
   world: 'World', international: 'World', foreign: 'World',
-  business: 'Business', biz: 'Business', economy: 'Business', finance: 'Business', markets: 'Business',
-  tech: 'Technology', technology: 'Technology', computing: 'Technology',
-  science: 'Science', sci: 'Science',
-  culture: 'Culture', arts: 'Culture', books: 'Culture', film: 'Culture', music: 'Culture',
-  sports: 'Sports', sport: 'Sports',
   local: 'Local', city: 'Local', regional: 'Local',
+  culture: 'Arts and Culture', arts: 'Arts and Culture', 'arts and culture': 'Arts and Culture',
+  books: 'Arts and Culture', film: 'Arts and Culture', music: 'Arts and Culture',
+  sports: 'Arts and Culture', sport: 'Arts and Culture',
   essays: 'Essays', essay: 'Essays', longform: 'Essays', 'long form': 'Essays',
+  weird: 'Weird',
+}
+
+/** Migrate a stored/legacy section name to the fixed taxonomy:
+ *  Science -> Technology, Culture/Sports -> Arts and Culture.
+ *  Case-insensitive; unknown names return null. */
+export function migrateSection(name: unknown): string | null {
+  if (typeof name !== 'string') return null
+  const key = name.trim().toLowerCase()
+  if (!key) return null
+  const exact = SECTIONS.find((sec) => sec.toLowerCase() === key)
+  if (exact) return exact
+  return FOLDER_ALIASES[key] ?? null
+}
+
+/** A stored sectionOrder, migrated and completed: legacy names
+ *  map forward, duplicates drop, missing sections append in
+ *  canonical order, and Weird is always last whatever was saved. */
+export function normalizeSectionOrder(
+  order: readonly string[] | null | undefined
+): string[] {
+  const out: string[] = []
+  for (const name of order ?? []) {
+    const migrated = migrateSection(name)
+    if (migrated && migrated !== 'Weird' && !out.includes(migrated)) {
+      out.push(migrated)
+    }
+  }
+  for (const section of SECTIONS) {
+    if (section !== 'Weird' && !out.includes(section)) out.push(section)
+  }
+  out.push('Weird')
+  return out
 }
 
 export function sectionForFolder(folder: string | null | undefined): string | null {
@@ -507,12 +568,18 @@ export function assignSection(
   item: StoryItem,
   learned: Record<string, string> = {}
 ): string {
+  // An intake sectionHint is the sender's explicit prior; it wins
+  // over folder/learned/keywords but is still just a hint — the
+  // AI assessment, when present, overrides it in the service.
+  const hint = migrateSection(item.sectionHint)
+  if (hint && hint !== 'Weird') return hint
   const folder = sectionForFolder(item.folder)
-  if (folder) return folder
+  if (folder && folder !== 'Weird') return folder
   const lean =
     learned[`feed:${item.feedId}`] ??
     (item.author ? learned[`author:${item.author.toLowerCase()}`] : undefined)
-  if (lean && isSection(lean)) return lean
+  const migratedLean = migrateSection(lean)
+  if (migratedLean && migratedLean !== 'Weird') return migratedLean
   const haystack = ` ${item.title} ${item.summary} `.toLowerCase()
   let best: string | null = null
   let bestHits = 0
@@ -544,6 +611,9 @@ export const AI_CHUNK_SIZE = 50
 export interface AiGroup {
   ids: string[]
   topic: string | null
+  /** How the grouped outlets frame the story differently, one
+   *  line; null when they frame it the same way. */
+  disagreement: string | null
 }
 
 export interface AiAssessment {
@@ -552,6 +622,10 @@ export interface AiAssessment {
   longTermImportance: number | null
   /** 0-100 heated/vitriolic language, alongside long-term. */
   vitriol: number | null
+  /** 0-100 strangeness, distinct from importance (Weird). */
+  weirdness: number | null
+  /** 0-100 how much is new vs the prior coverage supplied. */
+  novelty: number | null
   rationale: string | null
   topic: string | null
 }
@@ -589,7 +663,7 @@ export function validateAiGroups(
     }
     if (ids.length < 2) continue
     for (const id of ids) used.add(id)
-    groups.push({ ids, topic: cleanLabel(r.topic, 80) })
+    groups.push({ ids, topic: cleanLabel(r.topic, 80), disagreement: cleanLabel(r.disagreement, 200) })
   }
   return groups
 }
@@ -608,9 +682,11 @@ export function validateAiAssessments(
     }
     out.set(r.id, {
       id: r.id,
-      section: isSection(r.section) ? r.section : null,
+      section: migrateSection(r.section),
       longTermImportance: clampAiScore(r.longTermImportance),
       vitriol: clampAiScore(r.vitriol),
+      weirdness: clampAiScore(r.weirdness),
+      novelty: clampAiScore(r.novelty),
       rationale: cleanLabel(r.rationale, 160),
       topic: cleanLabel(r.topic, 80),
     })
@@ -636,12 +712,17 @@ export function mergeAiAssessments(
   const mostHeated = [...assessments].sort(
     (a, b) => (b.vitriol ?? -1) - (a.vitriol ?? -1)
   )[0]
+  const weirdest = [...assessments].sort(
+    (a, b) => (b.weirdness ?? -1) - (a.weirdness ?? -1)
+  )[0]
   return {
     id: representativeId,
     section: rep?.section ?? strongest.section,
     longTermImportance:
       rep?.longTermImportance ?? strongest.longTermImportance,
     vitriol: rep?.vitriol ?? mostHeated.vitriol,
+    weirdness: rep?.weirdness ?? weirdest.weirdness,
+    novelty: rep?.novelty ?? strongest.novelty,
     rationale: rep?.rationale ?? strongest.rationale,
     topic: rep?.topic ?? strongest.topic,
   }
@@ -654,6 +735,7 @@ export interface Cluster {
   memberIds: string[]
   members: StoryItem[]
   topic?: string | null
+  disagreement?: string | null
 }
 
 /** Merge deterministic clusters the AI grouped as the same event /
@@ -685,6 +767,7 @@ export function applyAiGroups(
       memberIds: [...new Set(members.flatMap((m) => m.memberIds ?? [m.id]))],
       members,
       topic: group.topic,
+      disagreement: group.disagreement,
       alsoCovered: rest.map((r) => ({
         title: r.title,
         url: r.url,
@@ -724,8 +807,10 @@ export function fallbackLongTermImportance(story: {
   score += Math.min(18, (story.clusterSize - 1) * 6)
   score += item.sourceWeight >= 2 ? 8 : item.sourceWeight <= 0.5 ? -6 : 0
   if (item.summaryOnly) score -= 8
-  if (story.section === 'Essays' || story.section === 'Science') score += 8
-  if (story.section === 'Sports') {
+  if (story.section === 'Essays') score += 8
+  // Sports lives in Arts and Culture now; the ephemeral-result
+  // penalty keys off the text, not a Sports section.
+  if (story.section === 'Arts and Culture') {
     const text = `${item.title} ${item.summary}`
     if (EPHEMERAL_SPORTS.test(text) && !LASTING_SPORTS.test(text)) score -= 30
     else if (LASTING_SPORTS.test(text)) score += 15
@@ -860,6 +945,9 @@ export function scoreStory(
     now: Date
     weights?: RankWeights
     affinity?: Affinity
+    /** Active followed topics (auto-expired ones filtered by the
+     *  caller / activeFollowedTopics). Match = capped jump. */
+    followedTopics?: FollowedTopic[]
   }
 ): Story {
   const w = { ...DEFAULT_WEIGHTS, ...(opts.weights ?? {}) }
@@ -911,6 +999,34 @@ export function scoreStory(
   if (affinity > 0.3) reasons.push('you rate this kind of thing up')
   if (affinity < -0.3) reasons.push('you rate this kind of thing down')
 
+  // Developing story: an update with little new in it sinks; a
+  // genuinely new development is not penalized. Novelty never
+  // boosts above zero — newness is already in freshness/cluster.
+  const novelty = story.novelty
+  if (story.updateOfDate) {
+    reasons.push(
+      novelty != null && novelty < 40
+        ? `update, little new (novelty ${novelty}/100)`
+        : 'update to earlier coverage'
+    )
+  }
+  const noveltyPenalty =
+    story.updateOfDate && novelty != null
+      ? -Math.max(0, (60 - novelty) / 60) * 1.5
+      : 0
+
+  // Followed topic: a capped jump (max +1.2 points, labeled in
+  // reasons), enough to surface within a section, never enough
+  // to manufacture a lead out of a minor story.
+  const followed = matchFollowedTopic(story, opts.followedTopics ?? [])
+  const followBoost = followed ? FOLLOW_BOOST : 0
+  if (followed) reasons.push(`following: ${followed.topic}`)
+
+  const weirdness = story.weirdness ?? fallbackWeirdness(item)
+  if (weirdness >= WEIRD_THRESHOLD) {
+    reasons.push(`weird (${weirdness}/100)`)
+  }
+
   const ageHours = item.publishedAt
     ? Math.max(0, (opts.now.getTime() - item.publishedAt.getTime()) / 3_600_000)
     : 24
@@ -924,17 +1040,22 @@ export function scoreStory(
     affinity: affinity * w.affinity,
     freshness: freshness * 0.5 * w.freshness,
     vitriol: vitriol ? -(vitriol / 100) * 2.5 * w.vitriol : 0,
+    novelty: noveltyPenalty,
+    follow: followBoost,
   }
   const score = Object.values(breakdown).reduce((a, b) => a + b, 0)
-  return { ...story, longTermImportance, vitriol, score, breakdown, reasons }
+  return { ...story, longTermImportance, vitriol, weirdness, followedTopic: followed?.topic ?? story.followedTopic ?? null, score, breakdown, reasons }
 }
 
 // --- layout --------------------------------------------------------------
 
 export interface EditionLayout {
-  /** Unhandled must-read stories, oldest first. Outside the
-   *  per-section cap. */
+  /** Unhandled must-read stories (plus one-time correction
+   *  resurfaces), oldest first. Outside the per-section cap. */
   stillToRead: Story[]
+  /** Quiet day: few stories made the paper. The paper says so
+   *  plainly and alsoInFeeds remains fully checkable. */
+  thinDay: boolean
   frontLead: Story | null
   frontSecondary: Story[]
   frontBriefs: Story[]
@@ -955,6 +1076,10 @@ export function layoutEdition(
     perSectionCap?: number
     sectionOrder?: string[]
     yesterdayLeadSection?: string | null
+    /** Weird section size (default 5, settings-tunable). */
+    weirdCap?: number
+    /** Minimum weirdness for the Weird section. */
+    weirdThreshold?: number
   } = {}
 ): EditionLayout {
   const perSectionCap = Math.max(
@@ -967,12 +1092,44 @@ export function layoutEdition(
   // per-section cap below never sees them.
   const stillToRead = selectStillToRead(stories)
   const stillIds = new Set(stillToRead.map((s) => s.id))
-  const ranked = stories
+  const rankedAll = stories
     .filter((s) => !stillIds.has(s.id))
     .sort((a, b) => b.score - a.score)
+  // Weird: top weirdness across all sources, regardless of the
+  // per-section cap, deduped against the front page (a story is
+  // in Weird or in the normal paper, never both; the day's top
+  // story keeps the lead). Thumbs apply: affinity moves the
+  // weirdness ranking. Must-read stories are never diverted here
+  // (unhandled ones are in Still to read already).
+  const weirdCap = Math.max(0, Math.floor(opts.weirdCap ?? DEFAULT_WEIRD_CAP))
+  const weirdThreshold = opts.weirdThreshold ?? WEIRD_THRESHOLD
+  const leadId = rankedAll[0]?.id
+  const weird = rankedAll
+    .filter(
+      (s) =>
+        s.id !== leadId &&
+        !s.mustRead &&
+        (s.section === 'Weird' || (s.weirdness ?? 0) >= weirdThreshold)
+    )
+    .sort(
+      (a, b) =>
+        (b.weirdness ?? 0) + (b.breakdown.affinity ?? 0) * 10 -
+        ((a.weirdness ?? 0) + (a.breakdown.affinity ?? 0) * 10)
+    )
+    .slice(0, weirdCap)
+    .map((s) => ({ ...s, section: 'Weird' }))
+  const weirdIds = new Set(weird.map((s) => s.id))
+  // Weird-section overflow past the cap goes to also-in-feeds,
+  // never vanishes and never appears in a normal section.
+  const weirdOverflow = rankedAll.filter(
+    (s) => !weirdIds.has(s.id) && s.section === 'Weird'
+  )
+  const ranked = rankedAll.filter(
+    (s) => !weirdIds.has(s.id) && s.section !== 'Weird'
+  )
   const perSection = new Map<string, number>()
   const inEdition: Story[] = []
-  const alsoInFeeds: Story[] = []
+  const alsoInFeeds: Story[] = [...weirdOverflow]
   for (const s of ranked) {
     const kept = perSection.get(s.section) ?? 0
     if (kept < perSectionCap) {
@@ -1018,11 +1175,10 @@ export function layoutEdition(
   // dropped, missing sections appended in canonical order so no
   // story loses its section. Empty sections are omitted. Within a
   // section, inEdition order is score order — long-term first.
-  const order = [
-    ...(opts.sectionOrder ?? []).filter(isSection),
-    ...SECTIONS.filter((s) => !(opts.sectionOrder ?? []).includes(s)),
-  ]
-  const sections = [...new Set(order)]
+  const order = normalizeSectionOrder(opts.sectionOrder).filter(
+    (section) => section !== 'Weird'
+  )
+  const sections = order
     .map((section) => {
       const rest = inEdition.filter(
         (s) => s.section === section && !used.has(s.id)
@@ -1030,15 +1186,24 @@ export function layoutEdition(
       return { section, lead: rest[0] ?? null, stories: rest.slice(1) }
     })
     .filter((s) => s.lead)
+  // Weird is always the last section, whatever order was saved.
+  if (weird.length) {
+    sections.push({
+      section: 'Weird',
+      lead: weird[0],
+      stories: weird.slice(1),
+    })
+  }
 
   return {
     stillToRead,
+    thinDay: inEdition.length + weird.length < THIN_DAY_STORIES,
     frontLead: lead,
     frontSecondary,
     frontBriefs,
     sections,
     alsoInFeeds,
-    total: inEdition.length,
+    total: inEdition.length + weird.length,
   }
 }
 
@@ -1058,11 +1223,12 @@ const storyAgeKey = (s: Story): string =>
   s.item.firstEditionDate ??
   (s.item.publishedAt ? editionDateKey(s.item.publishedAt) : '9999-12-31')
 
-/** The Still to read block: every unhandled must-read story, debt
- *  order (oldest first), never importance order. */
+/** The Still to read block: every unhandled must-read story,
+ *  plus correction resurfaces, debt order (oldest first), never
+ *  importance order. */
 export function selectStillToRead(stories: Story[]): Story[] {
   return stories
-    .filter((s) => s.mustRead && !s.handled)
+    .filter((s) => (s.mustRead || s.correction) && !s.handled)
     .sort((a, b) => storyAgeKey(a).localeCompare(storyAgeKey(b)))
 }
 
@@ -1275,4 +1441,589 @@ export function nextPublishDay(
     if (isPublishDay(candidate, resolved)) return candidate
   }
   return null
+}
+
+// --- intake (scheduled-job candidates) -------------------------------
+// POST /api/edition/intake: one item or {items:[...]}. Items are
+// candidates exactly like feed items — same dedupe (canonical
+// URL), grouping, ranking, sections, feedback. The named source
+// is a pseudo-feed (type 'intake'); its name is shown as outlet.
+
+export interface IntakeItem {
+  title: string
+  url: string
+  canonicalUrl: string
+  source: string
+  author: string | null
+  publishedAt: Date | null
+  summary: string
+  fullText: string | null
+  mustRead: boolean
+  sectionHint: string | null
+}
+
+export const INTAKE_MAX_BATCH = 100
+export const INTAKE_MAX_FULL_TEXT = 200_000
+
+const cleanText = (v: unknown, max: number): string | null =>
+  typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null
+
+/** Validate an intake body: a single item, an array, or
+ *  {items:[...]}. Invalid items are reported per index, never
+ *  silently dropped; valid ones still ingest. */
+export function validateIntakePayload(body: unknown): {
+  items: IntakeItem[]
+  errors: Array<{ index: number; error: string }>
+} {
+  const rawList: unknown[] = Array.isArray(body)
+    ? body
+    : body && typeof body === 'object' && Array.isArray((body as { items?: unknown }).items)
+      ? ((body as { items: unknown[] }).items)
+      : body && typeof body === 'object'
+        ? [body]
+        : []
+  const items: IntakeItem[] = []
+  const errors: Array<{ index: number; error: string }> = []
+  if (!rawList.length) {
+    return { items, errors: [{ index: 0, error: 'Give an item or {items:[...]}' }] }
+  }
+  if (rawList.length > INTAKE_MAX_BATCH) {
+    return {
+      items,
+      errors: [{ index: 0, error: `Batch is capped at ${INTAKE_MAX_BATCH} items` }],
+    }
+  }
+  rawList.forEach((raw, index) => {
+    if (!raw || typeof raw !== 'object') {
+      errors.push({ index, error: 'Item must be an object' })
+      return
+    }
+    const r = raw as Record<string, unknown>
+    const title = cleanText(r.title, 500)
+    const url = typeof r.url === 'string' ? r.url.trim() : ''
+    const canonical = canonicalUrl(url)
+    const source = cleanText(r.source, 120)
+    if (!title) return errors.push({ index, error: 'title is required' })
+    if (!canonical) return errors.push({ index, error: 'url must be http(s)' })
+    if (!source) return errors.push({ index, error: 'source is required' })
+    let publishedAt: Date | null = null
+    if (r.publishedAt != null) {
+      publishedAt = new Date(String(r.publishedAt))
+      if (Number.isNaN(publishedAt.getTime())) {
+        return errors.push({ index, error: 'publishedAt is not a valid date' })
+      }
+    }
+    if (r.mustRead !== undefined && typeof r.mustRead !== 'boolean') {
+      return errors.push({ index, error: 'mustRead must be true or false' })
+    }
+    const sectionHint =
+      r.sectionHint == null ? null : migrateSection(r.sectionHint)
+    if (r.sectionHint != null && !sectionHint) {
+      return errors.push({ index, error: 'sectionHint is not a known section' })
+    }
+    items.push({
+      title,
+      url,
+      canonicalUrl: canonical,
+      source,
+      author: cleanText(r.author, 120),
+      publishedAt,
+      summary: cleanText(r.summary, 4000) ?? '',
+      fullText:
+        typeof r.fullText === 'string' && r.fullText.trim()
+          ? r.fullText.slice(0, INTAKE_MAX_FULL_TEXT)
+          : null,
+      mustRead: r.mustRead === true,
+      sectionHint,
+    })
+  })
+  return { items, errors }
+}
+
+/** Stable pseudo-feed key for a named intake source. Stored in
+ *  the feed's xmlUrl slot (unique) as intake://<slug>; never
+ *  fetched. */
+export function intakeFeedKey(source: string): string {
+  const slug = source
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 80)
+  return `intake://${slug || 'source'}`
+}
+
+export const isIntakeFeed = (feed: {
+  type?: string | null
+  xmlUrl?: string | null
+}): boolean =>
+  feed.type === 'intake' || Boolean(feed.xmlUrl?.startsWith('intake://'))
+
+// --- stored full text -> Read Later save ------------------------------
+// Read / Read Later must use the stored full text (intake-provided
+// or feed-extracted) rather than refetching. saveArticle accepts
+// supplied text and never dials the URL when text is present
+// (extractFromBody in article.controllers); this body builder is
+// the contract, unit-tested so a refactor cannot quietly drop it.
+
+export function saveArticleBodyForItem(
+  item: {
+    canonicalUrl: string
+    title: string
+    markdown?: string | null
+    summary?: string | null
+    author?: string | null
+    outlet?: string | null
+    publishedAt?: Date | string | null
+  },
+  state: 'unread' | 'none'
+): Record<string, unknown> {
+  const text = (item.markdown ?? '').trim() || (item.summary ?? '').trim()
+  return {
+    url: item.canonicalUrl,
+    title: item.title,
+    // Stored full text, verbatim. Present whenever extraction or
+    // intake provided it; summary is the honest fallback.
+    ...(text ? { text } : {}),
+    ...(item.author ? { author: item.author } : {}),
+    ...(item.outlet ? { outlet: item.outlet } : {}),
+    publishedAt:
+      item.publishedAt instanceof Date
+        ? item.publishedAt.toISOString()
+        : (item.publishedAt ?? undefined),
+    state,
+  }
+}
+
+// --- weather (Open-Meteo, no key) --------------------------------------
+// Fetched at publish, frozen on the edition. Location comes from
+// settings (lat/lon, or a place name the user sets); the repo
+// default is empty — no hardcoded home. Any failure omits the
+// weather and never blocks the paper.
+
+export interface EditionWeather {
+  label: string
+  condition: string
+  highF: number
+  lowF: number
+  place?: string | null
+}
+
+const WMO_CONDITIONS: Record<number, string> = {
+  0: 'Clear', 1: 'Mostly clear', 2: 'Partly cloudy', 3: 'Overcast',
+  45: 'Fog', 48: 'Fog', 51: 'Drizzle', 53: 'Drizzle', 55: 'Drizzle',
+  56: 'Freezing drizzle', 57: 'Freezing drizzle',
+  61: 'Rain', 63: 'Rain', 65: 'Heavy rain',
+  66: 'Freezing rain', 67: 'Freezing rain',
+  71: 'Snow', 73: 'Snow', 75: 'Heavy snow', 77: 'Snow',
+  80: 'Showers', 81: 'Showers', 82: 'Heavy showers',
+  85: 'Snow showers', 86: 'Snow showers',
+  95: 'Thunderstorms', 96: 'Thunderstorms', 99: 'Thunderstorms',
+}
+
+export function wmoCondition(code: unknown): string | null {
+  return typeof code === 'number' ? (WMO_CONDITIONS[code] ?? null) : null
+}
+
+/** "Snow · 28°/17°" — condition, high/low, no clock time. */
+export function weatherLabel(w: {
+  condition: string
+  highF: number
+  lowF: number
+}): string {
+  return `${w.condition} · ${Math.round(w.highF)}°/${Math.round(w.lowF)}°`
+}
+
+export function validLatLon(
+  lat: unknown,
+  lon: unknown
+): { lat: number; lon: number } | null {
+  const la = Number(lat)
+  const lo = Number(lon)
+  if (
+    lat == null || lon == null || lat === '' || lon === '' ||
+    !Number.isFinite(la) || !Number.isFinite(lo) ||
+    la < -90 || la > 90 || lo < -180 || lo > 180
+  ) {
+    return null
+  }
+  return { lat: la, lon: lo }
+}
+
+/** Parse an Open-Meteo daily forecast reply for one date key.
+ *  Anything malformed returns null (weather omitted). */
+export function parseOpenMeteoDaily(
+  raw: unknown,
+  dateKey: string,
+  place?: string | null
+): EditionWeather | null {
+  if (!raw || typeof raw !== 'object') return null
+  const daily = (raw as { daily?: Record<string, unknown> }).daily
+  if (!daily) return null
+  const times = daily.time
+  const codes = daily.weather_code
+  const highs = daily.temperature_2m_max
+  const lows = daily.temperature_2m_min
+  if (
+    !Array.isArray(times) || !Array.isArray(codes) ||
+    !Array.isArray(highs) || !Array.isArray(lows)
+  ) {
+    return null
+  }
+  const i = times.indexOf(dateKey)
+  if (i < 0) return null
+  const condition = wmoCondition(codes[i])
+  const highF = Number(highs[i])
+  const lowF = Number(lows[i])
+  if (!condition || !Number.isFinite(highF) || !Number.isFinite(lowF)) {
+    return null
+  }
+  const weather: EditionWeather = {
+    condition,
+    highF: Math.round(highF),
+    lowF: Math.round(lowF),
+    label: '',
+    ...(place ? { place } : {}),
+  }
+  weather.label = weatherLabel(weather)
+  return weather
+}
+
+/** First geocoding result for a place name, or null. */
+export function parseGeocode(
+  raw: unknown
+): { lat: number; lon: number; name: string } | null {
+  const results = (raw as { results?: unknown[] } | null)?.results
+  if (!Array.isArray(results) || !results.length) return null
+  const first = results[0] as Record<string, unknown>
+  const coords = validLatLon(first.latitude, first.longitude)
+  if (!coords) return null
+  return {
+    ...coords,
+    name: typeof first.name === 'string' ? first.name : '',
+  }
+}
+
+// --- weirdness fallback --------------------------------------------------
+// Strangeness, distinct from importance: odd subjects and
+// incongruous details score, however minor the story. AI scores
+// replace this whenever they exist.
+
+export const WEIRD_THRESHOLD = 50
+export const DEFAULT_WEIRD_CAP = 5
+export const THIN_DAY_STORIES = 12
+
+const WEIRD_WORDS =
+  /\b(bizarre|odd|strange|weird|unusual|mysterious|mystery|haunted|ghost|ufo|alien|bigfoot|escaped|stuck|trapped|record-breaking|world's largest|world's smallest|giant|tiny|talking|singing|dancing|parrot|octopus|goat|pig|chicken|raccoon|squirrel|banana|pickle|cheese|underpants|toilet|wedding dress|ferret|emu|alpaca|mannequin|statue|glitter|kazoo|accordion|unicycle|hot dog|mascot)\b/gi
+
+export function fallbackWeirdness(item: {
+  title: string
+  summary: string
+}): number {
+  const text = `${item.title} ${item.summary}`
+  const hits = text.match(WEIRD_WORDS)?.length ?? 0
+  let score = Math.min(90, hits * 22)
+  if (/\b(man|woman|dog|cat) (bites|chases|steals|swallows|finds)\b/i.test(text)) {
+    score += 15
+  }
+  return Math.round(Math.max(0, Math.min(95, score)))
+}
+
+// --- followed topics ------------------------------------------------------
+// Pin a topic for about a week: matching stories get a capped,
+// labeled ranking jump, then the pin auto-expires.
+
+export interface FollowedTopic {
+  topic: string
+  /** ISO date/datetime the pin stops applying. */
+  expiresAt: string
+}
+
+export const FOLLOW_BOOST = 1.2
+export const FOLLOW_DEFAULT_DAYS = 7
+export const FOLLOW_MAX_DAYS = 14
+
+export function activeFollowedTopics(
+  topics: FollowedTopic[] | null | undefined,
+  now: Date
+): FollowedTopic[] {
+  return (topics ?? []).filter((t) => {
+    const expiry = new Date(t.expiresAt).getTime()
+    return t.topic?.trim() && Number.isFinite(expiry) && expiry > now.getTime()
+  })
+}
+
+export function followExpiry(now: Date, days = FOLLOW_DEFAULT_DAYS): string {
+  const clamped = Math.max(
+    1,
+    Math.min(FOLLOW_MAX_DAYS, Math.floor(days) || FOLLOW_DEFAULT_DAYS)
+  )
+  return new Date(now.getTime() + clamped * 86_400_000).toISOString()
+}
+
+export function matchFollowedTopic(
+  story: { topic?: string | null; item: { title: string; summary: string } },
+  followed: FollowedTopic[]
+): FollowedTopic | null {
+  if (!followed.length) return null
+  const topicTokens = titleTokens(story.topic ?? '')
+  const haystack = ` ${story.topic ?? ''} ${story.item.title} ${story.item.summary} `.toLowerCase()
+  for (const pin of followed) {
+    const pinTokens = [...titleTokens(pin.topic)]
+    if (!pinTokens.length) continue
+    const inTopic = pinTokens.every((t) => topicTokens.has(t))
+    const inText = pinTokens.every((t) => haystack.includes(t))
+    if (inTopic || inText) return pin
+  }
+  return null
+}
+
+// --- developing stories ---------------------------------------------------
+// Match a fresh story against prior editions' clusters/topics.
+// A match labels it Update; novelty (AI when available, title
+// distance as fallback) decides whether it sinks.
+
+export interface PriorCoverage {
+  topic: string | null
+  title: string
+  editionDate: string
+}
+
+export function matchPriorCoverage(
+  story: { topic?: string | null; title: string },
+  prior: PriorCoverage[]
+): PriorCoverage | null {
+  const topic = story.topic?.trim().toLowerCase()
+  let best: PriorCoverage | null = null
+  let bestScore = 0
+  for (const p of prior) {
+    let score = titleSimilarity(story.title, p.title)
+    if (topic && p.topic?.trim().toLowerCase() === topic) {
+      score = Math.max(score, 0.9)
+    }
+    if (score >= 0.5 && score > bestScore) {
+      best = p
+      bestScore = score
+    }
+  }
+  return best
+}
+
+/** Fallback novelty: a near-identical headline to prior coverage
+ *  has little new in it; a divergent one is a real development. */
+export function fallbackNovelty(
+  title: string,
+  priorTitle: string
+): number {
+  return Math.round((1 - titleSimilarity(title, priorTitle)) * 100)
+}
+
+// --- disagreement fallback ------------------------------------------------
+// AI names framing differences when it groups; without AI, only
+// a grouped cluster whose headlines genuinely diverge earns the
+// line, and it quotes the headlines rather than inventing spin.
+
+export function fallbackDisagreement(
+  members: Array<{ title: string; outlet: string | null; feedTitle: string }>
+): string | null {
+  if (members.length < 2) return null
+  const [first, ...rest] = members
+  const divergent = rest.find(
+    (m) => titleSimilarity(first.title, m.title) < 0.35
+  )
+  if (!divergent) return null
+  const name = (m: (typeof members)[number]) => m.outlet ?? m.feedTitle
+  return `Framed differently — ${name(first)}: “${first.title}” · ${name(divergent)}: “${divergent.title}”`
+}
+
+// --- corrections watch ------------------------------------------------------
+
+const CORRECTION_RE =
+  /\b(correction|corrected|retraction|retracted|clarification|editor'?s note|we regret the error|an earlier version)\b/i
+
+export function isCorrectionText(title: string, summary = ''): boolean {
+  return CORRECTION_RE.test(`${title} ${summary}`)
+}
+
+/** A correction item matches a story already read/saved when the
+ *  headlines are clearly the same story (correction wording
+ *  stripped before comparing). */
+export function matchCorrectionTarget(
+  correction: { title: string },
+  prior: Array<{ id: string; title: string }>
+): string | null {
+  const stripped = correction.title
+    .replace(/^(correction|retraction|clarification)\s*:\s*/i, '')
+  let best: string | null = null
+  let bestScore = 0
+  for (const p of prior) {
+    const score = titleSimilarity(stripped, p.title)
+    if (score >= 0.5 && score > bestScore) {
+      best = p.id
+      bestScore = score
+    }
+  }
+  return best
+}
+
+// --- Sunday long read --------------------------------------------------------
+// Not a Sunday edition: one high-importance essay from the prior
+// week, surfaced Sunday as a single labeled pick. The weekday
+// publish rule is unchanged; nothing is fetched for it.
+
+export interface SundayCandidate {
+  id: string
+  section: string | null
+  longTermImportance?: number | null
+  wordCount: number
+  editionDate: string | null
+  handled: boolean
+  placement?: string | null
+}
+
+export const isSunday = (dateKey: string): boolean =>
+  parseDateKeyUTC(dateKey).getUTCDay() === 0
+
+export function selectSundayLongRead<T extends SundayCandidate>(
+  candidates: T[],
+  dateKey: string
+): T | null {
+  if (!isSunday(dateKey)) return null
+  const weekAgo = shiftDateKey(dateKey, -7)
+  const eligible = candidates.filter(
+    (c) =>
+      !c.handled &&
+      c.placement !== 'clustered' &&
+      c.editionDate != null &&
+      c.editionDate >= weekAgo &&
+      c.editionDate < dateKey &&
+      (migrateSection(c.section) === 'Essays' ||
+        (c.wordCount >= 1500 && (c.longTermImportance ?? 0) >= 70))
+  )
+  eligible.sort(
+    (a, b) =>
+      (b.longTermImportance ?? 0) - (a.longTermImportance ?? 0) ||
+      b.wordCount - a.wordCount
+  )
+  return eligible[0] ?? null
+}
+
+// --- source health -------------------------------------------------------------
+// Per feed/intake source, for the Feeds view: last success, how
+// much it contributed, and its share of the paper (front +
+// sections — the per-section-cap winners) over the window the
+// caller supplies (service: last 30 days of placed items).
+
+export interface SourceHealth {
+  lastSuccessAt: string | null
+  contributed: number
+  inPaper: number
+  /** 0-1 share of all in-paper stories in the window. */
+  paperShare: number
+}
+
+export function sourceHealth(
+  feeds: Array<{
+    id: string
+    lastFetchedAt?: Date | string | null
+    lastIntakeAt?: Date | string | null
+    lastError?: string | null
+  }>,
+  placedItems: Array<{ feedId: string; placement: string | null }>
+): Record<string, SourceHealth> {
+  const inPaperTotal = placedItems.filter(
+    (i) => i.placement && i.placement !== 'also' && i.placement !== 'clustered'
+  ).length
+  const out: Record<string, SourceHealth> = {}
+  for (const feed of feeds) {
+    const mine = placedItems.filter((i) => i.feedId === feed.id)
+    const inPaper = mine.filter(
+      (i) =>
+        i.placement && i.placement !== 'also' && i.placement !== 'clustered'
+    ).length
+    const success = feed.lastIntakeAt ?? (!feed.lastError ? feed.lastFetchedAt : null)
+    out[feed.id] = {
+      lastSuccessAt: success
+        ? new Date(success).toISOString()
+        : null,
+      contributed: mine.filter((i) => i.placement !== 'clustered').length,
+      inPaper,
+      paperShare: inPaperTotal ? inPaper / inPaperTotal : 0,
+    }
+  }
+  return out
+}
+
+// --- why this rank ---------------------------------------------------------------
+// The complete, quiet explanation: both scores, affinity, every
+// blend part, and the rationale. Shown on demand only.
+
+export interface WhyThisRank {
+  score: number | null
+  longTermImportance: number | null
+  vitriol: number | null
+  weirdness: number | null
+  affinity: number | null
+  novelty: number | null
+  followedTopic: string | null
+  updateOfDate: string | null
+  rationale: string | null
+  reasons: string[]
+  breakdown: Record<string, number>
+}
+
+export function whyThisRank(story: {
+  score?: number | null
+  longTermImportance?: number | null
+  vitriol?: number | null
+  weirdness?: number | null
+  novelty?: number | null
+  followedTopic?: string | null
+  updateOfDate?: string | null
+  longTermRationale?: string | null
+  reasons?: string[] | null
+  breakdown?: Record<string, number> | null
+}): WhyThisRank {
+  const breakdown = story.breakdown ?? {}
+  return {
+    score: story.score ?? null,
+    longTermImportance: story.longTermImportance ?? null,
+    vitriol: story.vitriol ?? null,
+    weirdness: story.weirdness ?? null,
+    affinity: breakdown.affinity ?? null,
+    novelty: story.novelty ?? null,
+    followedTopic: story.followedTopic ?? null,
+    updateOfDate: story.updateOfDate ?? null,
+    rationale: story.longTermRationale ?? null,
+    reasons: story.reasons ?? [],
+    breakdown,
+  }
+}
+
+// --- CLI --------------------------------------------------------------------------
+
+export function parseEditionCliArgs(argv: string[]): {
+  command: 'regenerate'
+  date: string | null
+} {
+  const [command, ...rest] = argv
+  if (command !== 'regenerate') {
+    throw new Error(
+      'Usage: edition regenerate [--date YYYY-MM-DD]  (bypasses the weekday gate; handled/thumbs preserved)'
+    )
+  }
+  let date: string | null = null
+  for (let i = 0; i < rest.length; i++) {
+    if (rest[i] === '--date') {
+      date = rest[i + 1] ?? null
+      i++
+    } else if (rest[i].startsWith('--date=')) {
+      date = rest[i].slice('--date='.length)
+    } else {
+      throw new Error(`Unknown argument: ${rest[i]}`)
+    }
+  }
+  if (date != null && !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    throw new Error('--date must be YYYY-MM-DD')
+  }
+  return { command, date }
 }

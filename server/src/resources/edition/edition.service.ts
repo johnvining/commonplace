@@ -8,6 +8,7 @@ import {
   type EditionItemDoc,
 } from './edition.model.js'
 import {
+  activeFollowedTopics,
   applyAiGroups,
   assignSection,
   canonicalUrl,
@@ -15,16 +16,36 @@ import {
   computeAffinityFromEvents,
   dedupeItems,
   editionDateKey,
+  fallbackDisagreement,
+  fallbackNovelty,
   feedbackTargets,
+  intakeFeedKey,
+  isCorrectionText,
   isHandled,
+  isIntakeFeed,
   isPublishDay,
+  isSunday,
   layoutEdition,
+  matchCorrectionTarget,
+  matchPriorCoverage,
   mergeAiAssessments,
+  migrateSection,
+  normalizeSectionOrder,
   parseFeedXml,
+  parseGeocode,
+  parseOpenMeteoDaily,
   resolvePublishSchedule,
+  saveArticleBodyForItem,
   scoreStory,
+  selectSundayLongRead,
+  validLatLon,
   DEFAULT_PER_SECTION_CAP,
   DEFAULT_SECTION_ORDER,
+  DEFAULT_WEIRD_CAP,
+  WEIRD_THRESHOLD,
+  type EditionWeather,
+  type IntakeItem,
+  type PriorCoverage,
   type Affinity,
   type AffinityEvent,
   type AiAssessment,
@@ -70,6 +91,11 @@ export async function getSettings() {
     sectionOrder: DEFAULT_SECTION_ORDER,
     weights: {},
     learnedSections: {},
+    // Weather location intentionally empty: set in settings/DB,
+    // never hardcoded. Weird defaults; no followed topics.
+    weirdCap: DEFAULT_WEIRD_CAP,
+    weirdThreshold: WEIRD_THRESHOLD,
+    followedTopics: [],
   })
 }
 
@@ -151,8 +177,33 @@ async function ingestFeed(feed: EditionFeedDoc): Promise<number> {
   for (const entry of parsed.items) {
     const canonical = canonicalUrl(entry.url)
     if (!canonical) continue
-    const known = await EditionItem.exists({ canonicalUrl: canonical })
-    if (known) continue
+    const known = await EditionItem.findOne({ canonicalUrl: canonical })
+      .select('title markdown readAt dismissedAt readLaterAt editionDate')
+      .lean()
+    if (known) {
+      // Corrections watch: the same URL now carrying a correction
+      // of a story already read/saved resurfaces once at the next
+      // build (pendingCorrection), with the corrected text stored.
+      if (
+        isCorrectionText(entry.title, entry.summary) &&
+        isHandled(known) &&
+        known.title !== entry.title
+      ) {
+        const { markdown, wordCount, summaryOnly } = await extractItem(entry)
+        await EditionItem.updateOne(
+          { _id: known._id },
+          {
+            title: entry.title,
+            summary: entry.summary,
+            markdown,
+            wordCount,
+            summaryOnly,
+            pendingCorrection: true,
+          }
+        )
+      }
+      continue
+    }
     const { markdown, wordCount, summaryOnly } = await extractItem(entry)
     try {
       await EditionItem.create({
@@ -168,6 +219,10 @@ async function ingestFeed(feed: EditionFeedDoc): Promise<number> {
         markdown,
         wordCount,
         summaryOnly,
+        sourceKind: 'rss',
+        // A fresh correction item matching a handled story is
+        // flagged at build (matchCorrectionTarget).
+        correction: isCorrectionText(entry.title, entry.summary),
       })
       added++
     } catch (e) {
@@ -267,6 +322,193 @@ function toStoryItem(
     markdown: item.markdown,
     wordCount: item.wordCount,
     summaryOnly: item.summaryOnly,
+    sourceKind: isIntakeFeed(feed) ? 'intake' : 'rss',
+    sectionHint: item.sectionHint ?? null,
+  }
+}
+
+// --- intake ---------------------------------------------------------
+// Candidates from scheduled jobs, exactly like feed items. The
+// named source is a pseudo-feed (type 'intake', weight/must-read
+// editable in Feeds); its name shows as the outlet. Re-posts are
+// idempotent by canonical URL: a fuller text or mustRead upgrade
+// lands on the existing item, placement never moves. Items
+// posted after an edition is frozen have no editionDate, so they
+// wait for the next published edition on their own.
+
+export async function ingestIntake(items: IntakeItem[]) {
+  const results: Array<{
+    id: string
+    canonicalUrl: string
+    source: string
+    existed: boolean
+    pending: boolean
+    editionDate: string | null
+  }> = []
+  for (const entry of items) {
+    const key = intakeFeedKey(entry.source)
+    let feed = await EditionFeed.findOne({ xmlUrl: key })
+    if (!feed) {
+      feed = await EditionFeed.create({
+        title: entry.source,
+        type: 'intake',
+        xmlUrl: key,
+        mustRead: false,
+        enabled: true,
+      })
+    }
+    await EditionFeed.updateOne(
+      { _id: feed._id },
+      { lastIntakeAt: new Date(), lastError: undefined }
+    )
+    const known = await EditionItem.findOne({
+      canonicalUrl: entry.canonicalUrl,
+    })
+    if (known) {
+      const updates: Record<string, unknown> = {}
+      // Fuller supplied text wins; stored full text is never
+      // downgraded by a thinner re-post.
+      if (entry.fullText) {
+        const words = countWords(markdownToPlainText(entry.fullText).text)
+        if (words > (known.wordCount ?? 0)) {
+          updates.markdown = entry.fullText
+          updates.wordCount = words
+          updates.summaryOnly = false
+        }
+      }
+      if (entry.mustRead && !known.mustRead) updates.mustRead = true
+      if (entry.sectionHint && !known.sectionHint) {
+        updates.sectionHint = entry.sectionHint
+      }
+      if (
+        isCorrectionText(entry.title, entry.summary) &&
+        isHandled(known) &&
+        known.title !== entry.title
+      ) {
+        updates.title = entry.title
+        updates.pendingCorrection = true
+      }
+      if (Object.keys(updates).length) {
+        await EditionItem.updateOne({ _id: known._id }, updates)
+      }
+      results.push({
+        id: String(known._id),
+        canonicalUrl: entry.canonicalUrl,
+        source: entry.source,
+        existed: true,
+        pending: !known.editionDate,
+        editionDate: known.editionDate ?? null,
+      })
+      continue
+    }
+    // Full text stored whenever provided; without it, extract
+    // like a feed item (failure keeps the summary, marked so).
+    let markdown = entry.fullText ?? ''
+    let wordCount = markdown
+      ? countWords(markdownToPlainText(markdown).text)
+      : 0
+    let summaryOnly = false
+    if (!markdown) {
+      const extracted = await extractItem({
+        url: entry.url,
+        summary: entry.summary,
+        content: entry.summary,
+      })
+      markdown = extracted.markdown
+      wordCount = extracted.wordCount
+      summaryOnly = extracted.summaryOnly
+    }
+    try {
+      const created = await EditionItem.create({
+        feed: feed._id,
+        guid: entry.canonicalUrl,
+        title: entry.title,
+        url: entry.url,
+        canonicalUrl: entry.canonicalUrl,
+        author: entry.author ?? undefined,
+        // The named intake source is shown as the outlet.
+        outlet: entry.source,
+        publishedAt: entry.publishedAt ?? undefined,
+        summary: entry.summary,
+        markdown,
+        wordCount,
+        summaryOnly,
+        mustRead: Boolean(entry.mustRead || feed.mustRead),
+        sectionHint: entry.sectionHint ?? undefined,
+        sourceKind: 'intake',
+        correction: isCorrectionText(entry.title, entry.summary),
+      })
+      results.push({
+        id: String(created._id),
+        canonicalUrl: entry.canonicalUrl,
+        source: entry.source,
+        existed: false,
+        pending: true,
+        editionDate: null,
+      })
+    } catch (e) {
+      if ((e as { code?: number }).code !== 11000) throw e
+      const raced = await EditionItem.findOne({
+        canonicalUrl: entry.canonicalUrl,
+      }).lean()
+      if (raced) {
+        results.push({
+          id: String(raced._id),
+          canonicalUrl: entry.canonicalUrl,
+          source: entry.source,
+          existed: true,
+          pending: !raced.editionDate,
+          editionDate: raced.editionDate ?? null,
+        })
+      }
+    }
+  }
+  return results
+}
+
+// --- weather ----------------------------------------------------------
+// Open-Meteo, no key, server-side at publish; frozen on the
+// edition. Location from settings only (lat/lon, else a place
+// name geocoded). No location or any failure: null, paper
+// publishes without weather.
+
+export async function fetchWeather(
+  settings: {
+    weatherLat?: number | null
+    weatherLon?: number | null
+    weatherPlace?: string | null
+  },
+  dateKey: string,
+  fetcher: typeof fetch = fetch
+): Promise<EditionWeather | null> {
+  try {
+    let coords = validLatLon(settings.weatherLat, settings.weatherLon)
+    let place = settings.weatherPlace?.trim() || null
+    if (!coords && place) {
+      const geo = await fetcher(
+        'https://geocoding-api.open-meteo.com/v1/search?count=1&name=' +
+          encodeURIComponent(place),
+        { signal: AbortSignal.timeout(10_000) }
+      )
+      if (!geo.ok) return null
+      const found = parseGeocode(await geo.json())
+      if (!found) return null
+      coords = found
+      place = found.name || place
+    }
+    if (!coords) return null
+    const url =
+      'https://api.open-meteo.com/v1/forecast' +
+      `?latitude=${coords.lat}&longitude=${coords.lon}` +
+      '&daily=weather_code,temperature_2m_max,temperature_2m_min' +
+      `&temperature_unit=fahrenheit&timezone=auto&start_date=${dateKey}&end_date=${dateKey}`
+    const res = await fetcher(url, {
+      signal: AbortSignal.timeout(10_000),
+    })
+    if (!res.ok) return null
+    return parseOpenMeteoDaily(await res.json(), dateKey, place)
+  } catch {
+    return null
   }
 }
 
@@ -278,21 +520,24 @@ export async function buildEdition(dateKey: string) {
   if (existing) return existing
 
   const settings = await getSettings()
-  const sectionOrder = settings.sectionOrder?.length
-    ? settings.sectionOrder
-    : DEFAULT_SECTION_ORDER
+  const sectionOrder = normalizeSectionOrder(settings.sectionOrder)
   const pending = await EditionItem.find({
     editionDate: { $exists: false },
   }).lean()
   const feeds = await EditionFeed.find({}).lean()
   const feedById = new Map(feeds.map((f) => [String(f._id), f]))
 
+  // Disabled sources wait: their pending items are not placed
+  // until re-enabled (intake included).
   const storyItems = pending
     .map((item) => {
       const feed = feedById.get(String(item.feed))
-      return feed ? toStoryItem(item as EditionItemDoc, feed as EditionFeedDoc) : null
+      return feed && feed.enabled !== false
+        ? toStoryItem(item as EditionItemDoc, feed as EditionFeedDoc)
+        : null
     })
     .filter((x): x is StoryItem => x !== null)
+  const pendingById = new Map(pending.map((i) => [String(i._id), i]))
 
   const now = new Date()
   const affinity = await computeAffinity(now)
@@ -329,7 +574,7 @@ export async function buildEdition(dateKey: string) {
             outlet: c.outlet ?? null,
           })),
           clusterSize: (item.alsoCovered?.length ?? 0) + 1,
-          section: item.section ?? 'World',
+          section: migrateSection(item.section) ?? 'World',
           topic: item.topic ?? null,
           longTermImportance: item.longTermImportance,
           longTermRationale: item.longTermRationale ?? null,
@@ -344,13 +589,75 @@ export async function buildEdition(dateKey: string) {
       ]
     })
 
+  // Corrections watch, same-URL form: handled stories whose text
+  // was corrected since resurface once in Still to read. The
+  // pending flag clears at placement below, so it is once only.
+  const pendingCorrections = await EditionItem.find({
+    pendingCorrection: true,
+    placement: { $ne: 'clustered' },
+  }).lean()
+  const carryoverIds = new Set(carryoverStories.map((s) => s.id))
+  const correctionStories: Story[] = pendingCorrections
+    .filter((item) => !carryoverIds.has(String(item._id)))
+    .flatMap((item) => {
+    const feed = feedById.get(String(item.feed))
+    if (!feed) return []
+    const storyItem = toStoryItem(
+      item as EditionItemDoc,
+      feed as EditionFeedDoc
+    )
+    return [
+      {
+        id: storyItem.id,
+        item: storyItem,
+        alsoCovered: (item.alsoCovered ?? []).map((c) => ({
+          title: c.title,
+          url: c.url,
+          outlet: c.outlet ?? null,
+        })),
+        clusterSize: (item.alsoCovered?.length ?? 0) + 1,
+        section: migrateSection(item.section) ?? 'World',
+        topic: item.topic ?? null,
+        longTermImportance: item.longTermImportance,
+        longTermRationale: item.longTermRationale ?? null,
+        vitriol: item.vitriol,
+        weirdness: item.weirdness,
+        mustRead: Boolean(item.mustRead),
+        handled: false,
+        correction: true,
+        memberIds: item.memberIds?.length ? item.memberIds : [storyItem.id],
+        score: item.score ?? 0,
+        breakdown: item.breakdown ?? {},
+        reasons: ['corrected since you read it', ...(item.reasons ?? [])],
+      },
+    ]
+  })
+
+  // Prior coverage (last 7 days of placed, non-clustered stories)
+  // for developing-story matching and AI novelty scoring.
+  const weekAgo = new Date(now.getTime() - 7 * 86_400_000)
+  const priorDocs = await EditionItem.find({
+    editionDate: { $exists: true, $lt: dateKey, $gte: editionDateKey(weekAgo) },
+    placement: { $ne: 'clustered' },
+  })
+    .select('title topic editionDate readAt dismissedAt readLaterAt')
+    .lean()
+  const priorCoverage: PriorCoverage[] = priorDocs.map((d) => ({
+    topic: d.topic ?? null,
+    title: d.title,
+    editionDate: d.editionDate as string,
+  }))
+  const handledPrior = priorDocs
+    .filter((d) => isHandled(d))
+    .map((d) => ({ id: String(d._id), title: d.title }))
+
   // Deterministic dedupe + clustering first, then one AI pass
   // groups similar stories and assesses section / long-term
   // importance / topic. AI unconfigured or failed: deterministic
   // clusters and fallback scores publish the paper, and the
   // edition records grouping: 'basic' for the colophon.
   const deterministic = clusterItems(dedupeItems(storyItems))
-  const ai = await analyzeClusters(deterministic)
+  const ai = await analyzeClusters(deterministic, undefined, { priorCoverage })
   const clusters = applyAiGroups(deterministic, ai.groups)
   const freshStories: Story[] = clusters.map((cluster) => {
     const { item, alsoCovered, mustRead, memberIds, members } = cluster
@@ -364,6 +671,20 @@ export async function buildEdition(dateKey: string) {
         .filter((a): a is AiAssessment => a !== undefined),
       item.id
     )
+    const topic = cluster.topic ?? assessment?.topic ?? null
+    // Developing story: matched against prior editions' topics/
+    // headlines, labeled Update; novelty from AI, else title
+    // distance. Fresh correction items matching a handled story
+    // resurface in Still to read (once: they are placed today
+    // and never carried).
+    const prior = matchPriorCoverage({ topic, title: item.title }, priorCoverage)
+    const correctionMember = members.find(
+      (m) => pendingById.get(m.id)?.correction
+    )
+    const isCorrection = Boolean(
+      correctionMember &&
+        matchCorrectionTarget(correctionMember, handledPrior) != null
+    )
     return scoreStory(
       {
         id: item.id,
@@ -371,12 +692,28 @@ export async function buildEdition(dateKey: string) {
         alsoCovered,
         clusterSize: members.length,
         section:
-          assessment?.section ??
+          migrateSection(assessment?.section) ??
           assignSection(item, settings.learnedSections ?? {}),
-        topic: cluster.topic ?? assessment?.topic ?? null,
+        topic,
         longTermImportance: assessment?.longTermImportance ?? undefined,
         longTermRationale: assessment?.rationale ?? null,
         vitriol: assessment?.vitriol ?? undefined,
+        weirdness: assessment?.weirdness ?? undefined,
+        disagreement:
+          cluster.disagreement ??
+          fallbackDisagreement(
+            members.map((m) => ({
+              title: m.title,
+              outlet: m.outlet,
+              feedTitle: m.feedTitle,
+            }))
+          ),
+        updateOfDate: prior?.editionDate ?? null,
+        updateTopic: prior?.topic ?? null,
+        novelty: prior
+          ? (assessment?.novelty ?? fallbackNovelty(item.title, prior.title))
+          : undefined,
+        correction: isCorrection,
         mustRead,
         handled: false,
         memberIds,
@@ -390,26 +727,14 @@ export async function buildEdition(dateKey: string) {
             settings.vitriolWeight ?? settings.weights?.vitriol ?? 1,
         } as never,
         affinity,
+        followedTopics: activeFollowedTopics(
+          settings.followedTopics,
+          now
+        ),
       }
     )
   })
-  // Feedback targets snapshot per fresh story (lead full, cluster
-  // members half), stored at placement below.
-  const targetsByStory = new Map(
-    clusters.map((cluster) => {
-      const story = freshStories.find((s) => s.id === cluster.item.id)
-      return [
-        cluster.item.id,
-        feedbackTargets({
-          item: cluster.item,
-          members: cluster.members,
-          section: story?.section ?? 'World',
-          topic: story?.topic ?? null,
-        }),
-      ] as const
-    })
-  )
-  const stories = [...carryoverStories, ...freshStories]
+  const stories = [...carryoverStories, ...correctionStories, ...freshStories]
 
   const yesterday = await Edition.findOne({ date: { $lt: dateKey } })
     .sort({ date: -1 })
@@ -418,7 +743,43 @@ export async function buildEdition(dateKey: string) {
     perSectionCap: settings.perSectionCap ?? DEFAULT_PER_SECTION_CAP,
     sectionOrder,
     yesterdayLeadSection: yesterday?.leadSection ?? null,
+    weirdCap: settings.weirdCap ?? DEFAULT_WEIRD_CAP,
+    weirdThreshold: settings.weirdThreshold ?? WEIRD_THRESHOLD,
   })
+  // Feedback targets snapshot per fresh story, from the placed
+  // story (a Weird placement teaches the Weird section), lead
+  // full and cluster members half.
+  const placedById = new Map<string, Story>()
+  for (const s of [
+    ...layout.stillToRead,
+    ...(layout.frontLead ? [layout.frontLead] : []),
+    ...layout.frontSecondary,
+    ...layout.frontBriefs,
+    ...layout.sections.flatMap((sec) => [
+      ...(sec.lead ? [sec.lead] : []),
+      ...sec.stories,
+    ]),
+    ...layout.alsoInFeeds,
+  ]) {
+    placedById.set(s.id, s)
+  }
+  const membersByStory = new Map(
+    clusters.map((c) => [c.item.id, c.members] as const)
+  )
+  const targetsByStory = new Map(
+    freshStories.map((story) => {
+      const placed = placedById.get(story.id) ?? story
+      return [
+        story.id,
+        feedbackTargets({
+          item: placed.item,
+          members: membersByStory.get(story.id),
+          section: placed.section,
+          topic: placed.topic ?? null,
+        }),
+      ] as const
+    })
+  )
 
   const placement = new Map<string, string>()
   for (const s of layout.stillToRead) placement.set(s.id, 'still-to-read')
@@ -437,16 +798,24 @@ export async function buildEdition(dateKey: string) {
   // editionDate/placement — the archive stands as published; only
   // the must-read snapshot flag is backfilled if newly inherited.
   for (const story of freshStories) {
+    const placed = placedById.get(story.id) ?? story
     await EditionItem.updateOne(
       { _id: story.id },
       {
         editionDate: dateKey,
         mustRead: story.mustRead,
-        section: story.section,
+        section: placed.section,
         topic: story.topic ?? undefined,
         longTermImportance: story.longTermImportance,
         longTermRationale: story.longTermRationale ?? undefined,
         vitriol: story.vitriol,
+        weirdness: story.weirdness,
+        disagreement: story.disagreement ?? undefined,
+        updateOfDate: story.updateOfDate ?? undefined,
+        updateTopic: story.updateTopic ?? undefined,
+        novelty: story.novelty,
+        followedTopic: story.followedTopic ?? undefined,
+        correction: Boolean(story.correction),
         memberIds: story.memberIds,
         feedbackTargets: targetsByStory.get(story.id) ?? [],
         score: story.score,
@@ -465,9 +834,10 @@ export async function buildEdition(dateKey: string) {
         {
           editionDate: dateKey,
           mustRead: story.mustRead,
-          section: story.section,
+          section: placed.section,
           topic: story.topic ?? undefined,
           vitriol: story.vitriol,
+          weirdness: story.weirdness,
           placement: 'clustered',
         }
       )
@@ -479,9 +849,25 @@ export async function buildEdition(dateKey: string) {
       { mustRead: true }
     )
   }
+  // Correction resurfaces are once-only: clear the pending flag
+  // as they are frozen into this edition's Still to read.
+  for (const story of correctionStories) {
+    await EditionItem.updateOne(
+      { _id: story.id },
+      {
+        pendingCorrection: false,
+        correction: true,
+        correctionSurfacedAt: now,
+      }
+    )
+  }
 
+  const weather = await fetchWeather(settings, dateKey)
   const number = (await Edition.countDocuments()) + 1
   return Edition.create({
+    // weather/thinDay added after schema freeze; cast below
+    ...(weather ? { weather } : {}),
+    thinDay: layout.thinDay,
     date: dateKey,
     number,
     fetchedAt: now,
@@ -491,7 +877,7 @@ export async function buildEdition(dateKey: string) {
     failures: [],
     grouping: ai.aiUsed ? 'ai' : 'basic',
     leadSection: layout.frontLead?.section,
-  }).then((doc) => doc.toObject())
+  } as never).then((doc) => (doc as { toObject: () => Record<string, unknown> }).toObject())
 }
 
 /** Fetch every enabled feed, then publish. Feed failures land on
@@ -506,7 +892,11 @@ export async function buildEdition(dateKey: string) {
  *  feeds are only fetched on publish days (or manual fetch), so
  *  short-retention feeds can lose skipped-day items. */
 export async function runDailyFetch(dateKey = editionDateKey(new Date())) {
-  const feeds = await EditionFeed.find({ enabled: true })
+  // Intake pseudo-feeds are never fetched; their items arrive by
+  // POST and wait pending like everyone else.
+  const feeds = (await EditionFeed.find({ enabled: true })).filter(
+    (f) => !isIntakeFeed(f)
+  )
   const failures: Array<{ feedTitle: string; xmlUrl: string; error: string }> = []
   for (const feed of feeds) {
     try {
@@ -585,13 +975,12 @@ export async function ensureArticle(
   item: EditionItemDoc,
   state: 'unread' | 'none'
 ) {
-  const { article } = await saveArticle({
-    url: item.canonicalUrl,
-    title: item.title,
-    text: item.markdown || item.summary,
-    publishedAt: item.publishedAt?.toISOString(),
-    state,
-  })
+  // Stored full text (intake-provided or feed-extracted) is
+  // passed as supplied text: saveArticle uses it verbatim and
+  // never refetches the URL. See saveArticleBodyForItem.
+  const { article } = await saveArticle(
+    saveArticleBodyForItem(item, state)
+  )
   const articleId = String((article as { _id: unknown })._id)
   const workId = String(
     (article as { work: unknown }).work &&
@@ -729,4 +1118,91 @@ export async function deleteHighlight(
     { $inc: { highlightCount: -1 } }
   )
   return { deleted: true, highlightId, note: highlight.note, noteDeleted }
+}
+
+// --- regenerate (CLI only; no UI button) ------------------------------
+// Rebuild one date's edition from scratch, bypassing the weekday
+// gate. Items placed that day are unplaced and re-ranked; what
+// was done with them (read/dismissed/read-later, thumbs feedback)
+// lives on the items and is preserved, so handled stories stay
+// handled and thumbs still shape affinity. There is deliberately
+// no regenerate/fetch-now button in the UI; this is reached from
+// the server CLI (edition.cli.ts) or the API-only POST /fetch.
+
+export async function regenerateEdition(
+  dateKey: string,
+  opts: { fetchFeeds?: boolean } = {}
+) {
+  await EditionItem.updateMany(
+    { editionDate: dateKey },
+    {
+      $unset: {
+        editionDate: 1,
+        placement: 1,
+        section: 1,
+        topic: 1,
+        score: 1,
+        breakdown: 1,
+        reasons: 1,
+        alsoCovered: 1,
+        memberIds: 1,
+        feedbackTargets: 1,
+        disagreement: 1,
+        updateOfDate: 1,
+        updateTopic: 1,
+        novelty: 1,
+        followedTopic: 1,
+      },
+      $set: {
+        // Correction flag returns to candidate state; a
+        // correction already surfaced (correctionSurfacedAt)
+        // does not resurface again on regenerate.
+        correction: false,
+      },
+    }
+  )
+  await Edition.deleteOne({ date: dateKey })
+  if (opts.fetchFeeds === false) {
+    const edition = await buildEdition(dateKey)
+    return { edition, failures: [] }
+  }
+  return runDailyFetch(dateKey)
+}
+
+// --- Sunday long read ---------------------------------------------------
+// One labeled pick on Sunday, frozen in settings for that date.
+// No Sunday edition, no fetch; the weekday rule is unchanged.
+
+export async function sundayLongRead(dateKey: string) {
+  if (!isSunday(dateKey)) return null
+  const settings = await getSettings()
+  const frozen = settings.sundayLongRead
+  if (frozen?.date === dateKey && frozen.itemId) {
+    const doc = await EditionItem.findById(frozen.itemId).lean()
+    if (doc) return doc
+  }
+  const weekAgo = new Date(
+    new Date(dateKey + 'T12:00:00').getTime() - 7 * 86_400_000
+  )
+  const candidates = await EditionItem.find({
+    editionDate: {
+      $gte: editionDateKey(weekAgo),
+      $lt: dateKey,
+    },
+    placement: { $ne: 'clustered' },
+  }).lean()
+  const pick = selectSundayLongRead(
+    candidates.map((c) => ({
+      ...c,
+      id: String(c._id),
+      section: c.section ?? null,
+      editionDate: c.editionDate ?? null,
+      handled: isHandled(c),
+    })),
+    dateKey
+  )
+  if (!pick) return null
+  settings.sundayLongRead = { date: dateKey, itemId: pick.id }
+  await settings.save()
+  return candidates.find((c) => String(c._id) === pick.id) ?? null
 }

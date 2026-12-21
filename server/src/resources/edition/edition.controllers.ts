@@ -7,6 +7,7 @@ import {
   type EditionItemDoc,
 } from './edition.model.js'
 import {
+  activeFollowedTopics,
   affinitySums,
   ageLabel,
   buildOpml,
@@ -14,16 +15,26 @@ import {
   dekFrom,
   editionDateKey,
   federalHolidayOn,
+  followExpiry,
   isHandled,
+  isIntakeFeed,
   isPublishDay,
   isSection,
+  migrateSection,
   nextPublishDay,
+  normalizeSectionOrder,
   resolvePublishSchedule,
   parseOpml,
+  sourceHealth,
+  validLatLon,
+  validateIntakePayload,
+  whyThisRank,
   SECTIONS,
   DEFAULT_PER_SECTION_CAP,
   DEFAULT_SECTION_ORDER,
   DEFAULT_WEIGHTS,
+  DEFAULT_WEIRD_CAP,
+  WEIRD_THRESHOLD,
 } from './edition.pure.js'
 import {
   affinityEvents,
@@ -31,9 +42,11 @@ import {
   deleteHighlight,
   getItemOr404,
   getSettings,
+  ingestIntake,
   readStory,
   runDailyFetch,
   sendToReadLater,
+  sundayLongRead,
   undoReadLater,
 } from './edition.service.js'
 import { httpError } from '../article/article.controllers.js'
@@ -51,7 +64,9 @@ import { pickAllowed } from '../../utils/pickAllowed.js'
 //   POST   /story/:id/section     reassign (learns the lean)
 //   POST   /feedback/reset        clear all thumbs feedback
 //   GET/POST/PUT/DELETE /feeds[/:id], POST /feeds/opml, GET /feeds.opml
-//   GET/PUT /settings, POST /fetch (manual, settings only)
+//   POST   /intake                scheduled-job candidates (single/batch)
+//   POST   /topics/follow|unfollow  pin a topic ~1 week
+//   GET/PUT /settings, POST /fetch (API-only; no UI button by design)
 
 function serializeStory(
   item: EditionItemDoc,
@@ -64,17 +79,20 @@ function serializeStory(
   return {
     ...rest,
     dek: dekFrom(item.summary, item.markdown),
+    section: migrateSection(item.section) ?? item.section,
     vitriol: item.vitriol ?? null,
-    // Why this story ranks where it does: both scores, the AI
-    // rationale (covers both), the plain reasons, and the points
-    // breakdown (vitriol is the negative entry).
-    why: {
-      longTermImportance: item.longTermImportance ?? null,
-      vitriol: item.vitriol ?? null,
-      rationale: item.longTermRationale ?? null,
-      reasons: item.reasons ?? [],
-      breakdown: item.breakdown ?? {},
-    },
+    weirdness: item.weirdness ?? null,
+    disagreement: item.disagreement ?? null,
+    isUpdate: Boolean(item.updateOfDate),
+    updateOfDate: item.updateOfDate ?? null,
+    novelty: item.novelty ?? null,
+    followedTopic: item.followedTopic ?? null,
+    correction: Boolean(item.correction),
+    sourceKind: item.sourceKind ?? 'rss',
+    // Why this rank, complete: importance, vitriol, weirdness,
+    // affinity, novelty, every blend part, rationale, reasons.
+    // Quiet, on demand in the UI.
+    why: whyThisRank(item),
     lookedAt: Boolean(item.readAt || item.dismissedAt),
     handled: isHandled(item),
     mustRead: Boolean(item.mustRead),
@@ -110,11 +128,8 @@ async function editionPayload(dateKey: string) {
   const byPlacement = (placement: string) =>
     stories.filter((s) => s.placement === placement)
   const settings = await getSettings()
-  const order = [
-    ...(settings.sectionOrder ?? []).filter(isSection),
-    ...SECTIONS.filter((sec) => !(settings.sectionOrder ?? []).includes(sec)),
-  ]
-  const sections = [...new Set(order)]
+  const order = normalizeSectionOrder(settings.sectionOrder)
+  const sections = order
     .map((section) => ({
       section,
       lead: byPlacement(`section-lead:${section}`)[0] ?? null,
@@ -124,15 +139,24 @@ async function editionPayload(dateKey: string) {
   const ephemeral = stories.filter(
     (s) => s.placement !== 'also' && s.placement !== 'still-to-read'
   )
+  const sunday = await sundayLongRead(dateKey)
   return {
     edition,
+    // Weather frozen at publish; absent when unset/failed.
+    weather: edition.weather ?? null,
+    thinDay: Boolean(edition.thinDay),
+    sundayLongRead: sunday
+      ? serializeStory(sunday as EditionItemDoc, false, dateKey)
+      : null,
     stillToRead,
     stillToReadCount: stillToRead.filter((s) => !s.handled).length,
     frontLead: byPlacement('front-lead')[0] ?? null,
     frontSecondary: byPlacement('front-secondary'),
     frontBriefs: byPlacement('front-brief'),
     sections,
+    // Always present and checkable, thin day or not.
     alsoInFeeds: byPlacement('also'),
+    alsoInFeedsCount: byPlacement('also').length,
     lookedAt: ephemeral.filter((s) => s.lookedAt).length,
     total: ephemeral.length,
   }
@@ -179,8 +203,12 @@ export const reqToday = async () => {
   // Publish day before the fetch (or no feeds/edition yet): say
   // so plainly, with the most recent edition date so the page
   // can link it. No fetch clock time: dates only in the UI.
+  const sunday = await sundayLongRead(today)
   return {
     edition: null,
+    sundayLongRead: sunday
+      ? serializeStory(sunday as EditionItemDoc, false, today)
+      : null,
     today,
     isPublishDay: publishToday,
     nextEditionDate,
@@ -193,7 +221,7 @@ export const reqToday = async () => {
 export const reqArchive = async () => {
   const editions = await Edition.find()
     .sort({ date: -1 })
-    .select('date number storyCount feedCount stillToReadIds')
+    .select('date number storyCount feedCount stillToReadIds weather thinDay')
     .lean()
   return { editions }
 }
@@ -372,8 +400,7 @@ async function feedbackSummary() {
 
 export const reqReassignSection = async (req: Request) => {
   const item = await getItemOr404(req.params.id)
-  const section =
-    typeof req.body?.section === 'string' ? req.body.section : ''
+  const section = migrateSection(req.body?.section) ?? ''
   if (!isSection(section)) throw httpError(400, 'Unknown section')
   const settings = await getSettings()
   await EditionItem.updateOne({ _id: item._id }, { section })
@@ -390,7 +417,83 @@ export const reqReassignSection = async (req: Request) => {
 
 export const reqListFeeds = async () => {
   const feeds = await EditionFeed.find().sort({ folder: 1, title: 1 }).lean()
-  return { feeds }
+  // Source health over the last 30 days of placed items.
+  const since = editionDateKey(
+    new Date(Date.now() - 30 * 86_400_000)
+  )
+  const placed = await EditionItem.find({
+    editionDate: { $gte: since },
+  })
+    .select('feed placement')
+    .lean()
+  const health = sourceHealth(
+    feeds.map((f) => ({
+      id: String(f._id),
+      lastFetchedAt: f.lastFetchedAt ?? null,
+      lastIntakeAt: f.lastIntakeAt ?? null,
+      lastError: f.lastError ?? null,
+    })),
+    placed.map((i) => ({
+      feedId: String(i.feed),
+      placement: i.placement ?? null,
+    }))
+  )
+  return {
+    feeds: feeds.map((f) => ({
+      ...f,
+      type: isIntakeFeed(f) ? 'intake' : 'rss',
+      health: health[String(f._id)],
+    })),
+  }
+}
+
+// Intake: scheduled-job candidates. Same auth as every edition
+// endpoint (requireXhr + signed-in session in server.ts). Single
+// item, array, or {items:[...]}; per-item errors reported, valid
+// items ingest; re-posts idempotent by canonical URL.
+export const reqIntake = async (req: Request) => {
+  const { items, errors } = validateIntakePayload(req.body)
+  if (!items.length && errors.length) {
+    throw httpError(400, errors[0].error)
+  }
+  const results = await ingestIntake(items)
+  return {
+    accepted: results.filter((r) => !r.existed).length,
+    existed: results.filter((r) => r.existed).length,
+    items: results,
+    errors,
+  }
+}
+
+// Follow a topic for about a week (auto-expires; capped jump).
+export const reqFollowTopic = async (req: Request) => {
+  const topic =
+    typeof req.body?.topic === 'string' ? req.body.topic.trim() : ''
+  if (!topic) throw httpError(400, 'topic is required')
+  const settings = await getSettings()
+  const now = new Date()
+  const days = Number(req.body?.days)
+  const followed = activeFollowedTopics(settings.followedTopics, now)
+    .filter((t) => t.topic.toLowerCase() !== topic.toLowerCase())
+  followed.push({
+    topic: topic.slice(0, 80),
+    expiresAt: followExpiry(now, Number.isFinite(days) ? days : undefined),
+  })
+  settings.followedTopics = followed
+  await settings.save()
+  return { followedTopics: followed }
+}
+
+export const reqUnfollowTopic = async (req: Request) => {
+  const topic =
+    typeof req.body?.topic === 'string' ? req.body.topic.trim() : ''
+  const settings = await getSettings()
+  settings.followedTopics = activeFollowedTopics(
+    settings.followedTopics,
+    new Date()
+  ).filter((t) => t.topic.toLowerCase() !== topic.toLowerCase())
+  await settings.save()
+  return { followedTopics: settings.followedTopics }
 }
 
 function feedFields(body: Record<string, unknown>, partial: boolean) {
@@ -439,15 +542,27 @@ export const reqCreateFeed = async (req: Request) => {
     xmlUrl: fields.xmlUrl as string,
   }).lean()
   if (existing) return { feed: existing, existed: true }
-  const feed = await EditionFeed.create(fields)
+  const feed = await EditionFeed.create({ ...fields, type: 'rss' })
   return { feed: feed.toObject(), existed: false }
 }
 
 export const reqUpdateFeed = async (req: Request) => {
   if (!isValidObjectId(req.params.id)) throw httpError(404, 'Feed not found')
   const before = await EditionFeed.findById(req.params.id)
-    .select('mustRead')
+    .select('mustRead type xmlUrl')
     .lean()
+  if (
+    before &&
+    isIntakeFeed(before) &&
+    (req.body?.xmlUrl !== undefined ||
+      req.body?.title !== undefined ||
+      req.body?.folder !== undefined)
+  ) {
+    // Renaming would split the source: future posts under the
+    // original name would mint a second pseudo-feed. Weight,
+    // must-read, and enabled stay editable.
+    throw httpError(400, 'Intake sources: only weight, must-read, and enabled can change')
+  }
   const body = pickAllowed(req.body, [
     'xmlUrl',
     'title',
@@ -503,6 +618,7 @@ export const reqImportOpml = async (req: Request) => {
     // OPML carries no must-read flag: imports default ephemeral,
     // no guessing from folder names.
     await EditionFeed.create({
+      type: 'rss',
       title: f.title,
       xmlUrl: f.xmlUrl,
       htmlUrl: f.htmlUrl ?? undefined,
@@ -515,7 +631,8 @@ export const reqImportOpml = async (req: Request) => {
 }
 
 export const reqExportOpml = async (_req: Request, res: Response) => {
-  const feeds = await EditionFeed.find().sort({ folder: 1, title: 1 }).lean()
+  const feeds = (await EditionFeed.find().sort({ folder: 1, title: 1 }).lean())
+    .filter((f) => !isIntakeFeed(f))
   res
     .status(200)
     .type('text/x-opml')
@@ -543,9 +660,7 @@ export const reqGetSettings = async () => {
     perSectionCap: settings.perSectionCap ?? DEFAULT_PER_SECTION_CAP,
     vitriolWeight,
     sections: [...SECTIONS],
-    sectionOrder: settings.sectionOrder?.length
-      ? settings.sectionOrder
-      : DEFAULT_SECTION_ORDER,
+    sectionOrder: normalizeSectionOrder(settings.sectionOrder),
     // Defaults merged in so every tunable weight (vitriol
     // included) is visible; vitriol mirrors vitriolWeight.
     weights: {
@@ -553,6 +668,15 @@ export const reqGetSettings = async () => {
       ...(settings.weights ?? {}),
       vitriol: vitriolWeight,
     },
+    weatherLat: settings.weatherLat ?? null,
+    weatherLon: settings.weatherLon ?? null,
+    weatherPlace: settings.weatherPlace ?? '',
+    weirdCap: settings.weirdCap ?? DEFAULT_WEIRD_CAP,
+    weirdThreshold: settings.weirdThreshold ?? WEIRD_THRESHOLD,
+    followedTopics: activeFollowedTopics(
+      settings.followedTopics,
+      new Date()
+    ),
     feedbackSummary: await feedbackSummary(),
   }
 }
@@ -566,6 +690,11 @@ export const reqUpdateSettings = async (req: Request) => {
     'vitriolWeight',
     'sectionOrder',
     'weights',
+    'weatherLat',
+    'weatherLon',
+    'weatherPlace',
+    'weirdCap',
+    'weirdThreshold',
   ])
   const settings = await getSettings()
   if (body.fetchTime !== undefined) {
@@ -617,12 +746,54 @@ export const reqUpdateSettings = async (req: Request) => {
   if (body.sectionOrder !== undefined) {
     if (
       !Array.isArray(body.sectionOrder) ||
-      body.sectionOrder.some((t) => !isSection(t)) ||
-      new Set(body.sectionOrder).size !== body.sectionOrder.length
+      body.sectionOrder.some((t) => !migrateSection(t))
     ) {
-      throw httpError(400, 'sectionOrder must list known sections once each')
+      throw httpError(400, 'sectionOrder must list known sections')
     }
-    settings.sectionOrder = body.sectionOrder as string[]
+    // Legacy names migrate; Weird is forced last.
+    settings.sectionOrder = normalizeSectionOrder(
+      body.sectionOrder as string[]
+    )
+  }
+  if (
+    body.weatherLat !== undefined ||
+    body.weatherLon !== undefined ||
+    body.weatherPlace !== undefined
+  ) {
+    const lat = body.weatherLat !== undefined ? body.weatherLat : settings.weatherLat
+    const lon = body.weatherLon !== undefined ? body.weatherLon : settings.weatherLon
+    if ((lat == null) !== (lon == null)) {
+      throw httpError(400, 'weatherLat and weatherLon go together')
+    }
+    if (lat != null && !validLatLon(lat, lon)) {
+      throw httpError(400, 'weatherLat/weatherLon out of range')
+    }
+    settings.weatherLat = lat == null ? undefined : Number(lat)
+    settings.weatherLon = lon == null ? undefined : Number(lon)
+    if (body.weatherPlace !== undefined) {
+      settings.weatherPlace =
+        typeof body.weatherPlace === 'string' && body.weatherPlace.trim()
+          ? body.weatherPlace.trim().slice(0, 120)
+          : undefined
+    }
+  }
+  if (body.weirdCap !== undefined) {
+    const weirdCap = Number(body.weirdCap)
+    if (!Number.isInteger(weirdCap) || weirdCap < 0 || weirdCap > 20) {
+      throw httpError(400, 'weirdCap must be 0..20')
+    }
+    settings.weirdCap = weirdCap
+  }
+  if (body.weirdThreshold !== undefined) {
+    const weirdThreshold = Number(body.weirdThreshold)
+    if (
+      !Number.isFinite(weirdThreshold) ||
+      weirdThreshold < 0 ||
+      weirdThreshold > 100
+    ) {
+      throw httpError(400, 'weirdThreshold must be 0..100')
+    }
+    settings.weirdThreshold = weirdThreshold
   }
   if (body.weights !== undefined) {
     if (!body.weights || typeof body.weights !== 'object') {
@@ -645,7 +816,9 @@ export const reqUpdateSettings = async (req: Request) => {
   return reqGetSettings()
 }
 
-// Manual fetch: works any day, publish schedule or not.
+// Manual fetch, API-only: works any day, publish schedule or
+// not. No UI button by design (John, 2026-12-21); regenerate is
+// the server CLI.
 export const reqFetchNow = async () => {
   const { edition, failures } = await runDailyFetch()
   return { edition, failures }

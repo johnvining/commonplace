@@ -328,8 +328,17 @@ async function extractFromBody(
     const markdown = cleanTickerWidgets(body.text.trim())
     return {
       title: typeof body.title === 'string' ? body.title.trim() || null : null,
-      byline: null,
-      siteName: new URL(normalized).hostname,
+      // Supplied-text saves (edition Read/Read Later) may carry
+      // the byline/outlet they already know; stored full text is
+      // used verbatim and the URL is never refetched.
+      byline:
+        typeof body.author === 'string' && body.author.trim()
+          ? body.author.trim()
+          : null,
+      siteName:
+        typeof body.outlet === 'string' && body.outlet.trim()
+          ? body.outlet.trim()
+          : new URL(normalized).hostname,
       excerpt: null,
       markdown,
       wordCount: countWords(markdownToPlainText(markdown).text),

@@ -32,6 +32,29 @@ import {
   titleSimilarity,
   validateAiAssessments,
   validateAiGroups,
+  activeFollowedTopics,
+  fallbackDisagreement,
+  fallbackNovelty,
+  fallbackWeirdness,
+  followExpiry,
+  intakeFeedKey,
+  isCorrectionText,
+  isIntakeFeed,
+  isSunday,
+  matchCorrectionTarget,
+  matchPriorCoverage,
+  migrateSection,
+  normalizeSectionOrder,
+  parseEditionCliArgs,
+  parseGeocode,
+  parseOpenMeteoDaily,
+  saveArticleBodyForItem,
+  selectSundayLongRead,
+  sourceHealth,
+  validateIntakePayload,
+  validLatLon,
+  weatherLabel,
+  whyThisRank,
   SECTIONS,
 } from '../src/resources/edition/edition.pure.js'
 import { storyMailto } from '../../site/editionMailto.js'
@@ -171,14 +194,14 @@ describe('dedupe + cluster', () => {
 
 describe('assignSection', () => {
   it('feed folder prior wins, aliases included', () => {
-    expect(assignSection(item({ folder: 'science' }))).toBe('Science')
+    expect(assignSection(item({ folder: 'science' }))).toBe('Technology')
     expect(assignSection(item({ folder: 'pol' }))).toBe('Politics')
     expect(assignSection(item({ folder: 'tech' }))).toBe('Technology')
   })
   it('learned lean next', () => {
     expect(
       assignSection(item({ feedId: 'f9' }), { 'feed:f9': 'Sports' })
-    ).toBe('Sports')
+    ).toBe('Arts and Culture')
   })
   it('keywords after that, fixed taxonomy only', () => {
     expect(
@@ -227,6 +250,8 @@ describe('scoreStory', () => {
       'affinity',
       'freshness',
       'vitriol',
+      'novelty',
+      'follow',
     ])
   })
   it('affinity moves score both ways', () => {
@@ -252,12 +277,12 @@ describe('layoutEdition', () => {
     ...over,
   })
   it('keeps top 10 per section by default, demotes remainder, no story twice', () => {
-    // 25 World + 25 Science: 10 kept from each, 30 also-in-feeds.
+    // 25 World + 25 Technology: 10 kept from each, 30 also-in-feeds.
     const stories = Array.from({ length: 50 }, (_, i) =>
-      story('s' + i, i % 2 ? 'World' : 'Science', 50 - i)
+      story('s' + i, i % 2 ? 'World' : 'Technology', 50 - i)
     )
     const layout = layoutEdition(stories, {
-      sectionOrder: ['World', 'Science'],
+      sectionOrder: ['World', 'Technology'],
     })
     expect(layout.total).toBe(20)
     expect(layout.alsoInFeeds).toHaveLength(30)
@@ -302,8 +327,8 @@ describe('layoutEdition', () => {
   })
   it('rotates lead section when runner-up is close', () => {
     const layout = layoutEdition(
-      [story('a', 'World', 10), story('b', 'Science', 9)],
-      { sectionOrder: ['World', 'Science'], yesterdayLeadSection: 'World' }
+      [story('a', 'World', 10), story('b', 'Technology', 9)],
+      { sectionOrder: ['World', 'Technology'], yesterdayLeadSection: 'World' }
     )
     expect(layout.frontLead.id).toBe('b')
   })
@@ -460,8 +485,8 @@ describe('AI grouping validation (mocked replies, no live calls)', () => {
       valid
     )
     expect(groups).toEqual([
-      { ids: ['a', 'b'], topic: 'harbor strike' },
-      { ids: ['e', 'f'], topic: null },
+      { ids: ['a', 'b'], topic: 'harbor strike', disagreement: null },
+      { ids: ['e', 'f'], topic: null, disagreement: null },
     ])
   })
   it('caps group size', () => {
@@ -487,7 +512,7 @@ describe('AI grouping validation (mocked replies, no live calls)', () => {
     )
     expect(out.size).toBe(2)
     expect(out.get('a').longTermImportance).toBe(100)
-    expect(out.get('a').section).toBe('Sports')
+    expect(out.get('a').section).toBe('Arts and Culture')
     expect(out.get('b').section).toBeNull()
     expect(out.get('b').longTermImportance).toBe(0)
     // Vitriol clamps like long-term; a non-number is absent (null),
@@ -501,7 +526,7 @@ describe('AI grouping validation (mocked replies, no live calls)', () => {
       item({ id: 'b', feedId: 'f2', wordCount: 900, mustRead: true, title: 'Ferry workers walk out', canonicalUrl: 'https://other.example/ferry' }),
       item({ id: 'c', feedId: 'f3', title: 'Orchard harvest report', canonicalUrl: 'https://third.example/orchard' }),
     ])
-    const merged = applyAiGroups(clusters, [{ ids: ['a', 'b'], topic: 'harbor strike' }])
+    const merged = applyAiGroups(clusters, [{ ids: ['a', 'b'], topic: 'harbor strike', disagreement: null }])
     expect(merged).toHaveLength(2)
     const big = merged.find((c) => c.topic === 'harbor strike')
     expect(big.item.id).toBe('b')
@@ -548,12 +573,12 @@ describe('long-term importance ranking', () => {
     const result = fallbackLongTermImportance({
       item: item({ title: 'Home team beat visitors 3-1, recap', wordCount: 400 }),
       clusterSize: 1,
-      section: 'Sports',
+      section: 'Arts and Culture',
     })
     const title = fallbackLongTermImportance({
       item: item({ title: 'Championship record falls in final', wordCount: 400 }),
       clusterSize: 1,
-      section: 'Sports',
+      section: 'Arts and Culture',
     })
     expect(result).toBeLessThan(25)
     expect(title).toBeGreaterThan(result + 30)
@@ -583,7 +608,7 @@ describe('long-term importance ranking', () => {
     const order = layout.sections.map((s) => s.section)
     // Sections present appear in fixed newspaper order.
     expect(order).toEqual(SECTIONS.filter((sec) => order.includes(sec)))
-    expect(order.indexOf('Politics')).toBeLessThan(order.indexOf('Sports'))
+    expect(order.at(-1)).toBe('Weird')
   })
 })
 
@@ -868,5 +893,325 @@ describe('publish days: weekdays, non-holiday', () => {
       '2026-12-26'
     )
     expect(nextPublishDay('2026-12-21', { publishDays: [] })).toBeNull()
+  })
+})
+
+describe('sections final order + migration (F)', () => {
+  it('order is Technology..Essays, Weird last; no Science/Culture/Sports', () => {
+    expect(SECTIONS).toEqual([
+      'Technology', 'Business', 'Politics', 'World', 'Local',
+      'Arts and Culture', 'Essays', 'Weird',
+    ])
+  })
+  it('legacy names migrate', () => {
+    expect(migrateSection('Science')).toBe('Technology')
+    expect(migrateSection('culture')).toBe('Arts and Culture')
+    expect(migrateSection('Sports')).toBe('Arts and Culture')
+    expect(migrateSection('nope')).toBeNull()
+    expect(normalizeSectionOrder(['Science', 'Sports', 'Weird', 'Politics']))
+      .toEqual(['Technology', 'Arts and Culture', 'Politics', 'Business', 'World', 'Local', 'Essays', 'Weird'])
+  })
+  it('science keywords land in Technology, sports in Arts and Culture', () => {
+    expect(assignSection(item({ title: 'Telescope study of a distant species', summary: 'research' }))).toBe('Technology')
+    expect(assignSection(item({ title: 'League championship game', summary: 'coach tournament' }))).toBe('Arts and Culture')
+  })
+})
+
+describe('intake validation (A)', () => {
+  const good = {
+    title: 'Harbor plan approved',
+    url: 'https://example.com/harbor?utm_source=x',
+    source: 'Example Wire',
+    author: 'Jane Doe',
+    summary: 'One line.',
+    fullText: 'Full text here.',
+    mustRead: true,
+    sectionHint: 'Science',
+  }
+  it('single item, canonicalized, hint migrated', () => {
+    const { items, errors } = validateIntakePayload(good)
+    expect(errors).toEqual([])
+    expect(items).toHaveLength(1)
+    expect(items[0].canonicalUrl).toBe('https://example.com/harbor')
+    expect(items[0].sectionHint).toBe('Technology')
+    expect(items[0].mustRead).toBe(true)
+    expect(items[0].fullText).toBe('Full text here.')
+  })
+  it('batch reports bad items, keeps good ones', () => {
+    const { items, errors } = validateIntakePayload({
+      items: [good, { title: 'No url', source: 'X' }, { ...good, url: 'https://example.com/other', sectionHint: 'Nope' }],
+    })
+    expect(items).toHaveLength(1)
+    expect(errors).toHaveLength(2)
+  })
+  it('dedupe: intake copy and feed copy of same URL merge, must-read inherits', () => {
+    const feedCopy = item({ id: 'feed1item', feedId: 'rss1', canonicalUrl: 'https://example.com/harbor', url: 'https://example.com/harbor', wordCount: 100 })
+    const intakeCopy = item({
+      id: 'intake1item', feedId: 'intake1', feedTitle: 'Example Wire',
+      canonicalUrl: 'https://example.com/harbor', url: 'https://example.com/harbor',
+      wordCount: 900, mustRead: true, sourceKind: 'intake',
+    })
+    const deduped = dedupeItems([feedCopy, intakeCopy])
+    expect(deduped).toHaveLength(1)
+    expect(deduped[0].wordCount).toBe(900)
+    expect(deduped[0].mustRead).toBe(true)
+    expect(deduped[0].memberIds.sort()).toEqual(['feed1item', 'intake1item'])
+  })
+  it('pseudo-feed key is stable and distinct', () => {
+    expect(intakeFeedKey('Example Wire!')).toBe('intake://example-wire')
+    expect(isIntakeFeed({ type: 'intake', xmlUrl: 'intake://x' })).toBe(true)
+    expect(isIntakeFeed({ type: 'rss', xmlUrl: 'https://example.com/feed' })).toBe(false)
+  })
+  it('must-read intake story carries in Still to read until handled', () => {
+    const story = {
+      id: 'i1', item: item({ id: 'i1', sourceKind: 'intake' }), alsoCovered: [],
+      clusterSize: 1, section: 'World', mustRead: true, handled: false,
+      memberIds: ['i1'], score: 1, breakdown: {}, reasons: [],
+    }
+    expect(selectStillToRead([story]).map((x) => x.id)).toEqual(['i1'])
+    expect(selectStillToRead([{ ...story, handled: true }])).toEqual([])
+  })
+})
+
+describe('stored full text (B)', () => {
+  it('save body carries stored text verbatim, no refetch shape', () => {
+    const body = saveArticleBodyForItem(
+      {
+        canonicalUrl: 'https://example.com/a', title: 'A',
+        markdown: 'Stored full text.', summary: 'Short.',
+        author: 'Jane Doe', outlet: 'Example Wire',
+        publishedAt: new Date('2026-12-20T00:00:00Z'),
+      },
+      'unread'
+    )
+    expect(body.text).toBe('Stored full text.')
+    expect(body.author).toBe('Jane Doe')
+    expect(body.outlet).toBe('Example Wire')
+    expect(body.state).toBe('unread')
+  })
+  it('summary is the fallback when no full text stored', () => {
+    const body = saveArticleBodyForItem(
+      { canonicalUrl: 'https://example.com/a', title: 'A', markdown: '', summary: 'Only summary.' },
+      'none'
+    )
+    expect(body.text).toBe('Only summary.')
+  })
+})
+
+describe('weather (C)', () => {
+  it('formats Snow · 28°/17° with no time', () => {
+    expect(weatherLabel({ condition: 'Snow', highF: 28.4, lowF: 16.6 })).toBe('Snow · 28°/17°')
+  })
+  it('parses Open-Meteo daily for the date; malformed omits', () => {
+    const raw = {
+      daily: {
+        time: ['2026-12-21', '2026-12-22'],
+        weather_code: [71, 0],
+        temperature_2m_max: [28, 35],
+        temperature_2m_min: [17, 20],
+      },
+    }
+    expect(parseOpenMeteoDaily(raw, '2026-12-21')?.label).toBe('Snow · 28°/17°')
+    expect(parseOpenMeteoDaily(raw, '2026-12-25')).toBeNull()
+    expect(parseOpenMeteoDaily(null, '2026-12-21')).toBeNull()
+    expect(parseOpenMeteoDaily({ daily: { time: [] } }, '2026-12-21')).toBeNull()
+  })
+  it('lat/lon validation; empty default is no location', () => {
+    expect(validLatLon(null, null)).toBeNull()
+    expect(validLatLon('', '')).toBeNull()
+    expect(validLatLon(999, 0)).toBeNull()
+    expect(validLatLon(43, -89)).toEqual({ lat: 43, lon: -89 })
+    expect(parseGeocode({ results: [{ latitude: 43, longitude: -89, name: 'Somewhere' }] })?.name).toBe('Somewhere')
+    expect(parseGeocode({})).toBeNull()
+  })
+})
+
+describe('why this rank (D1)', () => {
+  it('carries importance, vitriol, affinity, blend, rationale', () => {
+    const why = whyThisRank({
+      score: 5.5, longTermImportance: 80, vitriol: 10, weirdness: 5,
+      longTermRationale: 'new law', reasons: ['covered by 3 outlets'],
+      breakdown: { longTerm: 5.6, affinity: 0.4, vitriol: -0.25 },
+    })
+    expect(why.longTermImportance).toBe(80)
+    expect(why.vitriol).toBe(10)
+    expect(why.affinity).toBe(0.4)
+    expect(why.breakdown.longTerm).toBe(5.6)
+    expect(why.rationale).toBe('new law')
+  })
+})
+
+describe('developing stories (D2)', () => {
+  const prior = [{ topic: 'harbor plan', title: 'Harbor plan advances in council vote', editionDate: '2026-12-20' }]
+  it('matches by topic and by headline', () => {
+    expect(matchPriorCoverage({ topic: 'Harbor Plan', title: 'Something else entirely now' }, prior)?.editionDate).toBe('2026-12-20')
+    expect(matchPriorCoverage({ topic: null, title: 'Harbor plan advances after council vote' }, prior)).not.toBeNull()
+    expect(matchPriorCoverage({ topic: 'gardens', title: 'Tomatoes ripen early this year' }, prior)).toBeNull()
+  })
+  it('low novelty update sinks in ranking', () => {
+    const now = new Date('2026-12-21T06:00:00Z')
+    const base = {
+      id: 'u1', item: item(), alsoCovered: [], clusterSize: 1, section: 'Local',
+      mustRead: false, handled: false, memberIds: ['u1'], longTermImportance: 50,
+    }
+    const fresh = scoreStory({ ...base }, { now })
+    const stale = scoreStory({ ...base, updateOfDate: '2026-12-20', novelty: 5 }, { now })
+    const developed = scoreStory({ ...base, updateOfDate: '2026-12-20', novelty: 95 }, { now })
+    expect(stale.score).toBeLessThan(fresh.score)
+    expect(developed.score).toBe(fresh.score)
+    expect(stale.reasons.join(' ')).toContain('little new')
+    expect(fallbackNovelty('Harbor plan advances', 'Harbor plan advances')).toBe(0)
+  })
+})
+
+describe('source health (D4)', () => {
+  it('last success, contributed, share of paper', () => {
+    const health = sourceHealth(
+      [
+        { id: 'a', lastFetchedAt: '2026-12-21T05:00:00Z', lastError: null },
+        { id: 'b', lastIntakeAt: '2026-12-20T05:00:00Z' },
+        { id: 'c', lastFetchedAt: '2026-12-19T05:00:00Z', lastError: 'HTTP 500' },
+      ],
+      [
+        { feedId: 'a', placement: 'front-lead' },
+        { feedId: 'a', placement: 'section:World' },
+        { feedId: 'a', placement: 'also' },
+        { feedId: 'a', placement: 'clustered' },
+        { feedId: 'b', placement: 'section:Essays' },
+      ]
+    )
+    expect(health.a.contributed).toBe(3)
+    expect(health.a.inPaper).toBe(2)
+    expect(health.a.paperShare).toBeCloseTo(2 / 3)
+    expect(health.b.lastSuccessAt).toBe('2026-12-20T05:00:00.000Z')
+    expect(health.c.lastSuccessAt).toBeNull()
+  })
+})
+
+describe('Sunday long read (D5)', () => {
+  const cand = (over = {}) => ({
+    id: 'e1', section: 'Essays', longTermImportance: 85, wordCount: 2400,
+    editionDate: '2026-12-24', handled: false, placement: 'section:Essays', ...over,
+  })
+  it('2026-12-27 is a Sunday; pick is prior-week essay, highest importance', () => {
+    expect(isSunday('2026-12-27')).toBe(true)
+    expect(isSunday('2026-12-21')).toBe(false)
+    const pick = selectSundayLongRead(
+      [cand(), cand({ id: 'e2', longTermImportance: 95 }), cand({ id: 'e3', handled: true, longTermImportance: 99 })],
+      '2026-12-27'
+    )
+    expect(pick.id).toBe('e2')
+  })
+  it('no pick on weekdays or from outside the prior week', () => {
+    expect(selectSundayLongRead([cand()], '2026-12-21')).toBeNull()
+    expect(selectSundayLongRead([cand({ editionDate: '2026-12-10' })], '2026-12-27')).toBeNull()
+    expect(selectSundayLongRead([cand({ section: 'World', wordCount: 300 })], '2026-12-27')).toBeNull()
+  })
+})
+
+describe('disagreement, thin day, follow, corrections, weird (E)', () => {
+  it('fallback disagreement only when headlines diverge', () => {
+    const line = fallbackDisagreement([
+      { title: 'Council saves the harbor', outlet: 'A', feedTitle: 'A' },
+      { title: 'Taxpayers stuck with harbor bill', outlet: 'B', feedTitle: 'B' },
+    ])
+    expect(line).toContain('Framed differently')
+    expect(fallbackDisagreement([
+      { title: 'Harbor plan approved by council', outlet: 'A', feedTitle: 'A' },
+      { title: 'Council approves harbor plan', outlet: 'B', feedTitle: 'B' },
+    ])).toBeNull()
+  })
+  it('AI group disagreement validates through', () => {
+    const groups = validateAiGroups(
+      [{ ids: ['a', 'b'], topic: 'harbor', disagreement: 'A cheers, B counts cost' }],
+      new Set(['a', 'b'])
+    )
+    expect(groups[0].disagreement).toContain('counts cost')
+  })
+  it('thin day flagged; also-in-feeds still holds the remainder', () => {
+    const story = (id, score) => ({
+      id, item: item({ id, feedId: id }), alsoCovered: [], clusterSize: 1,
+      section: 'World', mustRead: false, handled: false, memberIds: [id],
+      score, breakdown: {}, reasons: [],
+    })
+    const layout = layoutEdition([story('a', 3), story('b', 2)], { perSectionCap: 1 })
+    expect(layout.thinDay).toBe(true)
+    expect(layout.alsoInFeeds.map((x) => x.id)).toEqual(['b'])
+  })
+  it('followed topic: capped labeled jump, auto-expires', () => {
+    const now = new Date('2026-12-21T06:00:00Z')
+    const pins = [{ topic: 'harbor plan', expiresAt: followExpiry(now, 7) }]
+    expect(activeFollowedTopics(pins, now)).toHaveLength(1)
+    expect(activeFollowedTopics(pins, new Date('2026-12-29T06:00:00Z'))).toHaveLength(0)
+    const base = {
+      id: 'f1', item: item({ title: 'Harbor plan reaches final vote' }),
+      alsoCovered: [], clusterSize: 1, section: 'Local', topic: 'harbor plan',
+      mustRead: false, handled: false, memberIds: ['f1'], longTermImportance: 50,
+    }
+    const plain = scoreStory({ ...base }, { now })
+    const followed = scoreStory({ ...base }, { now, followedTopics: pins })
+    expect(followed.breakdown.follow).toBe(1.2)
+    expect(followed.score - plain.score).toBeCloseTo(1.2)
+    expect(followed.followedTopic).toBe('harbor plan')
+    expect(followed.reasons.join(' ')).toContain('following: harbor plan')
+  })
+  it('corrections: detected, matched to handled story, resurface once in still', () => {
+    expect(isCorrectionText('Correction: harbor vote count')).toBe(true)
+    expect(isCorrectionText('Harbor vote count final')).toBe(false)
+    expect(matchCorrectionTarget(
+      { title: 'Correction: Harbor plan approved by council' },
+      [{ id: 'old1', title: 'Harbor plan approved by council' }]
+    )).toBe('old1')
+    const story = {
+      id: 'c1', item: item({ id: 'c1' }), alsoCovered: [], clusterSize: 1,
+      section: 'Local', mustRead: false, handled: false, correction: true,
+      memberIds: ['c1'], score: 1, breakdown: {}, reasons: [],
+    }
+    expect(selectStillToRead([story]).map((x) => x.id)).toEqual(['c1'])
+    expect(selectStillToRead([{ ...story, handled: true }])).toEqual([])
+  })
+  it('weird: top by weirdness regardless of section cap, last, deduped vs front', () => {
+    const story = (id, section, score, weirdness) => ({
+      id, item: item({ id, feedId: id }), alsoCovered: [], clusterSize: 1,
+      section, mustRead: false, handled: false, memberIds: [id],
+      score, weirdness, breakdown: { affinity: 0 }, reasons: [],
+    })
+    const stories = [
+      story('lead', 'Politics', 100, 90),
+      story('w1', 'World', 10, 95),
+      story('w2', 'Local', 9, 80),
+      story('w3', 'Business', 8, 70),
+      story('plain', 'World', 50, 5),
+    ]
+    const layout = layoutEdition(stories, { weirdCap: 2 })
+    const weird = layout.sections.at(-1)
+    expect(weird.section).toBe('Weird')
+    expect([weird.lead.id, ...weird.stories.map((x) => x.id)]).toEqual(['w1', 'w2'])
+    // Lead keeps the front page despite its weirdness; w3 (past
+    // cap, normal section) stays in the normal paper.
+    expect(layout.frontLead.id).toBe('lead')
+    const all = [
+      layout.frontLead.id,
+      ...layout.frontSecondary.map((x) => x.id),
+      ...layout.frontBriefs.map((x) => x.id),
+      ...layout.sections.flatMap((sec) => [sec.lead.id, ...sec.stories.map((x) => x.id)]),
+      ...layout.alsoInFeeds.map((x) => x.id),
+    ]
+    expect(new Set(all).size).toBe(all.length)
+    expect(all).toContain('w3')
+  })
+  it('weirdness fallback is distinct from importance', () => {
+    expect(fallbackWeirdness({ title: 'Escaped goat in wedding dress stops traffic', summary: 'bizarre' })).toBeGreaterThanOrEqual(50)
+    expect(fallbackWeirdness({ title: 'Senate passes budget bill', summary: 'policy' })).toBe(0)
+  })
+})
+
+describe('CLI regenerate args (G)', () => {
+  it('parses regenerate with and without date', () => {
+    expect(parseEditionCliArgs(['regenerate'])).toEqual({ command: 'regenerate', date: null })
+    expect(parseEditionCliArgs(['regenerate', '--date', '2026-12-21']).date).toBe('2026-12-21')
+    expect(parseEditionCliArgs(['regenerate', '--date=2026-12-21']).date).toBe('2026-12-21')
+    expect(() => parseEditionCliArgs(['fetch'])).toThrow()
+    expect(() => parseEditionCliArgs(['regenerate', '--date', 'Dec 21'])).toThrow()
   })
 })
