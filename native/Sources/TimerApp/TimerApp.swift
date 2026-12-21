@@ -79,7 +79,7 @@ struct TimerButtonStyle: ButtonStyle {
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 10)
-            .frame(minHeight: 28)
+            .frame(height: 28)
             .background(primary || configuration.isPressed
                         ? TDS.hover : Color.clear,
                         in: RoundedRectangle(cornerRadius: 5))
@@ -554,8 +554,8 @@ struct TimerLoginView: View {
     }
 }
 
-/// The one screen: current timer (or start controls), today's
-/// total at the foot.
+/// The one screen: current timer (or start controls), with
+/// today's totals as system details in the header.
 struct TimerView: View {
     @EnvironmentObject var state: TimerState
     @State private var subject = ""
@@ -565,8 +565,9 @@ struct TimerView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 16) {
                 header
+                Divider().overlay(TDS.hairline)
                 if state.isRunning {
                     runningCard
                 } else {
@@ -576,12 +577,10 @@ struct TimerView: View {
                 if let error = state.error {
                     Text(error).font(TDS.ui(13)).foregroundStyle(TDS.danger)
                 }
-                todayLine
             }
             .padding(.horizontal, TDS.contentMargin)
-            .padding(.vertical, 20)
-            .frame(maxWidth: 520, alignment: .leading)
-            .frame(maxWidth: .infinity)
+            .padding(.vertical, 16)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(TDS.background)
         .onReceive(ticker) { tick in
@@ -590,17 +589,35 @@ struct TimerView: View {
         .refreshable { await state.refreshAll() }
     }
 
+    // One baseline header row (#552): lowercase brand + system
+    // details left, the one global action right. The window
+    // title already says the product name at title size, so the
+    // view never repeats it underneath.
     private var header: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text("Timer")
-                .font(TDS.ui(20, weight: .semibold))
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text("timer")
+                .font(TDS.ui(13, weight: .semibold))
                 .foregroundStyle(TDS.ink)
+            Text(headerDetails)
+                .font(TDS.ui(12))
+                .foregroundStyle(TDS.muted)
+                .monospacedDigit()
+                .lineLimit(1)
             Spacer()
             Button("Sign Out") { Task { await state.signOut() } }
                 .buttonStyle(.plain)
                 .font(TDS.ui(13))
                 .foregroundStyle(TDS.muted)
         }
+    }
+
+    private var headerDetails: String {
+        var parts = ["today \(formatMinutes(state.todayTotalMinutes))"]
+        if state.todayTotalMinutes > 0 {
+            parts.append("\(formatMinutes(state.todayWritingMinutes)) writing")
+            parts.append("\(formatMinutes(state.todayReadingMinutes)) reading")
+        }
+        return parts.joined(separator: " · ")
     }
 
     private var runningCard: some View {
@@ -649,21 +666,24 @@ struct TimerView: View {
     }
 
     private var startCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             Text("No timer running.")
-                .font(TDS.ui(15))
+                .font(TDS.ui(13))
                 .foregroundStyle(TDS.muted)
             TextField("What is this time for?", text: $subject)
                 .textFieldStyle(.plain)
-                .font(TDS.ui(14))
+                .font(TDS.ui(13))
                 .foregroundStyle(TDS.ink)
                 .autocorrectionDisabled()
                 .padding(.horizontal, 8)
-                .padding(.vertical, 6)
+                .frame(height: 28)
                 .background(TDS.background, in: RoundedRectangle(cornerRadius: 3))
                 .overlay(RoundedRectangle(cornerRadius: 3)
                     .strokeBorder(TDS.hairline, lineWidth: 1))
                 .onSubmit { startTyped() }
+            // One shared 28pt control track: segmented kind left,
+            // the one primary action right, edges flush with the
+            // field above.
             HStack(spacing: 10) {
                 Picker("Kind", selection: $kind) {
                     Text("Writing").tag("writing")
@@ -671,13 +691,14 @@ struct TimerView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(maxWidth: 220)
+                .frame(width: 220, height: 28)
                 Spacer()
                 Button(state.busy ? "Starting…" : "Start") { startTyped() }
                     .buttonStyle(TimerButtonStyle(primary: true))
                     .disabled(state.busy
                         || subject.trimmingCharacters(in: .whitespaces).isEmpty)
             }
+            .frame(height: 28)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
@@ -729,21 +750,4 @@ struct TimerView: View {
         }
     }
 
-    private var todayLine: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text("Today")
-                .font(TDS.ui(13, weight: .semibold))
-                .foregroundStyle(TDS.muted)
-            Text(formatMinutes(state.todayTotalMinutes))
-                .font(TDS.mono(20, weight: .semibold))
-                .foregroundStyle(TDS.ink)
-            if state.todayTotalMinutes > 0 {
-                Text("\(formatMinutes(state.todayWritingMinutes)) writing · \(formatMinutes(state.todayReadingMinutes)) reading")
-                    .font(TDS.ui(13))
-                    .foregroundStyle(TDS.muted)
-            }
-            Spacer()
-        }
-        .padding(.top, 4)
-    }
 }
