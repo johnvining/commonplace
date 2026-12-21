@@ -53,6 +53,8 @@ ACTIONS = {
     "item.createInContext": "New note in this context",
     "form.submit": "Submit a multi-line / import form",
     "nav.reload": "Reload current view (Mac)",
+    "nav.section": "Go to a section (platform menu, Cmd+0 through Cmd+9)",
+    "timer.stop": "Stop the running timer (platform menu)",
     "review.fast": "Flip: see again fast",
     "review.med": "Flip: see again medium",
     "review.slow": "Flip: see again slow",
@@ -140,7 +142,7 @@ def generate():
     ]
     for scope in scopes:
         rows = [b for b in data["bindings"] if b["scope"] == scope["id"]
-                and set(b.get("apps", [])) & {"commonplace", "commonplace-web", "commonplace-mac"}]
+                and set(b.get("apps", [])) & {"commonplace", "commonplace-web", "commonplace-mac", "commonplace-ios"}]
         if not rows:
             continue
         title = SCOPE_TITLES.get(scope["id"], scope["id"])

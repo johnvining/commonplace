@@ -665,6 +665,149 @@ public enum ShortcutTable {
 
 }
 
+/// Native binding id -> registry concept, for every binding
+/// Help may list (#550/#551). Help renders a row only when its
+/// concept is in the canonical registry; an id with no row
+/// here (or a concept the registry dropped) silently leaves
+/// Help while the binding itself keeps working, exactly like
+/// the web overlay. The contract test keeps the registry ->
+/// native direction honest; this map is the native -> registry
+/// half, so keep them in step.
+extension ShortcutTable {
+    public static let registryConcepts: [String: String] = [
+        ShortcutID.dialogAccept: "dialog.accept",
+        ShortcutID.dialogAcceptCmd: "dialog.accept",
+        ShortcutID.globalToggleSearch: "quickbar.toggle",
+        ShortcutID.globalSearch: "quickbar.open",
+        ShortcutID.globalQuickSearch: "search.quick",
+        ShortcutID.globalQuickSearchCtrl: "search.quick",
+        ShortcutID.globalHelpQuestion: "help.toggle",
+        ShortcutID.globalHelpCtrlSlash: "help.toggle",
+        ShortcutID.globalHome: "nav.home",
+        ShortcutID.globalCreateNote: "item.create",
+        ShortcutID.globalEscape: "escape",
+        ShortcutID.globalViewFull: "view.full",
+        ShortcutID.globalViewSlim: "view.slim",
+        ShortcutID.globalViewGrid: "view.grid",
+        ShortcutID.globalViewTile: "view.tile",
+        ShortcutID.nativeSections: "nav.section",
+        ShortcutID.nativeNewNote: "item.create",
+        ShortcutID.nativeStopTimer: "timer.stop",
+        ShortcutID.nativeRefresh: "nav.reload",
+        ShortcutID.entityEdit: "item.edit",
+        ShortcutID.entitySave: "edit.save",
+        ShortcutID.entityStar: "item.starOrSuggest",
+        ShortcutID.entityNewNote: "item.createInContext",
+        ShortcutID.entityEditPiles: "assign.container",
+        ShortcutID.entityJumpPile: "jump.container",
+        ShortcutID.entityEditIdeas: "assign.tags",
+        ShortcutID.entityViewNotes: "entity.viewNotes",
+        ShortcutID.entityNarrow: "entity.narrow",
+        ShortcutID.entityRead: "entity.read",
+        ShortcutID.entityImport: "entity.import",
+        ShortcutID.entityUploadImages: "image.upload",
+        ShortcutID.entityBack: "entity.back",
+        ShortcutID.entityDelete: "item.delete",
+        ShortcutID.entityExitEdit: "escape",
+        ShortcutID.noteListNext: "list.next",
+        ShortcutID.noteListPrev: "list.prev",
+        ShortcutID.noteListOpenReturn: "item.open",
+        ShortcutID.noteListOpen: "item.openPage",
+        ShortcutID.noteListEditKey: "item.edit",
+        ShortcutID.noteListEditCtrl: "item.edit",
+        ShortcutID.noteListDeselect: "escape",
+        ShortcutID.noteListToggleSelect: "select.toggle",
+        ShortcutID.noteListSelectAll: "select.all",
+        ShortcutID.noteListDeleteSelected: "item.delete",
+        ShortcutID.noteListAddIdea: "assign.tags",
+        ShortcutID.noteListAddWork: "assign.work",
+        ShortcutID.noteListAddAuthor: "assign.author",
+        ShortcutID.noteListAddPile: "assign.container",
+        ShortcutID.noteListJumpPile: "jump.container",
+        ShortcutID.noteListOcrSelected: "item.ocr",
+        ShortcutID.noteListSuggestSelected: "item.starOrSuggest",
+        ShortcutID.noteListCopySelected: "item.copy",
+        ShortcutID.noteListPrevPage: "page.prev",
+        ShortcutID.noteListNextPage: "page.next",
+        ShortcutID.noteEditSave: "edit.save",
+        ShortcutID.noteEditExit: "escape",
+        ShortcutID.noteEditFormat: "edit.format",
+        ShortcutID.noteEditSuggest: "item.starOrSuggest",
+        ShortcutID.noteEditOcr: "item.ocr",
+        ShortcutID.noteEditUpload: "image.upload",
+        ShortcutID.noteEditReader: "image.besideText",
+        ShortcutID.noteEditToggleFields: "edit.toggleFields",
+        ShortcutID.noteEditPrevImage: "image.prev",
+        ShortcutID.noteEditNextImage: "image.next",
+        ShortcutID.noteEditPrevImageKey: "image.prev",
+        ShortcutID.noteEditNextImageKey: "image.next",
+        ShortcutID.noteIdeasSave: "edit.save",
+        ShortcutID.noteIdeasExit: "escape",
+        ShortcutID.noteIdeasSuggest: "item.starOrSuggest",
+        ShortcutID.noteIdeasReader: "image.besideText",
+        ShortcutID.noteIdeasPrevImage: "image.prev",
+        ShortcutID.noteIdeasNextImage: "image.next",
+        ShortcutID.noteIdeasPrevImageKey: "image.prev",
+        ShortcutID.noteIdeasNextImageKey: "image.next",
+        ShortcutID.notePilesModeSave: "edit.save",
+        ShortcutID.notePilesModeExit: "escape",
+        ShortcutID.notePilesModeReader: "image.besideText",
+        ShortcutID.notePilesModePrevImage: "image.prev",
+        ShortcutID.notePilesModeNextImage: "image.next",
+        ShortcutID.notePilesModePrevImageKey: "image.prev",
+        ShortcutID.notePilesModeNextImageKey: "image.next",
+        ShortcutID.noteLinksModeSave: "edit.save",
+        ShortcutID.noteLinksModeExit: "escape",
+        ShortcutID.noteLinksModeReader: "image.besideText",
+        ShortcutID.noteLinksModePrevImage: "image.prev",
+        ShortcutID.noteLinksModeNextImage: "image.next",
+        ShortcutID.noteLinksModePrevImageKey: "image.prev",
+        ShortcutID.noteLinksModeNextImageKey: "image.next",
+        ShortcutID.noteSelectedEdit: "item.edit",
+        ShortcutID.noteSelectedEditIdeas: "assign.tags",
+        ShortcutID.noteSelectedEditPiles: "assign.container",
+        ShortcutID.noteSelectedJumpPile: "jump.container",
+        ShortcutID.noteSelectedStar: "item.starOrSuggest",
+        ShortcutID.noteSelectedCopyNick: "item.copy",
+        ShortcutID.noteSelectedMore: "item.showMore",
+        ShortcutID.noteSelectedZoom: "image.zoom",
+        ShortcutID.noteSelectedReader: "image.besideText",
+        ShortcutID.noteSelectedLinks: "item.link",
+        ShortcutID.noteSelectedDelete: "item.delete",
+        ShortcutID.noteSelectedPrevImage: "image.prev",
+        ShortcutID.noteSelectedNextImage: "image.next",
+        ShortcutID.noteSelectedPrevImageKey: "image.prev",
+        ShortcutID.noteSelectedNextImageKey: "image.next",
+        ShortcutID.flipFast: "review.fast",
+        ShortcutID.flipMed: "review.med",
+        ShortcutID.flipSlow: "review.slow",
+        ShortcutID.flipNext: "review.next",
+        ShortcutID.flipPrev: "review.prev",
+        ShortcutID.flipDealAgain: "review.dealAgain",
+        ShortcutID.maintenanceDryRun: "maintenance.dryRun",
+        ShortcutID.maintenanceRun: "maintenance.run",
+    ]
+
+    /// Search-bar field keys: the web overlay's one stated
+    /// exception — Enter / Backspace / Escape inside that field
+    /// are field keys, not registered bindings, and Help lists
+    /// them anyway so the field is learnable.
+    public static let fieldKeyHelpIDs: Set<String> = [
+        ShortcutID.searchExecute, ShortcutID.searchBack, ShortcutID.searchClose,
+    ]
+
+    /// Whether Help may show this binding under the given
+    /// registry. A nil registry (packaging failure; the Kit
+    /// tests guard against it) leaves the table unfiltered.
+    public static func helpVisible(_ binding: ShortcutBinding,
+                                   registry: ShortcutRegistryFile?) -> Bool {
+        guard let registry else { return true }
+        if fieldKeyHelpIDs.contains(binding.id) { return true }
+        guard let concept = registryConcepts[binding.id] else { return false }
+        return registry.commonplaceConcepts.contains(concept)
+    }
+}
+
 // MARK: - Resolver + input shield
 
 public enum KeyboardResolver {
@@ -762,11 +905,13 @@ public enum HelpModel {
     public static func sections(
         activeScopes: Set<KeyboardScopeID>,
         viewModeFull: Bool,
-        bindings: [ShortcutBinding] = ShortcutTable.all
+        bindings: [ShortcutBinding] = ShortcutTable.all,
+        registry: ShortcutRegistryFile? = ShortcutRegistryFile.bundled()
     ) -> [HelpSection] {
         func rows(_ section: HelpSectionID, scopes: Set<KeyboardScopeID>? = nil) -> [ShortcutBinding] {
             bindings.filter {
                 $0.help.contains(section) && (scopes?.contains($0.scope) ?? true)
+                    && ShortcutTable.helpVisible($0, registry: registry)
             }
         }
         var sections: [HelpSection] = []

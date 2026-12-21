@@ -379,6 +379,38 @@
   },
   {
    "apps": [
+    "commonplace-ios",
+    "commonplace-mac"
+   ],
+   "chord": "cmd+n",
+   "concept": "item.create",
+   "note": "platform New menu chord beside plain c (#550/#551); browser-reserved on web only",
+   "scope": "global"
+  },
+  {
+   "apps": [
+    "commonplace-ios",
+    "commonplace-mac"
+   ],
+   "chord": "cmd+0",
+   "concept": "nav.section",
+   "display": "⌘0 … ⌘9",
+   "note": "platform menu sections, cmd+0 through cmd+9 (#550/#551)",
+   "scope": "global"
+  },
+  {
+   "apps": [
+    "commonplace-ios",
+    "commonplace-mac"
+   ],
+   "chord": "cmd+shift+t",
+   "concept": "timer.stop",
+   "display": "⌘⇧T",
+   "note": "stop the running timer from the menu (#550/#551)",
+   "scope": "global"
+  },
+  {
+   "apps": [
     "commonplace"
    ],
    "chord": "1",

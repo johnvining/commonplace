@@ -794,7 +794,14 @@ final class KeyboardResolverTests: XCTestCase {
             "maintenance.dryRun": ShortcutID.maintenanceDryRun,
             "maintenance.run": ShortcutID.maintenanceRun,
         ]
+        // concepts added in #550/#551 for the platform menu chords
+        let byConceptPlatform: [String: String] = [
+            "nav.section": ShortcutID.nativeSections,
+            "timer.stop": ShortcutID.nativeStopTimer,
+        ]
+        let byConceptMerged = byConcept.merging(byConceptPlatform) { a, _ in a }
         let byConceptChord: [String: String] = [
+            "item.create|cmd+n": ShortcutID.nativeNewNote,
             "dialog.accept|ctrl+a": ShortcutID.dialogAccept,
             "dialog.accept|cmd+a": ShortcutID.dialogAcceptCmd,
             "help.toggle|shift+/": ShortcutID.globalHelpQuestion,
@@ -815,7 +822,7 @@ final class KeyboardResolverTests: XCTestCase {
             checked += 1
             let label = "\(binding.concept) \(binding.chord) (\(binding.scope))"
             let expected = byConceptChord["\(binding.concept)|\(binding.chord)"]
-                ?? byConcept[binding.concept]
+                ?? byConceptMerged[binding.concept]
             let expectedId = try XCTUnwrap(expected, "no native manifest row for \(label)")
             let chord = try XCTUnwrap(parseRegistryChord(binding.chord), "unreadable chord \(label)")
             let scopes = try XCTUnwrap(nativeScopes[binding.scope], "unmapped scope \(label)")
@@ -825,6 +832,55 @@ final class KeyboardResolverTests: XCTestCase {
         }
         // Guard against the file drifting empty under the test.
         XCTAssertGreaterThanOrEqual(checked, 30)
+    }
+
+    // Help renders from the bundled registry (#550/#551): the
+    // resource loads in the test bundle, every help row under it
+    // is concept-backed (or a search-bar field key, web's one
+    // exception), and a registry missing a concept hides its rows
+    // without touching dispatch.
+    func testHelpRendersFromBundledRegistry() throws {
+        let registry = try XCTUnwrap(ShortcutRegistryFile.bundled(),
+                                     "bundled shortcuts.json must load (run gen_shortcuts.py)")
+        XCTAssertEqual(registry.version, 1)
+        XCTAssertGreaterThanOrEqual(registry.bindings.count, 94)
+        XCTAssertTrue(registry.commonplaceConcepts.contains("dialog.accept"))
+        XCTAssertTrue(registry.commonplaceConcepts.contains("nav.section"))
+        XCTAssertTrue(registry.commonplaceConcepts.contains("timer.stop"))
+
+        // Under the real registry the only help rows gated out are
+        // the ones with no registered concept: Shift+X range
+        // select is the known one today.
+        let allHelp = HelpModel.sections(
+            activeScopes: Set(KeyboardScopeID.allCases), viewModeFull: true,
+            registry: registry)
+        let visible = Set(allHelp.flatMap { $0.rows.map(\.id) })
+        XCTAssertTrue(visible.contains(ShortcutID.nativeSections))
+        XCTAssertTrue(visible.contains(ShortcutID.searchExecute),
+                      "search-bar field keys stay listed (web exception)")
+        XCTAssertFalse(visible.contains(ShortcutID.noteListSelectRange),
+                       "no registry concept, no help row")
+
+        let unfiltered = HelpModel.sections(
+            activeScopes: Set(KeyboardScopeID.allCases), viewModeFull: true,
+            bindings: ShortcutTable.all, registry: nil)
+        XCTAssertTrue(Set(unfiltered.flatMap { $0.rows.map(\.id) })
+            .isSuperset(of: visible))
+
+        // A registry without a concept hides exactly its rows.
+        let thinned = ShortcutRegistryFile(
+            version: 1,
+            bindings: registry.bindings.filter { $0.concept != "help.toggle" },
+            scopes: registry.scopes)
+        let thinnedHelp = HelpModel.sections(
+            activeScopes: [.global], viewModeFull: true, registry: thinned)
+        let thinnedIds = Set(thinnedHelp.flatMap { $0.rows.map(\.id) })
+        XCTAssertFalse(thinnedIds.contains(ShortcutID.globalHelpQuestion))
+        XCTAssertFalse(thinnedIds.contains(ShortcutID.globalHelpCtrlSlash))
+        XCTAssertTrue(thinnedIds.contains(ShortcutID.globalToggleSearch),
+                      "unrelated rows survive a thinned registry")
+        // Dispatch is unaffected by help filtering.
+        XCTAssertNotNil(ShortcutTable.binding(id: ShortcutID.noteListSelectRange))
     }
 
     func testInputShield() {

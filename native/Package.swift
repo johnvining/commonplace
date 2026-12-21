@@ -9,7 +9,8 @@ let package = Package(
         .executable(name: "CommonplaceApp", targets: ["CommonplaceApp"]),
     ],
     targets: [
-        .target(name: "CommonplaceKit", path: "Sources/CommonplaceKit"),
+        .target(name: "CommonplaceKit", path: "Sources/CommonplaceKit",
+                resources: [.process("Resources")]),
         .executableTarget(name: "CommonplaceApp", dependencies: ["CommonplaceKit"], path: "Sources/CommonplaceApp"),
         .testTarget(name: "CommonplaceKitTests", dependencies: ["CommonplaceKit"], path: "Tests/CommonplaceKitTests"),
     ]

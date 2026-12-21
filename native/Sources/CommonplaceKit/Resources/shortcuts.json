@@ -1,0 +1,914 @@
+{
+ "bindings": [
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "ctrl+o",
+   "concept": "quickbar.toggle",
+   "scope": "global"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "/",
+   "concept": "quickbar.open",
+   "scope": "global"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "shift+/",
+   "concept": "help.toggle",
+   "display": "?",
+   "scope": "global"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "ctrl+/",
+   "concept": "help.toggle",
+   "scope": "global"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "ctrl+a",
+   "concept": "dialog.accept",
+   "scope": "global"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "cmd+a",
+   "concept": "dialog.accept",
+   "scope": "global"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "h",
+   "concept": "nav.home",
+   "scope": "global"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "c",
+   "concept": "item.create",
+   "scope": "global"
+  },
+  {
+   "apps": [
+    "commonplace-web"
+   ],
+   "chord": "d",
+   "concept": "theme.cycle",
+   "note": "ruled 2026-12-13: todo has no theme shortcut (button only); d is deadline in todo",
+   "scope": "global"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "ctrl+shift+1",
+   "concept": "view.full",
+   "scope": "global"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "ctrl+shift+2",
+   "concept": "view.slim",
+   "scope": "global"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "ctrl+shift+3",
+   "concept": "view.grid",
+   "scope": "global"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "ctrl+shift+4",
+   "concept": "view.tile",
+   "scope": "global"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "escape",
+   "concept": "escape",
+   "scope": "global"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "cmd+.",
+   "concept": "escape",
+   "note": "alias",
+   "scope": "global"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "ctrl+[",
+   "concept": "escape",
+   "note": "alias",
+   "scope": "global"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "cmd+k",
+   "concept": "search.quick",
+   "note": "ruled 2026-12-12: search wins; todo clean-up moves off this chord",
+   "scope": "global"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "j",
+   "concept": "list.next",
+   "scope": "list"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "k",
+   "concept": "list.prev",
+   "scope": "list"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "return",
+   "concept": "item.open",
+   "scope": "list"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "e",
+   "concept": "item.edit",
+   "scope": "list"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "ctrl+e",
+   "concept": "item.edit",
+   "scope": "selected"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "o",
+   "concept": "item.openPage",
+   "scope": "list"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "x",
+   "concept": "select.toggle",
+   "scope": "list"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "shift+8",
+   "concept": "select.all",
+   "display": "*",
+   "scope": "list"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "shift+3",
+   "concept": "item.delete",
+   "display": "#",
+   "scope": "list"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "y",
+   "concept": "item.copy",
+   "scope": "list"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "[",
+   "concept": "page.prev",
+   "note": "todo: also week/date by view",
+   "scope": "list"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "]",
+   "concept": "page.next",
+   "note": "todo: also week/date by view",
+   "scope": "list"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "p",
+   "concept": "assign.container",
+   "note": "ruled 2026-12-12: plain key edits assignment, ctrl jumps",
+   "scope": "selected"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "ctrl+t",
+   "concept": "assign.tags",
+   "note": "ideas / zones; browser-reserved on web, plain-key alt required",
+   "scope": "selected"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "ctrl+l",
+   "concept": "item.link",
+   "note": "chord TBD under plain-edit/ctrl-jump ruling; ctrl+l becomes jump-to-tag in todo",
+   "scope": "selected"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "ctrl+s",
+   "concept": "item.starOrSuggest",
+   "scope": "selected"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "ctrl+a",
+   "concept": "edit.save",
+   "note": "ctrl/cmd+a accepts the dialog, including from text fields",
+   "scope": "edit"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "ctrl+n",
+   "concept": "item.createInContext",
+   "note": "browser-reserved on web",
+   "scope": "entity_page"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "ctrl+return",
+   "concept": "form.submit",
+   "scope": "edit"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "ctrl+k",
+   "concept": "search.quick",
+   "note": "web form of cmd+k",
+   "scope": "global"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "ctrl+p",
+   "concept": "jump.container",
+   "note": "jump to assigned pile/project",
+   "scope": "selected"
+  },
+  {
+   "apps": [
+    "todo"
+   ],
+   "chord": "l",
+   "concept": "assign.tags",
+   "note": "zones; commonplace plain-l TBD (links)",
+   "scope": "selected"
+  },
+  {
+   "apps": [
+    "todo"
+   ],
+   "chord": "ctrl+shift+l",
+   "concept": "jump.tags",
+   "display": "Ctrl+Shift+L",
+   "note": "jump to zone",
+   "scope": "selected"
+  },
+  {
+   "apps": [
+    "commonplace-mac"
+   ],
+   "chord": "cmd+r",
+   "concept": "nav.reload",
+   "note": "mac platform reload (sidebar Refresh); registered during mac validation (#458) so no live mac binding is unregistered",
+   "scope": "global"
+  },
+  {
+   "apps": [
+    "commonplace-ios",
+    "commonplace-mac"
+   ],
+   "chord": "cmd+n",
+   "concept": "item.create",
+   "note": "platform New menu chord beside plain c (#550/#551); browser-reserved on web only",
+   "scope": "global"
+  },
+  {
+   "apps": [
+    "commonplace-ios",
+    "commonplace-mac"
+   ],
+   "chord": "cmd+0",
+   "concept": "nav.section",
+   "display": "⌘0 … ⌘9",
+   "note": "platform menu sections, cmd+0 through cmd+9 (#550/#551)",
+   "scope": "global"
+  },
+  {
+   "apps": [
+    "commonplace-ios",
+    "commonplace-mac"
+   ],
+   "chord": "cmd+shift+t",
+   "concept": "timer.stop",
+   "display": "⌘⇧T",
+   "note": "stop the running timer from the menu (#550/#551)",
+   "scope": "global"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "1",
+   "concept": "review.fast",
+   "scope": "review"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "2",
+   "concept": "review.med",
+   "scope": "review"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "3",
+   "concept": "review.slow",
+   "scope": "review"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "n",
+   "concept": "review.next",
+   "note": "app-scoped keeper (SHORTCUT_SYSTEM conflicts 4): flip-next, review scope only",
+   "scope": "review"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "p",
+   "concept": "review.prev",
+   "scope": "review"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "return",
+   "concept": "review.dealAgain",
+   "display": "Enter",
+   "scope": "review"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "shift+d",
+   "concept": "maintenance.dryRun",
+   "display": "Shift+D",
+   "scope": "entity_page"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "shift+r",
+   "concept": "maintenance.run",
+   "display": "Shift+R",
+   "scope": "entity_page"
+  },
+  {
+   "apps": [
+    "commonplace-web"
+   ],
+   "chord": "v",
+   "concept": "entity.viewNotes",
+   "scope": "entity_page"
+  },
+  {
+   "apps": [
+    "commonplace-web"
+   ],
+   "chord": "f",
+   "concept": "entity.narrow",
+   "scope": "entity_page"
+  },
+  {
+   "apps": [
+    "commonplace-web"
+   ],
+   "chord": "r",
+   "concept": "entity.read",
+   "note": "app-scoped keeper: read (Todo r is refresh)",
+   "scope": "entity_page"
+  },
+  {
+   "apps": [
+    "commonplace-web"
+   ],
+   "chord": "i",
+   "concept": "entity.import",
+   "scope": "entity_page"
+  },
+  {
+   "apps": [
+    "commonplace-web"
+   ],
+   "chord": "b",
+   "concept": "entity.back",
+   "scope": "entity_page"
+  },
+  {
+   "apps": [
+    "commonplace-web"
+   ],
+   "chord": "ctrl+u",
+   "concept": "image.upload",
+   "scope": "entity_page"
+  },
+  {
+   "apps": [
+    "commonplace-web"
+   ],
+   "chord": "w",
+   "concept": "assign.work",
+   "scope": "list"
+  },
+  {
+   "apps": [
+    "commonplace-web"
+   ],
+   "chord": "shift+2",
+   "concept": "assign.author",
+   "display": "@",
+   "scope": "list"
+  },
+  {
+   "apps": [
+    "commonplace-web"
+   ],
+   "chord": "ctrl+r",
+   "concept": "item.ocr",
+   "scope": "list"
+  },
+  {
+   "apps": [
+    "commonplace-web"
+   ],
+   "chord": "ctrl+f",
+   "concept": "edit.format",
+   "note": "web extra in edit scope; browser find still works in fields (shield)",
+   "scope": "edit"
+  },
+  {
+   "apps": [
+    "commonplace-web"
+   ],
+   "chord": "ctrl+r",
+   "concept": "item.ocr",
+   "scope": "edit"
+  },
+  {
+   "apps": [
+    "commonplace-web"
+   ],
+   "chord": "ctrl+u",
+   "concept": "image.upload",
+   "scope": "edit"
+  },
+  {
+   "apps": [
+    "commonplace-web"
+   ],
+   "chord": "ctrl+i",
+   "concept": "image.besideText",
+   "scope": "edit"
+  },
+  {
+   "apps": [
+    "commonplace-web"
+   ],
+   "chord": "ctrl+j",
+   "concept": "image.prev",
+   "scope": "edit"
+  },
+  {
+   "apps": [
+    "commonplace-web"
+   ],
+   "chord": "ctrl+k",
+   "concept": "image.next",
+   "note": "edit scope wins over global search.quick while editing a note",
+   "scope": "edit"
+  },
+  {
+   "apps": [
+    "commonplace-web"
+   ],
+   "chord": "ctrl+m",
+   "concept": "edit.toggleFields",
+   "scope": "edit"
+  },
+  {
+   "apps": [
+    "commonplace-web"
+   ],
+   "chord": "m",
+   "concept": "item.showMore",
+   "note": "app-scoped keeper: show-more (Todo m is mark-missed)",
+   "scope": "selected"
+  },
+  {
+   "apps": [
+    "commonplace-web"
+   ],
+   "chord": "z",
+   "concept": "image.zoom",
+   "scope": "selected"
+  },
+  {
+   "apps": [
+    "commonplace-web"
+   ],
+   "chord": "left",
+   "concept": "image.prev",
+   "display": "\u2190",
+   "scope": "selected"
+  },
+  {
+   "apps": [
+    "commonplace-web"
+   ],
+   "chord": "right",
+   "concept": "image.next",
+   "display": "\u2192",
+   "scope": "selected"
+  },
+  {
+   "apps": [
+    "commonplace-web"
+   ],
+   "chord": "ctrl+i",
+   "concept": "image.besideText",
+   "scope": "selected"
+  },
+  {
+   "apps": [
+    "todo"
+   ],
+   "chord": "alt+e",
+   "concept": "item.editNotes",
+   "display": "Alt+E",
+   "note": "Todoist description",
+   "scope": "selected"
+  },
+  {
+   "apps": [
+    "todo"
+   ],
+   "chord": "alt+s",
+   "concept": "assign.section",
+   "display": "Alt+S",
+   "scope": "selected"
+  },
+  {
+   "apps": [
+    "todo"
+   ],
+   "chord": ";",
+   "concept": "state.waiting",
+   "note": "toggle waiting; w is the 12WY week view (2026-12-13 no-capital ruling)",
+   "scope": "selected"
+  },
+  {
+   "apps": [
+    "todo"
+   ],
+   "chord": "shift+f10",
+   "concept": "item.contextMenu",
+   "note": "same menu as right-click / long-press",
+   "scope": "selected"
+  },
+  {
+   "apps": [
+    "todo"
+   ],
+   "chord": "m",
+   "concept": "tracker.missed",
+   "note": "mark a tracker missed today (in Daily: the selected day); not in the Grocery view",
+   "scope": "selected"
+  },
+  {
+   "apps": [
+    "todo"
+   ],
+   "chord": "m",
+   "concept": "shopping.toggleMap",
+   "note": "Grocery view only: toggle the store floor-plan map; m keeps its tracker-missed meaning everywhere else",
+   "scope": "list"
+  },
+  {
+   "apps": [
+    "todo"
+   ],
+   "chord": "d",
+   "concept": "item.deadline",
+   "note": "deadline overlay; theme is button-only (2026-12-13: no capital-letter shortcuts in todo)",
+   "scope": "selected"
+  },
+  {
+   "apps": [
+    "todo"
+   ],
+   "chord": "w",
+   "concept": "view.12wy",
+   "note": "12WY week view (2026-12-13: no capital-letter shortcuts in todo)",
+   "scope": "global"
+  },
+  {
+   "apps": [
+    "todo"
+   ],
+   "chord": "'",
+   "concept": "state.agent",
+   "note": "toggle agent state (2026-12-13: no capital-letter shortcuts in todo)",
+   "scope": "selected"
+  },
+  {
+   "apps": [
+    "todo"
+   ],
+   "chord": "1",
+   "concept": "type.tactic",
+   "note": "toggle tactic (2026-12-13: no capital-letter shortcuts in todo)",
+   "scope": "selected"
+  },
+  {
+   "apps": [
+    "todo"
+   ],
+   "chord": "2",
+   "concept": "type.tracker",
+   "note": "toggle tracker (2026-12-13: no capital-letter shortcuts in todo)",
+   "scope": "selected"
+  },
+  {
+   "apps": [
+    "todo"
+   ],
+   "chord": "alt+a",
+   "concept": "goal.archive",
+   "note": "archive goal (2026-12-13: no capital-letter shortcuts in todo)",
+   "scope": "selected"
+  },
+  {
+   "apps": [
+    "todo"
+   ],
+   "chord": "alt+m",
+   "concept": "item.merge",
+   "note": "merge two selected (2026-12-13: no capital-letter shortcuts in todo)",
+   "scope": "selected"
+  },
+  {
+   "apps": [
+    "todo"
+   ],
+   "chord": "alt+y",
+   "concept": "item.copyLink",
+   "note": "copy nick markdown link (2026-12-13: no capital-letter shortcuts in todo)",
+   "scope": "selected"
+  },
+  {
+   "apps": [
+    "todo"
+   ],
+   "chord": "i",
+   "concept": "inspector.toggle",
+   "note": "inspector; Cmd+Shift+I OmniFocus chord too (2026-12-13: no capital-letter shortcuts in todo)",
+   "scope": "global"
+  },
+  {
+   "apps": [
+    "todo"
+   ],
+   "chord": "cmd+shift+i",
+   "concept": "inspector.toggle",
+   "note": "OmniFocus inspector chord (2026-12-13: no capital-letter shortcuts in todo)",
+   "scope": "global"
+  },
+  {
+   "apps": [
+    "todo"
+   ],
+   "chord": "cmd+delete",
+   "concept": "item.delete",
+   "note": "OmniFocus delete; # plain (2026-12-13: no capital-letter shortcuts in todo)",
+   "scope": "selected"
+  },
+  {
+   "apps": [
+    "todo"
+   ],
+   "chord": "cmd+shift+d",
+   "concept": "item.defer",
+   "note": "defer +1 day (2026-12-13: no capital-letter shortcuts in todo)",
+   "scope": "selected"
+  },
+  {
+   "apps": [
+    "todo"
+   ],
+   "chord": "cmd+alt+d",
+   "concept": "item.deadline",
+   "note": "deadline overlay (2026-12-13: no capital-letter shortcuts in todo)",
+   "scope": "selected"
+  },
+  {
+   "apps": [
+    "todo"
+   ],
+   "chord": "cmd+right",
+   "concept": "group.expand",
+   "note": "expand groups (2026-12-13: no capital-letter shortcuts in todo)",
+   "scope": "list"
+  },
+  {
+   "apps": [
+    "todo"
+   ],
+   "chord": "cmd+left",
+   "concept": "group.collapse",
+   "note": "collapse groups (2026-12-13: no capital-letter shortcuts in todo)",
+   "scope": "list"
+  },
+  {
+   "apps": [
+    "todo"
+   ],
+   "chord": "cmd+shift+k",
+   "concept": "cleanup",
+   "note": "Clean Up; OmniFocus Cmd+K is search here by ruling (2026-12-13: no capital-letter shortcuts in todo)",
+   "scope": "global"
+  },
+  {
+   "apps": [
+    "todo"
+   ],
+   "chord": "f",
+   "concept": "tactic.fail",
+   "note": "fail tactic early",
+   "scope": "selected"
+  },
+  {
+   "apps": [
+    "todo"
+   ],
+   "chord": "a",
+   "concept": "today.done-toggle",
+   "display": "a",
+   "note": "Today only: hide/show done rows, display only",
+   "scope": "list"
+  }
+ ],
+ "scopes": [
+  {
+   "id": "autocomplete",
+   "priority": 0
+  },
+  {
+   "id": "search_bar",
+   "priority": 1
+  },
+  {
+   "id": "edit",
+   "priority": 1
+  },
+  {
+   "id": "selected",
+   "priority": 2
+  },
+  {
+   "id": "list",
+   "priority": 4
+  },
+  {
+   "id": "review",
+   "priority": 5
+  },
+  {
+   "id": "entity_edit",
+   "priority": 6
+  },
+  {
+   "id": "entity_page",
+   "priority": 7
+  },
+  {
+   "id": "global",
+   "priority": 10
+  }
+ ],
+ "updated": "2026-12-21",
+ "version": 1
+}
