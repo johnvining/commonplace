@@ -733,7 +733,7 @@
 .edition-coverage {
   margin: var(--space-sm) 0 var(--space-xs);
   padding: var(--space-md);
-  background: var(--surface-muted, var(--hover));
+  background: var(--hover);
   border-radius: var(--radius-button);
   font-size: var(--text-sm);
 }
