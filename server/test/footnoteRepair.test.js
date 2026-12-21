@@ -249,6 +249,23 @@ describe('summarizeFootnoteRepair', () => {
     expect(text).toContain('No bulk repair without explicit approval')
   })
 
+  it('bracket-dense articles classify fast (no regex blowup)', () => {
+    // Regression: an unbounded label scan in the WordPress shape
+    // backtracked quadratically and hung the dry-run report on a
+    // bracket-dense article. 200KB of unmatched brackets must stay
+    // well under the test timeout and classify as none.
+    const md = '[word '.repeat(34000)
+    expect(classifyFootnotes(md)).toMatchObject({ status: 'none', shapes: [] })
+    const wp =
+      '[word '.repeat(20000) +
+      'A claim.[1](https://example.com/post/#_edn1)\n\n' +
+      '[\\[1\\]](https://example.com/post/#_ednref1) The note.'
+    expect(classifyFootnotes(wp)).toMatchObject({
+      status: 'provable',
+      shapes: ['wordpress'],
+    })
+  })
+
   it('empty input is an empty report', () => {
     const report = summarizeFootnoteRepair([])
     expect(report.totalArticles).toBe(0)

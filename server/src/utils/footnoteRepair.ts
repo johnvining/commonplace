@@ -187,7 +187,9 @@ export function classifyFootnotes(
     md,
     /\[\d+\]\((?:https?:\/\/[^)\s]*)?#footnote-(\d+)-[^)\s]*\)/g,
   )
-  const substackDefs = numbersOf(md, /\[\d+\]\([^)]*#footnote-anchor-(\d+)-[^)]*\)/g)
+  const substackDefs = md.includes('#footnote-anchor-')
+    ? numbersOf(md, /\[\d+\]\([^)\s]*#footnote-anchor-(\d+)-[^)\s]*\)/g)
+    : []
   if (substackRefs.length || substackDefs.length) {
     shapes.push('substack')
     referenceCount += new Set(substackRefs).size
@@ -197,9 +199,18 @@ export function classifyFootnotes(
     }
   }
 
-  // WordPress endnotes.
-  const wpRefs = numbersOf(md, /\[(?:\\.|[^\]])*\]\([^)]*#_edn(\d+)\)/g)
-  const wpDefs = numbersOf(md, /\[(?:\\.|[^\]])*\]\([^)]*#_ednref(\d+)\)/g)
+  // WordPress endnotes. Label shapes mirror the renderer exactly
+  // (site/safeMarkdown.ts): a bounded numeric label, never an
+  // unbounded [^\]]* scan — that backtracks quadratically on
+  // bracket-dense articles and hangs the report. The includes
+  // guard keeps marker-free articles out of the regexes entirely,
+  // matching the renderer's own short-circuits.
+  const wpRefs = md.includes('#_edn')
+    ? numbersOf(md, /\[\\?\[?\d+\\?\]?\]\([^)\s]*#_edn(\d+)\)/g)
+    : []
+  const wpDefs = md.includes('#_ednref')
+    ? numbersOf(md, /\[\\\[(\d+)\\\]\]\([^)\s]*#_ednref\1\)/g)
+    : []
   if (wpRefs.length || wpDefs.length) {
     shapes.push('wordpress')
     referenceCount += new Set(wpRefs).size
