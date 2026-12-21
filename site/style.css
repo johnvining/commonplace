@@ -4856,8 +4856,8 @@ a.grid-link > a {
 .time-entries {
   background: var(--note-background);
   border: 1px solid var(--note-border);
-  border-radius: 6px;
-  padding: 6px 16px 10px;
+  border-radius: 8px;
+  padding: 12px 14px;
   margin-bottom: 20px;
 }
 
@@ -4870,7 +4870,7 @@ a.grid-link > a {
 }
 
 .time-entries-head .time-section-head {
-  margin: 8px 0 4px;
+  margin: 0;
 }
 
 .time-entries-head .time-day-nav {
@@ -4893,46 +4893,116 @@ a.grid-link > a {
   width: 100%;
 }
 
-.time-entry {
-  display: flex;
-  gap: 10px;
+.time-entries .time-entry {
+  display: grid;
+  grid-template-columns: 64px 48px minmax(0, 1fr) auto;
+  column-gap: 12px;
+  row-gap: 2px;
   align-items: center;
-  padding: 6px 0;
-  flex-wrap: nowrap;
+  padding: 8px 0;
   width: 100%;
+  box-sizing: border-box;
 }
 
-.time-entry-list .time-entry + .time-entry {
+.time-entry-list .time-entry + .time-entries .time-entry {
   border-top: 1px solid var(--note-border);
 }
 
-.time-entry .time-kind {
-  width: 64px;
-  justify-content: center;
+.time-entries .time-entry .time-kind {
+  grid-column: 1;
+  grid-row: 1;
+  justify-content: flex-start;
+  border: none;
+  padding: 0;
+  height: auto;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.time-entries .time-entry .time-minutes {
+  grid-column: 2;
+  grid-row: 1;
+  font-size: var(--font-size-md);
+  font-variant-numeric: tabular-nums;
+}
+
+.time-entries .time-entry .time-subject {
+  grid-column: 3;
+  grid-row: 1;
+  min-width: 0;
+  font-family: "Iowan Old Style", Charter, "Source Serif Pro", Georgia, serif;
+  font-size: var(--font-size-md);
+  line-height: 1.4;
+}
+
+.time-entries .time-entry .time-subject .pill-input {
+  display: inline-flex;
+  width: auto;
+  max-width: 100%;
+}
+
+.time-entries .time-entry .time-subject .pill {
+  display: inline-flex;
+  align-items: baseline;
+  max-width: 100%;
+  padding: 1px 6px;
+  white-space: nowrap;
+}
+
+.time-entries .time-entry .time-subject .pile-pre {
   flex: 0 0 auto;
 }
 
-.time-entry .time-minutes {
-  font-size: var(--font-size-md);
-  font-variant-numeric: tabular-nums;
-  width: 64px;
-  flex: 0 0 64px;
-}
-
-.time-entry .time-subject {
-  flex: 1 1 auto;
+.time-entries .time-entry .time-subject .pile-value {
   min-width: 0;
-  overflow-wrap: anywhere;
-  font-family: "Iowan Old Style", Charter, "Source Serif Pro", Georgia, serif;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.time-entry-actions {
-  margin-left: auto;
+.time-entries .time-entry > .sidebar-muted {
+  grid-column: 3;
+  grid-row: 2;
+  font-size: var(--font-size-sm);
+  color: var(--muted);
+}
+
+.time-entries .time-entry-actions {
+  grid-column: 4;
+  grid-row: 1/span 2;
   display: flex;
-  gap: 6px;
+  gap: 2px;
   align-items: center;
 }
 
+.time-entries .button.compact {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 8px;
+  font-size: var(--font-size-sm);
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+
+.time-entries .button.compact:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+@media (max-width: 700px) {
+  .time-entries .time-entry {
+    grid-template-columns: 56px 40px minmax(0, 1fr);
+  }
+  .time-entries .time-entry-actions {
+    grid-column: 3;
+    grid-row: auto;
+    justify-content: flex-end;
+  }
+}
 .time-kind {
   display: inline-flex;
   align-items: center;

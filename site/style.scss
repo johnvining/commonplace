@@ -2535,33 +2535,82 @@ mark.search-highlight {
 }
 .button.compact:disabled { opacity: 0.45; }
 
-// Entries (Today card)
+// Entries (Today card): one panel, plain aligned rows inside.
+// Grid columns keep kind / minutes / subject / actions on the same
+// tracks in every row; provenance is a detail line under the subject
+// instead of a competing flex item that squeezed the subject pill
+// until its prefix wrapped letter by letter.
 .time-entries {
   background: $note_background; border: 1px solid $note_border;
-  border-radius: 6px; padding: 6px 16px 10px; margin-bottom: 20px;
+  border-radius: 8px; padding: 12px 14px; margin-bottom: 20px;
 }
 .time-entries-head {
   display: flex; align-items: center; justify-content: space-between;
   gap: 12px; flex-wrap: wrap;
 }
-.time-entries-head .time-section-head { margin: 8px 0 4px; }
+.time-entries-head .time-section-head { margin: 0; }
 .time-entries-head .time-day-nav { display: flex; align-items: center; margin: 0; gap: 4px; flex-wrap: wrap; }
 .time-entries-head .top-level.input.time-date-input {
   width: 132px; flex: 0 0 auto;
 }
 .time-entry-list { list-style: none; margin: 0; padding: 0; width: 100%; }
-.time-entry {
-  display: flex; gap: 10px; align-items: center;
-  padding: 6px 0; flex-wrap: nowrap; width: 100%;
+.time-entries .time-entry {
+  display: grid;
+  grid-template-columns: 64px 48px minmax(0, 1fr) auto;
+  column-gap: 12px; row-gap: 2px; align-items: center;
+  padding: 8px 0; width: 100%; box-sizing: border-box;
 }
-.time-entry-list .time-entry + .time-entry { border-top: 1px solid $note_border; }
-.time-entry .time-kind { width: 64px; justify-content: center; flex: 0 0 auto; }
-.time-entry .time-minutes {
+.time-entry-list .time-entry + .time-entries .time-entry { border-top: 1px solid $note_border; }
+.time-entries .time-entry .time-kind {
+  grid-column: 1; grid-row: 1; justify-content: flex-start;
+  border: none; padding: 0; height: auto;
+  font-size: 11px; font-weight: 600;
+  text-transform: uppercase; letter-spacing: 0.04em;
+}
+.time-entries .time-entry .time-minutes {
+  grid-column: 2; grid-row: 1;
   font-size: var(--font-size-md); font-variant-numeric: tabular-nums;
-  width: 64px; flex: 0 0 64px;
 }
-.time-entry .time-subject { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; font-family: $reading_font; }
-.time-entry-actions { margin-left: auto; display: flex; gap: 6px; align-items: center; }
+.time-entries .time-entry .time-subject {
+  grid-column: 3; grid-row: 1; min-width: 0;
+  font-family: $reading_font; font-size: var(--font-size-md);
+  line-height: 1.4;
+}
+// The pile pill is one line: prefix never wraps, value ellipsizes.
+.time-entries .time-entry .time-subject .pill-input { display: inline-flex; width: auto; max-width: 100%; }
+.time-entries .time-entry .time-subject .pill {
+  display: inline-flex; align-items: baseline; max-width: 100%;
+  padding: 1px 6px; white-space: nowrap;
+}
+.time-entries .time-entry .time-subject .pile-pre { flex: 0 0 auto; }
+.time-entries .time-entry .time-subject .pile-value {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis;
+}
+.time-entries .time-entry > .sidebar-muted {
+  grid-column: 3; grid-row: 2;
+  font-size: var(--font-size-sm); color: var(--muted);
+}
+.time-entries .time-entry-actions {
+  grid-column: 4; grid-row: 1 / span 2;
+  display: flex; gap: 2px; align-items: center;
+}
+// Quiet buttons (design system): muted, transparent border until
+// hover, one line, same height in every row.
+.time-entries .button.compact {
+  height: 28px; min-height: 28px; padding: 0 8px;
+  font-size: var(--font-size-sm); color: var(--muted);
+  background: transparent; border: 1px solid transparent;
+  border-radius: 6px; white-space: nowrap;
+}
+.time-entries .button.compact:hover:not(:disabled) {
+  background: var(--hover); color: var(--ink);
+}
+@media (max-width: 700px) {
+  .time-entries .time-entry { grid-template-columns: 56px 40px minmax(0, 1fr); }
+  .time-entries .time-entry-actions {
+    grid-column: 3; grid-row: auto; justify-content: flex-end;
+  }
+}
 
 // Kind tags: neutral hairline labels (entity colours stay reserved
 // for actual ideas/piles).
