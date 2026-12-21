@@ -110,7 +110,9 @@ enum DS {
         static let topbarHeight: CGFloat = 44
         static let topbarGap: CGFloat = 12
         static let shellGap: CGFloat = 28
-        static let sidebarWidth: CGFloat = 190
+        /// Shared `--sidebar-width` token (250 since the v0.12
+        /// adoption; the hand port lagged at the old 190).
+        static let sidebarWidth: CGFloat = 250
         static let buttonHeight: CGFloat = 28
         static let buttonPadH: CGFloat = 10
         static let toastPadH: CGFloat = 14
@@ -159,7 +161,7 @@ enum DS {
     static let maxContentWidth: CGFloat = 1180
 
     /// Detail-column measure: the web content column inside the
-    /// 1180 shell (1180 − sidebar 190 − shell gap 28 = 962).
+    /// 1180 shell (1180 − sidebar 250 − shell gap 28 = 902).
     /// Note lists and the reading card cap to this, left-aligned
     /// beside the native sidebar, so text lines stop stretching
     /// across wide Mac windows the way the web never does.

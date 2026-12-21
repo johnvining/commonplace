@@ -216,10 +216,10 @@ struct MacRootView: View {
                     }
                 }
             }
-            // A little wider than the web-parity token (190):
-            // counts + long labels ("Notes to file") need the room,
-            // and finger targets on iPad read better. The token
-            // still anchors detailContentMaxWidth's web math.
+            // Ideal is the shared sidebar token (250): counts +
+            // long labels ("Notes to file") need the room, and
+            // finger targets on iPad read better. The token also
+            // anchors detailContentMaxWidth's web math.
             .navigationSplitViewColumnWidth(min: 215, ideal: 250, max: 300)
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 0) {
