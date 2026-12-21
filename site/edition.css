@@ -672,3 +672,93 @@
   overflow-x: auto;
   white-space: pre;
 }
+
+/* Compact action row (John, 2026-12-21): icons only, one line,
+   fixed-size quiet buttons in the thumbs treatment. Words are
+   in tooltips/aria-labels/? help. Active = hover ground, ink,
+   hairline border, filled glyph where the glyph fills. */
+.edition-actions {
+  flex-wrap: nowrap;
+  gap: var(--space-xxs);
+  margin-left: calc(-1 * var(--space-xs));
+}
+.edition-actions button,
+.edition-actions a {
+  width: var(--button-height);
+  height: var(--button-height);
+  min-height: var(--button-height);
+  padding: 0;
+  justify-content: center;
+  flex: none;
+}
+.edition-actions button svg,
+.edition-actions a svg { display: block; }
+.edition-actions button.active,
+.edition-actions a.active {
+  background: var(--hover);
+  color: var(--ink);
+  border-color: var(--hairline);
+}
+.edition-actions button.active svg,
+.edition-actions a.active svg { fill: currentColor; }
+.edition-actions-sep {
+  width: 1px;
+  height: var(--space-lg);
+  background: var(--hairline);
+  margin: 0 var(--space-xs);
+  flex: none;
+}
+.edition-actions .edition-feedback { gap: var(--space-xxs); }
+
+/* Also covered by: one quiet named line in the cell; the panel
+   behind it lists every outlet's headline/dek, linked out. */
+.edition-also-covered {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-button);
+  padding: var(--space-xs) var(--space-sm);
+  margin: var(--space-xs) 0 0 calc(-1 * var(--space-sm));
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--muted);
+  cursor: pointer;
+  text-align: left;
+  max-width: 100%;
+}
+.edition-also-covered:hover { background: var(--hover); color: var(--ink); }
+.edition-also-covered svg { flex: none; display: block; }
+.edition-coverage {
+  margin: var(--space-sm) 0 var(--space-xs);
+  padding: var(--space-md);
+  background: var(--surface-muted, var(--hover));
+  border-radius: var(--radius-button);
+  font-size: var(--text-sm);
+}
+.edition-coverage ul { list-style: none; margin: 0; padding: 0; }
+.edition-coverage li { padding: var(--space-xs) 0; }
+.edition-coverage li + li { border-top: 1px solid var(--hairline); }
+.edition-coverage-outlet {
+  display: block;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.edition-coverage a {
+  color: var(--ink);
+  text-decoration: none;
+  font-weight: var(--weight-medium);
+}
+.edition-coverage a:hover { text-decoration: underline; }
+.edition-coverage-dek { display: block; color: var(--muted); }
+.edition-coverage .edition-disagreement { margin-bottom: var(--space-sm); }
+
+@media (pointer: coarse) {
+  .edition-actions button,
+  .edition-actions a { width: 44px; height: 44px; }
+  .edition-also-covered { min-height: 44px; }
+}

@@ -52,7 +52,12 @@ export interface Story {
   /** Representative item id. */
   id: string
   item: StoryItem
-  alsoCovered: Array<{ title: string; url: string; outlet: string | null }>
+  alsoCovered: Array<{
+    title: string
+    url: string
+    outlet: string | null
+    dek: string
+  }>
   clusterSize: number
   section: string
   /** AI topic label for the cluster, when grouped/assessed. */
@@ -480,6 +485,7 @@ export function clusterItems(
         title: r.title,
         url: r.url,
         outlet: r.outlet ?? r.feedTitle,
+        dek: dekFrom(r.summary, r.markdown, 200),
       })),
     }
   })
@@ -777,6 +783,7 @@ export function applyAiGroups(
         title: r.title,
         url: r.url,
         outlet: r.outlet ?? r.feedTitle,
+        dek: dekFrom(r.summary, r.markdown, 200),
       })),
     })
   }

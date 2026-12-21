@@ -113,7 +113,12 @@ export interface EditionItemDoc {
   score?: number
   breakdown?: Record<string, number>
   reasons: string[]
-  alsoCovered: Array<{ title: string; url: string; outlet?: string }>
+  alsoCovered: Array<{
+    title: string
+    url: string
+    outlet?: string
+    dek?: string
+  }>
   placement?: string
   // What was done with the story. Presence is the state. Handled
   // (clears must-read carryover) = readAt, dismissedAt, or
@@ -180,6 +185,7 @@ const itemSchema = new Schema<EditionItemDoc>(
         title: String,
         url: String,
         outlet: String,
+        dek: String,
       },
     ],
     placement: String,

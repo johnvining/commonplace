@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import axios from 'axios'
 // Side-effect import: Database sets axios credentials + CSRF header.
 import './Database'
@@ -57,6 +58,7 @@ export function SendToLooseEndsButton({
   doneClassName,
   onSent,
   triggerId,
+  icon,
 }: {
   payload: LooseEndsPayload
   className?: string
@@ -70,6 +72,10 @@ export function SendToLooseEndsButton({
    *  detail equals this id triggers the same send as a click,
    *  so button state stays the single source of truth. */
   triggerId?: string
+  /** Compact icon rendering (edition action row): icon instead
+   *  of the text label, sent state is the same icon active with
+   *  an undo tooltip; aria-label carries the words. */
+  icon?: ReactNode
 }) {
   const [state, setState] = useState<'idle' | 'sending' | 'sent' | 'undoing'>(
     'idle'
@@ -79,6 +85,7 @@ export function SendToLooseEndsButton({
 
   const send = async () => {
     if (state === 'sending' || state === 'undoing') return
+    if (state === 'sent') return undoRef.current()
     if (!clientIdRef.current) clientIdRef.current = mintClientId()
     setState('sending')
     try {
@@ -95,6 +102,7 @@ export function SendToLooseEndsButton({
     }
   }
 
+  const undoRef = useRef<() => Promise<void>>(async () => {})
   const sendRef = useRef(send)
   sendRef.current = send
   useEffect(() => {
@@ -107,6 +115,7 @@ export function SendToLooseEndsButton({
   }, [triggerId])
 
   const undo = async () => {
+    // (assigned to undoRef below for the keyboard toggle)
     if (!itemIdRef.current || state === 'undoing') return
     setState('undoing')
     try {
@@ -119,7 +128,23 @@ export function SendToLooseEndsButton({
     }
   }
 
+  undoRef.current = undo
   if (state === 'sent' || state === 'undoing') {
+    if (icon) {
+      return (
+        <button
+          type="button"
+          className={(className ?? '') + ' active'}
+          disabled={state === 'undoing'}
+          aria-label="In Loose Ends — undo"
+          aria-pressed={true}
+          title="In Loose Ends — undo (l)"
+          onClick={() => void undo()}
+        >
+          {icon}
+        </button>
+      )
+    }
     return (
       <>
         <span className={doneClassName}>In loose ends</span>
@@ -141,10 +166,13 @@ export function SendToLooseEndsButton({
       className={className}
       disabled={state === 'sending'}
       title={title ?? 'Send to Loose Ends'}
+      aria-label={icon ? 'Send to Loose Ends' : undefined}
       onClick={() => void send()}
     >
-      {state === 'sending' ? 'Sending…' : 'Loose ends'}
-      {hint ? <span className="edition-hint">{hint}</span> : null}
+      {icon ?? (state === 'sending' ? 'Sending…' : 'Loose ends')}
+      {hint && !icon ? (
+        <span className="edition-hint">{hint}</span>
+      ) : null}
     </button>
   )
 }

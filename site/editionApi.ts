@@ -54,7 +54,12 @@ export interface EditionStory {
   score?: number
   breakdown?: Record<string, number>
   reasons: string[]
-  alsoCovered: Array<{ title: string; url: string; outlet?: string }>
+  alsoCovered: Array<{
+    title: string
+    url: string
+    outlet?: string
+    dek?: string
+  }>
   placement?: string
   readAt?: string
   dismissedAt?: string

@@ -17,7 +17,7 @@ import editionFavicon from 'url:./favicon-edition.svg'
 // at fetch. Keyboard: j/k move, Enter read (saves to Read Later and
 // opens it there), e email, l loose ends, r read later, x dismiss,
 // + / - thumbs
-// up/down, 1-9 section, ? help. No refresh button — the edition
+// up/down, o other outlets, 1-9 section, ? help. No refresh button — the edition
 // does not change during the day. There is no edition reader:
 // reading happens in Read Later (/article/:id), and Back returns
 // here with scroll and selection restored.
@@ -102,13 +102,23 @@ function EditionHeader({
 
 function byline(s: EditionStory): string {
   const parts = [s.author, s.outlet].filter(Boolean) as string[]
-  if (s.alsoCovered?.length) {
-    parts.push(
-      `also covered by ${plural(s.alsoCovered.length + 1, 'outlet', 'outlets')}`
-    )
-  }
   if (s.summaryOnly) parts.push('summary only')
   return parts.join(' · ')
+}
+
+// Other outlets on the same story, named: "Also covered by
+// The Washington Post, MarketWatch" (first three, then +N).
+// The full list with headlines is the coverage panel (o).
+function alsoCoveredLabel(s: EditionStory): string | null {
+  const others = s.alsoCovered ?? []
+  if (!others.length) return null
+  const names = others.map((c) => c.outlet).filter(Boolean) as string[]
+  if (!names.length) {
+    return `Also covered by ${plural(others.length, 'other outlet', 'other outlets')}`
+  }
+  const shown = names.slice(0, 3).join(', ')
+  const rest = names.length - 3
+  return `Also covered by ${shown}${rest > 0 ? ` +${rest}` : ''}`
 }
 
 
@@ -141,6 +151,58 @@ function ThumbIcon({ down }: { down?: boolean }) {
       )}
     </svg>
   )
+}
+
+// Action-row icons: same 16px stroke language as the thumbs.
+// The row is icons only (John, 2026-12-21: buttons more compact
+// and cleaner); words live in tooltips, aria-labels, and ? help.
+function ActionIcon({ paths }: { paths: string[] }) {
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {paths.map((d) => (
+        <path key={d} d={d} />
+      ))}
+    </svg>
+  )
+}
+const ICONS = {
+  read: ['M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z', 'M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z'],
+  bookmark: ['M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z'],
+  mail: [
+    'M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z',
+    'M22 6l-10 7L2 6',
+  ],
+  inbox: [
+    'M22 12h-6l-2 3h-4l-2-3H2',
+    'M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z',
+  ],
+  dismiss: ['M18 6L6 18', 'M6 6l12 12'],
+  pin: [
+    'M12 17v5',
+    'M9 3h6l1 7 3 3H5l3-3z',
+  ],
+  why: [
+    'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z',
+    'M12 16v-4',
+    'M12 8h.01',
+  ],
+  outlets: [
+    'M4 22h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-4 0V9',
+    'M18 14h-8',
+    'M15 18h-5',
+    'M10 6h8v4h-8z',
+  ],
 }
 
 // Where Back from the Read Later reader should land: the edition
@@ -220,9 +282,15 @@ async function openInReadLater(
 function StoryActions({
   story,
   onChange,
+  hasWhy,
+  whyOpen,
+  onWhy,
 }: {
   story: EditionStory
   onChange: (patch: Partial<EditionStory>) => void
+  hasWhy?: boolean
+  whyOpen?: boolean
+  onWhy?: () => void
 }) {
   const [busy, setBusy] = useState('')
   const navigate = useNavigate()
@@ -237,10 +305,14 @@ function StoryActions({
       setBusy('')
     }
   }
+  // One compact icon row, in the order John scans: read, save,
+  // send, dismiss, thumbs, then the quiet extras. Active state
+  // is filled + tooltip words; no state text in the row.
   return (
     <div className="edition-actions">
       <button
         disabled={!!busy}
+        aria-label="Read in Read Later"
         title="Read in Read Later (Enter)"
         onClick={() =>
           act('read', async () => {
@@ -253,10 +325,46 @@ function StoryActions({
           })
         }
       >
-        Read<span className="edition-hint">Enter</span>
+        <ActionIcon paths={ICONS.read} />
+      </button>
+      <button
+        disabled={!!busy}
+        aria-label={
+          story.readLaterAt ? 'In Read Later — undo' : 'Read later'
+        }
+        aria-pressed={!!story.readLaterAt}
+        className={story.readLaterAt ? 'active' : ''}
+        title={
+          story.readLaterAt
+            ? 'In Read Later — undo (r)'
+            : 'Read later (r)'
+        }
+        onClick={() =>
+          act('rl', async () => {
+            if (story.readLaterAt) {
+              await api.undoReadLater(story._id)
+              onChange({
+                readLaterAt: undefined,
+                handled: !!(story.readAt || story.dismissedAt),
+              })
+            } else {
+              await api.readLater(story._id)
+              onChange({
+                readLaterAt: new Date().toISOString(),
+                handled: true,
+              })
+            }
+          })
+        }
+      >
+        <ActionIcon paths={ICONS.bookmark} />
       </button>
       <a
         href={storyMailto(story)}
+        aria-label="Email"
+        aria-pressed={!!story.emailedAt}
+        className={story.emailedAt ? 'active' : ''}
+        title={story.emailedAt ? 'Email opened — email again (e)' : 'Email (e)'}
         onClick={() => {
           // mailto opens the user's mail app; record only that it
           // was opened — edition cannot know if it was sent.
@@ -264,9 +372,8 @@ function StoryActions({
           onChange({ emailedAt: new Date().toISOString() })
         }}
       >
-        Email<span className="edition-hint">e</span>
+        <ActionIcon paths={ICONS.mail} />
       </a>
-      {story.emailedAt ? <span className="done">Email opened</span> : null}
       <SendToLooseEndsButton
         payload={{
           kind: 'article',
@@ -275,41 +382,16 @@ function StoryActions({
           outlet: story.outlet,
           source: 'edition',
         }}
-        hint="l"
         title="Send to Loose Ends (l)"
-        doneClassName="done"
+        icon={<ActionIcon paths={ICONS.inbox} />}
         triggerId={story._id}
       />
-      {story.readLaterAt ? (
-        <>
-          <span className="done">In read later</span>
-          <button
-            disabled={!!busy}
-            onClick={() =>
-              act('rl', async () => {
-                await api.undoReadLater(story._id)
-                onChange({ readLaterAt: undefined, handled: !!(story.readAt || story.dismissedAt) })
-              })
-            }
-          >
-            Undo
-          </button>
-        </>
-      ) : (
-        <button
-          disabled={!!busy}
-          onClick={() =>
-            act('rl', async () => {
-              await api.readLater(story._id)
-              onChange({ readLaterAt: new Date().toISOString(), handled: true })
-            })
-          }
-        >
-          Read later<span className="edition-hint">r</span>
-        </button>
-      )}
       <button
         disabled={!!busy}
+        aria-label={story.dismissedAt ? 'Undismiss' : 'Dismiss'}
+        aria-pressed={!!story.dismissedAt}
+        className={story.dismissedAt ? 'active' : ''}
+        title={story.dismissedAt ? 'Undismiss (x)' : 'Dismiss (x)'}
         onClick={() =>
           act('x', async () => {
             const undo = !!story.dismissedAt
@@ -322,9 +404,9 @@ function StoryActions({
           })
         }
       >
-        {story.dismissedAt ? 'Undismiss' : 'Dismiss'}
-        <span className="edition-hint">x</span>
+        <ActionIcon paths={ICONS.dismiss} />
       </button>
+      <span className="edition-actions-sep" aria-hidden="true" />
       <span className="edition-feedback">
         <button
           aria-label="More like this"
@@ -358,30 +440,88 @@ function StoryActions({
         >
           <ThumbIcon down />
         </button>
-        {story.feedback ? (
-          <span className="done">
-            {story.feedback === 1 ? 'More like this' : 'Less like this'}
-          </span>
-        ) : null}
       </span>
       {story.topic ? (
-        story.followedTopic ? (
-          <span className="done">Following {story.followedTopic}</span>
-        ) : (
-          <button
-            disabled={!!busy}
-            title="Pin this topic for about a week"
-            onClick={() =>
-              act('follow', async () => {
-                await api.followTopic(story.topic as string)
-                onChange({ followedTopic: story.topic })
-              })
-            }
-          >
-            Follow topic
-          </button>
-        )
+        <button
+          disabled={!!busy || !!story.followedTopic}
+          aria-label={
+            story.followedTopic
+              ? `Following ${story.followedTopic}`
+              : `Follow topic: ${story.topic}`
+          }
+          aria-pressed={!!story.followedTopic}
+          className={story.followedTopic ? 'active' : ''}
+          title={
+            story.followedTopic
+              ? `Following ${story.followedTopic}`
+              : `Follow topic for about a week: ${story.topic}`
+          }
+          onClick={() =>
+            act('follow', async () => {
+              await api.followTopic(story.topic as string)
+              onChange({ followedTopic: story.topic })
+            })
+          }
+        >
+          <ActionIcon paths={ICONS.pin} />
+        </button>
       ) : null}
+      {hasWhy ? (
+        <button
+          aria-label="Why this rank"
+          aria-expanded={!!whyOpen}
+          className={whyOpen ? 'active' : ''}
+          title="Why this rank"
+          onClick={(e) => {
+            e.stopPropagation()
+            onWhy?.()
+          }}
+        >
+          <ActionIcon paths={ICONS.why} />
+        </button>
+      ) : null}
+    </div>
+  )
+}
+
+// Other outlets covering the same story: the named line in the
+// cell, and the panel behind it — each outlet's own headline
+// and dek, linked to the original. Disagreement (how framing
+// differs) leads the panel when the grouping found one.
+function CoveragePanel({ story }: { story: EditionStory }) {
+  const others = story.alsoCovered ?? []
+  if (!others.length) return null
+  return (
+    <div className="edition-coverage">
+      {story.disagreement ? (
+        <p className="edition-disagreement">{story.disagreement}</p>
+      ) : null}
+      <ul>
+        <li>
+          <span className="edition-coverage-outlet">
+            {story.outlet ?? 'This outlet'}
+          </span>
+          <a href={story.url} target="_blank" rel="noreferrer">
+            {story.title}
+          </a>
+          {story.dek ? (
+            <span className="edition-coverage-dek">{story.dek}</span>
+          ) : null}
+        </li>
+        {others.map((c) => (
+          <li key={c.url}>
+            <span className="edition-coverage-outlet">
+              {c.outlet ?? 'Another outlet'}
+            </span>
+            <a href={c.url} target="_blank" rel="noreferrer">
+              {c.title}
+            </a>
+            {c.dek ? (
+              <span className="edition-coverage-dek">{c.dek}</span>
+            ) : null}
+          </li>
+        ))}
+      </ul>
     </div>
   )
 }
@@ -400,7 +540,19 @@ function StoryBlock({
   onChange: (patch: Partial<EditionStory>) => void
 }) {
   const [why, setWhy] = useState(false)
+  const [coverage, setCoverage] = useState(false)
   const navigate = useNavigate()
+  // Keyboard o on the selected story toggles its coverage panel
+  // (same window-event path as send-to-loose-ends).
+  useEffect(() => {
+    const onToggle = (e: Event) => {
+      if ((e as CustomEvent).detail === story._id) {
+        setCoverage((c) => !c)
+      }
+    }
+    window.addEventListener('edition-coverage', onToggle)
+    return () => window.removeEventListener('edition-coverage', onToggle)
+  }, [story._id])
   const location = useLocation()
   const Head = level === 'lead' ? 'h2' : 'h3'
   // Why this rank, complete and quiet: importance, vitriol,
@@ -476,24 +628,35 @@ function StoryBlock({
         </button>
       </Head>
       {story.dek ? <p className="edition-dek">{story.dek}</p> : null}
-      {story.disagreement ? (
+      <div className="edition-byline">{byline(story)}</div>
+      {alsoCoveredLabel(story) ? (
+        <button
+          type="button"
+          className="edition-also-covered"
+          aria-expanded={coverage}
+          title="Other outlets covering this story (o)"
+          onClick={(e) => {
+            e.stopPropagation()
+            onSelect()
+            setCoverage(!coverage)
+          }}
+        >
+          <ActionIcon paths={ICONS.outlets} />
+          <span>{alsoCoveredLabel(story)}</span>
+        </button>
+      ) : story.disagreement ? (
         <p className="edition-disagreement">{story.disagreement}</p>
       ) : null}
-      <div className="edition-byline">{byline(story)}</div>
-      <StoryActions story={story} onChange={onChange} />
-      {whyLines.length ? (
-        <div className="edition-why">
-          <button
-            className="edition-why-toggle"
-            onClick={(e) => {
-              e.stopPropagation()
-              setWhy(!why)
-            }}
-          >
-            why this rank
-          </button>
-          {why ? <span>{' — '}{whyLines.join(' · ')}</span> : null}
-        </div>
+      {coverage ? <CoveragePanel story={story} /> : null}
+      <StoryActions
+        story={story}
+        onChange={onChange}
+        hasWhy={whyLines.length > 0}
+        whyOpen={why}
+        onWhy={() => setWhy(!why)}
+      />
+      {why && whyLines.length ? (
+        <div className="edition-why">{whyLines.join(' · ')}</div>
       ) : null}
     </article>
   )
@@ -747,16 +910,32 @@ export default function Edition({
         window.dispatchEvent(
           new CustomEvent('send-to-loose-ends', { detail: current._id })
         )
-      } else if (e.key === 'r' && current && !current.readLaterAt) {
-        api
-          .readLater(current._id)
-          .then(() =>
-            patchStory(current._id, {
-              readLaterAt: new Date().toISOString(),
-              handled: true,
-            })
-          )
-          .catch(() => {})
+      } else if (e.key === 'o' && current && current.alsoCovered?.length) {
+        window.dispatchEvent(
+          new CustomEvent('edition-coverage', { detail: current._id })
+        )
+      } else if (e.key === 'r' && current) {
+        if (current.readLaterAt) {
+          api
+            .undoReadLater(current._id)
+            .then(() =>
+              patchStory(current._id, {
+                readLaterAt: undefined,
+                handled: !!(current.readAt || current.dismissedAt),
+              })
+            )
+            .catch(() => {})
+        } else {
+          api
+            .readLater(current._id)
+            .then(() =>
+              patchStory(current._id, {
+                readLaterAt: new Date().toISOString(),
+                handled: true,
+              })
+            )
+            .catch(() => {})
+        }
       } else if (e.key === 'x' && current) {
         const undo = !!current.dismissedAt
         api
@@ -922,6 +1101,7 @@ export default function Edition({
                 <tr><td>Send to Loose Ends</td><td className="key">l</td></tr>
                 <tr><td>Read later</td><td className="key">r</td></tr>
                 <tr><td>Dismiss</td><td className="key">x</td></tr>
+                <tr><td>Other outlets covering this story</td><td className="key">o</td></tr>
                 <tr><td>More like this</td><td className="key">+</td></tr>
                 <tr><td>Less like this</td><td className="key">-</td></tr>
                 <tr><td>Jump to section</td><td className="key">1–9</td></tr>

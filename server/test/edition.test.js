@@ -194,6 +194,9 @@ describe('dedupe + cluster', () => {
     expect(clusters).toHaveLength(2)
     const big = clusters.find((c) => c.alsoCovered.length === 1)
     expect(big.item.id).toBe('b')
+    // Coverage panel data: other outlet headline + dek ride along.
+    expect(big.alsoCovered[0].title).toBeTruthy()
+    expect(typeof big.alsoCovered[0].dek).toBe('string')
   })
   it('title similarity is symmetric-ish and bounded', () => {
     expect(titleSimilarity('harbor ferries winter', 'winter harbor')).toBeGreaterThan(0.5)
