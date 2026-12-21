@@ -17,9 +17,11 @@ import {
   editionDateKey,
   feedbackTargets,
   isHandled,
+  isPublishDay,
   layoutEdition,
   mergeAiAssessments,
   parseFeedXml,
+  resolvePublishSchedule,
   scoreStory,
   DEFAULT_PER_SECTION_CAP,
   DEFAULT_SECTION_ORDER,
@@ -48,10 +50,12 @@ import {
 } from '../article/article.controllers.js'
 import { deleteEntity } from '../../utils/deleteEntity.js'
 
-// Daily fetch -> frozen edition. One run a day (settings.fetchTime,
-// default 05:30 local) plus a manual fetch from settings. A feed
-// that fails is recorded in the edition colophon and never blocks
-// the paper.
+// Fetch -> frozen edition. One scheduled run per publish day
+// (settings.publishDays, default Mon-Fri, skipping US federal
+// holidays when settings.skipHolidays; at settings.fetchTime,
+// default 05:30 local) plus a manual fetch from settings, which
+// works any day. A feed that fails is recorded on the edition
+// and never blocks the paper.
 
 export async function getSettings() {
   const existing = await EditionSettings.findOne({ key: 'edition' })
@@ -59,6 +63,8 @@ export async function getSettings() {
   return EditionSettings.create({
     key: 'edition',
     fetchTime: '05:30',
+    publishDays: [1, 2, 3, 4, 5],
+    skipHolidays: true,
     perSectionCap: DEFAULT_PER_SECTION_CAP,
     vitriolWeight: 1,
     sectionOrder: DEFAULT_SECTION_ORDER,
@@ -67,7 +73,7 @@ export async function getSettings() {
   })
 }
 
-const FEED_UA = 'edition/1.0 (personal RSS reader; once-daily fetch)'
+const FEED_UA = 'edition/1.0 (personal RSS reader; once per publish day)'
 
 async function fetchFeedXml(
   feed: EditionFeedDoc
@@ -451,7 +457,7 @@ export async function buildEdition(dateKey: string) {
       }
     )
     // Dedupe/cluster members are placed too, or they would be
-    // pending again tomorrow and reappear as their own story.
+    // pending again next edition and reappear as their own story.
     const memberIds = story.memberIds.filter((id) => id !== story.id)
     if (memberIds.length) {
       await EditionItem.updateMany(
@@ -488,8 +494,17 @@ export async function buildEdition(dateKey: string) {
   }).then((doc) => doc.toObject())
 }
 
-/** The once-a-day run: fetch every enabled feed, then publish.
- *  Feed failures land in the colophon; they never block the paper. */
+/** Fetch every enabled feed, then publish. Feed failures land on
+ *  the edition; they never block the paper.
+ *
+ *  No date window anywhere: ingest takes every feed item not
+ *  already known, and the build places every unplaced item, so
+ *  ephemeral stories from skipped weekend/holiday days (and
+ *  unhandled must-read carryover) accumulate into the next
+ *  published edition on their own. Caveat: an item that rolls
+ *  off its feed before the next publish day is never seen —
+ *  feeds are only fetched on publish days (or manual fetch), so
+ *  short-retention feeds can lose skipped-day items. */
 export async function runDailyFetch(dateKey = editionDateKey(new Date())) {
   const feeds = await EditionFeed.find({ enabled: true })
   const failures: Array<{ feedTitle: string; xmlUrl: string; error: string }> = []
@@ -514,9 +529,15 @@ export async function runDailyFetch(dateKey = editionDateKey(new Date())) {
 
 let scheduleTimer: NodeJS.Timeout | null = null
 
-/** In-server schedule: check once a minute; fetch when local time
+/** In-server schedule: check once a minute; on a publish day
+ *  (weekdays non-holiday by default), fetch when local time
  *  reaches settings.fetchTime and today has no edition yet. Also
- *  catches up after a restart later in the day. */
+ *  catches up after a restart later in the day. Non-publish days
+ *  never fetch or publish; their items accumulate into the next
+ *  edition (see runDailyFetch). A missed publish day (server
+ *  down) is not backfilled — the next publish day's edition
+ *  carries everything pending. Manual fetch-now ignores all of
+ *  this and works any day. */
 export function scheduleEdition() {
   if (scheduleTimer) return
   const tick = async () => {
@@ -528,6 +549,7 @@ export function scheduleEdition() {
       ).padStart(2, '0')}`
       if (hhmm < settings.fetchTime) return
       const today = editionDateKey(now)
+      if (!isPublishDay(today, resolvePublishSchedule(settings))) return
       const exists = await Edition.exists({ date: today })
       if (!exists) await runDailyFetch(today)
     } catch (e) {

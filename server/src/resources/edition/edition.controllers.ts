@@ -13,8 +13,12 @@ import {
   canonicalUrl,
   dekFrom,
   editionDateKey,
+  federalHolidayOn,
   isHandled,
+  isPublishDay,
   isSection,
+  nextPublishDay,
+  resolvePublishSchedule,
   parseOpml,
   SECTIONS,
   DEFAULT_PER_SECTION_CAP,
@@ -136,15 +140,51 @@ async function editionPayload(dateKey: string) {
 
 export const reqToday = async () => {
   const today = editionDateKey(new Date())
-  const payload = await editionPayload(today)
-  if (payload) return payload
-  // Before the morning fetch (or no feeds yet): say so plainly, with
-  // the most recent edition date so the page can link the archive.
-  const latest = await Edition.findOne().sort({ date: -1 }).lean()
   const settings = await getSettings()
+  const schedule = resolvePublishSchedule(settings)
+  const publishToday = isPublishDay(today, schedule)
+  const nextEditionDate = nextPublishDay(today, schedule, {
+    inclusive: true,
+  })
+  const holidayName = schedule.skipHolidays
+    ? federalHolidayOn(today)
+    : null
+  const payload = await editionPayload(today)
+  if (payload) {
+    return {
+      ...payload,
+      today,
+      isPublishDay: publishToday,
+      nextEditionDate,
+    }
+  }
+  const latest = await Edition.findOne().sort({ date: -1 }).lean()
+  // Non-publish day (weekend/holiday by default): no edition is
+  // coming today, so the most recent edition is the current
+  // paper. showingLatest + nextEditionDate let the page say so
+  // instead of erroring or looking stale.
+  if (!publishToday && latest) {
+    const latestPayload = await editionPayload(latest.date)
+    if (latestPayload) {
+      return {
+        ...latestPayload,
+        today,
+        isPublishDay: false,
+        showingLatest: true,
+        nextEditionDate,
+        holidayName,
+      }
+    }
+  }
+  // Publish day before the fetch (or no feeds/edition yet): say
+  // so plainly, with the most recent edition date so the page
+  // can link it. No fetch clock time: dates only in the UI.
   return {
     edition: null,
-    fetchTime: settings.fetchTime,
+    today,
+    isPublishDay: publishToday,
+    nextEditionDate,
+    holidayName,
     latestDate: latest?.date ?? null,
     feedCount: await EditionFeed.countDocuments({ enabled: true }),
   }
@@ -153,7 +193,7 @@ export const reqToday = async () => {
 export const reqArchive = async () => {
   const editions = await Edition.find()
     .sort({ date: -1 })
-    .select('date number storyCount feedCount fetchedAt stillToReadIds')
+    .select('date number storyCount feedCount stillToReadIds')
     .lean()
   return { editions }
 }
@@ -495,8 +535,11 @@ export const reqGetSettings = async () => {
   const settings = await getSettings()
   const vitriolWeight =
     settings.vitriolWeight ?? settings.weights?.vitriol ?? 1
+  const schedule = resolvePublishSchedule(settings)
   return {
     fetchTime: settings.fetchTime,
+    publishDays: schedule.publishDays,
+    skipHolidays: schedule.skipHolidays,
     perSectionCap: settings.perSectionCap ?? DEFAULT_PER_SECTION_CAP,
     vitriolWeight,
     sections: [...SECTIONS],
@@ -517,6 +560,8 @@ export const reqGetSettings = async () => {
 export const reqUpdateSettings = async (req: Request) => {
   const body = pickAllowed(req.body, [
     'fetchTime',
+    'publishDays',
+    'skipHolidays',
     'perSectionCap',
     'vitriolWeight',
     'sectionOrder',
@@ -531,6 +576,29 @@ export const reqUpdateSettings = async (req: Request) => {
       throw httpError(400, 'fetchTime must be HH:MM')
     }
     settings.fetchTime = body.fetchTime
+  }
+  if (body.publishDays !== undefined) {
+    if (
+      !Array.isArray(body.publishDays) ||
+      body.publishDays.length === 0 ||
+      body.publishDays.some(
+        (d) => !Number.isInteger(d) || (d as number) < 0 || (d as number) > 6
+      )
+    ) {
+      throw httpError(
+        400,
+        'publishDays must be a non-empty array of weekday numbers 0..6'
+      )
+    }
+    settings.publishDays = [
+      ...new Set(body.publishDays as number[]),
+    ].sort((a, b) => a - b)
+  }
+  if (body.skipHolidays !== undefined) {
+    if (typeof body.skipHolidays !== 'boolean') {
+      throw httpError(400, 'skipHolidays must be true or false')
+    }
+    settings.skipHolidays = body.skipHolidays
   }
   if (body.perSectionCap !== undefined) {
     const perSectionCap = Number(body.perSectionCap)
@@ -577,6 +645,7 @@ export const reqUpdateSettings = async (req: Request) => {
   return reqGetSettings()
 }
 
+// Manual fetch: works any day, publish schedule or not.
 export const reqFetchNow = async () => {
   const { edition, failures } = await runDailyFetch()
   return { edition, failures }

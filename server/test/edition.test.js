@@ -15,13 +15,18 @@ import {
   editionDateKey,
   editionProgress,
   fallbackLongTermImportance,
+  federalHolidayOn,
+  federalHolidays,
   fallbackVitriol,
   feedbackTargets,
   isHandled,
+  isPublishDay,
   layoutEdition,
   mergeAiAssessments,
+  nextPublishDay,
   parseFeedXml,
   parseOpml,
+  resolvePublishSchedule,
   scoreStory,
   selectStillToRead,
   titleSimilarity,
@@ -733,5 +738,135 @@ describe('vitriol / tone', () => {
     const heated = scoreStory(base({ id: 'h', vitriol: 95 }), { now })
     const calm = scoreStory(base({ id: 'c', vitriol: 5 }), { now })
     expect(calm.score).toBeGreaterThan(heated.score)
+  })
+})
+
+describe('publish days: weekdays, non-holiday', () => {
+  it('computes the 2026 federal holidays from the rules', () => {
+    expect(federalHolidays(2026).map((h) => h.date)).toEqual([
+      '2026-01-01', // New Year's Day (Thu)
+      '2026-01-19', // MLK, 3rd Mon Jan
+      '2026-02-16', // Washington's Birthday, 3rd Mon Feb
+      '2026-05-25', // Memorial Day, last Mon May
+      '2026-06-19', // Juneteenth (Fri)
+      '2026-07-04', // Independence Day (Sat)
+      '2026-09-07', // Labor Day, 1st Mon Sep
+      '2026-10-12', // Columbus Day, 2nd Mon Oct
+      '2026-11-11', // Veterans Day (Wed)
+      '2026-11-26', // Thanksgiving, 4th Thu Nov
+      '2026-12-25', // Christmas (Fri)
+    ])
+  })
+
+  it('weekday rules move with the year', () => {
+    const byName = Object.fromEntries(
+      federalHolidays(2027).map((h) => [h.name, h.date])
+    )
+    expect(byName['Martin Luther King Jr. Day']).toBe('2027-01-18')
+    expect(byName["Washington's Birthday"]).toBe('2027-02-15')
+    expect(byName['Memorial Day']).toBe('2027-05-31')
+    expect(byName['Thanksgiving Day']).toBe('2027-11-25')
+  })
+
+  it('observed dates: Saturday holiday observed Friday', () => {
+    const observed = (year, name) =>
+      federalHolidays(year).find((h) => h.name === name).observedDate
+    expect(observed(2026, 'Independence Day')).toBe('2026-07-03')
+    expect(observed(2021, 'Christmas Day')).toBe('2021-12-24')
+    expect(observed(2021, 'Juneteenth National Independence Day')).toBe(
+      '2021-06-18'
+    )
+    // Saturday Jan 1 is observed in the previous year.
+    expect(observed(2022, "New Year's Day")).toBe('2021-12-31')
+    expect(observed(2023, 'Veterans Day')).toBe('2023-11-10')
+  })
+
+  it('observed dates: Sunday holiday observed Monday', () => {
+    const observed = (year, name) =>
+      federalHolidays(year).find((h) => h.name === name).observedDate
+    expect(observed(2021, 'Independence Day')).toBe('2021-07-05')
+    expect(observed(2023, "New Year's Day")).toBe('2023-01-02')
+    expect(observed(2022, 'Christmas Day')).toBe('2022-12-26')
+    // Weekday holidays are observed on the day itself.
+    expect(observed(2026, 'Christmas Day')).toBe('2026-12-25')
+    expect(observed(2026, 'Thanksgiving Day')).toBe('2026-11-26')
+  })
+
+  it('federalHolidayOn matches actual and observed dates', () => {
+    expect(federalHolidayOn('2026-12-25')).toBe('Christmas Day')
+    expect(federalHolidayOn('2026-07-03')).toBe('Independence Day')
+    expect(federalHolidayOn('2026-07-04')).toBe('Independence Day')
+    expect(federalHolidayOn('2021-12-31')).toBe("New Year's Day")
+    expect(federalHolidayOn('2026-11-26')).toBe('Thanksgiving Day')
+    expect(federalHolidayOn('2026-12-21')).toBeNull()
+  })
+
+  it('defaults: Mon-Fri publish, weekend and holidays do not', () => {
+    expect(isPublishDay('2026-12-21')).toBe(true) // Monday
+    expect(isPublishDay('2026-12-24')).toBe(true) // Thursday
+    expect(isPublishDay('2026-12-26')).toBe(false) // Saturday
+    expect(isPublishDay('2026-12-27')).toBe(false) // Sunday
+    expect(isPublishDay('2026-12-25')).toBe(false) // Christmas, Friday
+    expect(isPublishDay('2026-07-03')).toBe(false) // observed Jul 4
+    expect(isPublishDay('2026-01-19')).toBe(false) // MLK Day
+    expect(isPublishDay('2026-11-26')).toBe(false) // Thanksgiving
+    expect(isPublishDay('2021-12-31')).toBe(false) // observed Jan 1
+  })
+
+  it('settings: skipHolidays off publishes on holidays', () => {
+    const schedule = { publishDays: [1, 2, 3, 4, 5], skipHolidays: false }
+    expect(isPublishDay('2026-12-25', schedule)).toBe(true)
+    expect(isPublishDay('2026-07-03', schedule)).toBe(true)
+    expect(isPublishDay('2026-12-26', schedule)).toBe(false) // Sat
+  })
+
+  it('settings: publishDays can add weekends, holidays still skip', () => {
+    const schedule = { publishDays: [0, 1, 2, 3, 4, 5, 6], skipHolidays: true }
+    expect(isPublishDay('2026-12-26', schedule)).toBe(true) // plain Sat
+    expect(isPublishDay('2026-07-04', schedule)).toBe(false) // holiday Sat
+    expect(isPublishDay('2026-12-25', schedule)).toBe(false)
+    expect(
+      isPublishDay('2026-07-04', { ...schedule, skipHolidays: false })
+    ).toBe(true)
+    expect(isPublishDay('2026-12-21', { publishDays: [] })).toBe(false)
+  })
+
+  it('resolvePublishSchedule defaults legacy settings', () => {
+    expect(resolvePublishSchedule(undefined)).toEqual({
+      publishDays: [1, 2, 3, 4, 5],
+      skipHolidays: true,
+    })
+    expect(resolvePublishSchedule({})).toEqual({
+      publishDays: [1, 2, 3, 4, 5],
+      skipHolidays: true,
+    })
+    expect(
+      resolvePublishSchedule({ publishDays: [5, 1, 1, 9], skipHolidays: false })
+    ).toEqual({ publishDays: [1, 5], skipHolidays: false })
+    // Explicitly stored empty stays empty (API rejects setting it).
+    expect(resolvePublishSchedule({ publishDays: [] }).publishDays).toEqual([])
+  })
+
+  it('nextPublishDay skips weekends and holidays', () => {
+    // Christmas Friday + weekend -> Monday.
+    expect(nextPublishDay('2026-12-24')).toBe('2026-12-28')
+    expect(nextPublishDay('2026-12-25')).toBe('2026-12-28')
+    expect(nextPublishDay('2026-12-26')).toBe('2026-12-28')
+    // Exclusive by default; inclusive returns the day itself.
+    expect(nextPublishDay('2026-12-21')).toBe('2026-12-22')
+    expect(
+      nextPublishDay('2026-12-21', undefined, { inclusive: true })
+    ).toBe('2026-12-21')
+    expect(
+      nextPublishDay('2026-12-25', undefined, { inclusive: true })
+    ).toBe('2026-12-28')
+    // Year boundary: Jan 1 2027 is a Friday holiday.
+    expect(nextPublishDay('2026-12-30')).toBe('2026-12-31')
+    expect(nextPublishDay('2026-12-31')).toBe('2027-01-04')
+    // Custom days and the empty schedule.
+    expect(nextPublishDay('2026-12-25', { publishDays: [6] })).toBe(
+      '2026-12-26'
+    )
+    expect(nextPublishDay('2026-12-21', { publishDays: [] })).toBeNull()
   })
 })

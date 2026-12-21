@@ -1106,3 +1106,173 @@ export function editionDateKey(d: Date): string {
   const pad = (n: number) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
+
+// --- publish days: weekdays, non-holiday (John, 2026-12-21) -------
+// "Only publish weekdays non holiday." The scheduled fetch/publish
+// runs only on publishDays (JS weekday numbers, 0 = Sunday ..
+// 6 = Saturday; default Mon-Fri), skipping US federal holidays
+// when skipHolidays is on (default). No weekend/holiday edition;
+// must-read carryover and unplaced ephemeral items accumulate into
+// the next published edition. Manual fetch-now ignores this and
+// works any day.
+
+export const DEFAULT_PUBLISH_DAYS = [1, 2, 3, 4, 5]
+
+export interface PublishSchedule {
+  /** JS weekday numbers (0 = Sunday .. 6 = Saturday). */
+  publishDays: number[]
+  skipHolidays: boolean
+}
+
+/** Settings as stored may predate these fields (undefined =
+ *  default); an explicitly stored empty publishDays stays empty. */
+export function resolvePublishSchedule(
+  settings?: {
+    publishDays?: unknown
+    skipHolidays?: unknown
+  } | null
+): PublishSchedule {
+  let publishDays = [...DEFAULT_PUBLISH_DAYS]
+  if (Array.isArray(settings?.publishDays)) {
+    publishDays = [
+      ...new Set(
+        settings.publishDays.filter(
+          (d): d is number =>
+            Number.isInteger(d) && (d as number) >= 0 && (d as number) <= 6
+        )
+      ),
+    ].sort((a, b) => a - b)
+  }
+  return {
+    publishDays,
+    skipHolidays: settings?.skipHolidays !== false,
+  }
+}
+
+export interface FederalHoliday {
+  name: string
+  /** Actual calendar date, YYYY-MM-DD. */
+  date: string
+  /** Federal observed date: fixed-date holidays falling on
+   *  Saturday are observed the Friday before, on Sunday the
+   *  Monday after; otherwise the date itself. */
+  observedDate: string
+}
+
+const dateKeyUTC = (y: number, m: number, d: number): string => {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${y}-${pad(m)}-${pad(d)}`
+}
+
+const parseDateKeyUTC = (dateKey: string): Date =>
+  new Date(dateKey + 'T12:00:00Z')
+
+const shiftDateKey = (dateKey: string, days: number): string => {
+  const d = parseDateKeyUTC(dateKey)
+  d.setUTCDate(d.getUTCDate() + days)
+  return dateKeyUTC(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate())
+}
+
+/** The n-th `weekday` (0 = Sunday) of a month, as a date key. */
+function nthWeekdayOfMonth(
+  year: number,
+  month: number,
+  weekday: number,
+  n: number
+): string {
+  const first = new Date(Date.UTC(year, month - 1, 1, 12))
+  const offset = (weekday - first.getUTCDay() + 7) % 7
+  return dateKeyUTC(year, month, 1 + offset + (n - 1) * 7)
+}
+
+function lastWeekdayOfMonth(
+  year: number,
+  month: number,
+  weekday: number
+): string {
+  const last = new Date(Date.UTC(year, month, 0, 12))
+  const offset = (last.getUTCDay() - weekday + 7) % 7
+  return dateKeyUTC(year, month, last.getUTCDate() - offset)
+}
+
+/** US federal holidays for a year, computed from the rules (no
+ *  per-year table): fixed dates plus nth/last-weekday rules. */
+export function federalHolidays(year: number): FederalHoliday[] {
+  const fixed = (name: string, month: number, day: number): FederalHoliday => {
+    const date = dateKeyUTC(year, month, day)
+    const weekday = parseDateKeyUTC(date).getUTCDay()
+    const observedDate =
+      weekday === 6
+        ? shiftDateKey(date, -1)
+        : weekday === 0
+          ? shiftDateKey(date, 1)
+          : date
+    return { name, date, observedDate }
+  }
+  const ruled = (name: string, date: string): FederalHoliday => ({
+    name,
+    date,
+    observedDate: date,
+  })
+  return [
+    fixed("New Year's Day", 1, 1),
+    ruled('Martin Luther King Jr. Day', nthWeekdayOfMonth(year, 1, 1, 3)),
+    ruled("Washington's Birthday", nthWeekdayOfMonth(year, 2, 1, 3)),
+    ruled('Memorial Day', lastWeekdayOfMonth(year, 5, 1)),
+    fixed('Juneteenth National Independence Day', 6, 19),
+    fixed('Independence Day', 7, 4),
+    ruled('Labor Day', nthWeekdayOfMonth(year, 9, 1, 1)),
+    ruled('Columbus Day', nthWeekdayOfMonth(year, 10, 1, 2)),
+    fixed('Veterans Day', 11, 11),
+    ruled('Thanksgiving Day', nthWeekdayOfMonth(year, 11, 4, 4)),
+    fixed('Christmas Day', 12, 25),
+  ]
+}
+
+/** Holiday name when a date key is a federal holiday's actual or
+ *  observed date, else null. Both count: the observed Friday/
+ *  Monday is skipped, and the holiday itself never publishes even
+ *  if weekend days are enabled. Checks next year's list too, for
+ *  a Saturday Jan 1 observed on Dec 31 of this year. */
+export function federalHolidayOn(dateKey: string): string | null {
+  const year = Number(dateKey.slice(0, 4))
+  for (const holiday of [
+    ...federalHolidays(year),
+    ...federalHolidays(year + 1),
+  ]) {
+    if (holiday.date === dateKey || holiday.observedDate === dateKey) {
+      return holiday.name
+    }
+  }
+  return null
+}
+
+/** Whether the scheduled fetch/publish runs on this date key. */
+export function isPublishDay(
+  dateKey: string,
+  schedule?: Partial<PublishSchedule> | null
+): boolean {
+  const { publishDays, skipHolidays } = resolvePublishSchedule(
+    schedule ?? undefined
+  )
+  if (!publishDays.includes(parseDateKeyUTC(dateKey).getUTCDay())) {
+    return false
+  }
+  return !(skipHolidays && federalHolidayOn(dateKey))
+}
+
+/** First publish day after `dateKey` (or on/after it with
+ *  inclusive), as a date key; null when publishDays is empty. */
+export function nextPublishDay(
+  dateKey: string,
+  schedule?: Partial<PublishSchedule> | null,
+  opts?: { inclusive?: boolean }
+): string | null {
+  const resolved = resolvePublishSchedule(schedule ?? undefined)
+  if (!resolved.publishDays.length) return null
+  for (let offset = opts?.inclusive ? 0 : 1; offset <= 370; offset++) {
+    const candidate = shiftDateKey(dateKey, offset)
+    if (isPublishDay(candidate, resolved)) return candidate
+  }
+  return null
+}

@@ -1,7 +1,8 @@
 import mongoose, { Schema, Types } from 'mongoose'
 
 // Edition: a once-a-day RSS newspaper inside Commonplace. Feeds are
-// fetched once a day; items are deduped, clustered (AI grouping when configured),
+// fetched once per publish day (weekdays, non-holiday by
+// default); items are deduped, clustered (AI grouping when configured),
 // sectioned, ranked by long-term importance,
 // and frozen into an Edition layout. Saved/highlighted stories live
 // on as ordinary Works/Articles/Notes — these docs only hold the
@@ -201,8 +202,17 @@ const editionSchema = new Schema<EditionDoc>(
 export interface EditionSettingsDoc {
   _id: Types.ObjectId
   key: string
-  /** Local time of the daily fetch, HH:MM. */
+  /** Local time of the fetch on a publish day, HH:MM. A setting,
+   *  never shown as the edition's time in the UI. */
   fetchTime: string
+  /** JS weekday numbers the scheduled fetch/publish runs on
+   *  (0 = Sunday .. 6 = Saturday). Default Mon-Fri. Absent on
+   *  settings docs predating the field: read as the default
+   *  (resolvePublishSchedule in edition.pure). */
+  publishDays?: number[]
+  /** Skip US federal holidays (observed dates) even when they
+   *  fall on a publish day. Default true; absent = true. */
+  skipHolidays?: boolean
   /** Stories kept per section (default 10); rest to also-in-feeds. */
   perSectionCap: number
   /** Multiplier on the vitriol ranking penalty (default 1; 0
@@ -221,6 +231,11 @@ const settingsSchema = new Schema<EditionSettingsDoc>(
   {
     key: { type: String, required: true, unique: true },
     fetchTime: { type: String, default: '05:30' },
+    publishDays: {
+      type: [{ type: Number, min: 0, max: 6 }],
+      default: [1, 2, 3, 4, 5],
+    },
+    skipHolidays: { type: Boolean, default: true },
     perSectionCap: { type: Number, default: 10, min: 1, max: 50 },
     vitriolWeight: { type: Number, default: 1, min: 0, max: 4 },
     sectionOrder: [{ type: String }],
