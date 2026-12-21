@@ -7,7 +7,8 @@ import { showToast } from './Toast'
 import './edition.css'
 import editionFavicon from 'url:./favicon-edition.svg'
 
-// edition: the once-a-day newspaper. Front page + sections, frozen
+// edition: the weekday newspaper (publish days default Mon-Fri,
+// skipping US federal holidays). Front page + sections, frozen
 // at fetch. Keyboard: j/k move, Enter read (saves to Read Later and
 // opens it there), e email, r read later, x dismiss, + / - thumbs
 // up/down, 1-9 section, ? help. No refresh button — the edition
@@ -18,6 +19,24 @@ import editionFavicon from 'url:./favicon-edition.svg'
 // Counts agree in number, everywhere (design-system copy rule).
 function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`
+}
+
+// Date keys only in the UI — no fetch/publish clock time anywhere
+// (John, 2026-12-21: "don't show time"). Story bylines show no
+// clock time either (author/outlet only).
+function dateKeyLabel(
+  dateKey: string | null | undefined,
+  opts: Intl.DateTimeFormatOptions = {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+  }
+): string {
+  if (!dateKey) return ''
+  return new Date(dateKey + 'T12:00:00').toLocaleDateString(
+    undefined,
+    opts
+  )
 }
 
 // Edition lives on the commonplace host, so there is no separate
@@ -713,8 +732,20 @@ export default function Edition({
           ]}
         />
         <p>
-          No edition yet today. Feeds are fetched once a day
-          {payload.fetchTime ? ` at ${payload.fetchTime}` : ''}.
+          {payload.isPublishDay === false ? (
+            <>
+              No edition today
+              {payload.holidayName
+                ? ` — ${payload.holidayName}`
+                : ''}
+              .
+              {payload.nextEditionDate
+                ? ` Next edition ${dateKeyLabel(payload.nextEditionDate)}.`
+                : ''}
+            </>
+          ) : (
+            'No edition yet today.'
+          )}
           {payload.feedCount === 0
             ? ' Add feeds or import OPML to get started.'
             : ''}
@@ -750,7 +781,7 @@ export default function Edition({
     >
       <EditionHeader
         date={dateLabel}
-        details={`· ${plural(edition.storyCount, 'story', 'stories')} · ${plural(edition.feedCount, 'feed', 'feeds')}${stillRemaining ? ` · ${stillRemaining} still to read` : ''} · fetched ${new Date(edition.fetchedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}${edition.failures.length ? ` · ${plural(edition.failures.length, 'feed', 'feeds')} unreachable` : ''}${edition.grouping === 'basic' ? ' · grouping was basic' : ''}`}
+        details={`· ${plural(edition.storyCount, 'story', 'stories')} · ${plural(edition.feedCount, 'feed', 'feeds')}${stillRemaining ? ` · ${stillRemaining} still to read` : ''}${payload.showingLatest ? ` · no edition today${payload.holidayName ? ` (${payload.holidayName})` : ''}${payload.nextEditionDate ? ` · next edition ${dateKeyLabel(payload.nextEditionDate, { weekday: 'short', month: 'short', day: 'numeric' })}` : ''}` : ''}${edition.failures.length ? ` · ${plural(edition.failures.length, 'feed', 'feeds')} unreachable` : ''}${edition.grouping === 'basic' ? ' · grouping was basic' : ''}`}
         links={[
           { to: '/edition/archive', label: 'Archive' },
           { to: '/edition/feeds', label: 'Feeds' },
@@ -806,7 +837,7 @@ export default function Edition({
               </tbody>
             </table>
             <p>
-              Feedback shapes tomorrow&apos;s edition, never
+              Feedback shapes the next edition, never
               today&apos;s. Read saves the story to Read Later and
               opens it there; Back returns to this edition where
               you left it.
@@ -1276,7 +1307,7 @@ export function EditionFeeds() {
         <>
           <h2>Edition</h2>
           <label>
-            Daily fetch time
+            Fetch time on publish days
             <input
               type="time"
               value={settings.fetchTime}
@@ -1287,6 +1318,55 @@ export function EditionFeeds() {
               }
             />
           </label>
+          {(
+            [
+              [1, 'Monday'],
+              [2, 'Tuesday'],
+              [3, 'Wednesday'],
+              [4, 'Thursday'],
+              [5, 'Friday'],
+              [6, 'Saturday'],
+              [0, 'Sunday'],
+            ] as Array<[number, string]>
+          ).map(([day, label]) => {
+            const publishDays = settings.publishDays ?? [1, 2, 3, 4, 5]
+            return (
+              <label key={day} className="checkbox-label">
+                <input
+                  type="checkbox"
+                  checked={publishDays.includes(day)}
+                  onChange={(e) => {
+                    const next = e.target.checked
+                      ? [...publishDays, day]
+                      : publishDays.filter((d) => d !== day)
+                    if (!next.length) return
+                    api
+                      .updateSettings({ publishDays: next })
+                      .then(reload)
+                      .catch(() => {})
+                  }}
+                />{' '}
+                Publish {label}
+              </label>
+            )
+          })}
+          <label className="checkbox-label">
+            <input
+              type="checkbox"
+              checked={settings.skipHolidays ?? true}
+              onChange={(e) =>
+                api
+                  .updateSettings({ skipHolidays: e.target.checked })
+                  .then(reload)
+                  .catch(() => {})
+              }
+            />{' '}
+            Skip US federal holidays (observed dates)
+          </label>
+          <p className="edition-why">
+            No edition on non-publish days; stories accumulate into
+            the next edition. Fetch now below works any day.
+          </p>
           {settings.sectionCap != null ||
           settings.perSectionCap != null ? (
             <label>
@@ -1390,7 +1470,7 @@ export function EditionFeeds() {
           </label>
           <h2>Feedback</h2>
           <p className="edition-why">
-            Thumbs up/down (+ / - on a story) shape tomorrow&apos;s
+            Thumbs up/down (+ / - on a story) shape the next edition&apos;s
             ranking by feed, author, section, and topic, fading over
             about three months. They never reorder today&apos;s
             edition and never hide a must-read story.

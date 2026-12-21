@@ -54,7 +54,6 @@ export interface EditionPayload {
   edition: {
     date: string
     number: number
-    fetchedAt: string
     feedCount: number
     storyCount: number
     failures: Array<{ feedTitle: string; error: string }>
@@ -73,7 +72,15 @@ export interface EditionPayload {
   alsoInFeeds?: EditionStory[]
   lookedAt?: number
   total?: number
-  fetchTime?: string
+  /** Today payload only: date key, whether today publishes, the
+   *  next publish date, and (non-publish day) that the edition
+   *  shown is the most recent one, plus the holiday if any.
+   *  Dates only — no fetch/publish clock time is shown. */
+  today?: string
+  isPublishDay?: boolean
+  showingLatest?: boolean
+  nextEditionDate?: string | null
+  holidayName?: string | null
   latestDate?: string | null
   feedCount?: number
 }
@@ -148,6 +155,12 @@ export function readLaterRoute(
 
 export interface EditionSettings {
   fetchTime: string
+  /** Weekday numbers (0 = Sunday .. 6 = Saturday) the scheduled
+   *  fetch/publish runs on; default Mon-Fri. Optional so older
+   *  payloads keep working (UI defaults them). */
+  publishDays?: number[]
+  /** Skip US federal holidays (observed dates); default true. */
+  skipHolidays?: boolean
   sections: string[]
   sectionOrder: string[]
   weights: Record<string, number>
@@ -213,7 +226,7 @@ export const deleteHighlight = (id: string, highlightId: string) =>
   )
 export const reassignSection = (id: string, section: string) =>
   data(axios.post(url_api + `story/${id}/section`, { section }))
-// Thumbs up/down; 0 clears. Applies from tomorrow's edition.
+// Thumbs up/down; 0 clears. Applies from the next edition.
 export const setFeedback = (id: string, value: 1 | -1 | 0) =>
   data<{ feedback?: number }>(
     axios.post(url_api + `story/${id}/feedback`, { value })
