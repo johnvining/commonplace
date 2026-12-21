@@ -423,6 +423,34 @@ final class TimerReconciliationTests: XCTestCase {
     }
 }
 
+final class ServerConfigTests: XCTestCase {
+    // A fresh install has no valid server until one is entered;
+    // nothing may silently fall back to a placeholder host.
+    func testEmptyAndMalformedHaveNoServerURL() {
+        XCTAssertNil(validServerURL(from: ""))
+        XCTAssertNil(validServerURL(from: "   "))
+        XCTAssertNil(validServerURL(from: "example.invalid/api"))
+        XCTAssertNil(validServerURL(from: "ftp://example.invalid/api"))
+        XCTAssertNil(validServerURL(from: "https://"))
+        XCTAssertNil(validServerURL(from: "not a url"))
+    }
+
+    func testValidServerURLsPassThroughTrimmed() {
+        XCTAssertEqual(
+            validServerURL(from: " https://example.invalid/api ")?.absoluteString,
+            "https://example.invalid/api")
+        XCTAssertEqual(
+            validServerURL(from: "http://127.0.0.1:3000/api")?.absoluteString,
+            "http://127.0.0.1:3000/api")
+    }
+
+    func testHasValidServerURL() {
+        XCTAssertTrue(hasValidServerURL("https://example.invalid/api"))
+        XCTAssertFalse(hasValidServerURL(""))
+        XCTAssertFalse(hasValidServerURL("example.invalid"))
+    }
+}
+
 final class YearsLabelTests: XCTestCase {
     // Web site/utils.ts formatYear/yearsLabel (plan U3): BC years,
     // author b./d. forms, idea/pile ranges. The dash is U+2013.
