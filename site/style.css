@@ -2882,34 +2882,6 @@ body {
   padding: 0 16px;
 }
 
-.app-links {
-  display: none;
-}
-
-@media (min-width: 1540px) {
-  .app-links {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: 2px;
-    position: absolute;
-    top: 10px;
-    right: 16px;
-    z-index: 30;
-    font-size: 12px;
-    line-height: 1.45;
-  }
-  .app-links a {
-    color: var(--muted);
-    text-decoration: none;
-    padding: 1px 6px;
-    border-radius: 4px;
-  }
-  .app-links a:hover {
-    color: var(--ink);
-    background: var(--hover);
-  }
-}
 div .top-bar {
   height: 44px;
   flex-wrap: nowrap;
@@ -7416,10 +7388,10 @@ body {
 
 .sidebar {
   width: 218px;
-  background: var(--surface);
-  border: 1px solid var(--hairline);
-  border-radius: 8px;
-  padding: 12px 14px;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 0;
 }
 
 .sidebar-section + .sidebar-section {
@@ -7441,13 +7413,18 @@ body {
   padding: 3px 8px;
   margin: 0 -8px;
 }
+.sidebar-link:hover,
+.sidebar-pin-row:hover {
+  background: var(--hover);
+}
 
 @media (max-width: 1099px) {
   .sidebar.open {
-    background: var(--surface);
+    background: var(--background-color);
+    border: none;
     border-left: 1px solid var(--hairline);
     border-radius: 0;
-    padding: 12px 14px;
+    padding: 16px;
   }
 }
 .button {
@@ -7538,40 +7515,40 @@ body {
 }
 
 .note-full.outer {
-  background: var(--surface);
-  border: 1px solid var(--hairline);
-  border-radius: 8px;
-  padding: 12px 14px;
-  margin: 0 0 10px;
+  background-color: transparent;
+  border: none;
+  border-bottom: 1px solid var(--hairline);
+  border-radius: 0;
+  padding: 10px 8px;
+  margin: 0;
 }
 .note-full.outer:hover, .note-full.outer:focus {
-  background: var(--surface);
-  border-color: var(--faint);
+  background-color: var(--hover);
 }
 .note-full.outer.selected {
-  background: var(--hover);
-  border-color: var(--accent);
-  box-shadow: none;
+  background-color: var(--hover);
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 .note-full.outer.edit-note {
-  background: var(--surface);
-  border: 1px solid var(--accent);
-  border-radius: 8px;
+  background-color: transparent;
+  border-bottom: 1px solid var(--hairline);
+  border-radius: 0;
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
   box-shadow: none;
-  margin: 0 0 10px;
+  margin: 0;
 }
-.note-full.outer.edit-ideas, .note-full.outer.edit-piles {
-  border-color: var(--accent);
-  box-shadow: none;
+.note-full.outer.edit-ideas {
+  box-shadow: 0 0 0 3px var(--semantic-idea);
+}
+.note-full.outer.edit-piles {
+  box-shadow: 0 0 0 3px var(--semantic-pile);
 }
 
-.note-full.outer:not(.edit-note) .action-bar {
-  background: var(--surface);
-  border-radius: 6px;
-}
-
+.note-full.outer:not(.edit-note) .action-bar,
 .note-full.outer.selected:not(.edit-note) .action-bar {
-  background: var(--hover);
+  background: transparent;
+  border-radius: 0;
 }
 
 .note-full .title {
@@ -7579,20 +7556,19 @@ body {
 }
 
 .note-slim.outer:not(.tile) {
-  background: var(--surface);
-  border: 1px solid var(--hairline);
-  border-radius: 8px;
-  padding: 8px 12px;
-  margin: 0 0 6px;
+  background-color: transparent;
+  border: none;
+  border-bottom: 1px solid var(--hairline);
+  border-radius: 0;
+  padding: 8px;
+  margin: 0;
 }
 .note-slim.outer:not(.tile):hover {
-  background: var(--surface);
-  border-color: var(--faint);
+  background-color: var(--hover);
 }
 .note-slim.outer:not(.tile).selected {
-  background: var(--hover);
-  border-color: var(--accent);
-  box-shadow: none;
+  background-color: var(--hover);
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 
 .note-slim.outer.tile {
@@ -7606,33 +7582,33 @@ body {
 
 .grid,
 .grid-selected {
-  background: var(--surface);
-  border: 1px solid var(--hairline);
-  border-radius: 8px;
-  padding: 6px 12px;
-  margin: 0 0 6px;
+  background-color: transparent;
+  border: none;
+  border-bottom: 1px solid var(--hairline);
+  border-radius: 0;
+  padding: 4px 8px;
+  margin: 0;
 }
 .grid:hover,
 .grid-selected:hover {
-  background: var(--surface);
-  border-color: var(--faint);
+  background-color: var(--hover);
 }
 
 .grid-selected {
-  background: var(--hover);
-  border-color: var(--accent);
+  background-color: var(--hover);
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 
 .result-box {
-  background: var(--surface);
-  border: 1px solid var(--hairline);
-  border-radius: 8px;
-  padding: 10px 12px;
-  margin: 0 0 6px;
+  background-color: transparent;
+  border: none;
+  border-bottom: 1px solid var(--hairline);
+  border-radius: 0;
+  padding: 8px;
+  margin: 0;
 }
-.result-box:hover {
-  background: var(--surface);
-  border-color: var(--faint);
+.result-box:hover, .result-box.parent:hover {
+  background-color: var(--hover);
 }
 .result-box.header, .result-box.content {
   background: transparent;
@@ -7645,11 +7621,12 @@ body {
 }
 
 .maintenance-task {
-  background: var(--surface);
-  border: 1px solid var(--hairline);
-  border-radius: 8px;
-  padding: 12px 14px;
-  margin: 0 0 10px;
+  background-color: transparent;
+  border: none;
+  border-bottom: 1px solid var(--hairline);
+  border-radius: 0;
+  padding: 12px 8px;
+  margin: 0;
 }
 
 .entity-page-header {

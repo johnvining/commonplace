@@ -1,9 +1,14 @@
 // Nutrition-style rework (branch experiment, imported last so it wins).
 //
-// Reference: the Nutrition web app (style.css there). Its language:
-// - Everything sits in surface panels/cards: 1px hairline, 8px radius,
-//   12x14 padding (panels) / 10x12 (cards), 10-14px gaps between them,
-//   on the page background. No bare hairline sections.
+// Reference: the Nutrition web app (style.css there). Its language,
+// adapted per John's review of the first cut:
+// - Lists and the sidebar are plain: note/result/grid rows and the
+//   sidebar sit directly on the page background, separated by hairline
+//   rules, square corners, no card surface/border/radius/gaps.
+//   Selected row = hover ground + straight accent bar down the left.
+// - Panels (surface, 1px hairline, 8px radius, 12x14 padding) are only
+//   for blocks: entity/time headers, login, overlays, floating bars.
+//   Tile grid stays tile-like.
 // - 1180px shell, 16px side padding, 44px sticky top bar with a
 //   hairline under it; brand 14/600; top-bar controls are quiet
 //   12px muted buttons, transparent border, 6px radius, hover ground,
@@ -90,14 +95,17 @@ body {
   color: var(--muted);
 }
 
-// ---- Sidebar as a panel -----------------------------------------------------
+// ---- Sidebar: plain, no panel ------------------------------------------------
+// Directly on the page background: no surface, border box, radius, or
+// card padding. Width, labels, link hover ground, and section spacing
+// keep the Nutrition treatment.
 
 .sidebar {
   width: 218px;
-  background: var(--surface);
-  border: 1px solid var(--hairline);
-  border-radius: 8px;
-  padding: 12px 14px;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 0;
 }
 
 .sidebar-section + .sidebar-section {
@@ -118,14 +126,21 @@ body {
   border-radius: 6px;
   padding: 3px 8px;
   margin: 0 -8px;
+
+  &:hover {
+    background: var(--hover);
+  }
 }
 
 @media (max-width: 1099px) {
+  // Drawer: plain page background (opaque, it overlays content) with
+  // only a hairline edge to separate it; no card treatment.
   .sidebar.open {
-    background: var(--surface);
+    background: var(--background-color);
+    border: none;
     border-left: 1px solid var(--hairline);
     border-radius: 0;
-    padding: 12px 14px;
+    padding: 16px;
   }
 }
 
@@ -218,77 +233,80 @@ body {
   opacity: 1;
 }
 
-// ---- Panels and cards -------------------------------------------------------
-// The core move: notes, headers, and blocks become Nutrition panels
-// (surface, hairline, 8px radius, 12x14) with 10px gaps, instead of
-// hairline-separated rows on the page background.
+// ---- List rows: plain, not cards ---------------------------------------------
+// Notes and other list rows sit on the page background, square corners,
+// separated by a hairline bottom rule, no gaps. background-color (not
+// the shorthand) so the worn-note stripe background-image survives.
+// Selected: hover ground + straight accent bar down the left edge
+// (inset shadow, square). Panels further down are for blocks only.
 
 .note-full.outer {
-  background: var(--surface);
-  border: 1px solid var(--hairline);
-  border-radius: 8px;
-  padding: 12px 14px;
-  margin: 0 0 10px;
+  background-color: transparent;
+  border: none;
+  border-bottom: 1px solid var(--hairline);
+  border-radius: 0;
+  padding: 10px 8px;
+  margin: 0;
 
   &:hover,
   &:focus {
-    background: var(--surface);
-    border-color: var(--faint);
+    background-color: var(--hover);
   }
 
-  // Selected: accent border + soft tint (the card carries the state;
-  // no inset bar to bend around the rounded corners).
   &.selected {
-    background: var(--hover);
-    border-color: var(--accent);
-    box-shadow: none;
+    background-color: var(--hover);
+    box-shadow: inset 3px 0 0 var(--accent);
   }
 
+  // Editing: clear square accent outline, still a plain row.
   &.edit-note {
-    background: var(--surface);
-    border: 1px solid var(--accent);
-    border-radius: 8px;
+    background-color: transparent;
+    border-bottom: 1px solid var(--hairline);
+    border-radius: 0;
+    outline: 1px solid var(--accent);
+    outline-offset: -1px;
     box-shadow: none;
-    margin: 0 0 10px;
+    margin: 0;
   }
 
-  &.edit-ideas,
+  // Which list is being edited keeps its colour coding, as a square ring.
+  &.edit-ideas {
+    box-shadow: 0 0 0 3px var(--semantic-idea);
+  }
+
   &.edit-piles {
-    border-color: var(--accent);
-    box-shadow: none;
+    box-shadow: 0 0 0 3px var(--semantic-pile);
   }
 }
 
-// Corner actions sit on the card surface now, not the hover ground.
-.note-full.outer:not(.edit-note) .action-bar {
-  background: var(--surface);
-  border-radius: 6px;
-}
+// Corner actions sit on the row ground, no chip of their own.
+.note-full.outer:not(.edit-note) .action-bar,
 .note-full.outer.selected:not(.edit-note) .action-bar {
-  background: var(--hover);
+  background: transparent;
+  border-radius: 0;
 }
 
 .note-full .title {
   font-size: var(--font-size-lg);
 }
 
-// Slim and grid rows: small cards, same surface language, tighter.
+// Slim rows: plain rows like the full notes, tighter padding.
+// (Tiles below stay tile-like; that is a grid view, not a list.)
 .note-slim.outer:not(.tile) {
-  background: var(--surface);
-  border: 1px solid var(--hairline);
-  border-radius: 8px;
-  padding: 8px 12px;
-  margin: 0 0 6px;
+  background-color: transparent;
+  border: none;
+  border-bottom: 1px solid var(--hairline);
+  border-radius: 0;
+  padding: 8px;
+  margin: 0;
 
   &:hover {
-    background: var(--surface);
-    border-color: var(--faint);
+    background-color: var(--hover);
   }
 
   &.selected {
-    background: var(--hover);
-    border-color: var(--accent);
-    box-shadow: none;
+    background-color: var(--hover);
+    box-shadow: inset 3px 0 0 var(--accent);
   }
 }
 
@@ -303,34 +321,36 @@ body {
 
 .grid,
 .grid-selected {
-  background: var(--surface);
-  border: 1px solid var(--hairline);
-  border-radius: 8px;
-  padding: 6px 12px;
-  margin: 0 0 6px;
+  background-color: transparent;
+  border: none;
+  border-bottom: 1px solid var(--hairline);
+  border-radius: 0;
+  padding: 4px 8px;
+  margin: 0;
 
   &:hover {
-    background: var(--surface);
-    border-color: var(--faint);
+    background-color: var(--hover);
   }
 }
 
 .grid-selected {
-  background: var(--hover);
-  border-color: var(--accent);
+  background-color: var(--hover);
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 
-// Result rows (search, pile/author/idea works): cards like the rest.
+// Result rows (search, pile/author/idea works): plain rows like the
+// rest. A .parent box is the row; its header/content stay bare inside.
 .result-box {
-  background: var(--surface);
-  border: 1px solid var(--hairline);
-  border-radius: 8px;
-  padding: 10px 12px;
-  margin: 0 0 6px;
+  background-color: transparent;
+  border: none;
+  border-bottom: 1px solid var(--hairline);
+  border-radius: 0;
+  padding: 8px;
+  margin: 0;
 
-  &:hover {
-    background: var(--surface);
-    border-color: var(--faint);
+  &:hover,
+  &.parent:hover {
+    background-color: var(--hover);
   }
 
   &.header,
@@ -346,13 +366,17 @@ body {
   }
 }
 
+// Maintenance tasks are a list too: plain rows, hairline-separated.
 .maintenance-task {
-  background: var(--surface);
-  border: 1px solid var(--hairline);
-  border-radius: 8px;
-  padding: 12px 14px;
-  margin: 0 0 10px;
+  background-color: transparent;
+  border: none;
+  border-bottom: 1px solid var(--hairline);
+  border-radius: 0;
+  padding: 12px 8px;
+  margin: 0;
 }
+
+// ---- Panels: blocks, headers, overlays only ----------------------------------
 
 // Entity header and summary: panels; title is the 20/600 value role.
 .entity-page-header {
