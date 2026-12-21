@@ -42,6 +42,24 @@
     "commonplace",
     "todo"
    ],
+   "chord": "ctrl+a",
+   "concept": "dialog.accept",
+   "scope": "global"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
+   "chord": "cmd+a",
+   "concept": "dialog.accept",
+   "scope": "global"
+  },
+  {
+   "apps": [
+    "commonplace",
+    "todo"
+   ],
    "chord": "h",
    "concept": "nav.home",
    "scope": "global"
@@ -301,7 +319,7 @@
    ],
    "chord": "ctrl+a",
    "concept": "edit.save",
-   "note": "inside fields ctrl/cmd+a stays select-all (shield)",
+   "note": "ctrl/cmd+a accepts the dialog, including from text fields",
    "scope": "edit"
   },
   {

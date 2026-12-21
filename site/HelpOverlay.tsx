@@ -32,6 +32,7 @@ const LABELS: Record<string, string> = {
   'quickbar.toggle': 'Search',
   'quickbar.open': 'Search',
   'help.toggle': 'Toggle this help',
+  'dialog.accept': 'Accept dialog',
   'nav.home': 'Home',
   'item.create': 'Create a note',
   'theme.cycle': 'Day / night / system',
@@ -166,7 +167,7 @@ function HelpOverlay({ isVisible, onClose, currentContext }: any) {
     const hasScope = (scope: string) => activeScopes.has(scope)
     const sections: ShortcutSection[] = []
 
-    sections.push({ title: 'Global', shortcuts: [...rowsForScope('global'), { key: 'Ctrl+A or Cmd+A', action: 'Accept dialog' }] })
+    sections.push({ title: 'Global', shortcuts: rowsForScope('global') })
 
     // Search bar context: field keys, not registered bindings.
     if (currentContext.searchBarOpen || hasScope(constants.keyboardScopes.SEARCH_BAR)) {
