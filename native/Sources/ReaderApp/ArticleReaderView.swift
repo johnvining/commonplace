@@ -301,6 +301,13 @@ struct ArticleReaderView: View {
                                         onCurrentWordFrame: { rect, fraction in
                                             lastWordFraction = fraction
                                             followWord(rect, fraction: fraction, proxy: proxy)
+                                        },
+                                        onJumpToFraction: { fraction in
+                                            withAnimation(.easeInOut(duration: 0.35)) {
+                                                proxy.scrollTo(
+                                                    "article-body",
+                                                    anchor: UnitPoint(x: 0.5, y: min(max(fraction, 0), 1)))
+                                            }
                                         }
                                     )
                                 } else {
@@ -308,7 +315,14 @@ struct ArticleReaderView: View {
                                         built: builtBody,
                                         clearSelectionSignal: clearSelectionSignal,
                                         onSettledSelection: { settle($0) },
-                                        onTapNote: { mark in openMark(mark) }
+                                        onTapNote: { mark in openMark(mark) },
+                                        onJumpToFraction: { fraction in
+                                            withAnimation(.easeInOut(duration: 0.35)) {
+                                                proxy.scrollTo(
+                                                    "article-body",
+                                                    anchor: UnitPoint(x: 0.5, y: min(max(fraction, 0), 1)))
+                                            }
+                                        }
                                     )
                                 }
                             }

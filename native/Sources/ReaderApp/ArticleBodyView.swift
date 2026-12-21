@@ -22,6 +22,10 @@ struct BuiltArticleBody {
     var attributed: NSAttributedString
     var plain: String
     var marks: [BodyMark]
+    /// Footnote number -> its definition's range in the body.
+    var footnoteDefinitions: [Int: NSRange] = [:]
+    /// Footnote number -> its first reference's range in the body.
+    var footnoteReferences: [Int: NSRange] = [:]
 }
 
 private let highlightIdKey = NSAttributedString.Key("ReaderHighlightID")
@@ -51,7 +55,11 @@ func buildArticleBody(markdown: String, highlights: [ArticleHighlight],
                       narrow: Bool, images: [String: UIImage] = [:],
                       bodyWidth: CGFloat = 640) -> BuiltArticleBody {
     let bodySize: CGFloat = narrow ? 17 : 18
-    let blocks = markdownBlocks(markdown)
+    // Footnotes: references become superscript footnote links in
+    // the body, definitions render as a smaller-type section at
+    // the end (web safeMarkdown parity, #520/#521).
+    let footnotes = splitFootnotes(markdown)
+    let blocks = markdownBlocks(footnotes.body)
     let result = NSMutableAttributedString()
 
     func paragraphStyle(lineMultiple: CGFloat = 1.6, fontSize: CGFloat,
@@ -113,9 +121,18 @@ func buildArticleBody(markdown: String, highlights: [ArticleHighlight],
             ]
             if let link = run.link {
                 attributes[.link] = link
-                // Links read by their underline, in ink like the text.
-                attributes[.foregroundColor] = RDS.inkUI
-                attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
+                if parseFootnoteLink(link) != nil {
+                    // Footnote reference/backlink: a superscript
+                    // number, never an underlined link.
+                    attributes[.font] = RDS.readingUIFont(
+                        size * 0.72, bold: isBold, italic: isItalic)
+                    attributes[.baselineOffset] = size * 0.38
+                    attributes[.foregroundColor] = RDS.inkUI
+                } else {
+                    // Links read by their underline, in ink like the text.
+                    attributes[.foregroundColor] = RDS.inkUI
+                    attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
+                }
             }
             if intent?.contains(.strikethrough) ?? false {
                 attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
@@ -198,6 +215,39 @@ func buildArticleBody(markdown: String, highlights: [ArticleHighlight],
         }
     }
 
+    // Definitions section: separated, smaller type, each with a
+    // backlink to its first reference when it has one.
+    var footnoteDefinitionRanges: [Int: NSRange] = [:]
+    if !footnotes.definitions.isEmpty {
+        appendBlock(NSAttributedString(string: "— — —", attributes: [
+            .font: RDS.readingUIFont(bodySize), .foregroundColor: RDS.mutedUI,
+        ]), style: paragraphStyle(fontSize: bodySize))
+        let noteSize = bodySize - 4
+        for definition in footnotes.definitions {
+            var text = "\(definition.number). \(definition.text)"
+            if definition.hasReference {
+                text += " [↩](\(footnoteLinkURL(.backToReference(definition.number)).absoluteString))"
+            }
+            let start = result.length + (result.length > 0 ? 2 : 0)
+            appendBlock(
+                inline(text, size: noteSize, color: RDS.mutedUI),
+                style: paragraphStyle(fontSize: noteSize, spacingAfter: noteSize * 0.6))
+            footnoteDefinitionRanges[definition.number] = NSRange(
+                location: start, length: result.length - start)
+        }
+    }
+
+    // First reference per definition, for backlink jumps.
+    var footnoteReferenceRanges: [Int: NSRange] = [:]
+    result.enumerateAttribute(
+        .link, in: NSRange(location: 0, length: result.length)) { value, range, _ in
+        guard let url = value as? URL,
+              let link = parseFootnoteLink(url),
+              case .definition(let n) = link,
+              footnoteReferenceRanges[n] == nil else { return }
+        footnoteReferenceRanges[n] = range
+    }
+
     let plain = result.string
     let chars = Array(plain)
     var marks: [BodyMark] = []
@@ -214,7 +264,10 @@ func buildArticleBody(markdown: String, highlights: [ArticleHighlight],
         ], range: nsRange)
         marks.append(BodyMark(range: nsRange, highlightId: id, noteId: highlight.noteId))
     }
-    return BuiltArticleBody(attributed: result, plain: plain, marks: marks)
+    return BuiltArticleBody(
+        attributed: result, plain: plain, marks: marks,
+        footnoteDefinitions: footnoteDefinitionRanges,
+        footnoteReferences: footnoteReferenceRanges)
 }
 
 #if os(iOS)
@@ -242,6 +295,8 @@ struct ArticleBodyView: UIViewRepresentable {
     /// Current word's rect in window coordinates plus its
     /// fraction down the body, for the page scroll to follow.
     var onCurrentWordFrame: ((CGRect, CGFloat) -> Void)? = nil
+    /// A footnote tap: scroll the page to this fraction of the body.
+    var onJumpToFraction: ((CGFloat) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
 
@@ -530,6 +585,39 @@ struct ArticleBodyView: UIViewRepresentable {
                                shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
             true
         }
+
+        /// Footnote links jump within the article instead of
+        /// opening a URL; a plain superscript goes nowhere.
+        func textView(_ textView: UITextView, shouldInteractWith URL: URL,
+                      in characterRange: NSRange,
+                      interaction: UITextItemInteraction) -> Bool {
+            guard let link = parseFootnoteLink(URL) else { return true }
+            let target: NSRange?
+            switch link {
+            case .definition(let n): target = parent.built.footnoteDefinitions[n]
+            case .backToReference(let n): target = parent.built.footnoteReferences[n]
+            case .plainSuperscript: target = nil
+            }
+            if let target, let onJumpToFraction = parent.onJumpToFraction,
+               let fraction = fraction(of: target, in: textView) {
+                DispatchQueue.main.async { onJumpToFraction(fraction) }
+            }
+            return false
+        }
+
+        private func fraction(of range: NSRange, in textView: UITextView) -> CGFloat? {
+            guard range.location != NSNotFound, textView.bounds.height > 0,
+                  range.location + range.length <= textView.textStorage.length
+            else { return nil }
+            let layout = textView.layoutManager
+            layout.ensureLayout(for: textView.textContainer)
+            let glyphs = layout.glyphRange(forCharacterRange: range,
+                                            actualCharacterRange: nil)
+            var rect = layout.boundingRect(forGlyphRange: glyphs,
+                                           in: textView.textContainer)
+            rect.origin.y += textView.textContainerInset.top
+            return min(max(rect.midY / textView.bounds.height, 0), 1)
+        }
     }
 }
 
@@ -591,6 +679,8 @@ struct ArticleBodyView: NSViewRepresentable {
     var scrollSyncSignal: Int = 0
     var onScrolledToCharacter: ((Int) -> Void)? = nil
        var onCurrentWordFrame: ((CGRect, CGFloat) -> Void)? = nil
+    /// A footnote click: scroll the page to this fraction of the body.
+    var onJumpToFraction: ((CGFloat) -> Void)? = nil
 
         func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
     
@@ -657,6 +747,40 @@ struct ArticleBodyView: NSViewRepresentable {
                                                     self?.settleNow(range: range)
                                          }
                                                 }
+
+            /// Footnote links jump within the article instead of
+            /// opening a URL; a plain superscript goes nowhere.
+            func textView(_ textView: NSTextView, clickedOnLink link: Any,
+                          at charIndex: Int) -> Bool {
+                guard let url = link as? URL,
+                      let footnote = parseFootnoteLink(url) else { return false }
+                let target: NSRange?
+                switch footnote {
+                case .definition(let n): target = parent.built.footnoteDefinitions[n]
+                case .backToReference(let n): target = parent.built.footnoteReferences[n]
+                case .plainSuperscript: target = nil
+                }
+                if let target, let onJumpToFraction = parent.onJumpToFraction,
+                   let fraction = fraction(of: target, in: textView) {
+                    DispatchQueue.main.async { onJumpToFraction(fraction) }
+                }
+                return true
+            }
+
+            private func fraction(of range: NSRange, in textView: NSTextView) -> CGFloat? {
+                guard let layout = textView.layoutManager,
+                      let container = textView.textContainer,
+                      range.location != NSNotFound,
+                      range.location + range.length <= (textView.string as NSString).length
+                else { return nil }
+                layout.ensureLayout(for: container)
+                let used = layout.usedRect(for: container)
+                guard used.height > 0 else { return nil }
+                let glyphs = layout.glyphRange(forCharacterRange: range,
+                                                actualCharacterRange: nil)
+                let rect = layout.boundingRect(forGlyphRange: glyphs, in: container)
+                return min(max(rect.midY / used.height, 0), 1)
+            }
 
             private func settleNow(range: NSRange) {
                             settleTask?.cancel()

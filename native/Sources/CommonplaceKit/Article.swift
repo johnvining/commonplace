@@ -1066,9 +1066,15 @@ private func replaceAll(_ pattern: String, in string: String,
 private func stripArticleInline(_ line: String) -> String {
     var s = line
     s = replaceAll(#"!\[[^\]]*\]\([^)]*\)"#, in: s, template: "")
+    // Footnote references are not spoken: neither the markdown
+    // form nor legacy stored anchors, whose bare numbers would
+    // otherwise be read as body text (web articleText.ts).
+    s = replaceAll(#"\[\^[^\]]+\]"#, in: s, template: "")
+    s = replaceAll(
+        "\\[(?:\\\\.|[^\\]])*\\]\\([^)]*#[^)]*(?:footnote|ipfootnote|_edn|cite_note)[^)]*\\)",
+        in: s, template: "", options: [.caseInsensitive])
     s = replaceAll(#"\[([^\]]+)\]\([^)]*\)"#, in: s, template: "$1")
     s = replaceAll(#"\[([^\]]+)\]\[[^\]]*\]"#, in: s, template: "$1")
-    s = replaceAll(#"\[\^[^\]]+\]"#, in: s, template: "")
     s = replaceAll(#"`([^`]*)`"#, in: s, template: "$1")
     s = replaceAll(#"(\*\*|__)(.*?)\1"#, in: s, template: "$2")
     s = replaceAll(#"(\*|_)(.*?)\1"#, in: s, template: "$2")
@@ -1216,6 +1222,9 @@ public func markdownToPlainText(_ markdown: String?) -> ArticlePlainText {
         cleaned = replaceAll(#"^>\s?"#, in: cleaned, template: "")
         cleaned = replaceAll(#"^[-*+]\s+"#, in: cleaned, template: "")
         cleaned = replaceAll(#"^\d+[.)]\s+"#, in: cleaned, template: "")
+        // Footnote definition marker: keep the note text (read
+        // where the definitions sit), never the "[^1]:" label.
+        cleaned = replaceAll(#"^\[\^[^\]]+\]:\s?"#, in: cleaned, template: "")
         cleaned = replaceAll(#"^\||\|$"#, in: cleaned, template: "")
         cleaned = replaceAll(#"\s*\|\s*"#, in: cleaned, template: ", ")
         current.append(cleaned)

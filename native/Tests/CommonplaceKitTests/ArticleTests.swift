@@ -158,6 +158,158 @@ final class ArticlePlainTextTests: XCTestCase {
         XCTAssertEqual(markdownToPlainText("Before.\n\n```js\nconst x = 1\n```\n\nAfter.").paragraphs,
                        ["Before.", "const x = 1", "After."])
     }
+
+    /// Footnotes in speech (web articleText.ts): reference
+    /// numbers and legacy anchors are never spoken; definition
+    /// text is read where the definitions sit, without its label.
+    func testFootnotesAreSilentButDefinitionsRead() {
+        let md = "A claim.[^1] Another.[1](#ipfootnote0) Legacy.[2](https://example.com/p#footnote-2-9)\n\n[^1]: The note text."
+        XCTAssertEqual(markdownToPlainText(md).paragraphs,
+                       ["A claim. Another. Legacy.", "The note text."])
+    }
+}
+
+// MARK: - Footnotes (#520/#521, web safeMarkdown.ts)
+
+final class FootnoteSplitTests: XCTestCase {
+    func testBasicPairingAndNumberingByFirstReference() {
+        let split = splitFootnotes(
+            "Second first.[^b] Then first.[^a]\n\n[^a]: Note A.\n[^b]: Note B.")
+        XCTAssertEqual(
+            split.body,
+            "Second first.[1](commonplace-footnote://fn/1) "
+                + "Then first.[2](commonplace-footnote://fn/2)\n")
+        XCTAssertEqual(split.definitions, [
+            FootnoteDefinition(number: 1, label: "b", text: "Note B.", hasReference: true),
+            FootnoteDefinition(number: 2, label: "a", text: "Note A.", hasReference: true),
+        ])
+    }
+
+    func testUnpairedReferenceIsPlainSuperscript() {
+        let split = splitFootnotes("A claim.[^1] No definition saved.")
+        XCTAssertEqual(split.body,
+                       "A claim.[1](commonplace-footnote://sup/1) No definition saved.")
+        XCTAssertEqual(split.definitions, [])
+    }
+
+    func testOrphanDefinitionShowsWithoutReference() {
+        let split = splitFootnotes("Body text.\n\n[^1]: An orphan note.")
+        XCTAssertEqual(split.body, "Body text.\n")
+        XCTAssertEqual(split.definitions, [
+            FootnoteDefinition(number: 1, label: "1", text: "An orphan note.",
+                               hasReference: false),
+        ])
+    }
+
+    func testMultiparagraphDefinition() {
+        let split = splitFootnotes(
+            "A claim.[^1]\n\n[^1]: First para of the note.\n\n    Second para of the note.\n\nAfter.")
+        XCTAssertEqual(split.definitions.first?.text,
+                       "First para of the note.\n\nSecond para of the note.")
+        XCTAssertTrue(split.body.contains("After."))
+        XCTAssertFalse(split.body.contains("Second para"))
+    }
+
+    func testCodeUntouched() {
+        let split = splitFootnotes("Use `[^1]` inline.\n\n```\n[^2]: not a note\n```")
+        XCTAssertEqual(split.definitions, [])
+        XCTAssertTrue(split.body.contains("`[^1]`"), split.body)
+        XCTAssertTrue(split.body.contains("[^2]: not a note"), split.body)
+    }
+
+    func testLegacySubstackPairBecomesFootnote() {
+        let md = [
+            "A claim.[1](https://example.com/p/post#footnote-1-999) More text.",
+            "",
+            "[1](https://example.com/p/post#footnote-anchor-1-999)",
+            "",
+            "The substack note.",
+        ].joined(separator: "\n")
+        let split = splitFootnotes(md)
+        XCTAssertTrue(
+            split.body.contains("[1](commonplace-footnote://fn/1)"), split.body)
+        XCTAssertFalse(split.body.contains("example.com/p/post#footnote"), split.body)
+        XCTAssertEqual(split.definitions, [
+            FootnoteDefinition(number: 1, label: "1", text: "The substack note.",
+                               hasReference: true),
+        ])
+    }
+
+    func testLegacyWordPressEndnotesPair() {
+        let md = "A claim.[1](https://example.com/post/#_edn1) End.\n\n"
+            + "[\\[1\\]](https://example.com/post/#_ednref1) The wordpress note."
+        let split = splitFootnotes(md)
+        XCTAssertTrue(
+            split.body.contains("[1](commonplace-footnote://fn/1)"), split.body)
+        XCTAssertEqual(split.definitions, [
+            FootnoteDefinition(number: 1, label: "1", text: "The wordpress note.",
+                               hasReference: true),
+        ])
+    }
+
+    func testLegacyInstapaperMarkedDefinitionsPair() {
+        let md = [
+            "First claim.[1](#ipfootnote0) Second claim.[2](#ipfootnote1)",
+            "",
+            "1.  [1.](#ipfootnote5)The first instapaper note.",
+            "2.  [2.](#ipfootnote6)The second instapaper note.",
+            "3.  [1](#ipfootnote0)",
+            "4.  [2](#ipfootnote1)",
+        ].joined(separator: "\n")
+        let split = splitFootnotes(md)
+        XCTAssertFalse(split.body.contains("ipfootnote"), split.body)
+        XCTAssertEqual(split.definitions.map(\.text),
+                       ["The first instapaper note.", "The second instapaper note."])
+        XCTAssertEqual(split.definitions.map(\.hasReference), [true, true])
+    }
+
+    func testLegacyInstapaperUnmarkedStaysBodyWithSuperscript() {
+        let split = splitFootnotes(
+            "A claim.[1](#ipfootnote0)\n\nThe unmarked note paragraph.")
+        XCTAssertTrue(
+            split.body.contains("[1](commonplace-footnote://sup/1)"), split.body)
+        XCTAssertTrue(split.body.contains("The unmarked note paragraph."))
+        XCTAssertEqual(split.definitions, [])
+    }
+
+    func testTrailingNumberedListPairsOnlyWhenExact() {
+        let exact = splitFootnotes([
+            "First claim.[1](#ipfootnote0) Second claim.[2](#ipfootnote1)",
+            "",
+            "1. First note text.",
+            "",
+            "2. Second note text.",
+        ].joined(separator: "\n"))
+        XCTAssertEqual(exact.definitions.map(\.text),
+                       ["First note text.", "Second note text."])
+        XCTAssertFalse(exact.body.contains("ipfootnote"), exact.body)
+
+        let mismatch = splitFootnotes([
+            "First claim.[1](#ipfootnote0) Second claim.[2](#ipfootnote1)",
+            "",
+            "1. Only one item.",
+        ].joined(separator: "\n"))
+        XCTAssertEqual(mismatch.definitions, [])
+        XCTAssertTrue(mismatch.body.contains("1. Only one item."))
+    }
+
+    func testGenericDeadAnchorPairsWithMarkdownDefinition() {
+        let split = splitFootnotes("A claim.[1](#footnote-1)\n\n[^1]: The note.")
+        XCTAssertTrue(
+            split.body.contains("[1](commonplace-footnote://fn/1)"), split.body)
+        // A mismatched anchor number is not a footnote reference.
+        let other = splitFootnotes("A claim.[1](#footnote-2)\n\n[^2]: The note.")
+        XCTAssertTrue(other.body.contains("[1](#footnote-2)"), other.body)
+        XCTAssertEqual(other.definitions.first?.hasReference, false)
+    }
+
+    func testFootnoteLinkRoundTrip() {
+        for link in [FootnoteLink.definition(3), .plainSuperscript(3),
+                     .backToReference(3)] {
+            XCTAssertEqual(parseFootnoteLink(footnoteLinkURL(link)), link)
+        }
+        XCTAssertNil(parseFootnoteLink(URL(string: "https://example.com/fn/3")!))
+    }
 }
 
 final class ArticleSelectionTests: XCTestCase {

@@ -234,6 +234,7 @@ struct ListeningBodyView: View {
     var onSettledSelection: (HighlightAnchor?) -> Void
     var onTapNote: (BodyMark) -> Void
     var onCurrentWordFrame: (CGRect, CGFloat) -> Void
+    var onJumpToFraction: ((CGFloat) -> Void)? = nil
 
     @State private var mapping: [HighlightRange?] = []
     /// The body/words key `mapping` was built for. Rebuilds
@@ -271,7 +272,8 @@ struct ListeningBodyView: View {
             onScrolledToCharacter: { utf16 in syncToScrolledCharacter(utf16) },
             onCurrentWordFrame: { rect, fraction in
                 if player.isPlaying { onCurrentWordFrame(rect, fraction) }
-            }
+            },
+            onJumpToFraction: onJumpToFraction
         )
         .task(id: "\(Int(scrollOffset))|\(player.isPlaying)") {
             await syncAfterScrollSettles()
