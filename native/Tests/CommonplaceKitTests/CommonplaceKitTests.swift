@@ -120,6 +120,47 @@ final class TimeSubjectServiceTests: XCTestCase {
                        "Reading Pile")
     }
 
+    // Timer typeahead (#553), web timerOptions order: matching
+    // recents, then pile/work search hits (deduped by key),
+    // then the typed-name row. Free text stays available.
+    func testTimeTypeaheadOptions() {
+        let recents = [
+            RecentSubject(key: "pile:aaaaaaaaaaaaaaaaaaaaaaaa",
+                          pile: .init(id: "aaaaaaaaaaaaaaaaaaaaaaaa", name: "Novel draft"),
+                          kind: "writing"),
+            RecentSubject(key: "title:gym", title: "Gym", kind: "reading"),
+        ]
+        let hits = [
+            RecentSubject(key: "pile:bbbbbbbbbbbbbbbbbbbbbbbb",
+                          pile: .init(id: "bbbbbbbbbbbbbbbbbbbbbbbb", name: "Novel research")),
+            RecentSubject(key: "work:cccccccccccccccccccccccc",
+                          work: .init(id: "cccccccccccccccccccccccc", name: "Novel outline")),
+            // Same key as the recent: must not appear twice.
+            RecentSubject(key: "pile:aaaaaaaaaaaaaaaaaaaaaaaa",
+                          pile: .init(id: "aaaaaaaaaaaaaaaaaaaaaaaa", name: "Novel draft")),
+        ]
+        let options = timeTypeaheadOptions(query: "novel", recents: recents, serverHits: hits)
+        XCTAssertEqual(options.map(\.key), [
+            "pile:aaaaaaaaaaaaaaaaaaaaaaaa",
+            "pile:bbbbbbbbbbbbbbbbbbbbbbbb",
+            "work:cccccccccccccccccccccccc",
+            "title:novel",
+        ])
+        XCTAssertEqual(options.map(\.display), [
+            "Novel draft", "Pile: Novel research", "Work: Novel outline",
+            "Use “novel” as a name",
+        ])
+        XCTAssertEqual(options.last?.isTypedName, true)
+        XCTAssertEqual(options.first?.label, "Novel draft")
+
+        // Empty query: recents unfiltered, no typed row.
+        let all = timeTypeaheadOptions(query: "  ", recents: recents, serverHits: [])
+        XCTAssertEqual(all.map(\.key), ["pile:aaaaaaaaaaaaaaaaaaaaaaaa", "title:gym"])
+        // No match at all: only the typed row remains.
+        let none = timeTypeaheadOptions(query: "zzz", recents: recents, serverHits: [])
+        XCTAssertEqual(none.map(\.key), [TimeSubjectKey.titleKey(title: "zzz")])
+    }
+
     func testMenuBarSubjectLabelDropsPilePrefix() {
         // The menubar timer has room only for the value: the
         // "Prefix: Value" pile-name prefix (web splitPileName rules)

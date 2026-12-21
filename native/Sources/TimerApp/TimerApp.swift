@@ -561,6 +561,15 @@ struct TimerView: View {
     @State private var subject = ""
     @State private var kind = "writing"
     @State private var now = Date()
+    // Typeahead (#553): the picked subject behind the field text.
+    // Editing the text clears the pick (free text again), like
+    // the web picker clearing its key on type.
+    @State private var picked: TimeTypeaheadOption?
+    @State private var picking = false
+    @State private var highlight = 0
+    @State private var serverHits: [RecentSubject] = []
+    @State private var searchTask: Task<Void, Never>?
+    @FocusState private var subjectFocused: Bool
     private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
@@ -675,12 +684,54 @@ struct TimerView: View {
                 .font(TDS.ui(13))
                 .foregroundStyle(TDS.ink)
                 .autocorrectionDisabled()
+                .focused($subjectFocused)
                 .padding(.horizontal, 8)
                 .frame(height: 28)
                 .background(TDS.background, in: RoundedRectangle(cornerRadius: 3))
                 .overlay(RoundedRectangle(cornerRadius: 3)
                     .strokeBorder(TDS.hairline, lineWidth: 1))
+                .onChange(of: subjectFocused) { _, focused in
+                    // Open on focus; close only on pick / Escape /
+                    // start, so tapping a row cannot lose the
+                    // panel to the focus change first.
+                    if focused { picking = true }
+                }
+                .onChange(of: subject) { _, text in
+                    if let picked, text != picked.label { self.picked = nil }
+                    highlight = 0
+                    scheduleSearch()
+                }
+                .onKeyPress(phases: .down) { press in
+                    let options = typeaheadOptions
+                    if press.key == .downArrow {
+                        guard !options.isEmpty else { return .ignored }
+                        picking = true
+                        highlight = min(options.count - 1, highlight + 1)
+                        return .handled
+                    }
+                    if press.key == .upArrow {
+                        guard !options.isEmpty else { return .ignored }
+                        highlight = max(0, highlight - 1)
+                        return .handled
+                    }
+                    if press.key == .escape, picking {
+                        picking = false
+                        return .handled
+                    }
+                    if press.key == .return, picking,
+                       options.indices.contains(highlight) {
+                        pick(options[highlight])
+                        return .handled
+                    }
+                    return .ignored
+                }
                 .onSubmit { startTyped() }
+                // Suggestions overlay the controls below instead
+                // of pushing them down: no layout shift (#553).
+                .overlay(alignment: .topLeading) {
+                    if picking { suggestionPanel.offset(y: 32) }
+                }
+                .zIndex(1)
             // One shared 28pt control track: segmented kind left,
             // the one primary action right, edges flush with the
             // field above.
@@ -708,7 +759,98 @@ struct TimerView: View {
             .strokeBorder(TDS.hairline, lineWidth: 1))
     }
 
+    // MARK: - Typeahead (#553)
+
+    private var typeaheadOptions: [TimeTypeaheadOption] {
+        timeTypeaheadOptions(query: subject, recents: state.recents,
+                             serverHits: serverHits)
+    }
+
+    private var suggestionPanel: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(typeaheadOptions.enumerated()), id: \.offset) { idx, option in
+                Button { pick(option) } label: {
+                    HStack(spacing: 0) {
+                        if idx == highlight {
+                            Rectangle().fill(TDS.accent).frame(width: 2)
+                        }
+                        Text(option.display)
+                            .font(TDS.ui(13))
+                            .foregroundStyle(option.isTypedName ? TDS.accent : TDS.ink)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 8).padding(.vertical, 5)
+                    }
+                    .background(idx == highlight ? TDS.hover : Color.clear)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .focusable(false)
+                #if os(macOS)
+                .onHover { if $0 { highlight = idx } }
+                #endif
+            }
+            if typeaheadOptions.isEmpty {
+                Text("No matches — type a name and press Enter.")
+                    .font(TDS.ui(13))
+                    .foregroundStyle(TDS.muted)
+                    .padding(.horizontal, 8).padding(.vertical, 5)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(TDS.surface, in: RoundedRectangle(cornerRadius: 3))
+        .overlay(RoundedRectangle(cornerRadius: 3)
+            .strokeBorder(TDS.hairline, lineWidth: 1))
+        .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
+    }
+
+    /// Fills the field with the clean label and keeps the key
+    /// behind it (web `pickTimerSubject`); a picked recent also
+    /// carries its kind, like tapping it in the list below.
+    private func pick(_ option: TimeTypeaheadOption) {
+        picked = option
+        subject = option.label
+        if let recent = state.recents.first(where: { $0.key == option.key }),
+           let recentKind = recent.kind {
+            kind = recentKind
+        }
+        picking = false
+    }
+
+    /// Debounced pile/work search (≥2 chars, 250ms — web and
+    /// the main Time picker's profile). Recents filter locally
+    /// in `timeTypeaheadOptions` meanwhile.
+    private func scheduleSearch() {
+        searchTask?.cancel()
+        let query = subject.trimmingCharacters(in: .whitespaces)
+        guard picked == nil, query.count >= 2 else { serverHits = []; return }
+        let client = state.client
+        searchTask = Task {
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            if Task.isCancelled { return }
+            async let piles = (try? await client.autocompletePiles(query)) ?? []
+            async let works = (try? await client.autocompleteWorks(query)) ?? []
+            let (pp, ww) = await (piles, works)
+            if Task.isCancelled { return }
+            let hits =
+                pp.compactMap { p in p._id.map { RecentSubject(key: "pile:\($0)", pile: .init(id: $0, name: p.name)) } } +
+                ww.compactMap { w in w._id.map { RecentSubject(key: "work:\($0)", work: .init(id: $0, name: w.name)) } }
+            await MainActor.run { serverHits = hits }
+        }
+    }
+
     private func startTyped() {
+        picking = false
+        if let picked {
+            let option = picked
+            let startKind = kind
+            Task {
+                await state.start(key: option.key, kind: startKind,
+                                  label: option.label, trigger: "typeahead")
+                if state.isRunning { subject = ""; self.picked = nil }
+            }
+            return
+        }
         let title = subject
         Task {
             await state.start(title: title, kind: kind)

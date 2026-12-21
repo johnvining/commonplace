@@ -244,6 +244,56 @@ public func timeSubjectLabel(
     }
 }
 
+/// One timer-subject typeahead row (web `timerOptions` / native
+/// Time picker): `display` is the row text, `label` the clean
+/// subject name a pick keeps.
+public struct TimeTypeaheadOption: Hashable, Sendable {
+    public var key: String
+    public var display: String
+    public var label: String
+    public var isTypedName: Bool
+
+    public init(key: String, display: String, label: String, isTypedName: Bool = false) {
+        self.key = key
+        self.display = display
+        self.label = label
+        self.isTypedName = isTypedName
+    }
+}
+
+/// Flat typeahead options, web order: recents whose label
+/// matches the query, then pile/work search hits not already
+/// listed, then the typed-name row (free text always stays
+/// available). Starred pins are a main-app concern; callers
+/// with pins prepend them.
+public func timeTypeaheadOptions(
+    query: String,
+    recents: [RecentSubject],
+    serverHits: [RecentSubject]
+) -> [TimeTypeaheadOption] {
+    var out: [TimeTypeaheadOption] = []
+    let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    for recent in recents {
+        let label = timeSubjectLabel(recent)
+        if !q.isEmpty && !label.lowercased().contains(q) { continue }
+        out.append(TimeTypeaheadOption(key: recent.key, display: label, label: label))
+    }
+    for hit in serverHits where !out.contains(where: { $0.key == hit.key }) {
+        if let pile = hit.pile?.name {
+            out.append(TimeTypeaheadOption(key: hit.key, display: "Pile: \(pile)", label: pile))
+        } else if let work = hit.work?.name {
+            out.append(TimeTypeaheadOption(key: hit.key, display: "Work: \(work)", label: work))
+        }
+    }
+    let typed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !typed.isEmpty {
+        out.append(TimeTypeaheadOption(
+            key: TimeSubjectKey.titleKey(title: typed),
+            display: "Use “\(typed)” as a name", label: typed, isTypedName: true))
+    }
+    return out
+}
+
 /// Menu-bar form of a subject label: drop the "Prefix: Value"
 /// pile-name prefix (web `splitPileName` rules: one short word
 /// before the colon) because the bar has room only for the value —
