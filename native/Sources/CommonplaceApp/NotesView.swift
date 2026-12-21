@@ -545,6 +545,32 @@ struct NoteListView: View {
             }
         }
         .task { await loadFirstPage() }
+        // Silent 45s poll (#543/#544), Reader-pattern: the Kit
+        // gate skips cycles while editing/confirming/picking;
+        // publish-only-on-change, defer-on-focused-removal and
+        // selection remapping live in silentReloadCurrentPage.
+        // Embedded lists ride their host's loads, so only the
+        // standalone list polls.
+        .task {
+            var lastRun: Date?
+            while !Task.isCancelled {
+                try? await Task.sleep(
+                    nanoseconds: UInt64(silentRefreshInterval * 1_000_000_000))
+                if Task.isCancelled { break }
+                let blocked = silentRefreshBlock(
+                    context: SilentRefreshContext(
+                        surfaceIsActive: !embedded,
+                        isEditing: inlineNoteId != nil,
+                        isConfirming: confirmingBulkDelete || confirmingBulkOcr
+                            || confirmingBulkSuggest || confirmingSingleDelete != nil,
+                        isPicking: showingBulkPicker || readerRequest != nil,
+                        lastRunAt: lastRun),
+                    now: Date())
+                if blocked != nil { continue }
+                lastRun = Date()
+                await silentReloadCurrentPage()
+            }
+        }
         .onChange(of: storedMode) {
             // Switching into Full keeps a focused note, or else
             // focuses the first (web componentDidUpdate). Only
@@ -898,6 +924,57 @@ struct NoteListView: View {
                 self.focusedIndex = result.notes.isEmpty ? nil : result.notes.count - 1
             }
         }
+    }
+
+    /// One silent poll cycle against the current page. A failed
+    /// fetch keeps the stale page and paints nothing — no error,
+    /// no banner. Publishing defers whole when it would remove
+    /// the focused row; otherwise focus remaps by stable id and
+    /// the multi-selection keeps only surviving ids.
+    private func silentReloadCurrentPage() async {
+        guard let current = notes, !pageLoading else { return }
+        let generation = loadGeneration
+        let currentPage = page
+        guard let result = try? await fetchPage(currentPage) else { return }
+        if Task.isCancelled { return }
+        guard generation == loadGeneration, page == currentPage else { return }
+
+        let oldIds = current.map(\.stableId)
+        let newIds = result.notes.map(\.stableId)
+        let focusedId = focusedIndex.flatMap {
+            current.indices.contains($0) ? current[$0].stableId : nil
+        }
+        if silentWouldRemoveFocused(focusedId: focusedId, newIds: newIds) {
+            return
+        }
+        let changed = silentShouldPublish(
+            old: pageSignature(notes: current, total: total),
+            new: pageSignature(notes: result.notes, total: result.total))
+        guard changed else { return }
+
+        state.entities.upsert(result.notes)
+        notes = result.notes
+        total = result.total
+        if let focusedId,
+           let remapped = silentRemappedSelection(
+               selectedId: focusedId, oldIds: oldIds, newIds: newIds),
+           let index = newIds.firstIndex(of: remapped) {
+            focusedIndex = index
+        } else if let index = focusedIndex, index >= result.notes.count {
+            focusedIndex = result.notes.isEmpty ? nil : result.notes.count - 1
+        }
+        selectedIds.formIntersection(Set(result.notes.compactMap(\._id)))
+    }
+
+    /// Content signature for publish-only-on-change: Note is
+    /// Codable but not Equatable, so compare canonical JSON of
+    /// the page plus its total.
+    private func pageSignature(notes: [Note], total: Int?) -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        var data = (try? encoder.encode(notes)) ?? Data()
+        data.append(Data("|\(total.map(String.init) ?? "nil")".utf8))
+        return data
     }
 
     // MARK: Selection (compact circles; web markChecked)
