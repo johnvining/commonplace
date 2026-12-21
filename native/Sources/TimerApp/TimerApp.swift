@@ -125,10 +125,19 @@ final class TimerState: ObservableObject {
     @Published var recents: [RecentSubject] = []
     @Published var busy = false
 
+    /// True only when a complete server URL has been entered.
+    /// Until then the app stays on the sign-in/setup screen and
+    /// makes no request — nothing falls back to a placeholder
+    /// or localhost address (Kit ServerConfig rule).
+    var hasServer: Bool { hasValidServerURL(serverURLString) }
+
     private var cachedClient: (url: URL, client: APIClient)?
     var client: APIClient {
-        let url = URL(string: serverURLString)
-            ?? URL(string: "http://localhost:3000/api")!
+        // Callers gate on `hasServer`; the example.invalid base
+        // is inert defense-in-depth so an ungated path can never
+        // reach a real host with a half-typed address.
+        let url = validServerURL(from: serverURLString)
+            ?? URL(string: "https://example.invalid/api")!
         if let cachedClient, cachedClient.url == url { return cachedClient.client }
         let made = APIClient(baseURL: url)
         cachedClient = (url, made)
@@ -146,8 +155,11 @@ final class TimerState: ObservableObject {
     }
 
     init() {
+        // Fresh install: no server yet. The login screen is the
+        // first-run setup prompt (its field shows the format as
+        // placeholder text, never as a saved value).
         serverURLString = UserDefaults.standard.string(forKey: "serverURL")
-            ?? "http://localhost:3000/api"
+            ?? ""
         username = UserDefaults.standard.string(forKey: "username")
             ?? "commonplace"
     }
@@ -155,6 +167,14 @@ final class TimerState: ObservableObject {
     // MARK: Session
 
     func validateSession() async {
+        guard hasServer else {
+            // First run (or a cleared field): show setup, make
+            // no request against any substituted address.
+            isSignedIn = false
+            error = nil
+            authChecking = false
+            return
+        }
         authChecking = true
         do {
             try await client.validateSession()
@@ -176,6 +196,10 @@ final class TimerState: ObservableObject {
     }
 
     func signIn(password: String) async {
+        guard hasServer else {
+            error = "Set the server URL first."
+            return
+        }
         busy = true
         defer { busy = false }
         do {
@@ -434,6 +458,7 @@ struct TimerLoginView: View {
     @State private var password = ""
     @State private var serverAtFocus = ""
     @FocusState private var passwordFocused: Bool
+    @FocusState private var serverFocused: Bool
 
     var body: some View {
         ScrollView {
@@ -442,9 +467,10 @@ struct TimerLoginView: View {
                     .font(TDS.ui(20, weight: .semibold))
                     .foregroundStyle(TDS.ink)
                 field("Server URL") {
-                    TextField("Server URL", text: $state.serverURLString)
+                    TextField("https://example.invalid/api", text: $state.serverURLString)
                         .font(TDS.mono(13))
                         .autocorrectionDisabled()
+                        .focused($serverFocused)
                         #if os(iOS)
                         .textInputAutocapitalization(.never)
                         .keyboardType(.URL)
@@ -467,13 +493,17 @@ struct TimerLoginView: View {
                         .focused($passwordFocused)
                         .onSubmit { signIn() }
                 }
+                if !state.hasServer {
+                    Text("First time here? Set your server above (include /api), then sign in.")
+                        .font(TDS.ui(12)).foregroundStyle(TDS.muted)
+                }
                 if let error = state.error {
                     Text(error).font(TDS.ui(12)).foregroundStyle(TDS.danger)
                 }
                 HStack {
                     Button(state.busy ? "Signing in…" : "Sign In") { signIn() }
                         .buttonStyle(TimerButtonStyle(primary: true))
-                        .disabled(state.busy || password.isEmpty)
+                        .disabled(state.busy || password.isEmpty || !state.hasServer)
                     Spacer()
                 }
             }
@@ -488,7 +518,13 @@ struct TimerLoginView: View {
         .background(TDS.background)
         .onAppear {
             serverAtFocus = state.serverURLString
-            passwordFocused = true
+            // First run starts in the server field; a returning
+            // user with a saved server goes straight to password.
+            if state.hasServer {
+                passwordFocused = true
+            } else {
+                serverFocused = true
+            }
         }
     }
 
