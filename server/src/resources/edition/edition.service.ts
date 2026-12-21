@@ -60,7 +60,10 @@ import {
   fetchArticle,
   markdownToPlainText,
 } from '../../utils/articleFetch.js'
-import { outletForUrl } from '../../utils/outlet.js'
+import {
+  normalizePublicationName,
+  outletForUrl,
+} from '../../utils/outlet.js'
 import Article from '../article/article.model.js'
 import Work from '../work/work.model.js'
 import Pile from '../pile/pile.model.js'
@@ -214,7 +217,10 @@ async function ingestFeed(feed: EditionFeedDoc): Promise<number> {
         url: entry.url,
         canonicalUrl: canonical,
         author: entry.author ?? undefined,
-        outlet: outletForUrl(entry.url, parsed.title) ?? feed.title,
+        outlet:
+          outletForUrl(entry.url, parsed.title) ??
+          normalizePublicationName(feed.title) ??
+          feed.title,
         publishedAt: entry.publishedAt ?? undefined,
         summary: entry.summary,
         markdown,
@@ -351,7 +357,7 @@ export async function ingestIntake(items: IntakeItem[]) {
     let feed = await EditionFeed.findOne({ xmlUrl: key })
     if (!feed) {
       feed = await EditionFeed.create({
-        title: entry.source,
+        title: normalizePublicationName(entry.source) ?? entry.source,
         type: 'intake',
         xmlUrl: key,
         mustRead: false,
@@ -427,8 +433,9 @@ export async function ingestIntake(items: IntakeItem[]) {
         url: entry.url,
         canonicalUrl: entry.canonicalUrl,
         author: entry.author ?? undefined,
-        // The named intake source is shown as the outlet.
-        outlet: entry.source,
+        // The named intake source is shown as the outlet, in its
+        // proper publication form.
+        outlet: normalizePublicationName(entry.source) ?? entry.source,
         publishedAt: entry.publishedAt ?? undefined,
         summary: entry.summary,
         markdown,

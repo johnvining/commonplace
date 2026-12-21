@@ -60,6 +60,10 @@ import {
 } from '../src/resources/edition/edition.pure.js'
 import { storyMailto } from '../../site/editionMailto.js'
 import {
+  normalizePublicationName,
+  outletForUrl,
+} from '../src/utils/outlet.js'
+import {
   feedFolderOptions,
   normalizeFolderInput,
 } from '../../site/editionFolders.js'
@@ -1274,5 +1278,33 @@ describe('AI candidate cap', () => {
     expect(out.some((c) => c.item.id === 'must')).toBe(true)
     // longest (highest fallback score) survives the cap
     expect(out.some((c) => c.item.id === 'c399')).toBe(true)
+  })
+})
+
+describe('publication names', () => {
+  it('proper names for known hosts, channel junk ignored', () => {
+    expect(outletForUrl('https://www.wsj.com/tech/x', 'Technology - WSJ.com'))
+      .toBe('The Wall Street Journal')
+    expect(outletForUrl('https://www.washingtonpost.com/politics/x', 'Politics'))
+      .toBe('The Washington Post')
+    expect(outletForUrl('https://captimes.com/news/x', 'captimes.com - RSS Results of type article'))
+      .toBe('The Cap Times')
+    expect(outletForUrl('https://www.wpr.org/news/x', 'WPR'))
+      .toBe('Wisconsin Public Radio')
+    expect(outletForUrl('https://www.smithsonianmag.com/history/x', 'History | smithsonianmag.com'))
+      .toBe('Smithsonian Magazine')
+    expect(outletForUrl('https://www.barrons.com/articles/x', 'RSSOpinion'))
+      .toBe("Barron's")
+  })
+  it('normalizes supplied feed/source names', () => {
+    expect(normalizePublicationName('WSJ Technology')).toBe('The Wall Street Journal')
+    expect(normalizePublicationName('Washington Post Arts')).toBe('The Washington Post')
+    expect(normalizePublicationName('WPR')).toBe('Wisconsin Public Radio')
+    expect(normalizePublicationName('Cap Times')).toBe('The Cap Times')
+    expect(normalizePublicationName('Smithsonian History')).toBe('Smithsonian Magazine')
+    expect(normalizePublicationName('Works in Progress RSS Feed')).toBeNull()
+    expect(normalizePublicationName('Politics')).toBeNull()
+    expect(normalizePublicationName('Isthmus: Madison news & culture since 1976')).toBe('Isthmus')
+    expect(normalizePublicationName('Rest of World - Latest')).toBe('Rest of World')
   })
 })

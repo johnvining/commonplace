@@ -51,6 +51,10 @@ import {
 } from './edition.service.js'
 import { httpError } from '../article/article.controllers.js'
 import { pickAllowed } from '../../utils/pickAllowed.js'
+import {
+  normalizePublicationName,
+  outletForUrl,
+} from '../../utils/outlet.js'
 
 // API under /api/edition (authenticated like the rest of /api):
 //   GET    /today                 today's edition + stories
@@ -506,9 +510,17 @@ function feedFields(body: Record<string, unknown>, partial: boolean) {
     out.xmlUrl = xmlUrl
   }
   if (typeof body.title === 'string' && body.title.trim()) {
-    out.title = body.title.trim()
+    // Proper publication name; a section word in the title is a
+    // folder, not part of the name ("WSJ Technology" the feed is
+    // The Wall Street Journal, folder Technology).
+    out.title =
+      normalizePublicationName(body.title) ??
+      outletForUrl(typeof out.xmlUrl === 'string' ? out.xmlUrl : null) ??
+      body.title.trim()
   } else if (!partial) {
-    out.title = out.xmlUrl
+    out.title =
+      outletForUrl(typeof out.xmlUrl === 'string' ? out.xmlUrl : null) ??
+      out.xmlUrl
   }
   if (body.folder !== undefined) {
     out.folder =
@@ -623,7 +635,10 @@ export const reqImportOpml = async (req: Request) => {
     // no guessing from folder names.
     await EditionFeed.create({
       type: 'rss',
-      title: f.title,
+      title:
+        normalizePublicationName(f.title) ??
+        outletForUrl(f.htmlUrl ?? f.xmlUrl) ??
+        f.title,
       xmlUrl: f.xmlUrl,
       htmlUrl: f.htmlUrl ?? undefined,
       folder: f.folder ?? undefined,
