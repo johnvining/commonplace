@@ -22,6 +22,8 @@ import statsRouter from './resources/stats/stats.router'
 import timeRouter from './resources/time/time.router'
 import scanRouter from './resources/scan/scan.router'
 import articleRouter from './resources/article/article.router'
+import editionRouter from './resources/edition/edition.router'
+import { scheduleEdition } from './resources/edition/edition.service.js'
 import pdfRouter from './resources/pdf/pdf.router'
 import { reqPublicSaveArticle } from './resources/article/article.controllers.js'
 import { articleSaveRateLimiter } from './utils/rateLimits.js'
@@ -126,6 +128,7 @@ app.use('/api/time', timeRouter)
 app.use('/api/maintenance', maintenanceRouter)
 app.use('/api/scan', scanRouter)
 app.use('/api/article', articleRouter)
+app.use('/api/edition', editionRouter)
 app.use('/api/pdf', pdfRouter)
 
 export const start = async () => {
@@ -149,6 +152,8 @@ export const start = async () => {
 
   // Pick up notes left stale when the server last stopped (#373)
   scheduleEmbeddingRefresh()
+  // Edition: once-a-day RSS fetch + frozen newspaper.
+  scheduleEdition()
 
   // Auto-prepare listening buffer: top 1-2 unread articles, ~30 min
   // (see ensureTtsBuffer; TTS_AUTO_PREPARE=0 disables).
@@ -177,3 +182,4 @@ export const start = async () => {
   process.on('SIGTERM', () => shutdown('SIGTERM'))
   process.on('SIGINT', () => shutdown('SIGINT'))
 }
+

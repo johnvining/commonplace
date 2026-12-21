@@ -1,0 +1,583 @@
+import type { Request, Response } from 'express'
+import { isValidObjectId } from 'mongoose'
+import {
+  Edition,
+  EditionFeed,
+  EditionItem,
+  type EditionItemDoc,
+} from './edition.model.js'
+import {
+  affinitySums,
+  ageLabel,
+  buildOpml,
+  canonicalUrl,
+  dekFrom,
+  editionDateKey,
+  isHandled,
+  isSection,
+  parseOpml,
+  SECTIONS,
+  DEFAULT_PER_SECTION_CAP,
+  DEFAULT_SECTION_ORDER,
+  DEFAULT_WEIGHTS,
+} from './edition.pure.js'
+import {
+  affinityEvents,
+  createHighlight,
+  deleteHighlight,
+  getItemOr404,
+  getSettings,
+  readStory,
+  runDailyFetch,
+  sendToReadLater,
+  undoReadLater,
+} from './edition.service.js'
+import { httpError } from '../article/article.controllers.js'
+import { pickAllowed } from '../../utils/pickAllowed.js'
+
+// API under /api/edition (authenticated like the rest of /api):
+//   GET    /today                 today's edition + stories
+//   GET    /archive               past edition dates
+//   GET    /:date                 a frozen past edition
+//   GET    /story/:id             story detail with full text
+//   POST   /story/:id/read|read-now|dismiss|email|read-later|highlight
+//          (read-now = Read Later save + readerPath to open at once)
+//   DELETE /story/:id/read-later, /story/:id/highlight/:highlightId
+//   POST   /story/:id/feedback    thumbs up/down/clear {value:1|-1|0}
+//   POST   /story/:id/section     reassign (learns the lean)
+//   POST   /feedback/reset        clear all thumbs feedback
+//   GET/POST/PUT/DELETE /feeds[/:id], POST /feeds/opml, GET /feeds.opml
+//   GET/PUT /settings, POST /fetch (manual, settings only)
+
+function serializeStory(
+  item: EditionItemDoc,
+  full = false,
+  editionDate?: string
+) {
+  const { markdown, ...rest } = item as EditionItemDoc & {
+    markdown: string
+  }
+  return {
+    ...rest,
+    dek: dekFrom(item.summary, item.markdown),
+    vitriol: item.vitriol ?? null,
+    // Why this story ranks where it does: both scores, the AI
+    // rationale (covers both), the plain reasons, and the points
+    // breakdown (vitriol is the negative entry).
+    why: {
+      longTermImportance: item.longTermImportance ?? null,
+      vitriol: item.vitriol ?? null,
+      rationale: item.longTermRationale ?? null,
+      reasons: item.reasons ?? [],
+      breakdown: item.breakdown ?? {},
+    },
+    lookedAt: Boolean(item.readAt || item.dismissedAt),
+    handled: isHandled(item),
+    mustRead: Boolean(item.mustRead),
+    firstEditionDate: item.editionDate ?? null,
+    ageLabel: editionDate
+      ? ageLabel(item.editionDate, editionDate)
+      : undefined,
+    ...(full ? { markdown } : {}),
+  }
+}
+
+async function editionPayload(dateKey: string) {
+  const edition = await Edition.findOne({ date: dateKey }).lean()
+  if (!edition) return null
+  const items = await EditionItem.find({ editionDate: dateKey })
+    .sort({ score: -1 })
+    .lean()
+  const stories = items.map((i) =>
+    serializeStory(i as EditionItemDoc, false, dateKey)
+  )
+  // Still to read is the frozen snapshot on the edition doc, in
+  // order. Carryovers keep their original editionDate, so they are
+  // fetched by id; clearing one later does not rewrite this list.
+  const stillIds = (edition.stillToReadIds ?? []).map(String)
+  const stillDocs = stillIds.length
+    ? await EditionItem.find({ _id: { $in: stillIds } }).lean()
+    : []
+  const stillById = new Map(stillDocs.map((i) => [String(i._id), i]))
+  const stillToRead = stillIds
+    .map((id) => stillById.get(id))
+    .filter(Boolean)
+    .map((i) => serializeStory(i as EditionItemDoc, false, dateKey))
+  const byPlacement = (placement: string) =>
+    stories.filter((s) => s.placement === placement)
+  const settings = await getSettings()
+  const order = [
+    ...(settings.sectionOrder ?? []).filter(isSection),
+    ...SECTIONS.filter((sec) => !(settings.sectionOrder ?? []).includes(sec)),
+  ]
+  const sections = [...new Set(order)]
+    .map((section) => ({
+      section,
+      lead: byPlacement(`section-lead:${section}`)[0] ?? null,
+      stories: byPlacement(`section:${section}`),
+    }))
+    .filter((s) => s.lead)
+  const ephemeral = stories.filter(
+    (s) => s.placement !== 'also' && s.placement !== 'still-to-read'
+  )
+  return {
+    edition,
+    stillToRead,
+    stillToReadCount: stillToRead.filter((s) => !s.handled).length,
+    frontLead: byPlacement('front-lead')[0] ?? null,
+    frontSecondary: byPlacement('front-secondary'),
+    frontBriefs: byPlacement('front-brief'),
+    sections,
+    alsoInFeeds: byPlacement('also'),
+    lookedAt: ephemeral.filter((s) => s.lookedAt).length,
+    total: ephemeral.length,
+  }
+}
+
+export const reqToday = async () => {
+  const today = editionDateKey(new Date())
+  const payload = await editionPayload(today)
+  if (payload) return payload
+  // Before the morning fetch (or no feeds yet): say so plainly, with
+  // the most recent edition date so the page can link the archive.
+  const latest = await Edition.findOne().sort({ date: -1 }).lean()
+  const settings = await getSettings()
+  return {
+    edition: null,
+    fetchTime: settings.fetchTime,
+    latestDate: latest?.date ?? null,
+    feedCount: await EditionFeed.countDocuments({ enabled: true }),
+  }
+}
+
+export const reqArchive = async () => {
+  const editions = await Edition.find()
+    .sort({ date: -1 })
+    .select('date number storyCount feedCount fetchedAt stillToReadIds')
+    .lean()
+  return { editions }
+}
+
+export const reqEditionByDate = async (req: Request) => {
+  const date = String(req.params.date)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    throw httpError(400, 'Date must be YYYY-MM-DD')
+  }
+  const payload = await editionPayload(date)
+  if (!payload) throw httpError(404, 'No edition that day')
+  return payload
+}
+
+export const reqStory = async (req: Request) => {
+  const item = await getItemOr404(req.params.id)
+  return serializeStory(item.toObject() as EditionItemDoc, true)
+}
+
+export const reqMarkRead = async (req: Request) => {
+  const item = await getItemOr404(req.params.id)
+  if (!item.readAt) {
+    await EditionItem.updateOne(
+      { _id: item._id },
+      { readAt: new Date() }
+    )
+  }
+  return { read: true }
+}
+
+export const reqDismiss = async (req: Request) => {
+  const item = await getItemOr404(req.params.id)
+  const undo = req.body?.undo === true
+  await EditionItem.updateOne(
+    { _id: item._id },
+    undo ? { $unset: { dismissedAt: 1 } } : { dismissedAt: new Date() }
+  )
+  return { dismissed: !undo }
+}
+
+// Record-only: the Email button is a mailto: link composed in the
+// browser and sent from the user's own mail app. The server sends
+// nothing and cannot know whether the message went out; this just
+// marks that the compose window was opened, for the in-place state
+// and ranking affinity.
+export const reqMarkEmailOpened = async (req: Request) => {
+  const item = await getItemOr404(req.params.id)
+  if (!item.emailedAt) {
+    await EditionItem.updateOne(
+      { _id: item._id },
+      { emailedAt: new Date() }
+    )
+  }
+  return { emailOpened: true }
+}
+
+export const reqReadLater = async (req: Request) => {
+  const item = await getItemOr404(req.params.id)
+  const { articleId, workId, readerPath } = await sendToReadLater(
+    item.toObject() as EditionItemDoc
+  )
+  return { inReadLater: true, handled: true, articleId, workId, readerPath }
+}
+
+// Read: save into the Read Later queue exactly like Read later,
+// then the site opens readerPath immediately in the Read Later
+// reader (back returns to the edition). Archiving in Read Later
+// marks this story read/handled (archive hook in
+// article.controllers). Distinct from /read, which only marks.
+export const reqReadNow = async (req: Request) => {
+  const item = await getItemOr404(req.params.id)
+  return readStory(item.toObject() as EditionItemDoc)
+}
+
+export const reqUndoReadLater = async (req: Request) => {
+  const item = await getItemOr404(req.params.id)
+  return undoReadLater(item.toObject() as EditionItemDoc)
+}
+
+const idArray = (v: unknown, field: string): string[] => {
+  if (v === undefined) return []
+  if (
+    !Array.isArray(v) ||
+    v.some((x) => typeof x !== 'string' || !isValidObjectId(x))
+  ) {
+    throw httpError(400, `${field} must be an array of ids`)
+  }
+  return v
+}
+
+export const reqHighlight = async (req: Request, res: Response) => {
+  const item = await getItemOr404(req.params.id)
+  const body = pickAllowed(req.body, [
+    'text',
+    'prefix',
+    'suffix',
+    'take',
+    'ideaIds',
+    'pileIds',
+  ])
+  const text = typeof body.text === 'string' ? body.text.trim() : ''
+  if (!text) throw httpError(400, 'Highlight text is required')
+  const result = await createHighlight(item.toObject() as EditionItemDoc, {
+    text,
+    prefix: typeof body.prefix === 'string' ? body.prefix : undefined,
+    suffix: typeof body.suffix === 'string' ? body.suffix : undefined,
+    take: typeof body.take === 'string' ? body.take : undefined,
+    ideaIds: idArray(body.ideaIds, 'ideaIds'),
+    pileIds: idArray(body.pileIds, 'pileIds'),
+  })
+  if (result.existed) {
+    res.status(200).json({ data: result })
+    return
+  }
+  return result
+}
+
+export const reqDeleteHighlight = async (req: Request) => {
+  const item = await getItemOr404(req.params.id)
+  return deleteHighlight(
+    item.toObject() as EditionItemDoc,
+    String(req.params.highlightId),
+    req.query.deleteNote === '1'
+  )
+}
+
+// Thumbs up/down. Stored on the story with a timestamp; affinity
+// (feed/author/section/topic, cluster members half) is computed
+// from it at the next build with 90-day decay. It never reorders
+// today's frozen edition and never hides a must-read story.
+export const reqFeedback = async (req: Request) => {
+  const item = await getItemOr404(req.params.id)
+  const value = Number(req.body?.value)
+  if (![1, -1, 0].includes(value)) {
+    throw httpError(400, 'value must be 1, -1, or 0')
+  }
+  await EditionItem.updateOne(
+    { _id: item._id },
+    value === 0
+      ? { $unset: { feedback: 1, feedbackAt: 1 } }
+      : { feedback: value, feedbackAt: new Date() }
+  )
+  return { feedback: value || undefined }
+}
+
+export const reqResetFeedback = async () => {
+  const result = await EditionItem.updateMany(
+    { feedback: { $exists: true } },
+    { $unset: { feedback: 1, feedbackAt: 1 } }
+  )
+  return { cleared: result.modifiedCount }
+}
+
+/** Inspectable affinity: strongest liked/disliked feeds, authors,
+ *  sections, and topics, decayed sums, for the settings view. */
+async function feedbackSummary() {
+  const sums = affinitySums(await affinityEvents(), new Date())
+  const feeds = await EditionFeed.find().select('title').lean()
+  const feedTitle = new Map(feeds.map((f) => [String(f._id), f.title]))
+  const label = (key: string) => {
+    const [kind, ...rest] = key.split(':')
+    const name = rest.join(':')
+    return {
+      kind,
+      label: kind === 'feed' ? (feedTitle.get(name) ?? 'a feed') : name,
+    }
+  }
+  const entries = Object.entries(sums)
+    .map(([key, value]) => ({ ...label(key), value: Math.round(value * 100) / 100 }))
+    .filter((e) => Math.abs(e.value) >= 0.05)
+  return {
+    liked: entries.filter((e) => e.value > 0).sort((a, b) => b.value - a.value).slice(0, 8),
+    disliked: entries.filter((e) => e.value < 0).sort((a, b) => a.value - b.value).slice(0, 8),
+  }
+}
+
+export const reqReassignSection = async (req: Request) => {
+  const item = await getItemOr404(req.params.id)
+  const section =
+    typeof req.body?.section === 'string' ? req.body.section : ''
+  if (!isSection(section)) throw httpError(400, 'Unknown section')
+  const settings = await getSettings()
+  await EditionItem.updateOne({ _id: item._id }, { section })
+  // Learn the lean: this feed (and author) tend toward that section.
+  const learned = { ...(settings.learnedSections ?? {}) }
+  learned[`feed:${item.feed}`] = section
+  if (item.author) learned[`author:${item.author.toLowerCase()}`] = section
+  settings.learnedSections = learned
+  await settings.save()
+  return { section }
+}
+
+// --- feeds + settings --------------------------------------------------
+
+export const reqListFeeds = async () => {
+  const feeds = await EditionFeed.find().sort({ folder: 1, title: 1 }).lean()
+  return { feeds }
+}
+
+function feedFields(body: Record<string, unknown>, partial: boolean) {
+  const out: Record<string, unknown> = {}
+  if (!partial || body.xmlUrl !== undefined) {
+    const xmlUrl = canonicalUrl(
+      typeof body.xmlUrl === 'string' ? body.xmlUrl : null
+    )
+    if (!xmlUrl) throw httpError(400, 'Give an http(s) feed url')
+    out.xmlUrl = xmlUrl
+  }
+  if (typeof body.title === 'string' && body.title.trim()) {
+    out.title = body.title.trim()
+  } else if (!partial) {
+    out.title = out.xmlUrl
+  }
+  if (body.folder !== undefined) {
+    out.folder =
+      typeof body.folder === 'string' && body.folder.trim()
+        ? body.folder.trim()
+        : undefined
+  }
+  if (body.sourceWeight !== undefined) {
+    const w = Number(body.sourceWeight)
+    if (![0.5, 1, 2].includes(w)) {
+      throw httpError(400, 'sourceWeight must be 0.5, 1, or 2')
+    }
+    out.sourceWeight = w
+  }
+  if (body.enabled !== undefined) out.enabled = body.enabled === true
+  if (body.mustRead !== undefined) out.mustRead = body.mustRead === true
+  return out
+}
+
+export const reqCreateFeed = async (req: Request) => {
+  const body = pickAllowed(req.body, [
+    'xmlUrl',
+    'title',
+    'folder',
+    'sourceWeight',
+    'enabled',
+    'mustRead',
+  ])
+  const fields = feedFields(body, false)
+  const existing = await EditionFeed.findOne({
+    xmlUrl: fields.xmlUrl as string,
+  }).lean()
+  if (existing) return { feed: existing, existed: true }
+  const feed = await EditionFeed.create(fields)
+  return { feed: feed.toObject(), existed: false }
+}
+
+export const reqUpdateFeed = async (req: Request) => {
+  if (!isValidObjectId(req.params.id)) throw httpError(404, 'Feed not found')
+  const before = await EditionFeed.findById(req.params.id)
+    .select('mustRead')
+    .lean()
+  const body = pickAllowed(req.body, [
+    'xmlUrl',
+    'title',
+    'folder',
+    'sourceWeight',
+    'enabled',
+    'mustRead',
+  ])
+  const feed = await EditionFeed.findByIdAndUpdate(
+    req.params.id,
+    feedFields(body, true),
+    { new: true }
+  ).lean()
+  if (!feed) throw httpError(404, 'Feed not found')
+  // Toggling must-read applies to the feed's unhandled stories
+  // already in editions, not just future fetches: marking a source
+  // must-read rescues its unread stories into Still to read at the
+  // next build; unmarking releases them back to ephemeral.
+  if (before && Boolean(before.mustRead) !== Boolean(feed.mustRead)) {
+    await EditionItem.updateMany(
+      {
+        feed: feed._id,
+        placement: { $ne: 'clustered' },
+        readAt: { $exists: false },
+        dismissedAt: { $exists: false },
+        readLaterAt: { $exists: false },
+      },
+      { mustRead: Boolean(feed.mustRead) }
+    )
+  }
+  return { feed }
+}
+
+export const reqDeleteFeed = async (req: Request) => {
+  if (!isValidObjectId(req.params.id)) throw httpError(404, 'Feed not found')
+  const feed = await EditionFeed.findByIdAndDelete(req.params.id).lean()
+  if (!feed) throw httpError(404, 'Feed not found')
+  return { deleted: true }
+}
+
+export const reqImportOpml = async (req: Request) => {
+  const opml = typeof req.body?.opml === 'string' ? req.body.opml : ''
+  if (!opml.trim()) throw httpError(400, 'Give OPML text')
+  const parsed = parseOpml(opml)
+  let added = 0
+  let existed = 0
+  for (const f of parsed) {
+    const known = await EditionFeed.exists({ xmlUrl: f.xmlUrl })
+    if (known) {
+      existed++
+      continue
+    }
+    // OPML carries no must-read flag: imports default ephemeral,
+    // no guessing from folder names.
+    await EditionFeed.create({
+      title: f.title,
+      xmlUrl: f.xmlUrl,
+      htmlUrl: f.htmlUrl ?? undefined,
+      folder: f.folder ?? undefined,
+      mustRead: false,
+    })
+    added++
+  }
+  return { added, existed, total: parsed.length }
+}
+
+export const reqExportOpml = async (_req: Request, res: Response) => {
+  const feeds = await EditionFeed.find().sort({ folder: 1, title: 1 }).lean()
+  res
+    .status(200)
+    .type('text/x-opml')
+    .send(
+      buildOpml(
+        feeds.map((f) => ({
+          title: f.title,
+          xmlUrl: f.xmlUrl,
+          htmlUrl: f.htmlUrl ?? null,
+          folder: f.folder ?? null,
+        }))
+      )
+    )
+}
+
+export const reqGetSettings = async () => {
+  const settings = await getSettings()
+  const vitriolWeight =
+    settings.vitriolWeight ?? settings.weights?.vitriol ?? 1
+  return {
+    fetchTime: settings.fetchTime,
+    perSectionCap: settings.perSectionCap ?? DEFAULT_PER_SECTION_CAP,
+    vitriolWeight,
+    sections: [...SECTIONS],
+    sectionOrder: settings.sectionOrder?.length
+      ? settings.sectionOrder
+      : DEFAULT_SECTION_ORDER,
+    // Defaults merged in so every tunable weight (vitriol
+    // included) is visible; vitriol mirrors vitriolWeight.
+    weights: {
+      ...DEFAULT_WEIGHTS,
+      ...(settings.weights ?? {}),
+      vitriol: vitriolWeight,
+    },
+    feedbackSummary: await feedbackSummary(),
+  }
+}
+
+export const reqUpdateSettings = async (req: Request) => {
+  const body = pickAllowed(req.body, [
+    'fetchTime',
+    'perSectionCap',
+    'vitriolWeight',
+    'sectionOrder',
+    'weights',
+  ])
+  const settings = await getSettings()
+  if (body.fetchTime !== undefined) {
+    if (
+      typeof body.fetchTime !== 'string' ||
+      !/^([01]\d|2[0-3]):[0-5]\d$/.test(body.fetchTime)
+    ) {
+      throw httpError(400, 'fetchTime must be HH:MM')
+    }
+    settings.fetchTime = body.fetchTime
+  }
+  if (body.perSectionCap !== undefined) {
+    const perSectionCap = Number(body.perSectionCap)
+    if (!Number.isInteger(perSectionCap) || perSectionCap < 1 || perSectionCap > 50) {
+      throw httpError(400, 'perSectionCap must be 1..50')
+    }
+    settings.perSectionCap = perSectionCap
+  }
+  if (body.vitriolWeight !== undefined) {
+    const vitriolWeight = Number(body.vitriolWeight)
+    if (!Number.isFinite(vitriolWeight) || vitriolWeight < 0 || vitriolWeight > 4) {
+      throw httpError(400, 'vitriolWeight must be 0..4')
+    }
+    settings.vitriolWeight = vitriolWeight
+  }
+  if (body.sectionOrder !== undefined) {
+    if (
+      !Array.isArray(body.sectionOrder) ||
+      body.sectionOrder.some((t) => !isSection(t)) ||
+      new Set(body.sectionOrder).size !== body.sectionOrder.length
+    ) {
+      throw httpError(400, 'sectionOrder must list known sections once each')
+    }
+    settings.sectionOrder = body.sectionOrder as string[]
+  }
+  if (body.weights !== undefined) {
+    if (!body.weights || typeof body.weights !== 'object') {
+      throw httpError(400, 'weights must be an object')
+    }
+    const weights: Record<string, number> = {}
+    for (const [key, value] of Object.entries(
+      body.weights as Record<string, unknown>
+    )) {
+      const n = Number(value)
+      if (Number.isFinite(n)) weights[key] = Math.max(0, Math.min(4, n))
+    }
+    settings.weights = weights
+    // weights.vitriol is an alias for the dedicated setting.
+    if (body.vitriolWeight === undefined && weights.vitriol !== undefined) {
+      settings.vitriolWeight = weights.vitriol
+    }
+  }
+  await settings.save()
+  return reqGetSettings()
+}
+
+export const reqFetchNow = async () => {
+  const { edition, failures } = await runDailyFetch()
+  return { edition, failures }
+}

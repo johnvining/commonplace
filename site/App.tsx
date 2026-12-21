@@ -79,6 +79,16 @@ const Timeline    = React.lazy(() => import('./Timeline'))
 const Articles    = React.lazy(() => import('./Articles'))
 const Article     = React.lazy(() => import('./Article'))
 const Pdf         = React.lazy(() => import('./Pdf'))
+const Edition     = React.lazy(() => import('./Edition'))
+const EditionArchive = React.lazy(() =>
+  import('./Edition').then((m) => ({ default: m.EditionArchive }))
+)
+const EditionReader = React.lazy(() =>
+  import('./Edition').then((m) => ({ default: m.EditionReader }))
+)
+const EditionFeeds = React.lazy(() =>
+  import('./Edition').then((m) => ({ default: m.EditionFeeds }))
+)
 
 class App extends React.Component<any, any> {
   // auth: see AuthGate. Starts 'checking', so the login page doesn't
@@ -168,7 +178,9 @@ class App extends React.Component<any, any> {
     // normal .main max-width column, just no sidebar.
     // Keyboard shortcuts live in AppWithKeyboard and keep working;
     // sidebarOpen is left untouched so other routes restore as-was.
-    const articleReader = /^\/article\/[^/]+$/.test(this.props.pathname || '')
+    const articleReader =
+      /^\/article\/[^/]+$/.test(this.props.pathname || '') ||
+      /^\/edition(\/|$)/.test(this.props.pathname || '')
     const reader =
       articleReader || /^\/pdf\/[^/]+$/.test(this.props.pathname || '')
     return (
@@ -475,6 +487,17 @@ class App extends React.Component<any, any> {
                 element={<Article setPageTitle={this.setPageTitle.bind(this)} />}
               />
               <Route
+                path="/edition"
+                element={<Edition setPageTitle={this.setPageTitle.bind(this)} />}
+              />
+              <Route path="/edition/archive" element={<EditionArchive />} />
+              <Route path="/edition/feeds" element={<EditionFeeds />} />
+              <Route path="/edition/story/:id" element={<EditionReader />} />
+              <Route
+                path="/edition/:date"
+                element={<Edition setPageTitle={this.setPageTitle.bind(this)} />}
+              />
+              <Route
                 path="/pdf/:id"
                 element={<Pdf setPageTitle={this.setPageTitle.bind(this)} />}
               />
@@ -636,3 +659,4 @@ root.render(
     </KeyboardProvider>
   </BrowserRouter>,
 )
+
