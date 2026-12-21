@@ -1,0 +1,627 @@
+// Nutrition-style rework (branch experiment, imported last so it wins).
+//
+// Reference: the Nutrition web app (style.css there). Its language:
+// - Everything sits in surface panels/cards: 1px hairline, 8px radius,
+//   12x14 padding (panels) / 10x12 (cards), 10-14px gaps between them,
+//   on the page background. No bare hairline sections.
+// - 1180px shell, 16px side padding, 44px sticky top bar with a
+//   hairline under it; brand 14/600; top-bar controls are quiet
+//   12px muted buttons, transparent border, 6px radius, hover ground,
+//   selected = hover ground + hairline border.
+// - Labels: 11px uppercase, 0.04em tracking, muted, normal weight.
+// - Values/titles: 20/600; panel heads 14/600; body/UI 13px;
+//   detail/sub text 12px muted; tabular numbers.
+// - Tables: hairline row rules, 12/500 muted heads, 4x8 cells.
+// - Bars: slim, 3px radius, accent fill on hover-colour track.
+// - Overlays: surface card, 10px radius, 18x22 padding, plain dim.
+// Tokens already match (tokens.css is shared), so this layer only
+// reworks geometry, surfaces, and type roles. Reading serif for note
+// text stays: Nutrition has no long-form text, Commonplace does.
+
+// ---- Base -----------------------------------------------------------------
+
+body {
+  font-size: var(--font-size-md);
+}
+
+.main {
+  padding: 0 16px 40px;
+}
+
+@media (max-width: 760px) {
+  .main {
+    padding: 0 10px 32px;
+  }
+}
+
+.app-shell {
+  margin-top: 16px;
+}
+
+@media (min-width: 1100px) {
+  .app-shell {
+    gap: 14px;
+  }
+}
+
+// ---- Top bar ---------------------------------------------------------------
+// Nutrition: brand 14/600, controls 12px muted, transparent border,
+// 6px radius; hover = hover ground + ink; selected adds the hairline.
+
+.top-bar {
+  gap: 14px;
+
+  .title-bar .title,
+  .title-bar .title-link .title {
+    font-size: var(--font-size-lg);
+  }
+
+  .button {
+    font-size: var(--font-size-sm);
+    font-weight: 400;
+    color: var(--muted);
+    border: 1px solid transparent;
+    border-radius: 6px;
+    padding: 3px 8px;
+
+    &:hover {
+      background: var(--hover);
+      color: var(--ink);
+    }
+
+    &.button-selected {
+      background: var(--hover);
+      color: var(--ink);
+      border-color: var(--hairline);
+    }
+  }
+
+  // Joined selector: one quiet group, outside corners 6px.
+  .button.left {
+    border-radius: 6px 0 0 6px;
+  }
+  .button.right {
+    border-radius: 0 6px 6px 0;
+  }
+}
+
+.stats-display {
+  font-size: var(--font-size-sm);
+  color: var(--muted);
+}
+
+// ---- Sidebar as a panel -----------------------------------------------------
+
+.sidebar {
+  width: 218px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  padding: 12px 14px;
+}
+
+.sidebar-section + .sidebar-section {
+  margin-top: 14px;
+}
+
+.sidebar-title {
+  font-size: var(--font-size-xs);
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+
+.sidebar-link,
+.sidebar-pin-row {
+  border-radius: 6px;
+  padding: 3px 8px;
+  margin: 0 -8px;
+}
+
+@media (max-width: 1099px) {
+  .sidebar.open {
+    background: var(--surface);
+    border-left: 1px solid var(--hairline);
+    border-radius: 0;
+    padding: 12px 14px;
+  }
+}
+
+// ---- Buttons ----------------------------------------------------------------
+// Nutrition range/icon buttons everywhere: 12px muted, transparent
+// border, 6px radius; hover ground; selected = hover + hairline.
+
+.button {
+  font-size: var(--font-size-sm);
+  font-weight: 400;
+  color: var(--muted);
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 3px 8px;
+
+  &:hover {
+    background: var(--hover);
+    color: var(--ink);
+    border-color: transparent;
+  }
+
+  &.button-selected {
+    background: var(--hover);
+    color: var(--ink);
+    border-color: var(--hairline);
+  }
+
+  &.left,
+  &.middle,
+  &.right {
+    border: 1px solid transparent;
+  }
+  &.left { border-radius: 6px 0 0 6px; }
+  &.middle { border-radius: 0; }
+  &.right { border-radius: 0 6px 6px 0; }
+}
+
+.top-level-button-container {
+  gap: 2px;
+
+  .button {
+    font-size: var(--font-size-sm);
+    padding: 3px 8px;
+  }
+  .button.left { border-radius: 6px 0 0 6px; }
+  .button.middle { border-radius: 0; }
+  .button.right { border-radius: 0 6px 6px 0; }
+}
+
+.button.compact {
+  font-size: var(--font-size-sm);
+  padding: 3px 8px;
+}
+
+.clickable-label-button {
+  border-color: transparent;
+  border-radius: 6px;
+  color: var(--muted);
+
+  &:hover {
+    background: var(--hover);
+    color: var(--ink);
+  }
+}
+
+.action-button,
+.button.action-button,
+.action-button.pin-button {
+  border-radius: 6px;
+}
+
+// ---- Labels -----------------------------------------------------------------
+// One label role: 11px uppercase, 0.04em, muted, normal weight.
+
+.note-full.form-label,
+.top-level.form-label,
+.entity-page-section-heading,
+.search-bar.group-label {
+  font-size: var(--font-size-xs);
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.pile-pre {
+  font-size: var(--font-size-xs);
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  opacity: 1;
+}
+
+// ---- Panels and cards -------------------------------------------------------
+// The core move: notes, headers, and blocks become Nutrition panels
+// (surface, hairline, 8px radius, 12x14) with 10px gaps, instead of
+// hairline-separated rows on the page background.
+
+.note-full.outer {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  padding: 12px 14px;
+  margin: 0 0 10px;
+
+  &:hover,
+  &:focus {
+    background: var(--surface);
+    border-color: var(--faint);
+  }
+
+  // Selected: accent border + soft tint (the card carries the state;
+  // no inset bar to bend around the rounded corners).
+  &.selected {
+    background: var(--hover);
+    border-color: var(--accent);
+    box-shadow: none;
+  }
+
+  &.edit-note {
+    background: var(--surface);
+    border: 1px solid var(--accent);
+    border-radius: 8px;
+    box-shadow: none;
+    margin: 0 0 10px;
+  }
+
+  &.edit-ideas,
+  &.edit-piles {
+    border-color: var(--accent);
+    box-shadow: none;
+  }
+}
+
+// Corner actions sit on the card surface now, not the hover ground.
+.note-full.outer:not(.edit-note) .action-bar {
+  background: var(--surface);
+  border-radius: 6px;
+}
+.note-full.outer.selected:not(.edit-note) .action-bar {
+  background: var(--hover);
+}
+
+.note-full .title {
+  font-size: var(--font-size-lg);
+}
+
+// Slim and grid rows: small cards, same surface language, tighter.
+.note-slim.outer:not(.tile) {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  padding: 8px 12px;
+  margin: 0 0 6px;
+
+  &:hover {
+    background: var(--surface);
+    border-color: var(--faint);
+  }
+
+  &.selected {
+    background: var(--hover);
+    border-color: var(--accent);
+    box-shadow: none;
+  }
+}
+
+.note-slim.outer.tile {
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+
+.note-tile-grid {
+  gap: 10px;
+}
+
+.grid,
+.grid-selected {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  padding: 6px 12px;
+  margin: 0 0 6px;
+
+  &:hover {
+    background: var(--surface);
+    border-color: var(--faint);
+  }
+}
+
+.grid-selected {
+  background: var(--hover);
+  border-color: var(--accent);
+}
+
+// Result rows (search, pile/author/idea works): cards like the rest.
+.result-box {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin: 0 0 6px;
+
+  &:hover {
+    background: var(--surface);
+    border-color: var(--faint);
+  }
+
+  &.header,
+  &.content {
+    background: transparent;
+    border: none;
+    padding: 0;
+    margin: 0;
+
+    &:hover {
+      background: transparent;
+    }
+  }
+}
+
+.maintenance-task {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  padding: 12px 14px;
+  margin: 0 0 10px;
+}
+
+// Entity header and summary: panels; title is the 20/600 value role.
+.entity-page-header {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  padding: 12px 14px;
+  margin: 0 0 14px;
+}
+
+.entity-page-title {
+  font-size: var(--font-size-xxl);
+}
+
+.top-level.title {
+  font-size: var(--font-size-xxl);
+  margin: 0 0 14px;
+}
+
+.top-level.post-button-content,
+.work-summary-collapse {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  padding: 12px 14px;
+  margin: 0 0 14px;
+}
+
+// Time page cards were already cards; align radius/padding/gap.
+.time-card,
+.time-entries,
+.time-pile-summary {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+}
+
+.time-section-head,
+.top-level.form-label.time-section-head {
+  font-size: var(--font-size-lg);
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ink);
+}
+
+.time-elapsed,
+.time-total {
+  font-size: var(--font-size-xxl);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+// Slim progress/split bars: Nutrition bar (track hover, accent fill,
+// 3px radius).
+.time-split {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--hover);
+}
+
+// Login: Nutrition help-card geometry.
+.login-form {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  padding: 18px 22px;
+}
+
+// ---- Tags -------------------------------------------------------------------
+// Card-radius tags instead of square ones.
+
+.idea.label,
+.pile.label,
+.person.label {
+  border-radius: 6px;
+}
+
+.note-slim .inner .pile,
+.note-slim .inner .idea,
+.result-box .result-box-ideas .idea,
+.pill-input .pill,
+.time-kind,
+.time-pile-pill,
+.time-subject-chip {
+  border-radius: 6px;
+}
+
+// ---- Inputs -----------------------------------------------------------------
+// Surface fields, 6px radius, accent border on focus.
+
+.note-full {
+  .title.edit,
+  .url.edit,
+  .year.edit,
+  .page.edit,
+  .note-text.edit,
+  .note-take.edit,
+  .edit-author.search-box,
+  .edit-work.search-box {
+    background: var(--surface);
+    border-radius: 6px;
+
+    &:focus {
+      background: var(--surface);
+      border-color: var(--accent);
+    }
+  }
+}
+
+.pill-input .pill-input-control {
+  background: var(--surface);
+  border-radius: 6px;
+
+  &:focus-within {
+    background: var(--surface);
+    border-color: var(--accent);
+  }
+}
+
+.top-level.input {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  padding: 6px 8px;
+
+  &:focus {
+    background: var(--surface);
+    border-color: var(--accent);
+  }
+}
+
+.top-level.input.compact {
+  font-size: var(--font-size-md);
+  padding: 6px 8px;
+}
+
+// ---- Tables -----------------------------------------------------------------
+// Nutrition table.data: hairline rules, 12/500 muted heads, 4x8 cells,
+// tabular numbers.
+
+.time-table {
+  th {
+    font-size: var(--font-size-sm);
+    font-weight: 500;
+    text-transform: none;
+    letter-spacing: 0;
+    color: var(--muted);
+    padding: 4px 8px;
+    border-bottom: 1px solid var(--hairline);
+  }
+
+  td {
+    padding: 4px 8px;
+  }
+
+  th:first-child,
+  td:first-child {
+    padding-left: 0;
+  }
+
+  th:last-child,
+  td:last-child {
+    padding-right: 0;
+  }
+}
+
+// ---- Overlays and dropdowns -------------------------------------------------
+// Nutrition help card: surface, 10px radius, 18x22 padding.
+
+.search-overlay-content,
+.help-overlay-content {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.12);
+}
+
+.help-overlay-content {
+  padding: 18px 22px;
+}
+
+.help-overlay-content kbd {
+  border-radius: 6px;
+}
+
+.pill-input .pill-input-suggestions,
+.note-hover-preview {
+  background: var(--surface);
+  border-radius: 8px;
+  padding: 6px;
+}
+
+.pill-input .pill-input-option {
+  border-radius: 6px;
+
+  &.highlighted {
+    box-shadow: none;
+  }
+}
+
+.search-bar.option {
+  border-radius: 6px;
+
+  &:focus {
+    box-shadow: none;
+  }
+}
+
+.instant-tip {
+  border-radius: 6px;
+  padding: 3px 8px;
+}
+
+// ---- Reader / flip / misc panels ---------------------------------------------
+
+.flip-header {
+  background: var(--background-color);
+}
+
+.article-floating-bar,
+.listen-mini,
+.pdf-panel,
+.scan-draft {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+}
+
+.articles-save input,
+.articles-bookmarklet,
+.pdf-switcher,
+.scan-page-button {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+}
+
+// Article tabs as a Nutrition range group: quiet buttons, selected
+// is hover ground + hairline border, no underline.
+.articles-tabs {
+  gap: 2px;
+  border-bottom: none;
+}
+
+.articles-tab {
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 3px 8px;
+  margin-bottom: 0;
+  font-size: var(--font-size-sm);
+  color: var(--muted);
+
+  &:hover {
+    background: var(--hover);
+    color: var(--ink);
+  }
+
+  &.selected {
+    background: var(--hover);
+    color: var(--ink);
+    font-weight: 400;
+    border-color: var(--hairline);
+  }
+}
+
+// Timeline bars: slim accent bars on hairline tracks, like Nutrition charts.
+.timeline-bar {
+  border-radius: 3px;
+}
