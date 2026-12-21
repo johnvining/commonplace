@@ -372,42 +372,52 @@ div .top-bar {
 // ---- Notes (full view) ----------------------------------------------------
 
 .note-full {
+  // Full notes are cards (Nutrition panel geometry): surface, hairline,
+  // 8px radius, 12x14 padding, 10px gap. Lists, sidebar, and headers
+  // stay plain. background-color, not the shorthand, so the worn-note
+  // stripe background-image survives.
   &.outer {
     position: relative;
     // Keep a note selected with j/k clear of the sticky top bar.
     scroll-margin: 56px 0 16px;
-    margin: 0;
-    padding: 12px 12px 12px 14px;
-    border: none;
-    border-bottom: 1px solid var(--hairline);
-    border-radius: 0;
-    background: transparent;
+    margin: 0 0 10px;
+    padding: 12px 14px;
+    border: 1px solid var(--hairline);
+    border-radius: 8px;
+    background-color: var(--surface);
 
     &:hover,
     &:focus {
       outline: none;
-      background: var(--hover);
+      background-color: var(--surface);
+      border-color: var(--faint);
     }
 
-    // Selected: a 2px accent bar down the left edge.
+    // Selected: accent border + hover ground; the card carries the state.
     &.selected {
-      box-shadow: inset 2px 0 0 var(--accent);
-      background: var(--hover);
-      border-bottom-color: var(--hairline);
+      background-color: var(--hover);
+      border-color: var(--accent);
+      box-shadow: none;
     }
 
-    // Square corners: a rounded box behind the accent bar bends it.
     &.edit-note {
-      background: var(--surface);
-      border: 1px solid var(--hairline);
-      border-radius: 0;
-      box-shadow: inset 2px 0 0 var(--accent);
-      margin: 6px 0;
+      background-color: var(--surface);
+      border: 1px solid var(--accent);
+      border-radius: 8px;
+      box-shadow: none;
+      margin: 0 0 10px;
     }
 
-    &.edit-ideas,
+    // Which list is being edited keeps its colour coding, as a ring
+    // around the card.
+    &.edit-ideas {
+      border-color: var(--semantic-idea);
+      box-shadow: 0 0 0 3px var(--semantic-idea);
+    }
+
     &.edit-piles {
-      box-shadow: inset 2px 0 0 var(--accent);
+      border-color: var(--semantic-pile);
+      box-shadow: 0 0 0 3px var(--semantic-pile);
     }
   }
 
@@ -662,10 +672,13 @@ div .top-bar {
   margin: 0;
   padding-left: 8px;
   // Opaque, so it sits cleanly over text in notes without a title.
-  background: var(--hover);
-  border-radius: 4px;
+  background: var(--surface);
+  border-radius: 6px;
   opacity: 0;
-  transition: opacity 80ms;
+}
+
+.note-full.outer.selected:not(.edit-note) .action-bar {
+  background: var(--hover);
 }
 
 .note-full.outer:not(.edit-note):hover .action-bar,
@@ -1201,9 +1214,6 @@ div.note-slim.button {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transition:
-    opacity 0.12s ease 0.35s,
-    visibility 0s linear 0.47s;
 }
 
 .result-box:hover .note-hover-preview,
@@ -1213,16 +1223,12 @@ div.note-slim.button {
   pointer-events: auto;
 }
 
-.result-box:focus-within .note-hover-preview {
-  transition-delay: 0s;
-}
 
 .result-box:has(.pin-button:hover) .note-hover-preview,
 .result-box:has(.pin-button:focus-visible) .note-hover-preview {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transition-delay: 0s;
 }
 
 .note-hover-preview-citation {

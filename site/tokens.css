@@ -1,6 +1,6 @@
 /* Design tokens — vendored from the shared design system.
    Source: https://github.com/johnvining/design-system (tokens/tokens.css)
-   Pinned version: v0.4.1. See DESIGN.md.
+   Pinned version: v0.10.0. See DESIGN.md.
    Synced verbatim to not-busy by its sync-design.sh; edit the
    design system first, then re-pin here and sync.
    Do not edit values here: change the design system first, then
@@ -66,6 +66,9 @@
   --topbar-height: 44px;
   --sidebar-width: 250px;
   --header-hairline-width: 1px;
+  --breakpoint-phone: 768px;
+  --breakpoint-desktop: 1024px;
+  --breakpoint-wide: 1540px;
   --button-height: 28px;
   --tag-height: 19px;
   --opacity-disabled: 0.45;
