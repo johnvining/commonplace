@@ -779,7 +779,7 @@ class Note extends React.Component<any, any> {
                   disabled={this.state.largeImage === this.props.note.imageUrls.length - 1}
                 >›</button>
               )}
-              <button className="lightbox-close" title="Close (Esc)" onClick={() => this.setState({ lightboxOpen: false })}>×</button>
+              <button className="lightbox-close" data-dialog-accept title="Close (Esc)" onClick={() => this.setState({ lightboxOpen: false })}>×</button>
               {this.props.note.imageUrls.length > 1 && (
                 <div className="lightbox-counter">
                   {this.state.largeImage + 1} / {this.props.note.imageUrls.length}
@@ -966,7 +966,7 @@ class Note extends React.Component<any, any> {
               </div>
               <div className="image-reader-text">
                 <button
-                  className="image-reader-close"
+                  className="image-reader-close" data-dialog-accept
                   onClick={() => this.setState({ overlayMode: false, largeImage: -1 })}
                   aria-label="Close (Esc)"
                   title="Close (Esc)"

@@ -40,6 +40,40 @@ function redispatchEscapeAlias(e: KeyboardEvent) {
   target.dispatchEvent(escape)
 }
 
+// Ctrl+A / Cmd+A accepts a dialog (2026-12-20 ruling): inside a
+// dialog it overrides select-all, including focus in a text field.
+// Destructive confirms are native confirm() and never wired here.
+export function isAcceptChord(e: KeyboardEvent) {
+  if (e.shiftKey || e.altKey) return false
+  if (e.ctrlKey === e.metaKey) return false
+  return e.keyCode === constants.keyCodes.accept || e.key === 'a' || e.key === 'A'
+}
+
+const DIALOG_SELECTOR =
+  '[role="dialog"], .help-overlay, .search-overlay, .lightbox-backdrop'
+
+// Click the dialog's primary accept control. Search overlay has no
+// button: accepting it is Enter in its field, so redispatch Enter.
+function acceptDialog(dialog: Element): boolean {
+  const primary = dialog.querySelector<HTMLElement>(
+    '[data-dialog-accept]:not([disabled])'
+  )
+  if (primary) {
+    primary.click()
+    return true
+  }
+  const field = dialog.querySelector<HTMLElement>('input, textarea')
+  if (field) {
+    field.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Enter', code: 'Enter', bubbles: true, cancelable: true,
+      })
+    )
+    return true
+  }
+  return false
+}
+
 // Scope priority - lower number = higher priority (more specific)
 const scopePriority = {
   [constants.keyboardScopes.AUTOCOMPLETE]: 0,
@@ -126,6 +160,17 @@ export function KeyboardProvider({ children }: any) {
       return
     }
 
+    // Accept chord inside a dialog wins over select-all and over
+    // page handlers underneath the dialog.
+    if (isAcceptChord(event)) {
+      const dialog = target.closest?.(DIALOG_SELECTOR)
+      if (dialog && acceptDialog(dialog)) {
+        event.preventDefault()
+        event.stopPropagation()
+        return
+      }
+    }
+
     // Sort handlers by priority (most specific first)
     const sortedHandlers = Array.from(handlers.current.values())
       .sort((a: any, b: any) => a.priority - b.priority)
@@ -139,12 +184,51 @@ export function KeyboardProvider({ children }: any) {
         return
       }
     }
+
+    // Accept chord with a dialog open but focus outside it still
+    // accepts that dialog (note/entity save handlers ran first).
+    if (isAcceptChord(event)) {
+      const dialog = document.querySelector(DIALOG_SELECTOR)
+      if (dialog && acceptDialog(dialog)) {
+        event.preventDefault()
+        event.stopPropagation()
+      }
+    }
   }, [])
 
   useEffect(() => {
     document.addEventListener('keydown', handleKeyDown)
     return () => document.removeEventListener('keydown', handleKeyDown)
   }, [handleKeyDown])
+
+  // Holding Ctrl/Cmd reveals shortcut badges (html.modifier-hints).
+  useEffect(() => {
+    let timer: number | undefined
+    const show = () => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(
+        () => document.documentElement.classList.add('modifier-hints'), 450)
+    }
+    const hide = () => {
+      window.clearTimeout(timer)
+      document.documentElement.classList.remove('modifier-hints')
+    }
+    const down = (e: KeyboardEvent) => {
+      if (e.key === 'Control' || e.key === 'Meta') show()
+    }
+    const up = (e: KeyboardEvent) => {
+      if (e.key === 'Control' || e.key === 'Meta') hide()
+    }
+    window.addEventListener('keydown', down)
+    window.addEventListener('keyup', up)
+    window.addEventListener('blur', hide)
+    return () => {
+      hide()
+      window.removeEventListener('keydown', down)
+      window.removeEventListener('keyup', up)
+      window.removeEventListener('blur', hide)
+    }
+  }, [])
 
   useEffect(() => {
     window.addEventListener('keydown', redispatchEscapeAlias, true)
@@ -241,7 +325,7 @@ export const shortcuts = {
   // 3. Entity Pages
   entity: {
     edit: (e: KeyboardEvent) => isKey(e, constants.keyCodes.edit, { ctrl: true }),
-    save: (e: KeyboardEvent) => isKey(e, constants.keyCodes.accept, { ctrl: true }),
+    save: isAcceptChord,
     exitEdit: (e: KeyboardEvent) => isKey(e, constants.keyCodes.esc),
     newNote: (e: KeyboardEvent) => isKey(e, constants.keyCodes.new, { ctrl: true }),
     // Plain key edits the assignment, Ctrl+key jumps to it
@@ -260,6 +344,10 @@ export const shortcuts = {
     // Maintenance page (registered, deliberately not in help)
     maintenanceDryRun: (e: KeyboardEvent) => isKey(e, constants.keyCodes.theme, { shift: true }),
     maintenanceRun: (e: KeyboardEvent) => isKey(e, constants.keyCodes.read, { shift: true }),
+  },
+
+  dialog: {
+    accept: isAcceptChord,
   },
 
   // Forms: Ctrl+Enter submits multi-line/import forms (registry form.submit)
@@ -296,7 +384,7 @@ export const shortcuts = {
 
   // 5. Note Editing
   note: {
-    save: (e: KeyboardEvent) => isKey(e, constants.keyCodes.accept, { ctrl: true }),
+    save: isAcceptChord,
     exitEdit: (e: KeyboardEvent) => isKey(e, constants.keyCodes.esc),
     format: (e: KeyboardEvent) => isKey(e, constants.keyCodes.format, { ctrl: true }),
     suggestTitle: (e: KeyboardEvent) => isKey(e, constants.keyCodes.suggest, { ctrl: true }),

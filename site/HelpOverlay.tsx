@@ -166,7 +166,7 @@ function HelpOverlay({ isVisible, onClose, currentContext }: any) {
     const hasScope = (scope: string) => activeScopes.has(scope)
     const sections: ShortcutSection[] = []
 
-    sections.push({ title: 'Global', shortcuts: rowsForScope('global') })
+    sections.push({ title: 'Global', shortcuts: [...rowsForScope('global'), { key: 'Ctrl+A or Cmd+A', action: 'Accept dialog' }] })
 
     // Search bar context: field keys, not registered bindings.
     if (currentContext.searchBarOpen || hasScope(constants.keyboardScopes.SEARCH_BAR)) {
@@ -267,6 +267,7 @@ function HelpOverlay({ isVisible, onClose, currentContext }: any) {
         <div className="help-overlay-header">
           <h2>Keyboard Shortcuts</h2>
           <span className="help-overlay-hint">? or Esc to close</span>
+          <button type="button" className="button" data-dialog-accept onClick={onClose} aria-label="Close (Ctrl+A)">×</button>
         </div>
         <div className="help-overlay-sections">
           {sections.map((section: any) => (
