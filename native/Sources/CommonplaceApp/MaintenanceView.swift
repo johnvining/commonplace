@@ -9,6 +9,8 @@ import CommonplaceKit
 /// cancels). Plain DS list — no List/NavigationLink rows.
 struct MaintenanceView: View {
     @EnvironmentObject var state: AppState
+    @EnvironmentObject var router: AppRouter
+    @Environment(\.isKeyboardScopeActive) private var isActiveSection
     @State private var tasks: [MaintenanceItem]?
     @State private var jobs: [String: MaintenanceJob] = [:]
     @State private var confirming: String?
@@ -56,6 +58,45 @@ struct MaintenanceView: View {
             ShortcutID.maintenanceCancel: { confirming = nil },
         ])
         .task { await load() }
+        // Silent 45s poll of the task list (#543/#544): the 1s
+        // job poll owns a running job's output and reloads the
+        // list when it finishes, so this cycle only runs while
+        // no job is running and no run is being confirmed.
+        .task {
+            var lastRun: Date?
+            while !Task.isCancelled {
+                try? await Task.sleep(
+                    nanoseconds: UInt64(silentRefreshInterval * 1_000_000_000))
+                if Task.isCancelled { break }
+                let topmost = router.currentStack.isEmpty
+                    || router.currentStack.last == .maintenance
+                let blocked = silentRefreshBlock(
+                    context: SilentRefreshContext(
+                        surfaceIsActive: isActiveSection && topmost,
+                        isEditing: jobs.values.contains { $0.status == "running" },
+                        isConfirming: confirming != nil,
+                        lastRunAt: lastRun),
+                    now: Date())
+                if blocked != nil { continue }
+                lastRun = Date()
+                await silentLoad()
+            }
+        }
+    }
+
+    /// One silent cycle: publish only on change (canonical-JSON
+    /// signature; MaintenanceItem is Codable, not Equatable).
+    private func silentLoad() async {
+        guard tasks != nil,
+              let fresh = try? await state.client.maintenanceList()
+        else { return }
+        if silentShouldPublish(
+            old: silentContentSignature(tasks ?? []),
+            new: silentContentSignature(fresh)) {
+            tasks = fresh
+            loadFailed = false
+            state.maintenancePending = fresh.filter { $0.pending == true }.count
+        }
     }
 
     private func taskBlock(_ task: MaintenanceItem) -> some View {

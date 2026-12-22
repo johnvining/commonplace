@@ -12,6 +12,7 @@ import UniformTypeIdentifiers
 struct ReadView: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var router: AppRouter
+    @Environment(\.isKeyboardScopeActive) private var isActiveSection
     let workId: String
     let title: String
     @State private var error: String?
@@ -90,6 +91,42 @@ struct ReadView: View {
             return !providers.isEmpty
         }
         .task { loadWork() }
+        // Silent 45s poll of the header work (#543/#544); the
+        // notes list below polls itself. Skipped mid-upload,
+        // published only on change, never re-records the opening.
+        .task {
+            var lastRun: Date?
+            while !Task.isCancelled {
+                try? await Task.sleep(
+                    nanoseconds: UInt64(silentRefreshInterval * 1_000_000_000))
+                if Task.isCancelled { break }
+                let topmost = router.currentStack.last
+                    == .read(workId: workId)
+                let blocked = silentRefreshBlock(
+                    context: SilentRefreshContext(
+                        surfaceIsActive: isActiveSection && topmost,
+                        isEditing: uploading,
+                        isPicking: showUploader,
+                        lastRunAt: lastRun),
+                    now: Date())
+                if blocked != nil { continue }
+                lastRun = Date()
+                await silentLoadWork()
+            }
+        }
+    }
+
+    private func silentLoadWork() async {
+        guard work != nil,
+              let fresh = try? await state.client.work(id: workId)
+        else { return }
+        guard let current = work else { return }
+        if silentShouldPublish(
+            old: silentContentSignature(current),
+            new: silentContentSignature(fresh)) {
+            work = fresh
+            nick = await state.nick(type: "work", id: workId)
+        }
     }
 
     /// Header only; the list loads its own notes (a list failure
