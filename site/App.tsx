@@ -95,6 +95,8 @@ class App extends React.Component<any, any> {
   // flash up for a signed-in user while the server is asked.
   state: any = { barOpen: false, viewMode: 1, auth: 'checking', sidebarOpen: false }
   redirectTo: string | null = null
+  // Focused element before the quick bar opened, restored on close.
+  barReturnFocus: HTMLElement | null = null
 
   constructor(props: any) {
     super(props)
@@ -113,6 +115,25 @@ class App extends React.Component<any, any> {
 
   beforeSearchNavigate() {
     this.setState({ barOpen: false })
+  }
+
+  openBar() {
+    if (!this.state.barOpen) {
+      this.barReturnFocus = document.activeElement as HTMLElement | null
+    }
+    this.setState({ barOpen: true })
+  }
+
+  closeBar() {
+    this.setState({ barOpen: false }, () => {
+      this.barReturnFocus?.focus?.()
+      this.barReturnFocus = null
+    })
+  }
+
+  toggleBar() {
+    if (this.state.barOpen) this.closeBar()
+    else this.openBar()
   }
 
   setView(view: any) {
@@ -223,9 +244,7 @@ class App extends React.Component<any, any> {
               <TopLevelStandardButton
                 label="Search"
                 shortcut="/ or Ctrl+O"
-                onClick={() => {
-                  this.setState({ barOpen: true })
-                }}
+                onClick={() => this.openBar()}
               >
                 <img src={search} alt="" />
               </TopLevelStandardButton>
@@ -263,7 +282,7 @@ class App extends React.Component<any, any> {
         {this.state.barOpen ? (
           <div
             className="search-overlay"
-            onClick={() => this.setState({ barOpen: false })}
+            onClick={() => this.closeBar()}
           >
             <div
               className="search-overlay-content"
@@ -272,7 +291,7 @@ class App extends React.Component<any, any> {
               <SearchBar
                 beforeNavigate={this.beforeSearchNavigate.bind(this)}
                 setView={this.setView.bind(this)}
-                onClose={() => this.setState({ barOpen: false })}
+                onClose={() => this.closeBar()}
                 onLogout={this.handleLogout.bind(this)}
               />
             </div>
@@ -546,7 +565,7 @@ function AppWithKeyboard() {
 
       // Close search bar with Escape
       if (appState.barOpen && event.keyCode === constants.keyCodes.esc) {
-        appRef.current.setState({ barOpen: false })
+        appRef.current.closeBar()
         return true
       }
 
@@ -558,7 +577,7 @@ function AppWithKeyboard() {
 
       // / opens search
       if (shortcuts.global.search(event)) {
-        appRef.current.setState({ barOpen: true })
+        appRef.current.openBar()
         return true
       }
 
@@ -572,15 +591,26 @@ function AppWithKeyboard() {
         return true
       }
 
-      // 1.1 Search Bar Toggle (Ctrl+O)
+      // 1.1 Quick bar toggle (Ctrl+O, never Cmd+O). While another
+      // modal is open it does not stack the bar on top of it;
+      // with the bar itself open it closes it.
       if (shortcuts.global.toggleSearchBar(event)) {
-        appRef.current.setState((state: any) => ({ barOpen: !state.barOpen }))
+        if (
+          !appState.barOpen &&
+          (helpOpen ||
+            document.querySelector(
+              '[role="dialog"], .help-overlay, .lightbox-backdrop'
+            ))
+        ) {
+          return true
+        }
+        appRef.current.toggleBar()
         return true
       }
 
       // Cmd/Ctrl+K: quick search (registry search.quick, #457)
       if (shortcuts.global.quickSearch(event)) {
-        appRef.current.setState({ barOpen: true })
+        appRef.current.openBar()
         return true
       }
 

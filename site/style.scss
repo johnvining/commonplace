@@ -3687,3 +3687,37 @@ html.modifier-hints [aria-keyshortcuts]::after {
   font-family: $monospace; font-size: var(--text-micro); line-height: 1.4;
   white-space: nowrap;
 }
+
+/* Ctrl+O quick bar: property navigation under the search input.
+   Selected row square corners + accent bar (design rule). */
+.quickbar-properties {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--hairline);
+  padding: 4px 0 2px;
+  font-family: var(--font-ui);
+  font-size: var(--text-md);
+}
+.quickbar-property {
+  display: block;
+  padding: 5px 10px 5px 12px;
+  border-left: 2px solid transparent;
+  border-radius: 0;
+  color: var(--muted);
+  text-decoration: none;
+  line-height: 1.45;
+}
+.quickbar-property:hover {
+  color: var(--ink);
+  background: var(--hover);
+}
+.quickbar-property.selected {
+  color: var(--ink);
+  background: var(--hover);
+  border-left-color: var(--accent);
+  border-radius: 0;
+}
+.quickbar-property.current {
+  color: var(--ink);
+  font-weight: var(--weight-semibold);
+}

@@ -6,6 +6,11 @@ import * as constants from './constants'
 import { useKeyboardShortcuts, shortcuts } from './KeyboardContext'
 import { NO_AUTOFILL, retiredNickMessage } from './utils'
 import { normalizeAuthorName } from './authorSynonyms'
+import {
+  currentQuickBarProperty,
+  filterQuickBarProperties,
+  quickBarPropertyUrl,
+} from './quickBarProperties'
 
 // A nick is a type letter (note, work, idea, pile) and six digits.
 const NICK_PATTERN = /^[nwipa]\d{6}$/
@@ -53,7 +58,53 @@ function SearchBar(props: any) {
   const [modifier, setModifier] = useState('')
   const [typedText, setTypedText] = useState('')
   const [searchError, setSearchError] = useState('')
+  // Arrow-key selection into the property list; -1 = none, so
+  // plain Enter keeps its search/command meaning until the user
+  // arrows onto a property (or types its exact name).
+  const [propertyIndex, setPropertyIndex] = useState(-1)
   const navigate = useNavigate()
+
+  const properties = modifier ? [] : filterQuickBarProperties(typedText)
+  const currentProperty = currentQuickBarProperty(window.location.pathname)
+  const chosenProperty = () =>
+    properties[propertyIndex] ||
+    properties.find(
+      (property) => property.name === typedText.trim().toLowerCase()
+    )
+  const goToProperty = (background: boolean) => {
+    const property = chosenProperty()
+    if (!property) return false
+    const url = quickBarPropertyUrl(property, window.location)
+    if (background) window.open(url, '_blank')
+    else window.location.assign(url)
+    return true
+  }
+  const movePropertySelection = (delta: number) => {
+    if (!properties.length) return
+    setPropertyIndex((index) =>
+      index < 0
+        ? delta > 0
+          ? 0
+          : properties.length - 1
+        : (index + delta + properties.length) % properties.length
+    )
+  }
+  // Arrows and Cmd/Ctrl+Enter are handled on the input itself:
+  // the global keyboard shield does not pass plain arrows out of
+  // a text field.
+  const handlePropertyKeys = (event: any) => {
+    if (modifier) return
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      movePropertySelection(event.key === 'ArrowDown' ? 1 : -1)
+    } else if (
+      event.key === 'Enter' &&
+      (event.metaKey || event.ctrlKey) &&
+      goToProperty(true)
+    ) {
+      event.preventDefault()
+    }
+  }
 
   // With an entity modifier ("idea Stoic"), Enter opens the record whose
   // name matches exactly; otherwise it searches that category. Tab still
@@ -254,19 +305,23 @@ function SearchBar(props: any) {
         return true
       }
 
-      // Section 2.2: Execution - Enter to execute
+      // Section 2.2: Execution - Enter to execute. An
+      // arrow-chosen property (or its exact name) navigates;
+      // anything else keeps the search/command behaviour.
       if (shortcuts.searchBar.execute(event) && !isAutocompleteOption) {
+        if (!modifier && goToProperty(false)) return true
         void handleExecute()
         return true
       }
 
       return false
     },
-    [modifier, typedText]
+    [modifier, typedText, propertyIndex]
   )
 
   const handleTextChange = (input: any) => {
     setSearchError('')
+    setPropertyIndex(-1)
     setTypedText(input.target.value)
     if (!modifier) {
       var text = input.target.value.toLowerCase()
@@ -433,7 +488,10 @@ function SearchBar(props: any) {
           <input
             className="search-bar search-box"
             data-allow-shortcuts="true"
+            aria-label="Go to"
+            placeholder="Go to…"
             autoFocus
+            onKeyDown={handlePropertyKeys}
             value={typedText}
             onChange={(event: any) => handleTextChange(event)}
             {...NO_AUTOFILL}
@@ -441,6 +499,31 @@ function SearchBar(props: any) {
           {closeButton}
         </div>
       )}
+      {properties.length ? (
+        <nav
+          className="quickbar-properties"
+          aria-label="Go to"
+          onKeyDown={handlePropertyKeys}
+        >
+          {properties.map((property, index) => (
+            <a
+              key={property.name}
+              className={
+                'quickbar-property' +
+                (index === propertyIndex ? ' selected' : '') +
+                (property.name === currentProperty ? ' current' : '')
+              }
+              href={quickBarPropertyUrl(property, window.location)}
+              aria-current={
+                property.name === currentProperty ? 'page' : undefined
+              }
+              onMouseEnter={() => setPropertyIndex(index)}
+            >
+              {property.name}
+            </a>
+          ))}
+        </nav>
+      ) : null}
       {searchError && <div className="search-bar-error">{searchError}</div>}
     </div>
   )
