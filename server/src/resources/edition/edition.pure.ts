@@ -1089,7 +1089,7 @@ export function fallbackVitriol(item: {
   score += Math.min(45, loaded * 11)
   score += Math.min(15, pointed * 5)
   const mocking = text.match(MOCKING_WORDS)?.length ?? 0
-  score += Math.min(30, mocking * 9)
+  score += Math.min(33, mocking * 11)
   score += Math.min(18, (text.match(/!/g)?.length ?? 0) * 6)
   // Shouting: share of 3+ letter words that are all caps. A lone
   // acronym (NASA, Senate bill S. 1234) must not read as a rant.
@@ -1099,6 +1099,38 @@ export function fallbackVitriol(item: {
     score += Math.min(25, (caps / words.length) * 40)
   }
   return Math.round(Math.max(0, Math.min(85, score)))
+}
+
+/** AI vitriol with a deterministic floor: gpt-4o-mini still
+ *  under-scores irony/mockery even with anchored examples
+ *  (ridiculous + squabbles scored 15), so loaded/mockery words
+ *  in the text the reader sees set a minimum. */
+export function calibratedVitriol(
+  ai: number | null | undefined,
+  item: { title: string; summary: string }
+): number {
+  return Math.max(ai ?? 0, Math.min(60, fallbackVitriol(item)))
+}
+
+const LOCAL_SIGNAL =
+  /\b(madison|wisconsin|dane county|milwaukee|green bay)\b|\bwis\./i
+
+/** Topic section with a Local guard: Local is Madison/Wisconsin
+ *  subject matter only. An AI Local with no local signal (the
+ *  outlet decided) falls back to topic keywords; a local signal
+ *  the AI filed elsewhere becomes Local, except Arts and
+ *  Culture, where sports/culture stays. */
+export function sectionForStory(
+  aiSection: string | null | undefined,
+  item: StoryItem
+): string {
+  const ai = migrateSection(aiSection)
+  const signal = LOCAL_SIGNAL.test(
+    `${item.title} ${(item.summary ?? '').slice(0, 200)}`
+  )
+  if (signal && ai !== 'Arts and Culture') return 'Local'
+  if (ai && ai !== 'Local' && ai !== 'Weird') return ai
+  return assignSection(item)
 }
 
 // --- feedback affinity ---------------------------------------------------

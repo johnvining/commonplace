@@ -11,6 +11,8 @@ import {
   activeFollowedTopics,
   applyAiGroups,
   assignSection,
+  calibratedVitriol,
+  sectionForStory,
   canonicalUrl,
   clusterItems,
   computeAffinityFromEvents,
@@ -722,13 +724,11 @@ export async function buildEdition(dateKey: string) {
         item: { ...item, firstEditionDate: dateKey },
         alsoCovered,
         clusterSize: members.length,
-        section:
-          migrateSection(assessment?.section) ??
-          assignSection(item, settings.learnedSections ?? {}),
+        section: sectionForStory(assessment?.section, item),
         topic,
         longTermImportance: assessment?.longTermImportance ?? undefined,
         longTermRationale: assessment?.rationale ?? null,
-        vitriol: assessment?.vitriol ?? undefined,
+        vitriol: calibratedVitriol(assessment?.vitriol, item),
         weirdness: assessment?.weirdness ?? undefined,
         disagreement:
           cluster.disagreement ??

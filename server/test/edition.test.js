@@ -24,6 +24,8 @@ import {
   federalHolidayOn,
   federalHolidays,
   fallbackVitriol,
+  calibratedVitriol,
+  sectionForStory,
   feedbackTargets,
   isHandled,
   isPublishDay,
@@ -221,6 +223,12 @@ describe('assignSection', () => {
     ).toBe('Local')
     expect(
       assignSection(item({ title: 'Wisconsin measles cases climb', summary: '' }))
+    ).toBe('Local')
+    expect(
+      sectionForStory('Local', item({ title: 'Singer dies at 91', summary: 'falsetto hits' }))
+    ).not.toBe('Local')
+    expect(
+      sectionForStory('Technology', item({ title: 'Senator opposes Fort data center', summary: 'MONROE COUNTY, Wis. -- opposition' }))
     ).toBe('Local')
     // A local outlet's national story is its topic section.
     expect(
@@ -767,6 +775,13 @@ describe('vitriol / tone', () => {
       summary: 'The squabbles are absurd, and the whole nonsense is laughable.',
     })
     expect(ironic).toBeGreaterThanOrEqual(25)
+    // AI under-scores irony; the floor lifts it into 25-40.
+    expect(
+      calibratedVitriol(15, {
+        title: "When Did 'Having It All' Get So Ridiculous?",
+        summary: 'smooth over her marital squabbles',
+      })
+    ).toBeGreaterThanOrEqual(25)
     expect(ironic).toBeLessThanOrEqual(60)
     const acronym = fallbackVitriol({
       title: 'NASA and NOAA publish harbor data',
