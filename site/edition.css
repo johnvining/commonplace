@@ -161,6 +161,7 @@
   cursor: pointer;
 }
 .edition-sections button:hover { background: var(--hover); color: var(--ink); }
+.edition-sections .edition-read-toggle { margin-left: auto; }
 .edition-section {
   margin-top: var(--space-xxl);
   border-top: 1px solid var(--hairline);

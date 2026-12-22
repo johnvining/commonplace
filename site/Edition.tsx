@@ -67,16 +67,10 @@ function EditionHeader({
   date,
   details,
   links,
-  dismissedToggle,
 }: {
   date?: string
   details?: string
   links: Array<{ to: string; label: string; title?: string }>
-  dismissedToggle?: {
-    show: boolean
-    count: number
-    onToggle: () => void
-  }
 }) {
   return (
     <div className="edition-brand">
@@ -94,26 +88,6 @@ function EditionHeader({
         </span>
       ) : null}
       <nav>
-        {dismissedToggle ? (
-          <button
-            type="button"
-            aria-pressed={dismissedToggle.show}
-            title={
-              dismissedToggle.show
-                ? 'Hide read stories (d)'
-                : 'Show read stories (d)'
-            }
-            onClick={dismissedToggle.onToggle}
-          >
-            {dismissedToggle.show
-              ? 'Hide read'
-              : `Show read${
-                  dismissedToggle.count
-                    ? ` (${dismissedToggle.count})`
-                    : ''
-                }`}
-          </button>
-        ) : null}
         {links.map((l) => (
           <Link key={l.to} to={l.to} title={l.title ?? l.label}>
             {l.label}
@@ -842,20 +816,20 @@ export default function Edition({
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [help, setHelp] = useState(false)
   const [commentFor, setCommentFor] = useState<string | null>(null)
-  // Dismissed stories are hidden by default (John, 2026-12-22);
-  // the header toggle / d key shows them, faded, in place.
-  // The choice persists across visits and editions.
+  // Marked-read stories are shown by default (John, 2026-12-22);
+  // the section-row toggle / d key hides them. The choice
+  // persists across visits and editions.
   const [showDismissed, setShowDismissed] = useState<boolean>(() => {
     try {
-      return localStorage.getItem('edition-show-dismissed') === '1'
+      return localStorage.getItem('edition-show-read') !== '0'
     } catch {
-      return false
+      return true
     }
   })
   useEffect(() => {
     try {
       localStorage.setItem(
-        'edition-show-dismissed',
+        'edition-show-read',
         showDismissed ? '1' : '0'
       )
     } catch {}
@@ -1289,25 +1263,33 @@ export default function Edition({
           { to: '/edition/archive', label: 'Archive' },
           { to: '/edition/feeds', label: 'Feeds' },
         ]}
-        dismissedToggle={{
-          show: showDismissed,
-          count: dismissedCount,
-          onToggle: () => setShowDismissed((v) => !v),
-        }}
       />
-      {visibleSections.length ? (
-        <nav className="edition-sections" aria-label="Sections">
-          {visibleSections.map((section, i) => (
-            <button
-              key={section.section}
-              title={`${section.section} (${i + 1})`}
-              onClick={() => jumpToSection(i)}
-            >
-              {section.section}
-            </button>
-          ))}
-        </nav>
-      ) : null}
+      <nav className="edition-sections" aria-label="Sections">
+        {visibleSections.map((section, i) => (
+          <button
+            key={section.section}
+            title={`${section.section} (${i + 1})`}
+            onClick={() => jumpToSection(i)}
+          >
+            {section.section}
+          </button>
+        ))}
+        <button
+          type="button"
+          className="edition-read-toggle"
+          aria-pressed={showDismissed}
+          title={
+            showDismissed
+              ? 'Hide read stories (d)'
+              : 'Show read stories (d)'
+          }
+          onClick={() => setShowDismissed((v) => !v)}
+        >
+          {showDismissed
+            ? 'Hide read'
+            : `Show read${dismissedCount ? ` (${dismissedCount})` : ''}`}
+        </button>
+      </nav>
 
       {help ? (
         <div
