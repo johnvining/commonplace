@@ -323,6 +323,8 @@ export interface EditionSettingsDoc {
   skipHolidays?: boolean
   /** Stories kept per section (default 10); rest to also-in-feeds. */
   perSectionCap: number
+  /** Stories kept per feed across the edition (default 4). */
+  perFeedCap?: number
   /** Multiplier on the vitriol ranking penalty (default 1; 0
    *  ignores tone). Also mirrored as weights.vitriol. */
   vitriolWeight: number
@@ -361,6 +363,7 @@ const settingsSchema = new Schema<EditionSettingsDoc>(
     },
     skipHolidays: { type: Boolean, default: true },
     perSectionCap: { type: Number, default: 12, min: 1, max: 50 },
+    perFeedCap: { type: Number, default: 4, min: 1, max: 50 },
     vitriolWeight: { type: Number, default: 1, min: 0, max: 4 },
     sectionOrder: [{ type: String }],
     weights: { type: Schema.Types.Mixed, default: {} },

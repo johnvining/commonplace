@@ -132,6 +132,13 @@ export const DEFAULT_WEIGHTS: RankWeights = {
  *  Settings-tunable (settings.perSectionCap). Must-read bypasses it. */
 export const DEFAULT_PER_SECTION_CAP = 12
 
+/** Stories kept per feed across the whole edition; the rest go
+ *  to also-in-feeds. Settings-tunable (settings.perFeedCap).
+ *  Must-read bypasses it. Without this, one high-volume feed
+ *  (e.g. a foreign wire publishing through the local night)
+ *  can fill most of several sections. */
+export const DEFAULT_PER_FEED_CAP = 4
+
 /**
  * Fixed newspaper sections, in front-to-back order (John,
  * 2026-12-21). Science folds into Technology; sports lives inside
@@ -1533,6 +1540,8 @@ export function layoutEdition(
   stories: Story[],
   opts: {
     perSectionCap?: number
+    /** Max stories per feed across the edition (default 4). */
+    perFeedCap?: number
     sectionOrder?: string[]
     yesterdayLeadSection?: string | null
     /** Weird section size (default 6, settings-tunable). */
@@ -1586,14 +1595,21 @@ export function layoutEdition(
   const ranked = rankedAll.filter(
     (s) => !weirdIds.has(s.id) && s.section !== 'Weird'
   )
+  const perFeedCap = Math.max(
+    1,
+    Math.floor(opts.perFeedCap ?? DEFAULT_PER_FEED_CAP)
+  )
   const perSection = new Map<string, number>()
+  const perFeed = new Map<string, number>()
   const inEdition: Story[] = []
   const alsoInFeeds: Story[] = [...weirdOverflow]
   for (const s of ranked) {
     const kept = perSection.get(s.section) ?? 0
-    if (kept < perSectionCap) {
+    const feedKept = perFeed.get(s.item.feedId) ?? 0
+    if (kept < perSectionCap && feedKept < perFeedCap) {
       inEdition.push(s)
       perSection.set(s.section, kept + 1)
+      perFeed.set(s.item.feedId, feedKept + 1)
     } else {
       alsoInFeeds.push(s)
     }

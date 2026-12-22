@@ -53,6 +53,7 @@ import {
   selectForTranslation,
   selectSundayLongRead,
   validLatLon,
+  DEFAULT_PER_FEED_CAP,
   DEFAULT_PER_SECTION_CAP,
   DEFAULT_SECTION_ORDER,
   DEFAULT_WEIRD_CAP,
@@ -906,6 +907,7 @@ export async function buildEdition(
     .lean()
   const layout = layoutEdition(stories, {
     perSectionCap: settings.perSectionCap ?? DEFAULT_PER_SECTION_CAP,
+    perFeedCap: settings.perFeedCap ?? DEFAULT_PER_FEED_CAP,
     sectionOrder,
     yesterdayLeadSection: yesterday?.leadSection ?? null,
     weirdCap: settings.weirdCap ?? DEFAULT_WEIRD_CAP,

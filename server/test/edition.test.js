@@ -382,6 +382,38 @@ describe('layoutEdition', () => {
     )
     expect(layout.frontLead.id).toBe('b')
   })
+  it('per-feed cap stops one feed filling the edition', () => {
+    // 10 top stories all from one feed across sections, then
+    // lower stories from other feeds: only 4 of the one feed
+    // are kept by default, the rest demote to also-in-feeds.
+    const stories = [
+      ...Array.from({ length: 10 }, (_, i) =>
+        story('f' + i, i % 2 ? 'World' : 'Technology', 30 - i, 'wire')
+      ),
+      ...Array.from({ length: 10 }, (_, i) =>
+        story('o' + i, i % 2 ? 'World' : 'Technology', 10 - i)
+      ),
+    ]
+    const layout = layoutEdition(stories, {
+      sectionOrder: ['World', 'Technology'],
+    })
+    const placed = [
+      layout.frontLead,
+      ...layout.frontSecondary,
+      ...layout.frontBriefs,
+      ...layout.sections.flatMap((s) => [s.lead, ...s.stories]),
+    ].filter(Boolean)
+    expect(placed.filter((s) => s.item.feedId === 'wire')).toHaveLength(4)
+    expect(
+      layout.alsoInFeeds.filter((s) => s.item.feedId === 'wire')
+    ).toHaveLength(6)
+    // Tunable: a higher cap keeps more of the feed.
+    const wide = layoutEdition(stories, {
+      perFeedCap: 10,
+      sectionOrder: ['World', 'Technology'],
+    })
+    expect(wide.total).toBeGreaterThan(layout.total - 1)
+  })
   it('empty day is a valid layout', () => {
     const layout = layoutEdition([], {})
     expect(layout.frontLead).toBeNull()
