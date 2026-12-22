@@ -360,7 +360,7 @@ const settingsSchema = new Schema<EditionSettingsDoc>(
       default: [1, 2, 3, 4, 5],
     },
     skipHolidays: { type: Boolean, default: true },
-    perSectionCap: { type: Number, default: 9, min: 1, max: 50 },
+    perSectionCap: { type: Number, default: 12, min: 1, max: 50 },
     vitriolWeight: { type: Number, default: 1, min: 0, max: 4 },
     sectionOrder: [{ type: String }],
     weights: { type: Schema.Types.Mixed, default: {} },

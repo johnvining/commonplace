@@ -74,6 +74,8 @@ import {
   weatherLabel,
   whyThisRank,
   SECTIONS,
+  DEFAULT_PER_SECTION_CAP,
+  DEFAULT_WEIRD_CAP,
 } from '../src/resources/edition/edition.pure.js'
 import { storyMailto } from '../../site/editionMailto.js'
 import {
@@ -318,16 +320,16 @@ describe('layoutEdition', () => {
     reasons: [],
     ...over,
   })
-  it('keeps top 10 per section by default, demotes remainder, no story twice', () => {
-    // 25 World + 25 Technology: 10 kept from each, 30 also-in-feeds.
+  it('keeps top 12 per section by default, demotes remainder, no story twice', () => {
+    // 25 World + 25 Technology: 12 kept from each, 26 also-in-feeds.
     const stories = Array.from({ length: 50 }, (_, i) =>
       story('s' + i, i % 2 ? 'World' : 'Technology', 50 - i)
     )
     const layout = layoutEdition(stories, {
       sectionOrder: ['World', 'Technology'],
     })
-    expect(layout.total).toBe(20)
-    expect(layout.alsoInFeeds).toHaveLength(30)
+    expect(layout.total).toBe(24)
+    expect(layout.alsoInFeeds).toHaveLength(26)
     const placed = [
       layout.frontLead,
       ...layout.frontSecondary,
@@ -335,12 +337,12 @@ describe('layoutEdition', () => {
       ...layout.sections.flatMap((s) => [s.lead, ...s.stories]),
     ].filter(Boolean)
     expect(new Set(placed.map((s) => s.id)).size).toBe(placed.length)
-    expect(placed.length).toBe(20)
+    expect(placed.length).toBe(24)
     // Front page comes from the section winners only.
     const alsoIds = new Set(layout.alsoInFeeds.map((s) => s.id))
     expect(placed.some((s) => alsoIds.has(s.id))).toBe(false)
     // Kept stories are each section's top scorers.
-    expect(layout.alsoInFeeds.every((s) => s.score < 31)).toBe(true)
+    expect(layout.alsoInFeeds.every((s) => s.score < 27)).toBe(true)
   })
   it('per-section cap is tunable; a thin section keeps everything', () => {
     const stories = [
@@ -477,8 +479,8 @@ describe('must-read carryover', () => {
       { sectionOrder: ['World'] }
     )
     expect(layout.stillToRead.map((s) => s.id)).toEqual(['debt'])
-    expect(layout.total).toBe(10) // top 10 World; debt does not eat a slot
-    expect(layout.alsoInFeeds).toHaveLength(40)
+    expect(layout.total).toBe(12) // top 12 World; debt does not eat a slot
+    expect(layout.alsoInFeeds).toHaveLength(38)
     expect(layout.alsoInFeeds.some((s) => s.id === 'debt')).toBe(false)
   })
 
@@ -1381,6 +1383,22 @@ describe('disagreement, thin day, follow, corrections, weird (E)', () => {
       new Set(['a', 'b'])
     )
     expect(groups[0].disagreement).toContain('counts cost')
+  })
+  it('section cap defaults to twelve (3x4), a cap not a quota; Weird six', () => {
+    expect(DEFAULT_PER_SECTION_CAP).toBe(12)
+    expect(DEFAULT_WEIRD_CAP).toBe(6)
+    const story = (id, score) => ({
+      id, item: item({ id, feedId: id }), alsoCovered: [], clusterSize: 1,
+      section: 'World', mustRead: false, handled: false, memberIds: [id],
+      score, breakdown: {}, reasons: [],
+    })
+    const many = layoutEdition(Array.from({length:15},(_,i)=>story('s'+i,100-i)))
+    expect(many.alsoInFeeds).toHaveLength(3)
+    const thin = layoutEdition([story('a',3), story('b',2)])
+    const placed = [thin.frontLead, ...thin.frontSecondary, ...thin.frontBriefs].filter(Boolean).length
+      + thin.sections.reduce((n,sec)=>n+1+sec.stories.length,0)
+    expect(placed).toBe(2)
+    expect(thin.alsoInFeeds).toHaveLength(0)
   })
   it('thin day flagged; also-in-feeds still holds the remainder', () => {
     const story = (id, score) => ({

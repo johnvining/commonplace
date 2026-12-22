@@ -126,7 +126,7 @@ export const DEFAULT_WEIGHTS: RankWeights = {
 
 /** Stories kept per section; the rest go to also-in-feeds.
  *  Settings-tunable (settings.perSectionCap). Must-read bypasses it. */
-export const DEFAULT_PER_SECTION_CAP = 10
+export const DEFAULT_PER_SECTION_CAP = 12
 
 /**
  * Fixed newspaper sections, in front-to-back order (John,
@@ -1492,7 +1492,7 @@ export interface EditionLayout {
   total: number
 }
 
-/** Frozen layout: top N per section (default 10), front page drawn
+/** Frozen layout: top N per section (default 12, a cap not a quota — thin sections run short), front page drawn
  *  from those section winners with diversity caps, then sections in
  *  fixed newspaper order (opts.sectionOrder); everything past a
  *  section's cap is demoted to also-in-feeds. Every story in the
@@ -1504,7 +1504,7 @@ export function layoutEdition(
     perSectionCap?: number
     sectionOrder?: string[]
     yesterdayLeadSection?: string | null
-    /** Weird section size (default 5, settings-tunable). */
+    /** Weird section size (default 6, settings-tunable). */
     weirdCap?: number
     /** Minimum weirdness for the Weird section. */
     weirdThreshold?: number
@@ -2372,7 +2372,7 @@ export function parseGeocode(
 // replace this whenever they exist.
 
 export const WEIRD_THRESHOLD = 50
-export const DEFAULT_WEIRD_CAP = 5
+export const DEFAULT_WEIRD_CAP = 6
 export const THIN_DAY_STORIES = 12
 
 const WEIRD_WORDS =

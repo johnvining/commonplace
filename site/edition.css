@@ -178,7 +178,7 @@
   color: var(--muted);
   margin: 0 0 var(--space-md);
 }
-/* Section grid: 3x3 on desktop (nine stories, Weird six),
+/* Section grid: 3 columns on desktop (up to twelve stories, 3x4; Weird six, 3x2),
    two columns under 1024, one on phone. Cells are plain
    stories on the page ground, no hairlines — discrete
    units, never boxed cards. */

@@ -845,7 +845,7 @@ export default function Edition({
 
   // No front-page jumble (John, 2026-12-21): the lead,
   // secondaries and briefs fold back into their own sections.
-  // Each section is a 3x3 grid of nine (Weird six, 3x2);
+  // Each section is a 3-column grid of up to twelve (3x4, cap not quota; Weird six, 3x2);
   // overflow joins also-in-feeds so nothing is lost or
   // duplicated. Order within a section is ranking score.
   const { displaySections, overflow } = useMemo(() => {
