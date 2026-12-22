@@ -54,6 +54,37 @@ export function quickBarExactMatch(options: any[], text: string) {
   return subtitleMatches[0]._id || subtitleMatches[0].id
 }
 
+// Which entity modifier typed text switches into, if any, and
+// what text carries over. Exact modifier words switch at once,
+// except "read": it is also the first word of the "read later"
+// property, so switching on "read" (or "read ") would swallow
+// that property before its name can be typed or matched. "read"
+// stays in the property filter while the text could still become
+// "read later"; once it diverges ("read Dune", "read Lapham"),
+// it is the read-a-work modifier with the rest carried over.
+export function quickBarModifierForText(
+  rawText: string
+): { modifier: string; typedText: string } | null {
+  const text = (rawText || '').toLowerCase()
+  if (text.startsWith(constants.modifiers.read + ' ')) {
+    const rest = rawText.slice(constants.modifiers.read.length + 1)
+    if (!rest || 'later'.startsWith(rest.toLowerCase())) return null
+    return { modifier: constants.modifiers.read, typedText: rest }
+  }
+  switch (text) {
+    case constants.modifiers.auth:
+    case constants.modifiers.find:
+    case constants.modifiers.idea:
+    case constants.modifiers.list:
+    case constants.modifiers.note:
+    case constants.modifiers.pile:
+    case constants.modifiers.work:
+    case constants.modifiers.scan:
+      return { modifier: text, typedText: '' }
+  }
+  return null
+}
+
 function SearchBar(props: any) {
   const [modifier, setModifier] = useState('')
   const [typedText, setTypedText] = useState('')
@@ -324,20 +355,10 @@ function SearchBar(props: any) {
     setPropertyIndex(-1)
     setTypedText(input.target.value)
     if (!modifier) {
-      var text = input.target.value.toLowerCase()
-      switch (text) {
-        case constants.modifiers.auth:
-        case constants.modifiers.find:
-        case constants.modifiers.idea:
-        case constants.modifiers.list:
-        case constants.modifiers.note:
-        case constants.modifiers.pile:
-        case constants.modifiers.work:
-        case constants.modifiers.read:
-        case constants.modifiers.scan:
-          setModifier(text)
-          setTypedText('')
-          break
+      const switched = quickBarModifierForText(input.target.value)
+      if (switched) {
+        setModifier(switched.modifier)
+        setTypedText(switched.typedText)
       }
     }
   }

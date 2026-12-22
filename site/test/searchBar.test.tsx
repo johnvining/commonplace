@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest'
-import { entityDestinationForModifier, quickBarExactMatch } from '../SearchBar'
+import {
+  entityDestinationForModifier,
+  quickBarExactMatch,
+  quickBarModifierForText,
+} from '../SearchBar'
+import { QUICK_BAR_PROPERTIES } from '../quickBarProperties'
 
 describe('entityDestinationForModifier', () => {
   it('routes entity modifiers to their pages', () => {
@@ -31,5 +36,45 @@ describe('quickBarExactMatch', () => {
       { _id: 'a', name: 'One: Same Subtitle' },
       { _id: 'b', name: 'Two: Same Subtitle' },
     ], 'same subtitle')).toBeFalsy()
+  })
+})
+
+describe('quickBarModifierForText', () => {
+  it('never swallows a property name typed keystroke by keystroke', () => {
+    for (const property of QUICK_BAR_PROPERTIES) {
+      for (let i = 1; i <= property.name.length; i++) {
+        expect(
+          quickBarModifierForText(property.name.slice(0, i)),
+          `${property.name} prefix ${i}`
+        ).toBeNull()
+      }
+    }
+  })
+
+  it('keeps "read later" in the property filter, not the read view', () => {
+    expect(quickBarModifierForText('read')).toBeNull()
+    expect(quickBarModifierForText('read ')).toBeNull()
+    expect(quickBarModifierForText('read l')).toBeNull()
+    expect(quickBarModifierForText('read later')).toBeNull()
+  })
+
+  it('still switches to read-a-work once the text diverges', () => {
+    expect(quickBarModifierForText('read Dune')).toEqual({
+      modifier: 'read',
+      typedText: 'Dune',
+    })
+    expect(quickBarModifierForText('read Lapham')).toEqual({
+      modifier: 'read',
+      typedText: 'Lapham',
+    })
+  })
+
+  it('switches the other exact modifier words at once', () => {
+    for (const word of ['auth', 'find', 'idea', 'list', 'note', 'pile', 'work', 'scan']) {
+      expect(quickBarModifierForText(word)).toEqual({
+        modifier: word,
+        typedText: '',
+      })
+    }
   })
 })
