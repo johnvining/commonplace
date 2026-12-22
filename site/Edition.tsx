@@ -13,7 +13,8 @@ import editionFavicon from 'url:./favicon-edition.svg'
 // skipping US federal holidays). Front page + sections, frozen
 // at fetch. Keyboard: j/k move, Enter read (saves to Read Later and
 // opens it there), e email, l loose ends, r read later, x dismiss,
-// + / - thumbs
+// + / - thumbs, d show/hide dismissed (hidden by default,
+// persisted),
 // up/down, o other outlets, plain 1-8 section (never Cmd/Ctrl+digit: browser tabs), ? help. No refresh button — the edition
 // does not change during the day. There is no edition reader:
 // reading happens in Read Later (/article/:id), and Back returns
@@ -66,10 +67,16 @@ function EditionHeader({
   date,
   details,
   links,
+  dismissedToggle,
 }: {
   date?: string
   details?: string
   links: Array<{ to: string; label: string; title?: string }>
+  dismissedToggle?: {
+    show: boolean
+    count: number
+    onToggle: () => void
+  }
 }) {
   return (
     <div className="edition-brand">
@@ -87,6 +94,26 @@ function EditionHeader({
         </span>
       ) : null}
       <nav>
+        {dismissedToggle ? (
+          <button
+            type="button"
+            aria-pressed={dismissedToggle.show}
+            title={
+              dismissedToggle.show
+                ? 'Hide dismissed stories (d)'
+                : 'Show dismissed stories (d)'
+            }
+            onClick={dismissedToggle.onToggle}
+          >
+            {dismissedToggle.show
+              ? 'Hide dismissed'
+              : `Show dismissed${
+                  dismissedToggle.count
+                    ? ` (${dismissedToggle.count})`
+                    : ''
+                }`}
+          </button>
+        ) : null}
         {links.map((l) => (
           <Link key={l.to} to={l.to} title={l.title ?? l.label}>
             {l.label}
@@ -816,6 +843,24 @@ export default function Edition({
   const [help, setHelp] = useState(false)
   const [commentFor, setCommentFor] = useState<string | null>(null)
   const [showHints, setShowHints] = useState(false)
+  // Dismissed stories are hidden by default (John, 2026-12-22);
+  // the header toggle / d key shows them, faded, in place.
+  // The choice persists across visits and editions.
+  const [showDismissed, setShowDismissed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('edition-show-dismissed') === '1'
+    } catch {
+      return false
+    }
+  })
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        'edition-show-dismissed',
+        showDismissed ? '1' : '0'
+      )
+    } catch {}
+  }, [showDismissed])
   const storiesRef = useRef<EditionStory[]>([])
   useEditionFavicon()
 
@@ -847,6 +892,9 @@ export default function Edition({
       ].filter((s) => {
         if (seen.has(s._id)) return false
         seen.add(s._id)
+        // Hidden dismissed stories do not consume a grid slot;
+        // overflow backfills. Showing them re-inserts in place.
+        if (!showDismissed && s.dismissedAt) return false
         return true
       })
       merged.sort(
@@ -866,27 +914,76 @@ export default function Edition({
       }
     }
     return { displaySections, overflow }
-  }, [payload])
+  }, [payload, showDismissed])
   const alsoStories = useMemo(() => {
     const seen = new Set<string>()
     return [...overflow, ...(payload?.alsoInFeeds ?? [])].filter((s) => {
       if (seen.has(s._id)) return false
       seen.add(s._id)
+      if (!showDismissed && s.dismissedAt) return false
       return true
     })
-  }, [overflow, payload])
+  }, [overflow, payload, showDismissed])
+
+  const dismissedCount = useMemo(() => {
+    if (!payload) return 0
+    const ids = new Set<string>()
+    const add = (s: EditionStory | null | undefined) => {
+      if (s?.dismissedAt) ids.add(s._id)
+    }
+    add(payload.sundayLongRead)
+    payload.stillToRead?.forEach(add)
+    add(payload.frontLead)
+    payload.frontSecondary?.forEach(add)
+    payload.frontBriefs?.forEach(add)
+    payload.sections?.forEach((section) => {
+      add(section.lead)
+      section.stories.forEach(add)
+    })
+    payload.alsoInFeeds?.forEach(add)
+    return ids.size
+  }, [payload])
+
+  // Sections emptied by hiding dismissed leave nav and page.
+  const visibleSections = useMemo(
+    () => displaySections.filter((section) => section.stories.length),
+    [displaySections]
+  )
 
   const allStories = useMemo(() => {
     if (!payload?.edition) return []
     const list: EditionStory[] = []
-    if (payload.sundayLongRead) list.push(payload.sundayLongRead)
-    list.push(...(payload.stillToRead ?? []).filter((s) => !s.handled))
-    for (const section of displaySections) list.push(...section.stories)
+    if (
+      payload.sundayLongRead &&
+      (showDismissed || !payload.sundayLongRead.dismissedAt)
+    )
+      list.push(payload.sundayLongRead)
+    list.push(
+      ...(payload.stillToRead ?? []).filter(
+        (s) => !s.handled || (showDismissed && s.dismissedAt)
+      )
+    )
+    for (const section of visibleSections) list.push(...section.stories)
     // Also-in-feeds is always checkable, keyboard included.
     list.push(...alsoStories)
     return list
-  }, [payload, displaySections, alsoStories])
+  }, [payload, visibleSections, alsoStories, showDismissed])
   storiesRef.current = allStories
+
+  // Hiding the selected story (dismiss, or toggling dismissed
+  // off) moves selection to the next visible story, never to a
+  // story that is no longer on the page.
+  const prevStoriesRef = useRef<EditionStory[]>([])
+  useEffect(() => {
+    const prev = prevStoriesRef.current
+    prevStoriesRef.current = allStories
+    if (!selectedId || !allStories.length) return
+    if (allStories.some((s) => s._id === selectedId)) return
+    const oldIndex = prev.findIndex((s) => s._id === selectedId)
+    const next =
+      allStories[Math.min(Math.max(oldIndex, 0), allStories.length - 1)]
+    if (next) setSelectedId(next._id)
+  }, [allStories, selectedId])
 
   // First story selected on open, like every list surface.
   useEffect(() => {
@@ -973,7 +1070,7 @@ export default function Edition({
   // the section's first story and scroll the section to the top.
   const jumpToSection = useCallback(
     (index: number) => {
-      const section = displaySections[index]
+      const section = visibleSections[index]
       const first = section?.stories[0]
       if (!section || !first) return
       setSelectedId(first._id)
@@ -981,7 +1078,7 @@ export default function Edition({
         .querySelector(`[data-section="${section.section}"]`)
         ?.scrollIntoView({ block: 'start' })
     },
-    [displaySections]
+    [visibleSections]
   )
 
   useEffect(() => {
@@ -1025,6 +1122,7 @@ export default function Edition({
       } else if (e.key === 'j' || e.key === 'ArrowDown') move(idx + 1)
       else if (e.key === 'k' || e.key === 'ArrowUp') move(idx - 1)
       else if (e.key === '?') setHelp((h) => !h)
+      else if (e.key === 'd') setShowDismissed((v) => !v)
       else if (e.key === 'Enter' && current && !e.repeat) {
         // Read: save to Read Later and open it there. Back
         // returns here, scroll and selection restored.
@@ -1189,7 +1287,9 @@ export default function Edition({
     undefined,
     { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }
   )
-  const stillToRead = (payload.stillToRead ?? []).filter((s) => !s.handled)
+  const stillToRead = (payload.stillToRead ?? []).filter(
+    (s) => !s.handled || (showDismissed && s.dismissedAt)
+  )
   const stillRemaining = stillToRead.filter((s) => !s.handled).length
   const ephemeral = allStories.filter(
     (s) =>
@@ -1212,10 +1312,15 @@ export default function Edition({
           { to: '/edition/archive', label: 'Archive' },
           { to: '/edition/feeds', label: 'Feeds' },
         ]}
+        dismissedToggle={{
+          show: showDismissed,
+          count: dismissedCount,
+          onToggle: () => setShowDismissed((v) => !v),
+        }}
       />
-      {displaySections.length ? (
+      {visibleSections.length ? (
         <nav className="edition-sections" aria-label="Sections">
-          {displaySections.map((section, i) => (
+          {visibleSections.map((section, i) => (
             <button
               key={section.section}
               title={`${section.section} (${i + 1})`}
@@ -1250,6 +1355,7 @@ export default function Edition({
                 <tr><td>Send to Loose Ends</td><td className="key">l</td></tr>
                 <tr><td>Read later</td><td className="key">r</td></tr>
                 <tr><td>Dismiss</td><td className="key">x</td></tr>
+                <tr><td>Show / hide dismissed</td><td className="key">d</td></tr>
                 <tr><td>Other outlets covering this story</td><td className="key">o</td></tr>
                 <tr><td>More like this</td><td className="key">+</td></tr>
                 <tr><td>Less like this</td><td className="key">-</td></tr>
@@ -1281,7 +1387,8 @@ export default function Edition({
           feeds below.
         </p>
       ) : null}
-      {payload.sundayLongRead ? (
+      {payload.sundayLongRead &&
+      (showDismissed || !payload.sundayLongRead.dismissedAt) ? (
         <section className="edition-still">
           <h2>Sunday long read</h2>
           <div className="edition-cols">
@@ -1316,7 +1423,7 @@ export default function Edition({
         </section>
       ) : null}
 
-      {displaySections.map((section) => (
+      {visibleSections.map((section) => (
         <section
           className="edition-section"
           key={section.section}
@@ -1347,7 +1454,10 @@ export default function Edition({
             </summary>
           <ul className="edition-also">
             {alsoStories.map((s) => (
-              <li key={s._id}>
+              <li
+                key={s._id}
+                className={s.dismissedAt ? 'dismissed' : undefined}
+              >
                 <a className="edition-title-button" href={s.url}>
                   {s.title}
                 </a>{' '}

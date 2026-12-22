@@ -102,7 +102,7 @@
   align-items: center;
   flex: none;
 }
-.edition-brand nav a {
+.edition-brand nav a, .edition-brand nav button {
   font-size: var(--text-sm);
   color: var(--muted);
   text-decoration: none;
@@ -112,7 +112,20 @@
   display: inline-flex;
   align-items: center;
 }
-.edition-brand nav a:hover { background: var(--hover); color: var(--ink); }
+.edition-brand nav a:hover, .edition-brand nav button:hover { background: var(--hover); color: var(--ink); }
+.edition-brand nav button {
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.edition-brand nav button[aria-pressed="true"] {
+  background: var(--hover);
+  color: var(--ink);
+}
 
 /* Shortcut hints: never shown by default; holding Cmd/Ctrl
    reveals them (class set from Edition.tsx), ? is the overlay. */
@@ -253,7 +266,7 @@
   background: var(--hover);
   box-shadow: inset 2px 0 0 var(--accent);
 }
-.edition-story.dismissed, .edition-story.read {
+.edition-story.dismissed, .edition-story.read, .edition-also li.dismissed {
   /* Structural literal: no read-fade opacity token exists and
      none will be added (John, 2026-12-21). */
   opacity: 0.55;
@@ -673,7 +686,7 @@
   }
   .edition-actions a,
   .edition-actions button,
-  .edition-brand nav a,
+  .edition-brand nav a, .edition-brand nav button,
   .edition-sections button,
   .edition-button {
     min-height: 44px;
