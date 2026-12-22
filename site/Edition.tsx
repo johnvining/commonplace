@@ -18,7 +18,7 @@ import editionFavicon from 'url:./favicon-edition.svg'
 // at fetch. Keyboard: j/k move, Enter read (saves to Read Later and
 // opens it there), e email, l loose ends, r read later, x dismiss,
 // + / - thumbs
-// up/down, o other outlets, 1-9 section, ? help. No refresh button — the edition
+// up/down, o other outlets, plain 1-8 section (never Cmd/Ctrl+digit: browser tabs), ? help. No refresh button — the edition
 // does not change during the day. There is no edition reader:
 // reading happens in Read Later (/article/:id), and Back returns
 // here with scroll and selection restored.
@@ -1015,7 +1015,7 @@ export default function Edition({
             patchStory(current._id, { feedback: value || undefined })
           )
           .catch(() => {})
-      } else if (/^[1-9]$/.test(e.key)) {
+      } else if (/^[1-8]$/.test(e.key)) {
         jumpToSection(Number(e.key) - 1)
       }
     }
@@ -1156,7 +1156,7 @@ export default function Edition({
                 <tr><td>Other outlets covering this story</td><td className="key">o</td></tr>
                 <tr><td>More like this</td><td className="key">+</td></tr>
                 <tr><td>Less like this</td><td className="key">-</td></tr>
-                <tr><td>Jump to section</td><td className="key">1–9</td></tr>
+                <tr><td>Jump to section (plain digit, no Cmd/Ctrl)</td><td className="key">1–8</td></tr>
               </tbody>
             </table>
             <h3>General</h3>
