@@ -7,6 +7,9 @@ import {
   assignSection,
   buildOpml,
   canonicalUrl,
+  cleanAuthorName,
+  cleanDek,
+  cleanHeadline,
   clusterItems,
   computeAffinityFromEvents,
   decayFactor,
@@ -1335,5 +1338,29 @@ describe('publication names', () => {
     expect(normalizePublicationName('Politics')).toBeNull()
     expect(normalizePublicationName('Isthmus: Madison news & culture since 1976')).toBe('Isthmus')
     expect(normalizePublicationName('Rest of World - Latest')).toBe('Rest of World')
+  })
+})
+
+describe('headline and byline cleanup', () => {
+  it('strips section/opinion/live prefixes and outlet suffixes', () => {
+    expect(cleanHeadline('Opinion | The Case for Slowness')).toBe('The Case for Slowness')
+    expect(cleanHeadline('Live updates: Storm makes landfall')).toBe('Storm makes landfall')
+    expect(cleanHeadline('Markets rally - WSJ')).toBe('Markets rally')
+    expect(cleanHeadline('A headline | The Washington Post')).toBe('A headline')
+    expect(cleanHeadline('Opinion: A view - Reason', 'Reason')).toBe('A view')
+    expect(cleanHeadline('Live: The Musical Returns')).toBe('The Musical Returns')
+    expect(cleanHeadline('Frankie Valli, Voice of a Generation, Dies')).toBe(
+      'Frankie Valli, Voice of a Generation, Dies'
+    )
+  })
+  it('normalizes bylines and drops placeholders', () => {
+    expect(cleanAuthorName('BY HILLEL ITALIE - AP National Writer')).toBe('Hillel Italie')
+    expect(cleanAuthorName('Jane Doe, Staff Writer')).toBe('Jane Doe')
+    expect(cleanAuthorName('None noted.')).toBeNull()
+    expect(cleanAuthorName('Unknown')).toBeNull()
+    expect(cleanAuthorName('')).toBeNull()
+    expect(cleanAuthorName('bell hooks')).toBe('bell hooks')
+    expect(cleanDek('None noted.')).toBe('')
+    expect(cleanDek('A real dek.')).toBe('A real dek.')
   })
 })

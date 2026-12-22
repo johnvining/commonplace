@@ -130,10 +130,16 @@ function Byline({ story: s }: { story: EditionStory }) {
 function alsoCoveredLabel(s: EditionStory): ReactNode | null {
   const others = s.alsoCovered ?? []
   if (!others.length) return null
-  const names = others.map((c) => c.outlet).filter(Boolean) as string[]
-  if (!names.length) {
+  const rawNames = others.map((c) => c.outlet).filter(Boolean) as string[]
+  if (!rawNames.length) {
     return `Also covered by ${plural(others.length, 'other outlet', 'other outlets')}`
   }
+  // Same outlet twice lists once, with its article count.
+  const counts = new Map<string, number>()
+  for (const n of rawNames) counts.set(n, (counts.get(n) ?? 0) + 1)
+  const names = [...counts.entries()].map(([n, c]) =>
+    c > 1 ? `${n} (${c})` : n
+  )
   const shown = names.slice(0, 3)
   const rest = names.length - 3
   return (
@@ -638,7 +644,6 @@ function StoryBlock({
       {(() => {
         const kicker = [
           showSection ? story.section : null,
-          story.topic,
           story.correction ? 'Corrected' : null,
           story.isUpdate && !story.correction ? 'Update' : null,
           story.followedTopic
@@ -679,7 +684,9 @@ function StoryBlock({
         </button>
       </Head>
       {story.dek ? <p className="edition-dek">{story.dek}</p> : null}
-      <div className="edition-byline"><Byline story={story} /></div>
+      {story.author || story.outlet || story.summaryOnly ? (
+        <div className="edition-byline"><Byline story={story} /></div>
+      ) : null}
       {alsoCoveredLabel(story) ? (
         <button
           type="button"

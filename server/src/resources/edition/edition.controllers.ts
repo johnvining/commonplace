@@ -12,6 +12,9 @@ import {
   ageLabel,
   buildOpml,
   canonicalUrl,
+  cleanAuthorName,
+  cleanDek,
+  cleanHeadline,
   dekFrom,
   editionDateKey,
   federalHolidayOn,
@@ -84,7 +87,17 @@ function serializeStory(
   }
   return {
     ...rest,
-    dek: dekFrom(item.summary, item.markdown),
+    // Display-time cleanup: a frozen edition cleans without
+    // regenerating (headline prefixes/suffixes, byline roles,
+    // placeholder authors/deks).
+    title: cleanHeadline(item.title, item.outlet),
+    author: cleanAuthorName(item.author),
+    alsoCovered: (item.alsoCovered ?? []).map((c) => ({
+      ...c,
+      title: cleanHeadline(c.title, c.outlet),
+      dek: cleanDek(c.dek),
+    })),
+    dek: cleanDek(dekFrom(item.summary, item.markdown)),
     section: migrateSection(item.section) ?? item.section,
     vitriol: item.vitriol ?? null,
     weirdness: item.weirdness ?? null,

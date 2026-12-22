@@ -186,7 +186,34 @@
   display: grid;
   grid-template-columns: 1fr 1fr 1fr;
   gap: var(--space-xl);
-  align-items: start;
+  /* Equal row heights: cells stretch, action row pins to the
+     cell bottom so icons align across the row (John). */
+  align-items: stretch;
+}
+.edition-grid .edition-story, .edition-cols .edition-story {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  box-sizing: border-box;
+}
+.edition-grid .edition-actions, .edition-cols .edition-actions {
+  margin-top: auto;
+  padding-top: var(--space-sm);
+  /* Hover only (John, literally): space reserved, zero shift.
+     Selected/keyboard-focused cell shows too; touch tap
+     selects, so the selected cell shows. Active states hide
+     with the rest until hover/selection. */
+  opacity: 0;
+  pointer-events: none;
+}
+.edition-grid .edition-story:hover .edition-actions,
+.edition-grid .edition-story.selected .edition-actions,
+.edition-grid .edition-story:focus-within .edition-actions,
+.edition-cols .edition-story:hover .edition-actions,
+.edition-cols .edition-story.selected .edition-actions,
+.edition-cols .edition-story:focus-within .edition-actions {
+  opacity: 1;
+  pointer-events: auto;
 }
 .edition-grid .edition-story { margin: 0; }
 /* Breakpoint tokens: phone <768, desktop >=1024. Media queries

@@ -210,6 +210,68 @@ export function dekFrom(summary: string, markdown: string, max = 280): string {
   return (stop > 80 ? cut.slice(0, stop + 1) : cut).trim()
 }
 
+
+// --- headline / byline cleanup (John, 2026-12-21) -------------------
+// Feeds decorate: "Opinion | ...", "... - WSJ", "BY JANE DOE -
+// AP National Writer", author "None noted." Strip decoration,
+// never placeholders. Applied at ingest and again at display
+// (serialize) so a frozen edition cleans without regenerating.
+
+const HEADLINE_PREFIX = /^(opinion|editorial|analysis|commentary|live( updates?)?|breaking( news)?|watch|video|podcast|review|news|exclusive|update|corrected|obituary|technology|business|politics|world|local|arts( and culture)?|essays?|sports|culture|science|health|economy|markets)\s*(\||:|—|–|-)\s+/i
+const KNOWN_SUFFIX = /\s*(\||—|–|-)\s*(the wall street journal|wsj(\.com)?|the washington post|washington post|barron'?s|marketwatch|the new york times|nyt|associated press|ap news|reuters|cnn|bbc( news)?|npr|the guardian|bloomberg|axios|politico|the atlantic|new york magazine|vox|reason(\.com)?|the new republic|boston review|the new atlantis|isthmus|the cap times|wisconsin state journal|channel 3000|wkow|wort|wisconsin examiner|wisconsin watch|wisconsin public radio|wpr|arts (&|and) letters daily|daily nous|works in progress|rest of world|public domain review|jstor daily|smithsonian( magazine)?|lapham'?s quarterly|not even past|madison365)\.?$/i
+
+export function cleanHeadline(title: string, outlet?: string | null): string {
+  let t = (title ?? '').replace(/\s+/g, ' ').trim()
+  for (let i = 0; i < 3; i++) {
+    const next = t.replace(HEADLINE_PREFIX, '')
+    if (next === t) break
+    t = next.trim()
+  }
+  if (outlet) {
+    const esc = outlet.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    t = t.replace(new RegExp(`\\s*(\\||—|–|-)\\s*${esc}\\.?$`, 'i'), '').trim()
+  }
+  t = t.replace(KNOWN_SUFFIX, '').trim()
+  return t || (title ?? '').trim()
+}
+
+const PLACEHOLDER = /^(none( noted)?|unknown|anonymous|no author|not (available|specified)|n\/?a|staff( reports?)?|wire reports?|contributed reporting)\.?$/i
+const ROLE_SUFFIX = /\s*[-—–,]\s*(ap\s+)?(national|senior|staff|chief|deputy|associate|contributing|special)?\s*(writer|reporter|correspondent|editor|columnist|critic|analyst|contributor|journalist)s?(\s+for\s+.+)?$/i
+
+function titleCaseName(name: string): string {
+  return name.split(/\s+/).map((w) =>
+    w.split('-').map((part) => {
+      if (/^[A-Z]\.?$/.test(part)) return part[0] + '.'
+      const mc = part.match(/^(Mc|Mac)([A-Z]+)$/)
+      if (mc) return mc[1] + mc[2][0] + mc[2].slice(1).toLowerCase()
+      if (/^O'[A-Z]+$/.test(part)) return "O'" + part[2] + part.slice(3).toLowerCase()
+      return part[0] + part.slice(1).toLowerCase()
+    }).join('-')
+  ).join(' ')
+}
+
+export function cleanAuthorName(author: string | null | undefined): string | null {
+  if (!author) return null
+  let a = author.replace(/\s+/g, ' ').trim()
+    .replace(/^(by|byline)\s*[:\-]?\s+/i, '')
+    .replace(/\s*\([^)]*@[^)]*\)\s*$/, '')
+    .replace(/\s*<[^>]*@[^>]*>\s*$/, '')
+    .trim()
+  if (!a || PLACEHOLDER.test(a)) return null
+  a = a.replace(ROLE_SUFFIX, '').trim().replace(/,$/, '')
+  if (!a || PLACEHOLDER.test(a)) return null
+  // All-caps bylines ("HILLEL ITALIE") get proper case; mixed
+  // case is the author's own styling, leave it.
+  if (a === a.toUpperCase() && /[A-Z]{2}/.test(a)) a = titleCaseName(a)
+  return a
+}
+
+/** Dek/summary placeholder ("None noted.") -> empty, never shown. */
+export function cleanDek(dek: string | null | undefined): string {
+  const d = (dek ?? '').trim()
+  return PLACEHOLDER.test(d) ? '' : d
+}
+
 // --- feed parsing (RSS 2.0 + Atom, regex over well-formed XML) ------
 
 function tagText(block: string, names: string[]): string | null {
@@ -287,10 +349,10 @@ export function parseFeedXml(xml: string): ParsedFeed {
     const content =
       tagRaw(block, ['content:encoded', 'content']) ?? summary
     items.push({
-      title: itemTitle,
+      title: cleanHeadline(itemTitle),
       url,
       guid,
-      author: author && author.length <= 120 ? author : null,
+      author: cleanAuthorName(author && author.length <= 120 ? author : null),
       publishedAt,
       summary,
       content,
@@ -1568,7 +1630,8 @@ export function validateIntakePayload(body: unknown): {
       return
     }
     const r = raw as Record<string, unknown>
-    const title = cleanText(r.title, 500)
+    const titleRaw = cleanText(r.title, 500)
+    const title = titleRaw ? cleanHeadline(titleRaw, cleanText(r.source, 120)) : null
     const url = typeof r.url === 'string' ? r.url.trim() : ''
     const canonical = canonicalUrl(url)
     const source = cleanText(r.source, 120)
@@ -1595,7 +1658,7 @@ export function validateIntakePayload(body: unknown): {
       url,
       canonicalUrl: canonical,
       source,
-      author: cleanText(r.author, 120),
+      author: cleanAuthorName(cleanText(r.author, 120)),
       publishedAt,
       summary: cleanText(r.summary, 4000) ?? '',
       fullText:
