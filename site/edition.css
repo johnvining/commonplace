@@ -180,7 +180,7 @@
 }
 /* Section grid: 3x3 on desktop (nine stories, Weird six),
    two columns under 1024, one on phone. Cells are plain
-   stories on the page ground with a hairline below — discrete
+   stories on the page ground, no hairlines — discrete
    units, never boxed cards. */
 .edition-cols, .edition-grid {
   display: grid;
@@ -230,7 +230,7 @@
 }
 
 /* Stories are rows, never cards: plain on the page ground,
-   hairline below, square corners. Selected = hover ground +
+   no hairline below (John), square corners. Selected = hover ground +
    straight 2px accent bar (inset shadow so nothing shifts). */
 .edition-story, .edition-brief {
   /* Keyboard selection scrolling also clears the sticky bar. */
@@ -242,7 +242,6 @@
      selection ground/bar sit in the gutter, nothing shifts. */
   padding: var(--space-md);
   margin: 0 calc(-1 * var(--space-md));
-  border-bottom: 1px solid var(--hairline);
   border-radius: 0;
 }
 .edition-story.selected,
@@ -346,7 +345,6 @@
   line-height: var(--leading-body);
   padding: var(--space-sm) var(--space-md);
   margin: 0 calc(-1 * var(--space-md));
-  border-bottom: 1px solid var(--hairline);
   border-radius: 0;
 }
 .edition-brief a { color: inherit; text-decoration: none; }
@@ -364,7 +362,6 @@
 }
 .edition-also li {
   padding: var(--space-sm) 0;
-  border-bottom: 1px solid var(--hairline);
 }
 .edition-also a { color: var(--ink); text-decoration: none; }
 .edition-also a:hover { text-decoration: underline; }
@@ -596,7 +593,7 @@
 .edition-help p { color: var(--muted); font-size: var(--text-sm); }
 
 /* Still to read: plain labeled group above the lead, same
-   columns as sections, hairlines only. */
+   columns as sections. */
 .edition-still {
   margin-top: var(--space-lg);
   border-bottom: 1px solid var(--hairline);
