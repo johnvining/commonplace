@@ -127,17 +127,6 @@
   color: var(--ink);
 }
 
-/* Shortcut hints: never shown by default; holding Cmd/Ctrl
-   reveals them (class set from Edition.tsx), ? is the overlay. */
-.edition-hint { display: none; }
-.edition-show-hints .edition-hint {
-  display: inline;
-  font-family: var(--font-mono);
-  font-size: var(--text-micro);
-  color: var(--muted);
-  margin-left: var(--space-xs);
-}
-
 /* Section nav: newspaper-style section buttons in a row under
    the header, only sections present today. Quiet buttons
    (components.css); first label aligns to the content edge.

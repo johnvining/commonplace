@@ -842,7 +842,6 @@ export default function Edition({
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [help, setHelp] = useState(false)
   const [commentFor, setCommentFor] = useState<string | null>(null)
-  const [showHints, setShowHints] = useState(false)
   // Dismissed stories are hidden by default (John, 2026-12-22);
   // the header toggle / d key shows them, faded, in place.
   // The choice persists across visits and editions.
@@ -1020,26 +1019,6 @@ export default function Edition({
     // Two frames: selection highlight first, then exact scroll.
     requestAnimationFrame(() => requestAnimationFrame(restore))
   }, [payload, allStories, location.pathname])
-
-  // Holding Cmd/Ctrl reveals inline shortcut hints; releasing
-  // (or losing focus) hides them. Never shown by default.
-  useEffect(() => {
-    const down = (e: KeyboardEvent) => {
-      if (e.key === 'Meta' || e.key === 'Control') setShowHints(true)
-    }
-    const up = (e: KeyboardEvent) => {
-      if (e.key === 'Meta' || e.key === 'Control') setShowHints(false)
-    }
-    const blur = () => setShowHints(false)
-    window.addEventListener('keydown', down)
-    window.addEventListener('keyup', up)
-    window.addEventListener('blur', blur)
-    return () => {
-      window.removeEventListener('keydown', down)
-      window.removeEventListener('keyup', up)
-      window.removeEventListener('blur', blur)
-    }
-  }, [])
 
   const patchStory = useCallback(
     (id: string, patch: Partial<EditionStory>) => {
@@ -1301,9 +1280,7 @@ export default function Edition({
 
   return (
     <div
-      className={
-        'edition-page' + (showHints ? ' edition-show-hints' : '')
-      }
+      className="edition-page"
     >
       <EditionHeader
         date={dateLabel}
@@ -1327,7 +1304,6 @@ export default function Edition({
               onClick={() => jumpToSection(i)}
             >
               {section.section}
-              <span className="edition-hint">{i + 1}</span>
             </button>
           ))}
         </nav>
