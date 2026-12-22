@@ -994,10 +994,12 @@ export function applyAiGroups(
     if (!kept || kept.length < 2) continue
     for (const part of kept) grouped.add(part.item.id)
     const members = kept.flatMap((c) => c.members)
-    const sorted = [...members].sort(
-      (a, b) => b.wordCount * b.sourceWeight - a.wordCount * a.sourceWeight
-    )
-    const [rep, ...rest] = sorted
+    // Representative is the anchor cluster's representative — the
+    // headline the evidence gate checked. Picking the fullest
+    // folded member instead can surface a story the gate never
+    // compared against the others.
+    const rep = kept[0].item
+    const rest = members.filter((m) => m.id !== rep.id)
     const outlets = new Set(members.map((m) => m.outlet ?? m.feedTitle))
     merged.push({
       item: { ...rep, mustRead: members.some((m) => m.mustRead) },
