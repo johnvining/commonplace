@@ -313,18 +313,70 @@ async function openInReadLater(
   return true
 }
 
+// Optional small comment on why, right after a thumb. Enter
+// saves, Escape (or clicking away) skips — it never blocks the
+// thumb, which is already saved before this opens.
+function FeedbackComment({
+  story,
+  onChange,
+  onDone,
+}: {
+  story: EditionStory
+  onChange: (patch: Partial<EditionStory>) => void
+  onDone: () => void
+}) {
+  const [text, setText] = useState(story.feedbackComment ?? '')
+  if (!story.feedback) return null
+  const save = () => {
+    const value = story.feedback as 1 | -1
+    api
+      .setFeedback(story._id, value, text)
+      .then((r) =>
+        onChange({ feedbackComment: r.feedbackComment })
+      )
+      .catch(() => {})
+    onDone()
+  }
+  return (
+    <div className="edition-feedback-comment">
+      <input
+        autoFocus
+        value={text}
+        maxLength={280}
+        placeholder={
+          story.feedback === 1
+            ? 'Why more like this? (optional)'
+            : 'Why less like this? (optional)'
+        }
+        aria-label="Comment on this thumb"
+        onChange={(e) => setText(e.target.value)}
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          e.stopPropagation()
+          if (e.key === 'Enter') save()
+          else if (e.key === 'Escape') onDone()
+        }}
+        onBlur={onDone}
+      />
+      <span>Enter saves · Esc skips</span>
+    </div>
+  )
+}
+
 function StoryActions({
   story,
   onChange,
   hasWhy,
   whyOpen,
   onWhy,
+  onThumb,
 }: {
   story: EditionStory
   onChange: (patch: Partial<EditionStory>) => void
   hasWhy?: boolean
   whyOpen?: boolean
   onWhy?: () => void
+  onThumb?: (value: number) => void
 }) {
   const [busy, setBusy] = useState('')
   const navigate = useNavigate()
@@ -452,7 +504,11 @@ function StoryActions({
             act('up', async () => {
               const value = story.feedback === 1 ? 0 : 1
               await api.setFeedback(story._id, value as 1 | 0)
-              onChange({ feedback: value || undefined })
+              onChange({
+                feedback: value || undefined,
+                ...(value ? {} : { feedbackComment: undefined }),
+              })
+              onThumb?.(value)
             })
           }
         >
@@ -468,7 +524,11 @@ function StoryActions({
             act('down', async () => {
               const value = story.feedback === -1 ? 0 : -1
               await api.setFeedback(story._id, value as -1 | 0)
-              onChange({ feedback: value || undefined })
+              onChange({
+                feedback: value || undefined,
+                ...(value ? {} : { feedbackComment: undefined }),
+              })
+              onThumb?.(value)
             })
           }
         >
@@ -588,6 +648,7 @@ function StoryBlock({
 }) {
   const [why, setWhy] = useState(false)
   const [coverage, setCoverage] = useState(false)
+  const [commentOpen, setCommentOpen] = useState(false)
   const navigate = useNavigate()
   // Keyboard o on the selected story toggles its coverage panel
   // (same window-event path as send-to-loose-ends).
@@ -598,7 +659,15 @@ function StoryBlock({
       }
     }
     window.addEventListener('edition-coverage', onToggle)
-    return () => window.removeEventListener('edition-coverage', onToggle)
+    // Keyboard + / - opens the why-comment on that story.
+    const onThumbKey = (e: Event) => {
+      if ((e as CustomEvent).detail === story._id) setCommentOpen(true)
+    }
+    window.addEventListener('edition-feedback-comment', onThumbKey)
+    return () => {
+      window.removeEventListener('edition-coverage', onToggle)
+      window.removeEventListener('edition-feedback-comment', onThumbKey)
+    }
   }, [story._id])
   const location = useLocation()
   const Head = level === 'lead' ? 'h2' : 'h3'
@@ -711,7 +780,20 @@ function StoryBlock({
         hasWhy={whyLines.length > 0}
         whyOpen={why}
         onWhy={() => setWhy(!why)}
+        onThumb={(value) => setCommentOpen(value !== 0)}
       />
+      {commentOpen && story.feedback ? (
+        <FeedbackComment
+          story={story}
+          onChange={onChange}
+          onDone={() => setCommentOpen(false)}
+        />
+      ) : story.feedbackComment ? (
+        <div className="edition-feedback-note">
+          {story.feedback === 1 ? 'More like this: ' : 'Less like this: '}
+          {story.feedbackComment}
+        </div>
+      ) : null}
       {why && whyLines.length ? (
         <div className="edition-why">{whyLines.join(' · ')}</div>
       ) : null}
@@ -730,6 +812,7 @@ export default function Edition({
   const [payload, setPayload] = useState<EditionPayload | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [help, setHelp] = useState(false)
+  const [commentFor, setCommentFor] = useState<string | null>(null)
   const [showHints, setShowHints] = useState(false)
   const storiesRef = useRef<EditionStory[]>([])
   useEditionFavicon()
@@ -1005,21 +1088,27 @@ export default function Edition({
             })
           )
           .catch(() => {})
-      } else if ((e.key === '+' || e.key === '=') && current) {
-        const value = current.feedback === 1 ? 0 : 1
+      } else if (
+        ((e.key === '+' || e.key === '=') || e.key === '-') &&
+        current
+      ) {
+        const sign = e.key === '-' ? -1 : 1
+        const value = current.feedback === sign ? 0 : sign
         api
-          .setFeedback(current._id, value as 1 | 0)
-          .then(() =>
-            patchStory(current._id, { feedback: value || undefined })
-          )
-          .catch(() => {})
-      } else if (e.key === '-' && current) {
-        const value = current.feedback === -1 ? 0 : -1
-        api
-          .setFeedback(current._id, value as -1 | 0)
-          .then(() =>
-            patchStory(current._id, { feedback: value || undefined })
-          )
+          .setFeedback(current._id, value as 1 | -1 | 0)
+          .then(() => {
+            patchStory(current._id, {
+              feedback: value || undefined,
+              ...(value ? {} : { feedbackComment: undefined }),
+            })
+            if (value) {
+              window.dispatchEvent(
+                new CustomEvent('edition-feedback-comment', {
+                  detail: current._id,
+                })
+              )
+            }
+          })
           .catch(() => {})
       } else if (/^[1-8]$/.test(e.key)) {
         jumpToSection(Number(e.key) - 1)
@@ -1291,9 +1380,15 @@ export default function Edition({
                     className={s.feedback === 1 ? 'active' : ''}
                     onClick={() => {
                       const value = s.feedback === 1 ? 0 : 1
-                      api.setFeedback(s._id, value as 1 | 0).then(() =>
-                        patchStory(s._id, { feedback: value || undefined })
-                      ).catch(() => {})
+                      api.setFeedback(s._id, value as 1 | 0).then(() => {
+                        patchStory(s._id, {
+                          feedback: value || undefined,
+                          ...(value
+                            ? {}
+                            : { feedbackComment: undefined }),
+                        })
+                        setCommentFor(value ? s._id : null)
+                      }).catch(() => {})
                     }}
                   >
                     <ThumbIcon />
@@ -1304,14 +1399,33 @@ export default function Edition({
                     className={s.feedback === -1 ? 'active' : ''}
                     onClick={() => {
                       const value = s.feedback === -1 ? 0 : -1
-                      api.setFeedback(s._id, value as -1 | 0).then(() =>
-                        patchStory(s._id, { feedback: value || undefined })
-                      ).catch(() => {})
+                      api.setFeedback(s._id, value as -1 | 0).then(() => {
+                        patchStory(s._id, {
+                          feedback: value || undefined,
+                          ...(value
+                            ? {}
+                            : { feedbackComment: undefined }),
+                        })
+                        setCommentFor(value ? s._id : null)
+                      }).catch(() => {})
                     }}
                   >
                     <ThumbIcon down />
                   </button>
                 </span>
+                {commentFor === s._id && s.feedback ? (
+                  <FeedbackComment
+                    story={s}
+                    onChange={(patch) => patchStory(s._id, patch)}
+                    onDone={() => setCommentFor(null)}
+                  />
+                ) : s.feedbackComment ? (
+                  <span className="edition-feedback-note">
+                    {' '}
+                    {s.feedback === 1 ? 'More: ' : 'Less: '}
+                    {s.feedbackComment}
+                  </span>
+                ) : null}
               </li>
             ))}
           </ul>
@@ -1891,6 +2005,35 @@ export function EditionFeeds() {
               {settings.feedbackSummary.disliked
                 .map((e) => `${e.label} (${e.kind})`)
                 .join(' · ')}
+            </p>
+          ) : null}
+          {settings.feedbackSummary.recentComments?.length ? (
+            <>
+              <p className="edition-why">
+                Recent thumb comments guide the next edition&apos;s
+                ranking:
+              </p>
+              <ul className="edition-also">
+                {settings.feedbackSummary.recentComments.map((c, i) => (
+                  <li key={i}>
+                    {c.value === 1 ? 'More like this' : 'Less like this'}
+                    {': '}
+                    {c.comment}
+                    <span className="edition-byline"> — {c.title}</span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : null}
+          {settings.window?.nextWindowStart ? (
+            <p className="edition-why">
+              Each edition covers items published since the previous
+              standard edition was generated (Monday since Friday
+              morning). Next window opens{' '}
+              {new Date(
+                settings.window.nextWindowStart
+              ).toLocaleString()}
+              .
             </p>
           ) : null}
           <button className="edition-button"

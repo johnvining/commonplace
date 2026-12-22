@@ -18,6 +18,7 @@ import {
   computeAffinityFromEvents,
   dedupeItems,
   editionDateKey,
+  editionGenerationInstant,
   editionTimeKey,
   fallbackDisagreement,
   fallbackNovelty,
@@ -28,6 +29,7 @@ import {
   isIntakeFeed,
   isPublishDay,
   isSunday,
+  itemWindowVerdict,
   layoutEdition,
   matchCorrectionTarget,
   matchPriorCoverage,
@@ -37,6 +39,9 @@ import {
   parseFeedXml,
   parseGeocode,
   parseOpenMeteoDaily,
+  previousStandardEdition,
+  recentFeedbackComments,
+  resolveEditionWindow,
   resolvePublishSchedule,
   resolveTimeZone,
   saveArticleBodyForItem,
@@ -54,6 +59,7 @@ import {
   type Affinity,
   type AffinityEvent,
   type AiAssessment,
+  type EditionWindow,
   type Story,
   type StoryItem,
 } from './edition.pure.js'
@@ -532,15 +538,46 @@ export async function fetchWeather(
   }
 }
 
-/** Build (or return) the frozen edition for a date from every item
- *  not yet placed in an edition. Placements are written once; an
- *  existing edition is never re-laid-out. */
-export async function buildEdition(dateKey: string) {
+/** Build (or return) the frozen edition for a date from the
+ *  unplaced items published in its window: since the previous
+ *  standard edition was generated (normally 24 hours; Monday
+ *  since Friday morning; likewise across holidays). Placements
+ *  are written once; an existing edition is never re-laid-out. */
+export async function buildEdition(
+  dateKey: string,
+  opts: { window?: EditionWindow } = {}
+) {
   const existing = await Edition.findOne({ date: dateKey }).lean()
   if (existing) return existing
 
   const settings = await getSettings()
   const sectionOrder = normalizeSectionOrder(settings.sectionOrder)
+  const now = new Date()
+  // Window anchor: previous publish-day edition's generation.
+  // The Sunday long read has no edition doc and a manual
+  // weekend/holiday edition does not anchor, so Monday reaches
+  // back to Friday. Regenerate passes the original window.
+  let window = opts.window
+  if (!window) {
+    const earlier = await Edition.find({ date: { $lt: dateKey } })
+      .select('date windowEnd')
+      .lean()
+    const previous = previousStandardEdition(
+      earlier,
+      dateKey,
+      resolvePublishSchedule(settings)
+    )
+    window = resolveEditionWindow(
+      previous
+        ? editionGenerationInstant(
+            previous,
+            settings.fetchTime,
+            editionTimeZone(settings)
+          )
+        : null,
+      now
+    )
+  }
   const pending = await EditionItem.find({
     editionDate: { $exists: false },
   }).lean()
@@ -548,18 +585,50 @@ export async function buildEdition(dateKey: string) {
   const feedById = new Map(feeds.map((f) => [String(f._id), f]))
 
   // Disabled sources wait: their pending items are not placed
-  // until re-enabled (intake included).
+  // until re-enabled (intake included). Ephemeral items older
+  // than the window expire (placement 'outside-window', never
+  // placed; a feed later marked must-read resurrects them).
+  // Future-dated items wait. Must-read items are always in.
+  const expiredIds: string[] = []
+  let futureCount = 0
   const storyItems = pending
     .map((item) => {
       const feed = feedById.get(String(item.feed))
-      return feed && feed.enabled !== false
-        ? toStoryItem(item as EditionItemDoc, feed as EditionFeedDoc)
-        : null
+      if (!feed || feed.enabled === false) return null
+      const storyItem = toStoryItem(
+        item as EditionItemDoc,
+        feed as EditionFeedDoc
+      )
+      const verdict = itemWindowVerdict(
+        { ...item, mustRead: storyItem.mustRead },
+        window
+      )
+      if (verdict === 'too-old') {
+        if (item.placement !== 'outside-window') {
+          expiredIds.push(String(item._id))
+        }
+        return null
+      }
+      if (verdict === 'future') {
+        futureCount++
+        return null
+      }
+      return storyItem
     })
     .filter((x): x is StoryItem => x !== null)
+  if (expiredIds.length) {
+    await EditionItem.updateMany(
+      { _id: { $in: expiredIds } },
+      { placement: 'outside-window' }
+    )
+  }
+  console.log(
+    `[edition] window ${window.start.toISOString()} .. ` +
+      `${window.end.toISOString()}: ${storyItems.length} in, ` +
+      `${expiredIds.length} expired, ${futureCount} future-dated`
+  )
   const pendingById = new Map(pending.map((i) => [String(i._id), i]))
 
-  const now = new Date()
   const affinity = await computeAffinity(now)
 
   // Carryover: unhandled must-read stories from earlier editions.
@@ -690,7 +759,18 @@ export async function buildEdition(dateKey: string) {
   console.log(
     `[edition] ${deterministic.length} clusters, AI pool ${aiCandidates.length}`
   )
-  const ai = await analyzeClusters(aiCandidates, undefined, { priorCoverage })
+  // Recent thumb comments ride into the AI prompt as reader
+  // preference guidance for importance scoring (capped).
+  const commented = await EditionItem.find({
+    feedbackComment: { $exists: true, $ne: '' },
+  })
+    .select('feedback feedbackComment feedbackAt title')
+    .lean()
+  const preferenceComments = recentFeedbackComments(commented, 20)
+  const ai = await analyzeClusters(aiCandidates, undefined, {
+    priorCoverage,
+    preferenceComments,
+  })
   const clusters = applyAiGroups(deterministic, ai.groups)
   const freshStories: Story[] = clusters.map((cluster) => {
     const { item, alsoCovered, mustRead, memberIds, members } = cluster
@@ -902,6 +982,8 @@ export async function buildEdition(dateKey: string) {
     date: dateKey,
     number,
     fetchedAt: now,
+    windowStart: window.start,
+    windowEnd: window.end,
     feedCount: feeds.filter((f) => f.enabled).length,
     storyCount: layout.total,
     stillToReadIds: layout.stillToRead.map((s) => s.id),
@@ -914,15 +996,20 @@ export async function buildEdition(dateKey: string) {
 /** Fetch every enabled feed, then publish. Feed failures land on
  *  the edition; they never block the paper.
  *
- *  No date window anywhere: ingest takes every feed item not
- *  already known, and the build places every unplaced item, so
- *  ephemeral stories from skipped weekend/holiday days (and
- *  unhandled must-read carryover) accumulate into the next
- *  published edition on their own. Caveat: an item that rolls
- *  off its feed before the next publish day is never seen —
- *  feeds are only fetched on publish days (or manual fetch), so
- *  short-retention feeds can lose skipped-day items. */
-export async function runDailyFetch(dateKey?: string) {
+ *  Ingest takes every feed item not already known (conditional
+ *  fetch unchanged); the build then places only items published
+ *  in the edition's window — since the previous standard
+ *  edition was generated, so Monday covers the weekend and a
+ *  post-holiday edition covers the gap. Older ephemeral items
+ *  expire unplaced; unhandled must-read carryover is exempt.
+ *  Caveat: an item that rolls off its feed before the next
+ *  publish day is never seen — feeds are only fetched on
+ *  publish days (or manual fetch), so short-retention feeds
+ *  can lose skipped-day items. */
+export async function runDailyFetch(
+  dateKey?: string,
+  opts: { window?: EditionWindow } = {}
+) {
   if (!dateKey) {
     const settings = await getSettings()
     dateKey = editionDateKey(new Date(), editionTimeZone(settings))
@@ -945,7 +1032,7 @@ export async function runDailyFetch(dateKey?: string) {
       )
     }
   }
-  const edition = await buildEdition(dateKey)
+  const edition = await buildEdition(dateKey, opts)
   if (failures.length) {
     await Edition.updateOne({ date: dateKey }, { failures })
   }
@@ -958,10 +1045,11 @@ let scheduleTimer: NodeJS.Timeout | null = null
  *  (weekdays non-holiday by default), fetch when local time
  *  reaches settings.fetchTime and today has no edition yet. Also
  *  catches up after a restart later in the day. Non-publish days
- *  never fetch or publish; their items accumulate into the next
- *  edition (see runDailyFetch). A missed publish day (server
- *  down) is not backfilled — the next publish day's edition
- *  carries everything pending. Manual fetch-now ignores all of
+ *  never fetch or publish; the next edition's window reaches
+ *  back across them (see runDailyFetch). A missed publish day
+ *  (server down) is not backfilled — the next edition's window
+ *  anchors on the last standard edition. Manual fetch-now
+ *  ignores all of
  *  this and works any day. */
 export function scheduleEdition() {
   if (scheduleTimer) return
@@ -1166,6 +1254,18 @@ export async function regenerateEdition(
   dateKey: string,
   opts: { fetchFeeds?: boolean } = {}
 ) {
+  // Keep the original publish window, so a same-day regenerate
+  // neither widens the paper nor moves tomorrow's anchor.
+  const original = await Edition.findOne({ date: dateKey })
+    .select('windowStart windowEnd')
+    .lean()
+  const window =
+    original?.windowStart && original?.windowEnd
+      ? {
+          start: new Date(original.windowStart),
+          end: new Date(original.windowEnd),
+        }
+      : undefined
   await EditionItem.updateMany(
     { editionDate: dateKey },
     {
@@ -1196,10 +1296,10 @@ export async function regenerateEdition(
   )
   await Edition.deleteOne({ date: dateKey })
   if (opts.fetchFeeds === false) {
-    const edition = await buildEdition(dateKey)
+    const edition = await buildEdition(dateKey, { window })
     return { edition, failures: [] }
   }
-  return runDailyFetch(dateKey)
+  return runDailyFetch(dateKey, { window })
 }
 
 // --- Sunday long read ---------------------------------------------------

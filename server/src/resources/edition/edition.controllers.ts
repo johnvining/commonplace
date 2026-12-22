@@ -13,10 +13,12 @@ import {
   buildOpml,
   canonicalUrl,
   cleanAuthorName,
+  cleanFeedbackComment,
   cleanDek,
   cleanHeadline,
   dekFrom,
   editionDateKey,
+  editionGenerationInstant,
   federalHolidayOn,
   followExpiry,
   isHandled,
@@ -29,6 +31,8 @@ import {
   resolvePublishSchedule,
   isValidTimeZone,
   parseOpml,
+  previousStandardEdition,
+  recentFeedbackComments,
   sourceHealth,
   validLatLon,
   validateIntakePayload,
@@ -69,7 +73,7 @@ import {
 //   POST   /story/:id/read|read-now|dismiss|email|read-later|highlight
 //          (read-now = Read Later save + readerPath to open at once)
 //   DELETE /story/:id/read-later, /story/:id/highlight/:highlightId
-//   POST   /story/:id/feedback    thumbs up/down/clear {value:1|-1|0}
+//   POST   /story/:id/feedback    thumbs {value:1|-1|0, comment?}
 //   POST   /story/:id/section     reassign (learns the lean)
 //   POST   /feedback/reset        clear all thumbs feedback
 //   GET/POST/PUT/DELETE /feeds[/:id], POST /feeds/opml, GET /feeds.opml
@@ -367,29 +371,55 @@ export const reqDeleteHighlight = async (req: Request) => {
   )
 }
 
-// Thumbs up/down. Stored on the story with a timestamp; affinity
-// (feed/author/section/topic, cluster members half) is computed
-// from it at the next build with 90-day decay. It never reorders
-// today's frozen edition and never hides a must-read story.
+// Thumbs up/down, with an optional small comment on why. Stored
+// on the story with a timestamp; affinity (feed/author/section/
+// topic, cluster members half) is computed from it at the next
+// build with 90-day decay, and recent comments guide the AI
+// importance scoring. It never reorders today's frozen edition
+// and never hides a must-read story. Clearing the thumb clears
+// the comment; a comment-only post keeps the thumb's timestamp.
 export const reqFeedback = async (req: Request) => {
   const item = await getItemOr404(req.params.id)
   const value = Number(req.body?.value)
   if (![1, -1, 0].includes(value)) {
     throw httpError(400, 'value must be 1, -1, or 0')
   }
+  const hasComment = req.body != null && 'comment' in req.body
+  const comment = hasComment
+    ? cleanFeedbackComment(req.body.comment)
+    : undefined
+  if (value === 0) {
+    await EditionItem.updateOne(
+      { _id: item._id },
+      { $unset: { feedback: 1, feedbackAt: 1, feedbackComment: 1 } }
+    )
+    return { feedback: undefined, feedbackComment: undefined }
+  }
+  const sameThumb = item.feedback === value && item.feedbackAt
   await EditionItem.updateOne(
     { _id: item._id },
-    value === 0
-      ? { $unset: { feedback: 1, feedbackAt: 1 } }
-      : { feedback: value, feedbackAt: new Date() }
+    {
+      feedback: value,
+      feedbackAt: sameThumb ? item.feedbackAt : new Date(),
+      ...(hasComment
+        ? comment
+          ? { feedbackComment: comment }
+          : { $unset: { feedbackComment: 1 } }
+        : {}),
+    }
   )
-  return { feedback: value || undefined }
+  return {
+    feedback: value,
+    feedbackComment: hasComment
+      ? (comment ?? undefined)
+      : item.feedbackComment,
+  }
 }
 
 export const reqResetFeedback = async () => {
   const result = await EditionItem.updateMany(
     { feedback: { $exists: true } },
-    { $unset: { feedback: 1, feedbackAt: 1 } }
+    { $unset: { feedback: 1, feedbackAt: 1, feedbackComment: 1 } }
   )
   return { cleared: result.modifiedCount }
 }
@@ -411,9 +441,20 @@ async function feedbackSummary() {
   const entries = Object.entries(sums)
     .map(([key, value]) => ({ ...label(key), value: Math.round(value * 100) / 100 }))
     .filter((e) => Math.abs(e.value) >= 0.05)
+  const commented = await EditionItem.find({
+    feedbackComment: { $exists: true, $ne: '' },
+  })
+    .select('feedback feedbackComment feedbackAt title')
+    .lean()
   return {
     liked: entries.filter((e) => e.value > 0).sort((a, b) => b.value - a.value).slice(0, 8),
     disliked: entries.filter((e) => e.value < 0).sort((a, b) => a.value - b.value).slice(0, 8),
+    recentComments: recentFeedbackComments(commented, 20).map((c) => ({
+      value: c.value,
+      comment: c.comment,
+      title: cleanHeadline(c.title),
+      feedbackAt: c.feedbackAt.toISOString(),
+    })),
   }
 }
 
@@ -666,7 +707,33 @@ export const reqGetSettings = async () => {
   const vitriolWeight =
     settings.vitriolWeight ?? settings.weights?.vitriol ?? 1
   const schedule = resolvePublishSchedule(settings)
+  // Next edition's window opens at the last standard edition's
+  // generation (Monday: Friday morning). Null before the first.
+  const today = editionDateKey(new Date(), editionTimeZone(settings))
+  const editions = await Edition.find({ date: { $lte: today } })
+    .select('date windowStart windowEnd')
+    .lean()
+  const lastStandard = previousStandardEdition(
+    editions,
+    nextPublishDay(today, schedule, { inclusive: true }) ?? today,
+    schedule
+  )
+  const lastEdition = editions.sort((a, b) =>
+    a.date < b.date ? 1 : -1
+  )[0]
   return {
+    window: {
+      lastEditionDate: lastEdition?.date ?? null,
+      lastWindowStart: lastEdition?.windowStart ?? null,
+      lastWindowEnd: lastEdition?.windowEnd ?? null,
+      nextWindowStart: lastStandard
+        ? editionGenerationInstant(
+            lastStandard,
+            settings.fetchTime,
+            editionTimeZone(settings)
+          ).toISOString()
+        : null,
+    },
     fetchTime: settings.fetchTime,
     timeZone: editionTimeZone(settings),
     publishDays: schedule.publishDays,

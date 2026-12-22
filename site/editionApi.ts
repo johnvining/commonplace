@@ -51,6 +51,7 @@ export interface EditionStory {
     breakdown: Record<string, number>
   }
   feedback?: number
+  feedbackComment?: string
   score?: number
   breakdown?: Record<string, number>
   reasons: string[]
@@ -84,6 +85,8 @@ export interface EditionPayload {
     storyCount: number
     failures: Array<{ feedTitle: string; error: string }>
     grouping?: string
+    windowStart?: string
+    windowEnd?: string
     weather?: { label: string } | null
     thinDay?: boolean
   } | null
@@ -222,6 +225,20 @@ export interface EditionSettings {
   feedbackSummary: {
     liked: Array<{ kind: string; label: string; value: number }>
     disliked: Array<{ kind: string; label: string; value: number }>
+    recentComments?: Array<{
+      value: number
+      comment: string
+      title: string
+      feedbackAt: string
+    }>
+  }
+  /** Publish window: next edition covers items published after
+   *  nextWindowStart (last standard edition's generation). */
+  window?: {
+    lastEditionDate: string | null
+    lastWindowStart: string | null
+    lastWindowEnd: string | null
+    nextWindowStart: string | null
   }
 }
 
@@ -275,10 +292,18 @@ export const deleteHighlight = (id: string, highlightId: string) =>
   )
 export const reassignSection = (id: string, section: string) =>
   data(axios.post(url_api + `story/${id}/section`, { section }))
-// Thumbs up/down; 0 clears. Applies from the next edition.
-export const setFeedback = (id: string, value: 1 | -1 | 0) =>
-  data<{ feedback?: number }>(
-    axios.post(url_api + `story/${id}/feedback`, { value })
+// Thumbs up/down with optional why-comment; 0 clears both.
+// Applies from the next edition.
+export const setFeedback = (
+  id: string,
+  value: 1 | -1 | 0,
+  comment?: string
+) =>
+  data<{ feedback?: number; feedbackComment?: string }>(
+    axios.post(url_api + `story/${id}/feedback`, {
+      value,
+      ...(comment !== undefined ? { comment } : {}),
+    })
   )
 export const resetFeedback = () =>
   data<{ cleared: number }>(axios.post(url_api + 'feedback/reset', {}))

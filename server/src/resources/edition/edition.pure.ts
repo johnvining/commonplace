@@ -1781,6 +1781,183 @@ export function nextPublishDay(
   return null
 }
 
+// --- publish window (John, 2026-12-21) ----------------------------
+// Each standard edition includes only items published since the
+// previous standard edition was generated: normally the last
+// 24 hours, Monday since Friday morning, and likewise across a
+// holiday gap. The Sunday long read is not a standard edition
+// and never anchors the window (it has no Edition doc; a manual
+// weekend/holiday edition is not an anchor either — only
+// publish-day editions count). Must-read is the exception: an
+// unhandled must-read story carries until handled, window or not.
+
+export interface EditionWindow {
+  /** Exclusive: published after this instant. */
+  start: Date
+  /** Inclusive: published at or before this instant (generation). */
+  end: Date
+}
+
+const validDate = (d: unknown): Date | null => {
+  const date = d instanceof Date ? d : d ? new Date(d as string) : null
+  return date && !Number.isNaN(date.getTime()) ? date : null
+}
+
+/** Window for an edition generated at `now`, anchored on the
+ *  previous standard edition's generation instant. No previous
+ *  edition (first paper): the last 24 hours. */
+export function resolveEditionWindow(
+  previousGeneratedAt: Date | string | null | undefined,
+  now: Date
+): EditionWindow {
+  const previous = validDate(previousGeneratedAt)
+  const start =
+    previous && previous.getTime() < now.getTime()
+      ? previous
+      : new Date(now.getTime() - 86_400_000)
+  return { start, end: now }
+}
+
+/** The edition that anchors the next window: the most recent
+ *  publish-day edition before `dateKey`. Weekend/holiday manual
+ *  editions and the Sunday long read never anchor, so Monday
+ *  reaches back to Friday morning across the weekend. */
+export function previousStandardEdition<
+  T extends { date: string },
+>(
+  editions: T[],
+  dateKey: string,
+  schedule?: Partial<PublishSchedule> | null
+): T | null {
+  const resolved = resolvePublishSchedule(schedule ?? undefined)
+  return (
+    editions
+      .filter((e) => e.date < dateKey && isPublishDay(e.date, resolved))
+      .sort((a, b) => (a.date < b.date ? 1 : -1))[0] ?? null
+  )
+}
+
+/** Instant of a wall-clock HH:MM on a date key in a time zone. */
+export function zonedInstant(
+  dateKey: string,
+  timeKey: string,
+  timeZone = 'UTC'
+): Date {
+  const [y, m, d] = dateKey.split('-').map(Number)
+  const [hh, mm] = timeKey.split(':').map(Number)
+  const guess = Date.UTC(y, m - 1, d, hh || 0, mm || 0)
+  // Offset of the zone at the guessed instant, from its parts.
+  const p = zonedParts(new Date(guess), timeZone, {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  })
+  const asUtc = Date.UTC(
+    Number(p.year),
+    Number(p.month) - 1,
+    Number(p.day),
+    Number(p.hour),
+    Number(p.minute),
+    Number(p.second)
+  )
+  return new Date(guess - (asUtc - guess))
+}
+
+/** When an edition was generated, for anchoring the next window:
+ *  its stored window end; legacy editions (built before windows
+ *  were stored, possibly regenerated later in the day) anchor on
+ *  the scheduled generation time that morning instead. */
+export function editionGenerationInstant(
+  edition: { date: string; windowEnd?: Date | string | null },
+  fetchTime: string,
+  timeZone = 'UTC'
+): Date {
+  return (
+    validDate(edition.windowEnd) ??
+    zonedInstant(edition.date, fetchTime || '05:30', timeZone)
+  )
+}
+
+export type WindowVerdict = 'in' | 'too-old' | 'future'
+
+/** Whether a pending item belongs in this edition's window.
+ *  Must-read always belongs (carry until handled). Items with
+ *  no published date are judged by when they were fetched;
+ *  no date at all is let in rather than silently dropped.
+ *  Future-dated items wait for the next edition. */
+export function itemWindowVerdict(
+  item: {
+    publishedAt?: Date | string | null
+    fetchedAt?: Date | string | null
+    mustRead?: boolean
+  },
+  window: EditionWindow
+): WindowVerdict {
+  if (item.mustRead) return 'in'
+  const at = validDate(item.publishedAt) ?? validDate(item.fetchedAt)
+  if (!at) return 'in'
+  if (at.getTime() <= window.start.getTime()) return 'too-old'
+  if (at.getTime() > window.end.getTime()) return 'future'
+  return 'in'
+}
+
+// --- thumbs comments (John, 2026-12-21) ---------------------------
+// After a thumb, an optional small comment on why. Stored with
+// the feedback; recent comments ride into the AI ranking prompt
+// as preference guidance (capped), and settings lists them.
+
+export const FEEDBACK_COMMENT_MAX = 280
+
+/** Trim and cap a thumb comment; empty/non-string = no comment. */
+export function cleanFeedbackComment(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const text = raw.trim().replace(/\s+/g, ' ')
+  if (!text) return null
+  return text.slice(0, FEEDBACK_COMMENT_MAX)
+}
+
+export interface FeedbackComment {
+  value: 1 | -1
+  comment: string
+  title: string
+  feedbackAt: Date
+}
+
+/** Most recent thumb comments, newest first, capped for the AI
+ *  prompt and the settings list. */
+export function recentFeedbackComments(
+  items: Array<{
+    feedback?: number | null
+    feedbackComment?: string | null
+    feedbackAt?: Date | string | null
+    title?: string | null
+  }>,
+  cap = 20
+): FeedbackComment[] {
+  return items
+    .flatMap((item) => {
+      const comment = cleanFeedbackComment(item.feedbackComment)
+      const at = validDate(item.feedbackAt)
+      if (!comment || !at || (item.feedback !== 1 && item.feedback !== -1)) {
+        return []
+      }
+      return [
+        {
+          value: item.feedback as 1 | -1,
+          comment,
+          title: item.title ?? '',
+          feedbackAt: at,
+        },
+      ]
+    })
+    .sort((a, b) => b.feedbackAt.getTime() - a.feedbackAt.getTime())
+    .slice(0, cap)
+}
+
 // --- intake (scheduled-job candidates) -------------------------------
 // POST /api/edition/intake: one item or {items:[...]}. Items are
 // candidates exactly like feed items — same dedupe (canonical

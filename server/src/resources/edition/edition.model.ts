@@ -131,6 +131,9 @@ export interface EditionItemDoc {
    *  affinity from the next edition, never reorders today. */
   feedback?: number
   feedbackAt?: Date
+  /** Optional small comment on why, given after the thumb.
+   *  Recent comments guide future AI ranking; cleared with it. */
+  feedbackComment?: string
   /** Snapshot of what feedback on this story teaches (lead
    *  feed/author/section/topic full, cluster members half). */
   feedbackTargets: Array<{ key: string; weight: number }>
@@ -194,6 +197,7 @@ const itemSchema = new Schema<EditionItemDoc>(
     highlightCount: { type: Number, default: 0 },
     feedback: { type: Number, enum: [1, -1] },
     feedbackAt: Date,
+    feedbackComment: { type: String, maxlength: 280 },
     feedbackTargets: [
       { _id: false, key: String, weight: Number },
     ],
@@ -212,6 +216,12 @@ export interface EditionDoc {
   date: string
   number: number
   fetchedAt: Date
+  /** Publish window: items published in (windowStart, windowEnd]
+   *  belong to this edition. windowEnd is generation time and
+   *  anchors the next standard edition's window. Absent on
+   *  editions built before windows were stored. */
+  windowStart?: Date
+  windowEnd?: Date
   feedCount: number
   /** Ephemeral stories kept by the per-section cap (front +
    *  sections); still-to-read and also-in-feeds excluded. */
@@ -245,6 +255,8 @@ const editionSchema = new Schema<EditionDoc>(
     date: { type: String, required: true, unique: true },
     number: { type: Number, required: true },
     fetchedAt: { type: Date, default: Date.now },
+    windowStart: Date,
+    windowEnd: Date,
     feedCount: { type: Number, default: 0 },
     storyCount: { type: Number, default: 0 },
     stillToReadIds: [{ type: Schema.Types.ObjectId, ref: 'editionItem' }],

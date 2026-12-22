@@ -621,6 +621,41 @@
 .edition-feedback button.active svg { fill: currentColor; }
 .edition-feedback button:disabled { opacity: var(--opacity-disabled); cursor: default; }
 
+/* Optional why-comment after a thumb: small, inline, never
+   blocks. Enter saves, Escape skips. */
+.edition-feedback-comment {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  margin-top: var(--space-xs);
+}
+.edition-feedback-comment input {
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--ink);
+  background: var(--background);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-input);
+  padding: var(--space-xs) var(--space-sm);
+  flex: 1;
+  min-width: 0;
+}
+.edition-feedback-comment input:focus {
+  background: var(--surface);
+  border-color: var(--accent);
+  outline: none;
+}
+.edition-feedback-comment span {
+  font-size: var(--text-sm);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.edition-feedback-note {
+  font-size: var(--text-sm);
+  color: var(--muted);
+  margin-top: var(--space-xs);
+}
+
 /* Touch: targets >=44px at touch widths (44px is the guideline
    value, untokenized; structural literal per John's 2026-12-21
    no-new-tokens ruling); hover actions are already visible

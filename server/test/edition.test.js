@@ -8,6 +8,7 @@ import {
   buildOpml,
   canonicalUrl,
   cleanAuthorName,
+  cleanFeedbackComment,
   cleanDek,
   cleanHeadline,
   companionEvidence,
@@ -17,6 +18,7 @@ import {
   dedupeItems,
   dekFrom,
   editionDateKey,
+  editionGenerationInstant,
   editionTimeKey,
   resolveTimeZone,
   editionProgress,
@@ -29,11 +31,16 @@ import {
   feedbackTargets,
   isHandled,
   isPublishDay,
+  itemWindowVerdict,
   layoutEdition,
   mergeAiAssessments,
   nextPublishDay,
   parseFeedXml,
   parseOpml,
+  previousStandardEdition,
+  recentFeedbackComments,
+  resolveEditionWindow,
+  zonedInstant,
   resolvePublishSchedule,
   sameStoryEvidence,
   scoreStory,
@@ -964,6 +971,103 @@ describe('publish days: weekdays, non-holiday', () => {
       '2026-12-26'
     )
     expect(nextPublishDay('2026-12-21', { publishDays: [] })).toBeNull()
+  })
+})
+
+
+describe('publish window (since previous standard edition)', () => {
+  const editions = [
+    { date: '2026-12-18', windowEnd: new Date('2026-12-18T11:30:00Z') }, // Fri
+    { date: '2026-12-19' }, // Sat manual, never anchors
+    { date: '2026-12-20' }, // Sun manual / long read, never anchors
+  ]
+  it('Monday anchors on Friday morning, not the weekend', () => {
+    const prev = previousStandardEdition(editions, '2026-12-21')
+    expect(prev.date).toBe('2026-12-18')
+    const window = resolveEditionWindow(
+      editionGenerationInstant(prev, '05:30', 'America/Chicago'),
+      new Date('2026-12-21T11:30:00Z') // Mon 05:30 CT
+    )
+    expect(window.start.toISOString()).toBe('2026-12-18T11:30:00.000Z')
+    // Weekend item is in; Friday pre-generation item is too old.
+    expect(itemWindowVerdict(
+      { publishedAt: new Date('2026-12-19T18:00:00Z') }, window)).toBe('in')
+    expect(itemWindowVerdict(
+      { publishedAt: new Date('2026-12-18T11:30:00Z') }, window)).toBe('too-old')
+    expect(itemWindowVerdict(
+      { publishedAt: new Date('2026-12-18T11:30:01Z') }, window)).toBe('in')
+  })
+  it('holiday gap: Monday after Christmas Friday anchors Thursday', () => {
+    const prev = previousStandardEdition(
+      [
+        { date: '2026-12-24', windowEnd: new Date('2026-12-24T11:30:00Z') },
+        { date: '2026-12-25' }, // Christmas manual, never anchors
+      ],
+      '2026-12-28'
+    )
+    expect(prev.date).toBe('2026-12-24')
+    const window = resolveEditionWindow(
+      editionGenerationInstant(prev, '05:30', 'America/Chicago'),
+      new Date('2026-12-28T11:30:00Z')
+    )
+    expect(itemWindowVerdict(
+      { publishedAt: new Date('2026-12-25T15:00:00Z') }, window)).toBe('in')
+    expect(itemWindowVerdict(
+      { publishedAt: new Date('2026-12-24T10:00:00Z') }, window)).toBe('too-old')
+  })
+  it('normal weekday is the last 24 hours; first edition too', () => {
+    const now = new Date('2026-12-22T11:30:00Z')
+    const window = resolveEditionWindow(new Date('2026-12-21T11:30:00Z'), now)
+    expect(window.start.toISOString()).toBe('2026-12-21T11:30:00.000Z')
+    expect(resolveEditionWindow(null, now).start.toISOString())
+      .toBe('2026-12-21T11:30:00.000Z')
+  })
+  it('must-read exempt, future waits, undated judged by fetch', () => {
+    const window = resolveEditionWindow(
+      new Date('2026-12-21T11:30:00Z'), new Date('2026-12-22T11:30:00Z'))
+    expect(itemWindowVerdict(
+      { publishedAt: new Date('2026-12-01T00:00:00Z'), mustRead: true },
+      window)).toBe('in')
+    expect(itemWindowVerdict(
+      { publishedAt: new Date('2026-12-23T00:00:00Z') }, window)).toBe('future')
+    expect(itemWindowVerdict(
+      { publishedAt: null, fetchedAt: new Date('2026-12-22T11:00:00Z') },
+      window)).toBe('in')
+    expect(itemWindowVerdict({}, window)).toBe('in')
+  })
+  it('legacy edition anchors on scheduled morning generation', () => {
+    // No stored windowEnd (regenerated late that day): anchor is
+    // 05:30 local, not the evening regenerate.
+    const at = editionGenerationInstant(
+      { date: '2026-12-21' }, '05:30', 'America/Chicago')
+    expect(at.toISOString()).toBe('2026-12-21T11:30:00.000Z')
+    expect(zonedInstant('2026-07-01', '05:30', 'America/Chicago')
+      .toISOString()).toBe('2026-07-01T10:30:00.000Z') // CDT
+  })
+})
+
+describe('thumb comments', () => {
+  it('cleanFeedbackComment trims, caps, empties to null', () => {
+    expect(cleanFeedbackComment('  more  local   history ')).toBe('more local history')
+    expect(cleanFeedbackComment('')).toBeNull()
+    expect(cleanFeedbackComment('   ')).toBeNull()
+    expect(cleanFeedbackComment(undefined)).toBeNull()
+    expect(cleanFeedbackComment('x'.repeat(400))).toHaveLength(280)
+  })
+  it('recentFeedbackComments newest first, capped, thumb required', () => {
+    const items = [
+      { feedback: 1, feedbackComment: 'old', title: 'A',
+        feedbackAt: new Date('2026-12-01T00:00:00Z') },
+      { feedback: -1, feedbackComment: 'new', title: 'B',
+        feedbackAt: new Date('2026-12-20T00:00:00Z') },
+      { feedbackComment: 'no thumb', title: 'C',
+        feedbackAt: new Date('2026-12-21T00:00:00Z') },
+      { feedback: 1, feedbackComment: '  ', title: 'D',
+        feedbackAt: new Date('2026-12-21T00:00:00Z') },
+    ]
+    expect(recentFeedbackComments(items).map((c) => c.comment))
+      .toEqual(['new', 'old'])
+    expect(recentFeedbackComments(items, 1)).toHaveLength(1)
   })
 })
 
