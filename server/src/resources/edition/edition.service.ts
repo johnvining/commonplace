@@ -167,7 +167,7 @@ async function extractItem(item: {
   const feedText = item.content || item.summary
   const feedWords = countWords(markdownToPlainText(feedText).text)
   // A feed that already carries the full text needs no fetch.
-  if (feedWords >= 400) {
+  if (feedWords >= 250) {
     return { markdown: feedText, wordCount: feedWords, summaryOnly: false }
   }
   const extracted = await fetchArticle(item.url)
@@ -175,13 +175,13 @@ async function extractItem(item: {
     return {
       markdown: extracted.markdown,
       wordCount: extracted.wordCount,
-      summaryOnly: extracted.status === 'partial',
+      summaryOnly: extracted.status === 'partial' && extracted.wordCount < 250,
     }
   }
   return {
     markdown: feedText,
     wordCount: feedWords,
-    summaryOnly: true,
+    summaryOnly: feedWords < 250,
   }
 }
 

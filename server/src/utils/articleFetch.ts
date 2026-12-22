@@ -42,6 +42,33 @@ export interface FetchArticleOptions {
   timeoutMs?: number
   maxBytes?: number
   maxRedirects?: number
+  // Host-suffix -> Cookie header, for subscriptions the owner holds.
+  // Defaults to ARTICLE_FETCH_COOKIES_JSON env (deployment config,
+  // never committed). Sent only to matching https hosts.
+  cookies?: Record<string, string>
+}
+
+export function cookieHeaderFor(
+  hostname: string,
+  cookies: Record<string, string>
+): string | undefined {
+  const host = hostname.toLowerCase()
+  for (const [suffix, value] of Object.entries(cookies)) {
+    const sfx = suffix.toLowerCase().replace(/^\./, '')
+    if (host === sfx || host.endsWith('.' + sfx)) return value
+  }
+  return undefined
+}
+
+function envCookies(): Record<string, string> {
+  try {
+    const raw = process.env.ARTICLE_FETCH_COOKIES_JSON
+    if (!raw) return {}
+    const parsed = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' ? parsed : {}
+  } catch {
+    return {}
+  }
 }
 
 const BROWSER_UA =
@@ -1013,6 +1040,7 @@ export async function fetchArticle(
     timeoutMs = 15_000,
     maxBytes = 5 * 1024 * 1024,
     maxRedirects = 5,
+    cookies = envCookies(),
   } = options
   const failed = (error: string): ExtractedArticle => ({
     title: null, byline: null, siteName: null, excerpt: null, markdown: '',
@@ -1031,6 +1059,10 @@ export async function fetchArticle(
           'user-agent': BROWSER_UA,
           accept: 'text/html,application/xhtml+xml,text/plain;q=0.8,*/*;q=0.5',
           'accept-language': 'en-US,en;q=0.9',
+          ...(url.protocol === 'https:' &&
+          cookieHeaderFor(url.hostname, cookies)
+            ? { cookie: cookieHeaderFor(url.hostname, cookies) as string }
+            : {}),
         },
       })
       if (res.status >= 300 && res.status < 400) {

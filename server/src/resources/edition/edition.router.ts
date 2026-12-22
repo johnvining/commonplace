@@ -7,6 +7,8 @@ import {
   reqDismiss,
   reqEditionByDate,
   reqMarkEmailOpened,
+  reqPaywallQueue,
+  reqFillStory,
   reqMarkLooseEnds,
   reqExportOpml,
   reqFetchNow,
@@ -53,7 +55,9 @@ router.route('/feeds/:id')
   .put(asyncWrapper(reqUpdateFeed, 200))
   .delete(asyncWrapper(reqDeleteFeed, 200))
 
+router.route('/paywall-queue').get(asyncWrapper(reqPaywallQueue, 200))
 router.route('/story/:id').get(asyncWrapper(reqStory, 200))
+router.route('/story/:id/fill').post(asyncWrapper(reqFillStory, 200))
 router.route('/story/:id/read').post(asyncWrapper(reqMarkRead, 200))
 router.route('/story/:id/read-now').post(asyncWrapper(reqReadNow, 200))
 router.route('/story/:id/dismiss').post(asyncWrapper(reqDismiss, 200))

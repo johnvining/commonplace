@@ -280,6 +280,47 @@ export const reqStory = async (req: Request) => {
   return serializeStory(item.toObject() as EditionItemDoc, true)
 }
 
+// Paywall queue: displayed summary-only stories from subscription
+// outlets the anonymous server fetch cannot read (401/paywall).
+// The signed-in browser fetch job fills them via /story/:id/fill.
+const PAYWALL_HOSTS = [
+  'wsj.com', 'barrons.com', 'washingtonpost.com', 'marketwatch.com',
+  'madison.com', 'faz.net', 'lemonde.fr', 'zeit.de',
+  'texasmonthly.com',
+]
+export const reqPaywallQueue = async () => {
+  const latest = await Edition.findOne().sort({ date: -1 }).lean()
+  if (!latest) return { items: [] }
+  const items = await EditionItem.find({
+    editionDate: latest.date,
+    summaryOnly: true,
+    placement: { $nin: ['also', 'clustered', 'outside-window'] },
+  }).lean()
+  return {
+    date: latest.date,
+    items: items
+      .filter((i) => PAYWALL_HOSTS.some((h) => (i.url || '').includes(h)))
+      .map((i) => ({
+        _id: String(i._id), url: i.url, title: i.title,
+        outlet: i.outlet, wordCount: i.wordCount,
+      })),
+  }
+}
+
+export const reqFillStory = async (req: Request) => {
+  const item = await getItemOr404(req.params.id)
+  const markdown = String(req.body?.markdown || '').trim()
+  const words = markdown.split(/\s+/).filter(Boolean).length
+  if (words < 200 || words < (item.wordCount || 0) + 100) {
+    throw httpError(400, 'Fill text too short to replace summary')
+  }
+  await EditionItem.updateOne(
+    { _id: item._id },
+    { markdown, wordCount: words, summaryOnly: false }
+  )
+  return { filled: true, wordCount: words, summaryOnly: false }
+}
+
 export const reqMarkRead = async (req: Request) => {
   const item = await getItemOr404(req.params.id)
   if (!item.readAt) {
