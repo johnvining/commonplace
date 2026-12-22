@@ -26,6 +26,7 @@ import {
   federalHolidayOn,
   federalHolidays,
   fallbackVitriol,
+  feedFrequencyBonus,
   calibratedVitriol,
   sectionForStory,
   feedbackTargets,
@@ -44,6 +45,7 @@ import {
   resolvePublishSchedule,
   sameStoryEvidence,
   scoreStory,
+  feedFrequencyBonus,
   selectAiCandidates,
   selectStillToRead,
   titleSimilarity,
@@ -296,6 +298,7 @@ describe('scoreStory', () => {
       'vitriol',
       'novelty',
       'follow',
+      'slowFeed',
     ])
   })
   it('affinity moves score both ways', () => {
@@ -1707,6 +1710,23 @@ describe('section guard: politics is not Technology', () => {
   it('real tech stays Technology', () => {
     expect(sectionForStory('Technology', itm('OpenAI shuts down experimental model after agents wrote poetry'))).toBe('Technology')
     expect(assignSection(itm('Nvidia chip supply eases as data center demand cools'))).toBe('Technology')
+  })
+  it('headline subject beats summary context', () => {
+    expect(sectionForStory('Technology', itm('South Korea Raises Growth, Inflation Forecasts for 2027', 'strong semiconductor exports and artificial intelligence investment'))).toBe('Business')
+    expect(sectionForStory('Technology', itm("Congress moves to curb Trump's power on China chip exports"))).toBe('Politics')
+    expect(sectionForStory('World', itm('Best Car Insurance Companies of 2026', 'auto insurance value'))).toBe('Business')
+    expect(sectionForStory('World', itm('Frankie Valli, singer with enduring falsetto, dies at 92'))).toBe('Arts and Culture')
+  })
+  it('no-signal longform is Essays, not World', () => {
+    expect(assignSection({ title: 'Tracing Shadows', summary: 'a short dek', wordCount: 2400 })).toBe('Essays')
+    expect(assignSection({ title: 'Tracing Shadows', summary: 'a short dek', wordCount: 200 })).toBe('World')
+  })
+  it('slow feeds get a capped bonus, wires ~none', () => {
+    expect(feedFrequencyBonus(0.1)).toBeGreaterThan(0.5)
+    expect(feedFrequencyBonus(1)).toBeCloseTo(0.3)
+    expect(feedFrequencyBonus(20)).toBeLessThan(0.03)
+    expect(feedFrequencyBonus(null)).toBe(0)
+    expect(feedFrequencyBonus(0)).toBeLessThanOrEqual(0.6)
   })
   it('strong contrary signal beats empty AI section', () => {
     expect(sectionForStory('Arts and Culture', itm('Trump administration wants to pay parents to stay home', 'childcare subsidies policy'))).toBe('Politics')

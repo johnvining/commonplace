@@ -329,7 +329,8 @@ async function computeAffinity(now: Date): Promise<Affinity> {
 
 function toStoryItem(
   item: EditionItemDoc,
-  feed: EditionFeedDoc
+  feed: EditionFeedDoc,
+  feedItemsPerDay?: number | null
 ): StoryItem {
   return {
     id: String(item._id),
@@ -352,6 +353,7 @@ function toStoryItem(
     sectionHint: item.sectionHint ?? null,
     translate: Boolean(feed.translate),
     language: feed.language ?? item.language ?? null,
+    feedItemsPerDay: feedItemsPerDay ?? null,
   }
 }
 
@@ -584,6 +586,26 @@ export async function buildEdition(
   const pending = await EditionItem.find({
     editionDate: { $exists: false },
   }).lean()
+  // Feed publication frequency from history: items published
+  // in the last 30 days, per day. Slow feeds get a small
+  // ranking bonus so magazines/essays are not buried by wires.
+  const freqRows = await EditionItem.aggregate([
+    {
+      $match: {
+        publishedAt: {
+          $gte: new Date(now.getTime() - 30 * 24 * 3_600_000),
+          $lte: now,
+        },
+      },
+    },
+    { $group: { _id: '$feed', n: { $sum: 1 } } },
+  ])
+  const feedItemsPerDay = new Map<string, number>(
+    freqRows.map((r: { _id: unknown; n: number }) => [
+      String(r._id),
+      r.n / 30,
+    ])
+  )
   const feeds = await EditionFeed.find({}).lean()
   const feedById = new Map(feeds.map((f) => [String(f._id), f]))
 
@@ -600,7 +622,8 @@ export async function buildEdition(
       if (!feed || feed.enabled === false) return null
       const storyItem = toStoryItem(
         item as EditionItemDoc,
-        feed as EditionFeedDoc
+        feed as EditionFeedDoc,
+        feedItemsPerDay.get(String(item.feed)) ?? null
       )
       const verdict = itemWindowVerdict(
         { ...item, mustRead: storyItem.mustRead },

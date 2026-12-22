@@ -49,6 +49,10 @@ export interface StoryItem {
   language?: string | null
   /** Intake sectionHint, already migrated to a fixed section. */
   sectionHint?: string | null
+  /** Feed publication rate, items/day over recent history.
+   *  Slow feeds get a small ranking bonus (see
+   *  feedFrequencyBonus) so magazines are not buried by wires. */
+  feedItemsPerDay?: number | null
 }
 
 export interface Story {
@@ -728,12 +732,12 @@ export function alsoCoveredFor(
 
 const SECTION_KEYWORDS: Record<string, string[]> = {
   Technology: ['software', 'chip', 'chips', 'semiconductor', 'artificial intelligence', 'openai', 'anthropic', 'nvidia', 'computer', 'internet', 'algorithm', 'data center', 'smartphone', 'robot', 'robots', 'climate', 'species', 'physics', 'vaccine', 'telescope', 'genome', 'spacecraft', 'rocket'],
-  Business: ['market', 'markets', 'stocks', 'stock', 'earnings', 'merger', 'bank', 'inflation', 'interest rates', 'home sales', 'bitcoin', 'private equity', 'revenue', 'investors', 'tariff', 'tariffs', 'economy', 'economic'],
+  Business: ['market', 'markets', 'stocks', 'stock', 'earnings', 'merger', 'bank', 'inflation', 'interest rates', 'home sales', 'bitcoin', 'private equity', 'revenue', 'investors', 'tariff', 'tariffs', 'economy', 'economic', 'growth', 'forecasts', 'growth forecast', 'growth forecasts', 'inflation forecast', 'inflation forecasts', 'insurance', 'savings accounts', 'job market', 'unemployment'],
   Politics: ['election', 'senate', 'congress', 'president', 'trump', 'governor', 'legislature', 'campaign', 'vote', 'voters', 'policy', 'court', 'judge', 'supreme court', 'democrat', 'democrats', 'republican', 'republicans', 'federal agent', 'federal', 'charges', 'charged', 'prosecutors', 'grand jury', 'immigration', 'immigrant', 'immigrants', 'visa', 'sue', 'sues', 'lawsuit', 'administration', 'medicaid', 'childcare subsidies', 'epstein'],
   World: ['war', 'iran', 'gaza', 'israel', 'ukraine', 'russia', 'minister', 'border', 'treaty', 'summit', 'ceasefire', 'refugees', 'diplomat', 'prime minister'],
   Local: ['madison', 'wisconsin', 'dane county'],
-  'Arts and Culture': ['film', 'box office', 'book', 'music', 'novel', 'theatre', 'theater', 'museum', 'album', 'poet', 'volleyball', 'ncaa', 'heisman', 'athlete', 'athletes', 'league', 'coach', 'tournament', 'championship', 'touchdown', 'playoffs', 'packers'],
-  Essays: ['essay', 'meditation', 'notes on', 'in praise'],
+  'Arts and Culture': ['film', 'book', 'music', 'novel', 'theatre', 'theater', 'museum', 'album', 'poet', 'poetry', 'singer', 'actor', 'actress', 'artist', 'obituary', 'dies at', 'falsetto', 'jazz', 'volleyball', 'ncaa', 'heisman', 'athlete', 'athletes', 'league', 'coach', 'tournament', 'championship', 'touchdown', 'playoffs', 'packers'],
+  Essays: ['essay', 'meditation', 'notes on', 'in praise', 'history of', 'literature', 'philosophy'],
   // Weird is never keyword-assigned; it is filled by weirdness
   // score in layoutEdition. Empty list keeps the record complete.
   Weird: [],
@@ -746,12 +750,17 @@ export function sectionKeywordScores(item: {
   title: string
   summary?: string
 }): Record<string, number> {
-  const haystack = `${item.title} ${(item.summary ?? '').slice(0, 400)}`.toLowerCase()
+  // Title hits count double: headline is the subject, summary
+  // mentions context (growth forecasts citing chip exports is
+  // Business, not Technology).
+  const title = item.title.toLowerCase()
+  const summary = (item.summary ?? '').slice(0, 400).toLowerCase()
   const out: Record<string, number> = {}
   for (const section of SECTIONS) {
-    out[section] = SECTION_KEYWORDS[section].filter((w) =>
-      new RegExp(`\\b${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(haystack)
-    ).length
+    out[section] = SECTION_KEYWORDS[section].reduce((sum, w) => {
+      const re = new RegExp(`\\b${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`)
+      return sum + (re.test(title) ? 2 : 0) + (re.test(summary) ? 1 : 0)
+    }, 0)
   }
   return out
 }
@@ -830,7 +839,11 @@ export function assignSection(
       bestHits = scores[section]
     }
   }
-  return best ?? 'World'
+  if (best) return best
+  // No topic signal: long piece is reflective/longform
+  // (Essays), not World. World is non-US news, not the dump
+  // for opaque headlines keywords cannot read.
+  return (item.wordCount ?? 0) >= 1500 ? 'Essays' : 'World'
 }
 
 
@@ -848,8 +861,8 @@ export const AI_GROUP_MAX = 8
 // rationale) took 78s and hit the token cap, so every chunk timed
 // out at 45s and retried. 20 keeps a chunk well inside the cap.
 export const AI_CHUNK_SIZE = 20
-export const AI_CANDIDATE_CAP = 240
-export const AI_CANDIDATES_PER_SECTION = 30
+export const AI_CANDIDATE_CAP = 360
+export const AI_CANDIDATES_PER_SECTION = 45
 
 export interface AiGroup {
   ids: string[]
@@ -1253,12 +1266,13 @@ export function sectionForStory(
       if (scores.Politics >= 1 || scores.World >= 1)
         return scores.World > scores.Politics ? 'World' : 'Politics'
     }
-    if (scores[ai] === 0) {
-      const best = SECTIONS.filter(
-        (sec) => sec !== 'Local' && sec !== 'Weird' && sec !== 'Essays'
-      ).sort((a, b) => scores[b] - scores[a])[0]
-      if (best && scores[best] >= 2) return best
-    }
+    const best = SECTIONS.filter(
+      (sec) => sec !== 'Local' && sec !== 'Weird' && sec !== ai
+    ).sort((a, b) => scores[b] - scores[a])[0]
+    if (best && scores[ai] === 0 && scores[best] >= 2) return best
+    // Headline subject beats summary context.
+    if (best && scores[best] >= 3 && scores[best] >= scores[ai] + 2)
+      return best
     return ai
   }
   return assignSection(item)
@@ -1351,6 +1365,15 @@ export interface Affinity {
   [key: string]: number
 }
 
+/** Small bonus for slow-publishing feeds, inversely related
+ *  to items/day, capped at 0.6 points (primary axis is 7):
+ *  ~0.1/day -> 0.55, 1/day -> 0.3, 5/day -> 0.1, wire
+ *  volume -> ~0. Unknown rate gets nothing. */
+export function feedFrequencyBonus(itemsPerDay: number | null | undefined): number {
+  if (itemsPerDay == null || !isFinite(itemsPerDay) || itemsPerDay < 0) return 0
+  return Math.min(0.6, 0.6 / (1 + itemsPerDay))
+}
+
 export function scoreStory(
   story: Omit<Story, 'score' | 'breakdown' | 'reasons'>,
   opts: {
@@ -1405,6 +1428,13 @@ export function scoreStory(
   const source = Math.log2(item.sourceWeight + 1) // 0.58 / 1 / 1.58
   if (item.sourceWeight >= 2) reasons.push('heavy source')
   if (item.sourceWeight <= 0.5) reasons.push('background source')
+
+  const slowFeed = feedFrequencyBonus(item.feedItemsPerDay)
+  if (slowFeed >= 0.25 && item.feedItemsPerDay != null) {
+    reasons.push(
+      `slow feed (~${item.feedItemsPerDay < 1 ? item.feedItemsPerDay.toFixed(1) : Math.round(item.feedItemsPerDay)}/day)`
+    )
+  }
 
   const cluster = Math.min(3, story.clusterSize - 1) * 0.6
   if (story.clusterSize > 1) {
@@ -1470,6 +1500,7 @@ export function scoreStory(
     vitriol: vitriol ? -(vitriol / 100) * 2.5 * w.vitriol : 0,
     novelty: noveltyPenalty,
     follow: followBoost,
+    slowFeed,
   }
   const score = Object.values(breakdown).reduce((a, b) => a + b, 0)
   return { ...story, longTermImportance, interestingness, vitriol, weirdness, followedTopic: followed?.topic ?? story.followedTopic ?? null, score, breakdown, reasons }
