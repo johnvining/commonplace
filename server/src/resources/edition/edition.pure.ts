@@ -485,7 +485,8 @@ const GENERIC = new Set(
     'trump family supreme court senate congress president governor administration ' +
     'department committee justice prime minister democrat republican democrats republicans ' +
     'notable quotable letter transcript quiz last minute sen gov rep ' +
-    'madison wisconsin county capitol doctor ceo board poll health center program')
+    'madison wisconsin county capitol doctor ceo board poll health center program ' +
+    'artificial intelligence')
     .split(' ')
 )
 
@@ -973,16 +974,12 @@ export function applyAiGroups(
       .map((id) => byId.get(id))
       .filter((c): c is Cluster => Boolean(c) && !grouped.has(c!.item.id))
     if (parts.length < 2) continue
-    // Evidence-linked directly to the heaviest part (the anchor),
-    // not transitive closure: a bridge story must not chain
-    // unrelated stories into one group.
-    const anchor = [...parts].sort(
-      (a, b) =>
-        b.members.reduce((sum, m) => sum + m.wordCount * m.sourceWeight, 0) -
-        a.members.reduce((sum, m) => sum + m.wordCount * m.sourceWeight, 0)
-    )[0]
+    // Clique, not transitive closure: a bridge story must not
+    // chain unrelated stories into one group.
+    // Representative titles only: those are what the model saw,
+    // and a folded member must not bridge unrelated stories.
     const linked = (a: Cluster, b: Cluster) =>
-      a.members.some((m) => b.members.some((n) => sameStoryEvidence(m, n)))
+      sameStoryEvidence(a.item, b.item)
     const byWeight = [...parts].sort(
       (a, b) =>
         b.members.reduce((sum, m) => sum + m.wordCount * m.sourceWeight, 0) -
