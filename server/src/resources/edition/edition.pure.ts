@@ -22,7 +22,6 @@ export interface StoryItem {
   id: string
   feedId: string
   feedTitle: string
-  folder: string | null
   sourceWeight: number // 0.5 background, 1 normal, 2 heavy
   /** Feed is must-read: keep until handled, carry across editions.
    *  Distinct from sourceWeight, which only nudges ranking. */
@@ -126,7 +125,7 @@ export const DEFAULT_PER_SECTION_CAP = 10
  * Arts and Culture; Weird is always last and is filled by
  * weirdness score, not by section assignment. This is the
  * primary sort after Still to read and the front page — not a
- * freeform theme list. AI assigns the section (feed folder is a
+ * freeform theme list. AI assigns the section by topic (no feed
  * prior); deterministic keywords are the fallback.
  */
 export const SECTIONS = [
@@ -367,21 +366,16 @@ export interface OpmlFeed {
   title: string
   xmlUrl: string
   htmlUrl: string | null
-  folder: string | null
 }
 
 export function parseOpml(xml: string): OpmlFeed[] {
   const feeds: OpmlFeed[] = []
-  // Walk outlines keeping a folder stack by nesting depth. OPML from
-  // real readers is shallow: folders contain feed outlines.
+  // Feeds have no folder (John, 2026-12-21): OPML nesting is
+  // ignored on import, export is flat.
   const tokenRe = /<outline\b([^>]*?)(\/?)>|<\/outline>/gi
-  const stack: Array<string | null> = []
   let m: RegExpExecArray | null
   while ((m = tokenRe.exec(xml))) {
-    if (m[0].startsWith('</')) {
-      stack.pop()
-      continue
-    }
+    if (m[0].startsWith('</')) continue
     const attrs = m[1]
     const attr = (name: string) =>
       attrs.match(new RegExp(`${name}\\s*=\\s*"([^"]*)"`, 'i'))?.[1] ?? null
@@ -394,11 +388,9 @@ export function parseOpml(xml: string): OpmlFeed[] {
           title: label || canonical,
           xmlUrl: canonical,
           htmlUrl: attr('htmlUrl') ? decodeEntities(attr('htmlUrl') as string) : null,
-          folder: stack.filter(Boolean).at(-1) ?? null,
         })
       }
     }
-    if (!m[2]) stack.push(xmlUrl ? null : label || null)
   }
   return feeds
 }
@@ -411,29 +403,14 @@ const xmlEscape = (s: string) =>
     .replace(/"/g, '&quot;')
 
 export function buildOpml(feeds: OpmlFeed[]): string {
-  const byFolder = new Map<string, OpmlFeed[]>()
-  for (const f of feeds) {
-    const key = f.folder ?? ''
-    byFolder.set(key, [...(byFolder.get(key) ?? []), f])
-  }
-  const line = (f: OpmlFeed, indent: string) =>
-    `${indent}<outline text="${xmlEscape(f.title)}" title="${xmlEscape(f.title)}" type="rss" xmlUrl="${xmlEscape(f.xmlUrl)}"${f.htmlUrl ? ` htmlUrl="${xmlEscape(f.htmlUrl)}"` : ''}/>`
-  const body: string[] = []
-  for (const [folder, list] of byFolder) {
-    if (!folder) {
-      body.push(...list.map((f) => line(f, '    ')))
-    } else {
-      body.push(`    <outline text="${xmlEscape(folder)}" title="${xmlEscape(folder)}">`)
-      body.push(...list.map((f) => line(f, '      ')))
-      body.push('    </outline>')
-    }
-  }
+  const line = (f: OpmlFeed) =>
+    `    <outline text="${xmlEscape(f.title)}" title="${xmlEscape(f.title)}" type="rss" xmlUrl="${xmlEscape(f.xmlUrl)}"${f.htmlUrl ? ` htmlUrl="${xmlEscape(f.htmlUrl)}"` : ''}/>`
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<opml version="2.0">',
     '  <head><title>edition feeds</title></head>',
     '  <body>',
-    ...body,
+    ...feeds.map(line),
     '  </body>',
     '</opml>',
     '',
@@ -486,7 +463,7 @@ const GENERIC = new Set(
     'department committee justice prime minister democrat republican democrats republicans ' +
     'notable quotable letter transcript quiz last minute sen gov rep ' +
     'madison wisconsin county capitol doctor ceo board poll health center program ' +
-    'artificial intelligence they them their these those than more ever see already instead ' +
+    'artificial intelligence donald they them their these those than more ever see already instead ' +
     'had has have been were will would there here when where which while about into over under again')
     .split(' ')
 )
@@ -510,6 +487,9 @@ function contentTokens(text: string): Set<string> {
   return out
 }
 
+const ENTITY_STOP = new Set(
+  'can you your have more time what when where who how why all one two new first last see watch inside after before feel made get got'.split(' ')
+)
 const TITLE_STARTERS = new Set(
   'the a an how what why when where who opinion live breaking watch listen read inside after before as in on at to for with'.split(' ')
 )
@@ -537,7 +517,7 @@ function entityTokens(title: string): Set<string> {
     if (titleCase) return
     if (!/^[A-Z][a-z]/.test(word)) return
     if (i === 0 && TITLE_STARTERS.has(lower)) return
-    if (STOP.has(lower) || GENERIC.has(lower)) return
+    if (STOP.has(lower) || GENERIC.has(lower) || ENTITY_STOP.has(lower)) return
     out.add(stem(lower))
   })
   return out
@@ -600,8 +580,8 @@ export function companionEvidence(
   const outletA = a.outlet ?? a.feedTitle
   const outletB = b.outlet ?? b.feedTitle
   if (!outletA || outletA !== outletB) return false
-  const textA = `${a.title} ${a.summary ?? a.dek ?? ''}`
-  const textB = `${b.title} ${b.summary ?? b.dek ?? ''}`
+  const textA = `${a.title} ${(a.summary ?? a.dek ?? '').slice(0, 160)}`
+  const textB = `${b.title} ${(b.summary ?? b.dek ?? '').slice(0, 160)}`
   const entities = (text: string) =>
     new Set(
       text
@@ -731,17 +711,18 @@ export function alsoCoveredFor(
 }
 
 // --- sections ----------------------------------------------------------
-// Fixed taxonomy (SECTIONS above). AI assigns the section at build
-// time with the feed folder as a prior; this deterministic path is
-// the fallback when AI is unconfigured or fails, and the prior the
-// service passes in.
+// Fixed taxonomy (SECTIONS above). Section is by topic only,
+// after dedupe/grouping: feeds have no folder and no feed prior.
+// Local is Madison/Wisconsin topic, whatever the outlet; a local
+// outlet's national story goes to its topic section. AI assigns
+// at build time; this deterministic path is the fallback.
 
 const SECTION_KEYWORDS: Record<string, string[]> = {
   Technology: ['software', 'chip', 'ai', 'computer', 'internet', 'app', 'data', 'phone', 'algorithm', 'semiconductor', 'study', 'research', 'climate', 'species', 'physics', 'vaccine', 'space', 'telescope', 'genome'],
   Business: ['market', 'stocks', 'earnings', 'merger', 'bank', 'inflation', 'jobs report', 'revenue', 'investors', 'tariff'],
   Politics: ['election', 'senate', 'congress', 'president', 'governor', 'legislature', 'campaign', 'vote', 'voters', 'policy', 'court', 'supreme court', 'democrat', 'republican'],
   World: ['war', 'minister', 'border', 'treaty', 'summit', 'ceasefire', 'refugees', 'diplomat'],
-  Local: ['city council', 'county', 'school board', 'mayor', 'zoning', 'neighborhood'],
+  Local: ['madison', 'wisconsin', 'dane county'],
   'Arts and Culture': ['film', 'book', 'music', 'art', 'novel', 'theatre', 'theater', 'museum', 'album', 'poet', 'game', 'season', 'league', 'coach', 'tournament', 'championship', 'goal', 'touchdown', 'playoffs', 'athlete'],
   Essays: ['essay', 'meditation', 'notes on', 'in praise', 'on the'],
   // Weird is never keyword-assigned; it is filled by weirdness
@@ -749,9 +730,9 @@ const SECTION_KEYWORDS: Record<string, string[]> = {
   Weird: [],
 }
 
-/** Folder names people actually use, mapped to sections. Old
+/** Legacy section names mapped to sections. Old
  *  section names migrate here too (Science, Culture, Sports). */
-const FOLDER_ALIASES: Record<string, string> = {
+const SECTION_ALIASES: Record<string, string> = {
   tech: 'Technology', technology: 'Technology', computing: 'Technology',
   science: 'Technology', sci: 'Technology',
   business: 'Business', biz: 'Business', economy: 'Business', finance: 'Business', markets: 'Business',
@@ -774,7 +755,7 @@ export function migrateSection(name: unknown): string | null {
   if (!key) return null
   const exact = SECTIONS.find((sec) => sec.toLowerCase() === key)
   if (exact) return exact
-  return FOLDER_ALIASES[key] ?? null
+  return SECTION_ALIASES[key] ?? null
 }
 
 /** A stored sectionOrder, migrated and completed: legacy names
@@ -797,38 +778,26 @@ export function normalizeSectionOrder(
   return out
 }
 
-export function sectionForFolder(folder: string | null | undefined): string | null {
-  if (!folder) return null
-  return FOLDER_ALIASES[folder.trim().toLowerCase()] ?? null
-}
-
 export function isSection(v: unknown): v is string {
   return typeof v === 'string' && (SECTIONS as readonly string[]).includes(v)
 }
 
-/** Deterministic section: feed folder prior first, then learned
- *  feed/author lean (from user reassignments), then keywords.
- *  No signal at all lands in World, the general-news section. */
+/** Deterministic section by topic only. Local is Madison/
+ *  Wisconsin subject matter regardless of outlet. An intake
+ *  sectionHint is the sender's explicit prior. No signal at
+ *  all lands in World, the general-news section. */
 export function assignSection(
   item: StoryItem,
-  learned: Record<string, string> = {}
+  _learned: Record<string, string> = {}
 ): string {
-  // An intake sectionHint is the sender's explicit prior; it wins
-  // over folder/learned/keywords but is still just a hint — the
-  // AI assessment, when present, overrides it in the service.
   const hint = migrateSection(item.sectionHint)
   if (hint && hint !== 'Weird') return hint
-  const folder = sectionForFolder(item.folder)
-  if (folder && folder !== 'Weird') return folder
-  const lean =
-    learned[`feed:${item.feedId}`] ??
-    (item.author ? learned[`author:${item.author.toLowerCase()}`] : undefined)
-  const migratedLean = migrateSection(lean)
-  if (migratedLean && migratedLean !== 'Weird') return migratedLean
   const haystack = ` ${item.title} ${item.summary} `.toLowerCase()
+  if (/\b(madison|wisconsin|dane county)\b/.test(haystack)) return 'Local'
   let best: string | null = null
   let bestHits = 0
   for (const section of SECTIONS) {
+    if (section === 'Local') continue
     const hits = SECTION_KEYWORDS[section].filter((w) =>
       haystack.includes(w)
     ).length
@@ -1104,6 +1073,10 @@ const LOADED_WORDS =
   /\b(corrupt|stupid|idiotic|idiot|disgrace(?:ful)?|outrage(?:ous)?|shameful|traitor|evil|insane|pathetic|disgusting|liar|lying|fraud|scam|humiliat\w*|furious|despicable|vile|moron\w*|thug\w*|inhuman|barbaric|deranged|lunatic\w*)\b/gi
 const POINTED_WORDS =
   /\b(slams?|blasts?|rips?|destroys?|crushes?|annihilat\w*|meltdown|fury|rage|rant|hypocri\w*)\b/gi
+// Irony/mockery counts: ridiculing, snarky, loaded-but-polite
+// words are vitriol even without insult or profanity.
+const MOCKING_WORDS =
+  /\b(ridiculous|absurd|squabbl\w*|nonsense|laughable|clown\w*|silly|dumb|bananas|bonkers|unhinged|deranged|meltdown|tantrum|whin\w*|snark\w*|mock\w*|sneer\w*|eyeroll|eye-roll|facepalm|cringe\w*|pathetic|pitiful|embarrass\w*|shambles|fiasco|debacle|grift\w*|crony\w*|stooge\w*|lackey\w*|bootlick\w*)\b/gi
 
 export function fallbackVitriol(item: {
   title: string
@@ -1115,6 +1088,8 @@ export function fallbackVitriol(item: {
   const pointed = text.match(POINTED_WORDS)?.length ?? 0
   score += Math.min(45, loaded * 11)
   score += Math.min(15, pointed * 5)
+  const mocking = text.match(MOCKING_WORDS)?.length ?? 0
+  score += Math.min(30, mocking * 9)
   score += Math.min(18, (text.match(/!/g)?.length ?? 0) * 6)
   // Shouting: share of 3+ letter words that are all caps. A lone
   // acronym (NASA, Senate bill S. 1234) must not read as a rant.

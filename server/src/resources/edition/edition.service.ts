@@ -326,7 +326,6 @@ function toStoryItem(
     id: String(item._id),
     feedId: String(feed._id),
     feedTitle: feed.title,
-    folder: feed.folder ?? null,
     sourceWeight: feed.sourceWeight,
     mustRead: Boolean(feed.mustRead || item.mustRead),
     firstEditionDate: item.editionDate ?? null,

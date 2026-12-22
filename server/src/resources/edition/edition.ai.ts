@@ -21,7 +21,7 @@ import {
 // and fallback scores, and the colophon notes grouping was basic.
 //
 // Prompts carry only story title, dek, source/outlet, author, feed
-// folder, and word count. Nothing about the reader.
+// and word count. Nothing about the reader.
 
 export const EDITION_AI_MODEL = 'gpt-4o-mini'
 
@@ -49,7 +49,6 @@ export interface AiStoryInput {
   dek: string
   source: string
   author: string | null
-  folder: string | null
   wordCount: number
   clusterSize: number
 }
@@ -62,7 +61,6 @@ export function aiInputForCluster(cluster: Cluster): AiStoryInput {
     dek: dekFrom(item.summary, item.markdown, 160),
     source: item.outlet ?? item.feedTitle,
     author: item.author,
-    folder: item.folder,
     wordCount: item.wordCount,
     clusterSize: cluster.members.length,
   }
@@ -72,9 +70,9 @@ const PROMPT = [
   'You are the desk editor of a once-a-day newspaper built from RSS feeds and intake sources.',
   'For the stories below (JSON list), do these things:',
   '1. GROUP: group ONLY stories reporting the same specific event or development — the same happening, decision, announcement, death, verdict, or release, covered by more than one outlet. Same broad topic, same person, same country, same section, same outlet, or a shared word is NOT a group. Two essays on a theme are not a group, EXCEPT companion pieces from the same outlet on the same specific subject (same thinker, same work, same place) in the same issue — group those as related coverage, no disagreement line. A story and a different story about its subject are not a group. Most stories are singletons; when in doubt, leave a story ungrouped. A wrong group hides a story; a missed group costs nothing. For each group, only if the outlets frame that same event materially differently (different emphasis, blame, or interpretation — not just different wording), add a one-line "disagreement" naming the difference; otherwise omit it.',
-  `2. SECTION: assign each story exactly one section from: ${SECTIONS.join(', ')}. Science belongs in Technology. Sports belongs in Arts and Culture. Never assign Weird as a section — weirdness is scored separately. The feed folder is a hint, not a rule.`,
+  `2. SECTION: assign each story exactly one section from: ${SECTIONS.join(', ')}. Science belongs in Technology. Sports belongs in Arts and Culture. Never assign Weird as a section — weirdness is scored separately. Section is by topic only, after grouping: the outlet never decides. Local is ONLY stories whose subject is Madison or Wisconsin, whatever the outlet; a local outlet's national or world story goes to its topic section, and a national outlet's Madison story is Local.`,
   '3. LONG-TERM IMPORTANCE: score each story 0-100 for whether it will still matter in a month or a year. Policy and law changes, scientific findings, structural economic or technological shifts, major works of culture, and turning points score high. Daily churn, incremental updates, routine announcements, and horse-race coverage score low. A sports score or game result is near the bottom unless it is a championship, a record, a retirement, or another lasting milestone. Breaking news is not automatically important; ask what remains true and consequential later.',
-  '4. VITRIOL: score each story 0-100 for heated, vitriolic language — the tone of the writing itself, not how important or contentious the topic is. Measured, neutral reporting is near 0. Pointed or opinionated writing is around 30. Angry, contemptuous, or loaded language (insults, name-calling, outrage framing) is 60 or more. A rant is 90 or more. Judge the author\'s own voice; heated words quoted from a source count for less than the author using them. A calm story about a furious event scores low.',
+  '4. VITRIOL: score each story 0-100 for heated, mocking, or contemptuous tone in the writing itself — irony and ridicule count, not just profanity or insult. Anchors: straight news reporting is 0-5 even about furious events. Dry or pointed opinion is 15-25. Mocking, ironic, snarky writing that calls things ridiculous or absurd, or dismisses opponents with loaded words (squabbles, nonsense, clownish), is 25-40. Angry, contemptuous, name-calling writing is 55-75. Outrage, insult, and ranting is 75-100. Judge the author\'s own voice; heated words quoted from a source count for less. A calm story about a furious event scores low; a smirking story about a calm event scores by its smirk.',
   '5. WEIRDNESS: score each story 0-100 for strangeness — how odd, incongruous, or delightful it is, entirely apart from importance. A bizarre animal incident or an absurd record scores high even though it matters little; a major policy story scores near 0 however important. This fills a small Weird section and never boosts normal ranking.',
   '6. NOVELTY: the input may include priorCoverage (topics/headlines from recent editions). Score each story 0-100 for how much is genuinely new compared with that prior coverage: a repeat or minor incremental update is low, a real development is high. With no matching prior coverage, score 100.',
   'Also give each story a short topic label (2-5 words) and a rationale of at most 10 words covering the scores. Keep the reply compact.',

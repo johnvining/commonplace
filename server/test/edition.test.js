@@ -70,10 +70,6 @@ import {
   normalizePublicationName,
   outletForUrl,
 } from '../src/utils/outlet.js'
-import {
-  feedFolderOptions,
-  normalizeFolderInput,
-} from '../../site/editionFolders.js'
 
 const item = (over = {}) => ({
   id: over.id ?? Math.random().toString(36).slice(2),
@@ -153,11 +149,10 @@ describe('OPML', () => {
     </outline>
     <outline text="Loose" type="rss" xmlUrl="https://example.org/feed"/>
   </body></opml>`
-  it('parses folders', () => {
+  it('ignores OPML nesting: feeds have no folder', () => {
     const feeds = parseOpml(opml)
     expect(feeds).toHaveLength(2)
-    expect(feeds[0].folder).toBe('Technology')
-    expect(feeds[1].folder).toBeNull()
+    expect(feeds[0].folder).toBeUndefined()
   })
   it('round-trips', () => {
     const feeds = parseOpml(opml)
@@ -212,15 +207,27 @@ describe('dedupe + cluster', () => {
 })
 
 describe('assignSection', () => {
-  it('feed folder prior wins, aliases included', () => {
-    expect(assignSection(item({ folder: 'science' }))).toBe('Technology')
-    expect(assignSection(item({ folder: 'pol' }))).toBe('Politics')
-    expect(assignSection(item({ folder: 'tech' }))).toBe('Technology')
-  })
-  it('learned lean next', () => {
+  it('topic only: no feed prior, no learned lean', () => {
     expect(
-      assignSection(item({ feedId: 'f9' }), { 'feed:f9': 'Sports' })
-    ).toBe('Arts and Culture')
+      assignSection(
+        item({ title: 'Senate passes the election bill', summary: 'congress vote' }),
+        { 'feed:f1': 'Technology' }
+      )
+    ).toBe('Politics')
+  })
+  it('Local is Madison/Wisconsin topic, whatever the outlet', () => {
+    expect(
+      assignSection(item({ title: 'Madison council backs the housing plan', summary: '' }))
+    ).toBe('Local')
+    expect(
+      assignSection(item({ title: 'Wisconsin measles cases climb', summary: '' }))
+    ).toBe('Local')
+    // A local outlet's national story is its topic section.
+    expect(
+      assignSection(
+        item({ feedTitle: 'Local Paper', title: 'Senate passes the election bill', summary: 'congress' })
+      )
+    ).toBe('Politics')
   })
   it('keywords after that, fixed taxonomy only', () => {
     expect(
@@ -755,6 +762,12 @@ describe('vitriol / tone', () => {
       title: 'CORRUPT idiots SLAM disgraceful, pathetic plan!!',
       summary: 'A shameful, outrageous fraud, critics furiously say!',
     })
+    const ironic = fallbackVitriol({
+      title: "When Did 'Having It All' Get So Ridiculous?",
+      summary: 'The squabbles are absurd, and the whole nonsense is laughable.',
+    })
+    expect(ironic).toBeGreaterThanOrEqual(25)
+    expect(ironic).toBeLessThanOrEqual(60)
     const acronym = fallbackVitriol({
       title: 'NASA and NOAA publish harbor data',
       summary: 'Agencies released the annual survey.',
@@ -1337,33 +1350,6 @@ describe('CLI regenerate args (G)', () => {
   })
 })
 
-
-describe('feed folders', () => {
-  it('normalizes typed folder names, empty means none', () => {
-    expect(normalizeFolderInput('  Arts   and  Culture ')).toBe(
-      'Arts and Culture'
-    )
-    expect(normalizeFolderInput('')).toBeNull()
-    expect(normalizeFolderInput('   ')).toBeNull()
-    expect(normalizeFolderInput(null)).toBeNull()
-    expect(normalizeFolderInput('x'.repeat(100))).toHaveLength(80)
-  })
-  it('lists existing folders sorted, deduped case-insensitively', () => {
-    expect(
-      feedFolderOptions(
-        [
-          { folder: 'World' },
-          { folder: 'technology' },
-          { folder: 'Technology' },
-          { folder: '' },
-          {},
-          { folder: ' Local ' },
-        ],
-        'Essays'
-      )
-    ).toEqual(['Essays', 'Local', 'technology', 'World'])
-  })
-})
 
 describe('AI candidate cap', () => {
   const cluster = (id, over = {}) => {

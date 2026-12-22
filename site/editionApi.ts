@@ -124,7 +124,6 @@ export interface EditionFeed {
    *  source, listed distinctly in Feeds). */
   type?: string
   xmlUrl: string
-  folder?: string
   sourceWeight: number
   mustRead: boolean
   enabled: boolean

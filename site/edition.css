@@ -531,12 +531,6 @@
   cursor: pointer;
 }
 .edition-button:hover { background: var(--hover); color: var(--ink); }
-.edition-folder-new {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-xs);
-}
-.edition-folder-new input { min-width: 0; }
 .edition-button:disabled { opacity: var(--opacity-disabled); cursor: default; }
 .edition-settings a { color: var(--accent); }
 

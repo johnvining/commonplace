@@ -4,10 +4,6 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import * as api from './editionApi'
 import type { EditionPayload, EditionStory } from './editionApi'
 import { storyMailto } from './editionMailto'
-import {
-  feedFolderOptions,
-  normalizeFolderInput,
-} from './editionFolders'
 import { showToast } from './Toast'
 import { SendToLooseEndsButton } from './SendToLooseEnds'
 import './edition.css'
@@ -1413,110 +1409,12 @@ export function EditionReader() {
   )
 }
 
-// Per-feed folder: existing folders, no folder, or a new folder
-// typed inline. Folder is the section prior at build time.
-function FeedFolderSelect({
-  feed,
-  feeds,
-  onSaved,
-}: {
-  feed: api.EditionFeed
-  feeds: api.EditionFeed[]
-  onSaved: () => void
-}) {
-  const [creating, setCreating] = useState(false)
-  const [draft, setDraft] = useState('')
-  const [saving, setSaving] = useState(false)
-  const options = feedFolderOptions(feeds, feed.folder)
-  const save = (folder: string | null) => {
-    if (saving) return
-    setSaving(true)
-    api
-      .updateFeed(feed._id, { folder: folder ?? '' })
-      .then(() => {
-        setCreating(false)
-        setDraft('')
-        onSaved()
-      })
-      .catch(() =>
-        showToast({
-          kind: 'error',
-          message: `Could not change folder for ${feed.title}.`,
-        })
-      )
-      .finally(() => setSaving(false))
-  }
-  if (creating) {
-    return (
-      <span className="edition-folder-new">
-        <input
-          autoFocus
-          aria-label={`New folder for ${feed.title}`}
-          placeholder="New folder"
-          value={draft}
-          disabled={saving}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              const name = normalizeFolderInput(draft)
-              if (name) save(name)
-            } else if (e.key === 'Escape') {
-              setCreating(false)
-              setDraft('')
-            }
-          }}
-        />
-        <button
-          className="edition-button"
-          disabled={saving || !normalizeFolderInput(draft)}
-          onClick={() => {
-            const name = normalizeFolderInput(draft)
-            if (name) save(name)
-          }}
-        >
-          Save
-        </button>
-        <button
-          className="edition-button"
-          disabled={saving}
-          onClick={() => {
-            setCreating(false)
-            setDraft('')
-          }}
-        >
-          Cancel
-        </button>
-      </span>
-    )
-  }
-  return (
-    <select
-      aria-label={`Folder for ${feed.title}`}
-      value={feed.folder ?? ''}
-      disabled={saving}
-      onChange={(e) => {
-        if (e.target.value === '__new__') setCreating(true)
-        else save(normalizeFolderInput(e.target.value))
-      }}
-    >
-      <option value="">No folder</option>
-      {options.map((name) => (
-        <option key={name} value={name}>
-          {name}
-        </option>
-      ))}
-      <option value="__new__">New folder…</option>
-    </select>
-  )
-}
-
 export function EditionFeeds() {
   useEditionFavicon()
   const [feeds, setFeeds] = useState<api.EditionFeed[]>([])
   const [settings, setSettings] =
     useState<api.EditionSettings | null>(null)
   const [xmlUrl, setXmlUrl] = useState('')
-  const [folder, setFolder] = useState('')
   const [mustRead, setMustRead] = useState(false)
   const [opml, setOpml] = useState('')
 
@@ -1541,7 +1439,6 @@ export function EditionFeeds() {
         <thead>
           <tr>
             <th>Feed</th>
-            <th>Folder</th>
             <th>Must read</th>
             <th>Weight</th>
             <th>On</th>
@@ -1571,9 +1468,6 @@ export function EditionFeeds() {
                     Must read — keep until read
                   </div>
                 ) : null}
-              </td>
-              <td>
-                <FeedFolderSelect feed={f} feeds={feeds} onSaved={reload} />
               </td>
               <td>
                 <input
@@ -1646,19 +1540,6 @@ export function EditionFeeds() {
           size={50}
         />
       </label>
-      <label>
-        Folder (section hint, e.g. Arts and Culture)
-        <input
-          value={folder}
-          list="edition-folders"
-          onChange={(e) => setFolder(e.target.value)}
-        />
-        <datalist id="edition-folders">
-          {feedFolderOptions(feeds).map((name) => (
-            <option key={name} value={name} />
-          ))}
-        </datalist>
-      </label>
       <label className="checkbox-label">
         <input
           type="checkbox"
@@ -1671,7 +1552,7 @@ export function EditionFeeds() {
       <button className="edition-button"
         onClick={() =>
           api
-            .createFeed({ xmlUrl, folder: folder || undefined, mustRead })
+            .createFeed({ xmlUrl, mustRead })
             .then(() => {
               setXmlUrl('')
               setMustRead(false)

@@ -423,19 +423,15 @@ export const reqReassignSection = async (req: Request) => {
   if (!isSection(section)) throw httpError(400, 'Unknown section')
   const settings = await getSettings()
   await EditionItem.updateOne({ _id: item._id }, { section })
-  // Learn the lean: this feed (and author) tend toward that section.
-  const learned = { ...(settings.learnedSections ?? {}) }
-  learned[`feed:${item.feed}`] = section
-  if (item.author) learned[`author:${item.author.toLowerCase()}`] = section
-  settings.learnedSections = learned
-  await settings.save()
+  // Section is by topic only; a reassignment teaches nothing
+  // about the feed or author.
   return { section }
 }
 
 // --- feeds + settings --------------------------------------------------
 
 export const reqListFeeds = async () => {
-  const feeds = await EditionFeed.find().sort({ folder: 1, title: 1 }).lean()
+  const feeds = await EditionFeed.find().sort({ title: 1 }).lean()
   // Source health over the last 30 days of placed items.
   const settings = await getSettings()
   const since = editionDateKey(
@@ -527,9 +523,8 @@ function feedFields(body: Record<string, unknown>, partial: boolean) {
     out.xmlUrl = xmlUrl
   }
   if (typeof body.title === 'string' && body.title.trim()) {
-    // Proper publication name; a section word in the title is a
-    // folder, not part of the name ("WSJ Technology" the feed is
-    // The Wall Street Journal, folder Technology).
+    // Proper publication name ("WSJ Technology" the feed is
+    // The Wall Street Journal).
     out.title =
       normalizePublicationName(body.title) ??
       outletForUrl(typeof out.xmlUrl === 'string' ? out.xmlUrl : null) ??
@@ -538,12 +533,6 @@ function feedFields(body: Record<string, unknown>, partial: boolean) {
     out.title =
       outletForUrl(typeof out.xmlUrl === 'string' ? out.xmlUrl : null) ??
       out.xmlUrl
-  }
-  if (body.folder !== undefined) {
-    out.folder =
-      typeof body.folder === 'string' && body.folder.trim()
-        ? body.folder.trim().replace(/\s+/g, ' ').slice(0, 80)
-        : undefined
   }
   if (body.sourceWeight !== undefined) {
     const w = Number(body.sourceWeight)
@@ -561,7 +550,6 @@ export const reqCreateFeed = async (req: Request) => {
   const body = pickAllowed(req.body, [
     'xmlUrl',
     'title',
-    'folder',
     'sourceWeight',
     'enabled',
     'mustRead',
@@ -588,25 +576,17 @@ export const reqUpdateFeed = async (req: Request) => {
     // Renaming would split the source: future posts under the
     // original name would mint a second pseudo-feed. Weight,
     // must-read, and enabled stay editable.
-    throw httpError(400, 'Intake sources: only folder, weight, must-read, and enabled can change')
+    throw httpError(400, 'Intake sources: only weight, must-read, and enabled can change')
   }
   const body = pickAllowed(req.body, [
     'xmlUrl',
     'title',
-    'folder',
     'sourceWeight',
     'enabled',
     'mustRead',
   ])
   const fields = feedFields(body, true)
-  // Empty folder means no folder: $unset, since an undefined
-  // value in an update is ignored and would keep the old folder.
-  let update: Record<string, unknown> = fields
-  if (body.folder !== undefined && fields.folder === undefined) {
-    const { folder: _cleared, ...rest } = fields
-    update = { $set: rest, $unset: { folder: 1 } }
-  }
-  const feed = await EditionFeed.findByIdAndUpdate(req.params.id, update, {
+  const feed = await EditionFeed.findByIdAndUpdate(req.params.id, fields, {
     new: true,
   }).lean()
   if (!feed) throw httpError(404, 'Feed not found')
@@ -649,7 +629,6 @@ export const reqImportOpml = async (req: Request) => {
       continue
     }
     // OPML carries no must-read flag: imports default ephemeral,
-    // no guessing from folder names.
     await EditionFeed.create({
       type: 'rss',
       title:
@@ -658,7 +637,6 @@ export const reqImportOpml = async (req: Request) => {
         f.title,
       xmlUrl: f.xmlUrl,
       htmlUrl: f.htmlUrl ?? undefined,
-      folder: f.folder ?? undefined,
       mustRead: false,
     })
     added++
@@ -667,7 +645,7 @@ export const reqImportOpml = async (req: Request) => {
 }
 
 export const reqExportOpml = async (_req: Request, res: Response) => {
-  const feeds = (await EditionFeed.find().sort({ folder: 1, title: 1 }).lean())
+  const feeds = (await EditionFeed.find().sort({ title: 1 }).lean())
     .filter((f) => !isIntakeFeed(f))
   res
     .status(200)
@@ -678,7 +656,6 @@ export const reqExportOpml = async (_req: Request, res: Response) => {
           title: f.title,
           xmlUrl: f.xmlUrl,
           htmlUrl: f.htmlUrl ?? null,
-          folder: f.folder ?? null,
         }))
       )
     )

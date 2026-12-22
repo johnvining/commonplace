@@ -17,7 +17,6 @@ export interface EditionFeedDoc {
   type?: string
   xmlUrl: string
   htmlUrl?: string
-  folder?: string
   /** 0.5 background, 1 normal, 2 heavy. Ranking nudge only. */
   sourceWeight: number
   /** Must-read source: stories keep carrying into each new edition
@@ -40,7 +39,6 @@ const feedSchema = new Schema<EditionFeedDoc>(
     type: { type: String, enum: ['rss', 'intake'], default: 'rss' },
     xmlUrl: { type: String, required: true, unique: true },
     htmlUrl: String,
-    folder: { type: String, trim: true },
     sourceWeight: { type: Number, default: 1, min: 0.1, max: 4 },
     mustRead: { type: Boolean, default: false },
     enabled: { type: Boolean, default: true },
