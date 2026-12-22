@@ -24,6 +24,7 @@ import {
   nextPublishDay,
   normalizeSectionOrder,
   resolvePublishSchedule,
+  isValidTimeZone,
   parseOpml,
   sourceHealth,
   validLatLon,
@@ -41,6 +42,7 @@ import {
   createHighlight,
   deleteHighlight,
   getItemOr404,
+  editionTimeZone,
   getSettings,
   ingestIntake,
   readStory,
@@ -167,8 +169,8 @@ async function editionPayload(dateKey: string) {
 }
 
 export const reqToday = async () => {
-  const today = editionDateKey(new Date())
   const settings = await getSettings()
+  const today = editionDateKey(new Date(), editionTimeZone(settings))
   const schedule = resolvePublishSchedule(settings)
   const publishToday = isPublishDay(today, schedule)
   const nextEditionDate = nextPublishDay(today, schedule, {
@@ -422,8 +424,10 @@ export const reqReassignSection = async (req: Request) => {
 export const reqListFeeds = async () => {
   const feeds = await EditionFeed.find().sort({ folder: 1, title: 1 }).lean()
   // Source health over the last 30 days of placed items.
+  const settings = await getSettings()
   const since = editionDateKey(
-    new Date(Date.now() - 30 * 86_400_000)
+    new Date(Date.now() - 30 * 86_400_000),
+    editionTimeZone(settings)
   )
   const placed = await EditionItem.find({
     editionDate: { $gte: since },
@@ -674,6 +678,7 @@ export const reqGetSettings = async () => {
   const schedule = resolvePublishSchedule(settings)
   return {
     fetchTime: settings.fetchTime,
+    timeZone: editionTimeZone(settings),
     publishDays: schedule.publishDays,
     skipHolidays: schedule.skipHolidays,
     perSectionCap: settings.perSectionCap ?? DEFAULT_PER_SECTION_CAP,
@@ -703,6 +708,7 @@ export const reqGetSettings = async () => {
 export const reqUpdateSettings = async (req: Request) => {
   const body = pickAllowed(req.body, [
     'fetchTime',
+    'timeZone',
     'publishDays',
     'skipHolidays',
     'perSectionCap',
@@ -724,6 +730,12 @@ export const reqUpdateSettings = async (req: Request) => {
       throw httpError(400, 'fetchTime must be HH:MM')
     }
     settings.fetchTime = body.fetchTime
+  }
+  if (body.timeZone !== undefined) {
+    if (!isValidTimeZone(body.timeZone)) {
+      throw httpError(400, 'timeZone must be an IANA time zone name')
+    }
+    settings.timeZone = (body.timeZone as string).trim()
   }
   if (body.publishDays !== undefined) {
     if (

@@ -14,12 +14,18 @@ import {
   editionDateKey,
   parseEditionCliArgs,
 } from './edition.pure.js'
-import { regenerateEdition } from './edition.service.js'
+import {
+  editionTimeZone,
+  getSettings,
+  regenerateEdition,
+} from './edition.service.js'
 
 async function main() {
   const { date } = parseEditionCliArgs(process.argv.slice(2))
-  const dateKey = date ?? editionDateKey(new Date())
   await connect()
+  const dateKey =
+    date ??
+    editionDateKey(new Date(), editionTimeZone(await getSettings()))
   try {
     const { edition, failures } = await regenerateEdition(dateKey)
     console.log(

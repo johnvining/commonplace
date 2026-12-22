@@ -197,6 +197,8 @@ export function readLaterRoute(
 
 export interface EditionSettings {
   fetchTime: string
+  /** IANA zone edition dates are reckoned in. */
+  timeZone?: string
   /** Weekday numbers (0 = Sunday .. 6 = Saturday) the scheduled
    *  fetch/publish runs on; default Mon-Fri. Optional so older
    *  payloads keep working (UI defaults them). */

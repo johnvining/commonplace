@@ -1678,6 +1678,18 @@ export function EditionFeeds() {
               }
             />
           </label>
+          <label>
+            Time zone (IANA name; edition dates use it)
+            <input
+              defaultValue={settings.timeZone ?? ''}
+              onBlur={(e) =>
+                api
+                  .updateSettings({ timeZone: e.target.value })
+                  .then(reload)
+                  .catch(() => {})
+              }
+            />
+          </label>
           {(
             [
               [1, 'Monday'],

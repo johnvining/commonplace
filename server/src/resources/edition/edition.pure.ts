@@ -1279,10 +1279,67 @@ export function editionProgress(
   return `Looked at ${lookedAt} of ${total}${still}.`
 }
 
-/** Local calendar date key, YYYY-MM-DD. */
-export function editionDateKey(d: Date): string {
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+// --- time zone ------------------------------------------------------
+// Edition dates are calendar dates in the configured time zone
+// (settings.timeZone, an IANA name stored in the DB; the server
+// may run in UTC, so server-local getters would roll "today"
+// over hours early). No zone is hardcoded for any person: the
+// fallback is UTC unless the deployment sets EDITION_TIME_ZONE.
+
+export function isValidTimeZone(tz: unknown): tz is string {
+  if (typeof tz !== 'string' || !tz.trim()) return false
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: tz.trim() })
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Configured zone: settings wins, then a deployment fallback
+ *  (env), then UTC. Invalid names never throw. */
+export function resolveTimeZone(
+  settings?: { timeZone?: unknown } | null,
+  fallback?: unknown
+): string {
+  if (isValidTimeZone(settings?.timeZone)) return settings.timeZone.trim()
+  if (isValidTimeZone(fallback)) return (fallback as string).trim()
+  return 'UTC'
+}
+
+const zonedParts = (
+  d: Date,
+  timeZone: string,
+  opts: Intl.DateTimeFormatOptions
+): Record<string, string> => {
+  const tz = isValidTimeZone(timeZone) ? timeZone : 'UTC'
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: tz,
+    ...opts,
+  }).formatToParts(d)
+  return Object.fromEntries(parts.map((p) => [p.type, p.value]))
+}
+
+/** Calendar date key YYYY-MM-DD in `timeZone` (default UTC).
+ *  Evening in a western zone is still that date even when UTC
+ *  has already rolled to the next day. */
+export function editionDateKey(d: Date, timeZone = 'UTC'): string {
+  const p = zonedParts(d, timeZone, {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  })
+  return `${p.year}-${p.month}-${p.day}`
+}
+
+/** Wall-clock HH:MM in `timeZone`, for the fetch-time check. */
+export function editionTimeKey(d: Date, timeZone = 'UTC'): string {
+  const p = zonedParts(d, timeZone, {
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  })
+  return `${p.hour}:${p.minute}`
 }
 
 // --- publish days: weekdays, non-holiday (John, 2026-12-21) -------

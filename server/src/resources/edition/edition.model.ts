@@ -274,6 +274,11 @@ export interface EditionSettingsDoc {
   /** Local time of the fetch on a publish day, HH:MM. A setting,
    *  never shown as the edition's time in the UI. */
   fetchTime: string
+  /** IANA time zone name edition dates/times are reckoned in
+   *  (stored in DB, set in settings; absent = deployment env
+   *  EDITION_TIME_ZONE, else UTC). The server itself may run
+   *  in UTC regardless. */
+  timeZone?: string
   /** JS weekday numbers the scheduled fetch/publish runs on
    *  (0 = Sunday .. 6 = Saturday). Default Mon-Fri. Absent on
    *  settings docs predating the field: read as the default
@@ -315,6 +320,7 @@ const settingsSchema = new Schema<EditionSettingsDoc>(
   {
     key: { type: String, required: true, unique: true },
     fetchTime: { type: String, default: '05:30' },
+    timeZone: { type: String, trim: true },
     publishDays: {
       type: [{ type: Number, min: 0, max: 6 }],
       default: [1, 2, 3, 4, 5],

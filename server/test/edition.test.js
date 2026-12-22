@@ -13,6 +13,8 @@ import {
   dedupeItems,
   dekFrom,
   editionDateKey,
+  editionTimeKey,
+  resolveTimeZone,
   editionProgress,
   fallbackLongTermImportance,
   federalHolidayOn,
@@ -356,8 +358,32 @@ describe('misc pure', () => {
     const dek = dekFrom('One sentence here. ' + 'More words follow. '.repeat(30), '')
     expect(dek.length).toBeLessThanOrEqual(280)
   })
-  it('editionDateKey is local YYYY-MM-DD', () => {
-    expect(editionDateKey(new Date(2026, 11, 21))).toBe('2026-12-21')
+  it('editionDateKey is YYYY-MM-DD in the given zone', () => {
+    const evening = new Date('2026-12-22T01:18:00Z')
+    // UTC has rolled to Dec 22; New York is still Dec 21 evening.
+    expect(editionDateKey(evening)).toBe('2026-12-22')
+    expect(editionDateKey(evening, 'America/New_York')).toBe(
+      '2026-12-21'
+    )
+    expect(editionTimeKey(evening, 'America/New_York')).toBe('20:18')
+    // Morning boundary the other way: Tokyo is a day ahead.
+    expect(
+      editionDateKey(new Date('2026-12-21T16:00:00Z'), 'Asia/Tokyo')
+    ).toBe('2026-12-22')
+    // Invalid zone falls back to UTC, never throws.
+    expect(editionDateKey(evening, 'Not/AZone')).toBe('2026-12-22')
+  })
+  it('resolveTimeZone: settings, then fallback, then UTC', () => {
+    expect(resolveTimeZone({ timeZone: 'Europe/London' })).toBe(
+      'Europe/London'
+    )
+    expect(resolveTimeZone({}, 'America/New_York')).toBe(
+      'America/New_York'
+    )
+    expect(resolveTimeZone({ timeZone: 'junk' }, 'also/junk')).toBe(
+      'UTC'
+    )
+    expect(resolveTimeZone(null)).toBe('UTC')
   })
   it('mailto carries headline, byline, url, capped body', () => {
     const href = storyMailto({

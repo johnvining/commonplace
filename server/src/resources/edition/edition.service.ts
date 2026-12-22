@@ -16,6 +16,7 @@ import {
   computeAffinityFromEvents,
   dedupeItems,
   editionDateKey,
+  editionTimeKey,
   fallbackDisagreement,
   fallbackNovelty,
   feedbackTargets,
@@ -35,6 +36,7 @@ import {
   parseGeocode,
   parseOpenMeteoDaily,
   resolvePublishSchedule,
+  resolveTimeZone,
   saveArticleBodyForItem,
   scoreStory,
   selectAiCandidates,
@@ -82,12 +84,21 @@ import { deleteEntity } from '../../utils/deleteEntity.js'
 // works any day. A feed that fails is recorded on the edition
 // and never blocks the paper.
 
+/** The zone edition dates are reckoned in: settings.timeZone
+ *  (DB), else EDITION_TIME_ZONE (deployment env), else UTC. */
+export function editionTimeZone(settings?: {
+  timeZone?: unknown
+} | null): string {
+  return resolveTimeZone(settings, process.env.EDITION_TIME_ZONE)
+}
+
 export async function getSettings() {
   const existing = await EditionSettings.findOne({ key: 'edition' })
   if (existing) return existing
   return EditionSettings.create({
     key: 'edition',
     fetchTime: '05:30',
+    timeZone: editionTimeZone(),
     publishDays: [1, 2, 3, 4, 5],
     skipHolidays: true,
     perSectionCap: DEFAULT_PER_SECTION_CAP,
@@ -647,7 +658,11 @@ export async function buildEdition(dateKey: string) {
   // for developing-story matching and AI novelty scoring.
   const weekAgo = new Date(now.getTime() - 7 * 86_400_000)
   const priorDocs = await EditionItem.find({
-    editionDate: { $exists: true, $lt: dateKey, $gte: editionDateKey(weekAgo) },
+    editionDate: {
+      $exists: true,
+      $lt: dateKey,
+      $gte: editionDateKey(weekAgo, editionTimeZone(settings)),
+    },
     placement: { $ne: 'clustered' },
   })
     .select('title topic editionDate readAt dismissedAt readLaterAt')
@@ -908,7 +923,11 @@ export async function buildEdition(dateKey: string) {
  *  off its feed before the next publish day is never seen —
  *  feeds are only fetched on publish days (or manual fetch), so
  *  short-retention feeds can lose skipped-day items. */
-export async function runDailyFetch(dateKey = editionDateKey(new Date())) {
+export async function runDailyFetch(dateKey?: string) {
+  if (!dateKey) {
+    const settings = await getSettings()
+    dateKey = editionDateKey(new Date(), editionTimeZone(settings))
+  }
   // Intake pseudo-feeds are never fetched; their items arrive by
   // POST and wait pending like everyone else.
   const feeds = (await EditionFeed.find({ enabled: true })).filter(
@@ -951,11 +970,9 @@ export function scheduleEdition() {
     try {
       const settings = await getSettings()
       const now = new Date()
-      const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(
-        now.getMinutes()
-      ).padStart(2, '0')}`
-      if (hhmm < settings.fetchTime) return
-      const today = editionDateKey(now)
+      const tz = editionTimeZone(settings)
+      if (editionTimeKey(now, tz) < settings.fetchTime) return
+      const today = editionDateKey(now, tz)
       if (!isPublishDay(today, resolvePublishSchedule(settings))) return
       const exists = await Edition.exists({ date: today })
       if (!exists) await runDailyFetch(today)
@@ -1203,7 +1220,7 @@ export async function sundayLongRead(dateKey: string) {
   )
   const candidates = await EditionItem.find({
     editionDate: {
-      $gte: editionDateKey(weekAgo),
+      $gte: editionDateKey(weekAgo, editionTimeZone(settings)),
       $lt: dateKey,
     },
     placement: { $ne: 'clustered' },
