@@ -727,16 +727,33 @@ export function alsoCoveredFor(
 // at build time; this deterministic path is the fallback.
 
 const SECTION_KEYWORDS: Record<string, string[]> = {
-  Technology: ['software', 'chip', 'ai', 'computer', 'internet', 'app', 'data', 'phone', 'algorithm', 'semiconductor', 'study', 'research', 'climate', 'species', 'physics', 'vaccine', 'space', 'telescope', 'genome'],
-  Business: ['market', 'stocks', 'earnings', 'merger', 'bank', 'inflation', 'jobs report', 'revenue', 'investors', 'tariff'],
-  Politics: ['election', 'senate', 'congress', 'president', 'governor', 'legislature', 'campaign', 'vote', 'voters', 'policy', 'court', 'supreme court', 'democrat', 'republican'],
-  World: ['war', 'minister', 'border', 'treaty', 'summit', 'ceasefire', 'refugees', 'diplomat'],
+  Technology: ['software', 'chip', 'chips', 'semiconductor', 'artificial intelligence', 'openai', 'anthropic', 'nvidia', 'computer', 'internet', 'algorithm', 'data center', 'smartphone', 'robot', 'robots', 'climate', 'species', 'physics', 'vaccine', 'telescope', 'genome', 'spacecraft', 'rocket'],
+  Business: ['market', 'markets', 'stocks', 'stock', 'earnings', 'merger', 'bank', 'inflation', 'interest rates', 'home sales', 'bitcoin', 'private equity', 'revenue', 'investors', 'tariff', 'tariffs', 'economy', 'economic'],
+  Politics: ['election', 'senate', 'congress', 'president', 'trump', 'governor', 'legislature', 'campaign', 'vote', 'voters', 'policy', 'court', 'judge', 'supreme court', 'democrat', 'democrats', 'republican', 'republicans', 'federal agent', 'federal', 'charges', 'charged', 'prosecutors', 'grand jury', 'immigration', 'immigrant', 'immigrants', 'visa', 'sue', 'sues', 'lawsuit', 'administration', 'medicaid', 'childcare subsidies', 'epstein'],
+  World: ['war', 'iran', 'gaza', 'israel', 'ukraine', 'russia', 'minister', 'border', 'treaty', 'summit', 'ceasefire', 'refugees', 'diplomat', 'prime minister'],
   Local: ['madison', 'wisconsin', 'dane county'],
-  'Arts and Culture': ['film', 'book', 'music', 'art', 'novel', 'theatre', 'theater', 'museum', 'album', 'poet', 'game', 'season', 'league', 'coach', 'tournament', 'championship', 'goal', 'touchdown', 'playoffs', 'athlete'],
-  Essays: ['essay', 'meditation', 'notes on', 'in praise', 'on the'],
+  'Arts and Culture': ['film', 'box office', 'book', 'music', 'novel', 'theatre', 'theater', 'museum', 'album', 'poet', 'volleyball', 'ncaa', 'heisman', 'athlete', 'athletes', 'league', 'coach', 'tournament', 'championship', 'touchdown', 'playoffs', 'packers'],
+  Essays: ['essay', 'meditation', 'notes on', 'in praise'],
   // Weird is never keyword-assigned; it is filled by weirdness
   // score in layoutEdition. Empty list keeps the record complete.
   Weird: [],
+}
+
+/** Keyword hits per section, word-boundary matched. Substring
+ *  matching filed politics as Technology ('ai' inside
+ *  'against', 'app' inside 'applies'). */
+export function sectionKeywordScores(item: {
+  title: string
+  summary?: string
+}): Record<string, number> {
+  const haystack = `${item.title} ${(item.summary ?? '').slice(0, 400)}`.toLowerCase()
+  const out: Record<string, number> = {}
+  for (const section of SECTIONS) {
+    out[section] = SECTION_KEYWORDS[section].filter((w) =>
+      new RegExp(`\\b${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(haystack)
+    ).length
+  }
+  return out
 }
 
 /** Legacy section names mapped to sections. Old
@@ -803,16 +820,14 @@ export function assignSection(
   if (hint && hint !== 'Weird') return hint
   const haystack = ` ${item.title} ${item.summary} `.toLowerCase()
   if (/\b(madison|wisconsin|dane county)\b/.test(haystack)) return 'Local'
+  const scores = sectionKeywordScores(item)
   let best: string | null = null
   let bestHits = 0
   for (const section of SECTIONS) {
     if (section === 'Local') continue
-    const hits = SECTION_KEYWORDS[section].filter((w) =>
-      haystack.includes(w)
-    ).length
-    if (hits > bestHits) {
+    if (scores[section] > bestHits) {
       best = section
-      bestHits = hits
+      bestHits = scores[section]
     }
   }
   return best ?? 'World'
@@ -1229,7 +1244,23 @@ export function sectionForStory(
     `${item.title} ${(item.summary ?? '').slice(0, 200)}`
   )
   if (signal && ai !== 'Arts and Culture') return 'Local'
-  if (ai && ai !== 'Local' && ai !== 'Weird') return ai
+  if (ai && ai !== 'Local' && ai !== 'Weird') {
+    // Guard: legal/immigration/politics is not Technology, and a
+    // section with no topic signal at all loses to a strong
+    // contrary signal. AI still decides ordinary cases.
+    const scores = sectionKeywordScores(item)
+    if (ai === 'Technology' && scores.Technology === 0) {
+      if (scores.Politics >= 1 || scores.World >= 1)
+        return scores.World > scores.Politics ? 'World' : 'Politics'
+    }
+    if (scores[ai] === 0) {
+      const best = SECTIONS.filter(
+        (sec) => sec !== 'Local' && sec !== 'Weird' && sec !== 'Essays'
+      ).sort((a, b) => scores[b] - scores[a])[0]
+      if (best && scores[best] >= 2) return best
+    }
+    return ai
+  }
   return assignSection(item)
 }
 

@@ -1674,3 +1674,23 @@ describe('per-feed scoring', () => {
     expect(stats.new.trimCandidate).toBe(false)
   })
 })
+
+describe('section guard: politics is not Technology', () => {
+  const itm = (title, summary='') => ({ title, summary })
+  it('Minnesota charges federal agent -> Politics, even if AI says Technology', () => {
+    expect(sectionForStory('Technology', itm('Minnesota files charges against a federal agent in killing'))).toBe('Politics')
+    expect(assignSection(itm('Minnesota files charges against a federal agent in killing'))).toBe('Politics')
+  })
+  it('substring traps do not file Technology', () => {
+    expect(assignSection(itm('Judge admonishes prosecutors over grand jury refusal'))).toBe('Politics')
+    expect(sectionForStory('Technology', itm('Supporting trans rights is now a red flag for a U.S. visa'))).toBe('Politics')
+    expect(sectionForStory('Technology', itm("Trump's war on Iran has been a fiasco"))).toBe('World')
+  })
+  it('real tech stays Technology', () => {
+    expect(sectionForStory('Technology', itm('OpenAI shuts down experimental model after agents wrote poetry'))).toBe('Technology')
+    expect(assignSection(itm('Nvidia chip supply eases as data center demand cools'))).toBe('Technology')
+  })
+  it('strong contrary signal beats empty AI section', () => {
+    expect(sectionForStory('Arts and Culture', itm('Trump administration wants to pay parents to stay home', 'childcare subsidies policy'))).toBe('Politics')
+  })
+})
