@@ -484,7 +484,8 @@ const GENERIC = new Set(
     'plan plans deal talks chief head top big major key ' +
     'trump family supreme court senate congress president governor administration ' +
     'department committee justice prime minister democrat republican democrats republicans ' +
-    'notable quotable letter transcript quiz last minute sen gov rep')
+    'notable quotable letter transcript quiz last minute sen gov rep ' +
+    'madison wisconsin county capitol doctor ceo board poll health center program')
     .split(' ')
 )
 
@@ -580,13 +581,6 @@ export function sameStoryEvidence(
     (t) => t.length >= 5 && ca.has(t) && cb.has(t)
   )
   if (sharedCapitalized.length >= 2) return true
-  // Paraphrase: one shared entity plus dek support.
-  if (sharedEntities.length >= 1 && shared.length >= 2) {
-    const ca = contentTokens(`${a.title} ${a.summary ?? a.dek ?? ''}`)
-    const cb = contentTokens(`${b.title} ${b.summary ?? b.dek ?? ''}`)
-    const sharedAll = [...ca].filter((t) => cb.has(t))
-    if (sharedAll.length >= 8) return true
-  }
   return false
 }
 
@@ -989,9 +983,16 @@ export function applyAiGroups(
     )[0]
     const linked = (a: Cluster, b: Cluster) =>
       a.members.some((m) => b.members.some((n) => sameStoryEvidence(m, n)))
-    const components = [
-      parts.filter((part) => part === anchor || linked(anchor, part)),
-    ]
+    const byWeight = [...parts].sort(
+      (a, b) =>
+        b.members.reduce((sum, m) => sum + m.wordCount * m.sourceWeight, 0) -
+        a.members.reduce((sum, m) => sum + m.wordCount * m.sourceWeight, 0)
+    )
+    const clique: Cluster[] = []
+    for (const part of byWeight) {
+      if (clique.every((kept) => linked(kept, part))) clique.push(part)
+    }
+    const components = [clique]
     const kept = components[0]
     if (!kept || kept.length < 2) continue
     for (const part of kept) grouped.add(part.item.id)
