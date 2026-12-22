@@ -34,6 +34,7 @@ import {
   isPublishDay,
   itemWindowVerdict,
   layoutEdition,
+  mustReadCarryoverEligible,
   mergeAiAssessments,
   nextPublishDay,
   parseFeedXml,
@@ -1028,18 +1029,38 @@ describe('publish window (since previous standard edition)', () => {
     expect(resolveEditionWindow(null, now).start.toISOString())
       .toBe('2026-12-21T11:30:00.000Z')
   })
-  it('must-read exempt, future waits, undated judged by fetch', () => {
+  it('must-read window-gated at entry, future waits, undated by fetch', () => {
     const window = resolveEditionWindow(
       new Date('2026-12-21T11:30:00Z'), new Date('2026-12-22T11:30:00Z'))
+    // Back catalog from a newly added/marked must-read feed
+    // never enters: published before the window is too old.
     expect(itemWindowVerdict(
       { publishedAt: new Date('2026-12-01T00:00:00Z'), mustRead: true },
+      window)).toBe('too-old')
+    expect(itemWindowVerdict(
+      { publishedAt: new Date('2026-12-21T11:30:00Z'), mustRead: true },
+      window)).toBe('too-old')
+    // Published inside the window: enters Still to read.
+    expect(itemWindowVerdict(
+      { publishedAt: new Date('2026-12-22T09:00:00Z'), mustRead: true },
       window)).toBe('in')
     expect(itemWindowVerdict(
-      { publishedAt: new Date('2026-12-23T00:00:00Z') }, window)).toBe('future')
+      { publishedAt: new Date('2026-12-23T00:00:00Z'), mustRead: true },
+      window)).toBe('future')
     expect(itemWindowVerdict(
       { publishedAt: null, fetchedAt: new Date('2026-12-22T11:00:00Z') },
       window)).toBe('in')
     expect(itemWindowVerdict({}, window)).toBe('in')
+  })
+  it('carryover only for stories that entered Still to read', () => {
+    expect(mustReadCarryoverEligible({ placement: 'still-to-read' }))
+      .toBe(true)
+    for (const placement of [
+      'section:Essays', 'section-lead:Essays', 'also',
+      'outside-window', 'clustered', 'front-lead', null, undefined,
+    ]) {
+      expect(mustReadCarryoverEligible({ placement })).toBe(false)
+    }
   })
   it('legacy edition anchors on scheduled morning generation', () => {
     // No stored windowEnd (regenerated late that day): anchor is

@@ -2063,10 +2063,14 @@ export function editionGenerationInstant(
 export type WindowVerdict = 'in' | 'too-old' | 'future'
 
 /** Whether a pending item belongs in this edition's window.
- *  Must-read always belongs (carry until handled). Items with
- *  no published date are judged by when they were fetched;
- *  no date at all is let in rather than silently dropped.
- *  Future-dated items wait for the next edition. */
+ *  Must-read gets no exemption at entry: a must-read item only
+ *  enters Still to read if it was published inside an edition
+ *  window, so a newly added or newly marked feed's back catalog
+ *  never floods in. Once in, it carries until handled (see
+ *  mustReadCarryoverEligible). Items with no published date are
+ *  judged by when they were fetched; no date at all is let in
+ *  rather than silently dropped. Future-dated items wait for
+ *  the next edition. */
 export function itemWindowVerdict(
   item: {
     publishedAt?: Date | string | null
@@ -2075,12 +2079,24 @@ export function itemWindowVerdict(
   },
   window: EditionWindow
 ): WindowVerdict {
-  if (item.mustRead) return 'in'
   const at = validDate(item.publishedAt) ?? validDate(item.fetchedAt)
   if (!at) return 'in'
   if (at.getTime() <= window.start.getTime()) return 'too-old'
   if (at.getTime() > window.end.getTime()) return 'future'
   return 'in'
+}
+
+/** Whether an earlier edition's unhandled must-read story
+ *  carries into this edition. Only a story that actually
+ *  entered Still to read in its own edition carries; a story
+ *  placed in a section or also-in-feeds (or expired outside
+ *  its window) does not resurrect when its feed is later
+ *  marked must-read. Entry is gated by itemWindowVerdict, so
+ *  carryover can never pull in back catalog. */
+export function mustReadCarryoverEligible(item: {
+  placement?: string | null
+}): boolean {
+  return item.placement === 'still-to-read'
 }
 
 // --- thumbs comments (John, 2026-12-21) ---------------------------

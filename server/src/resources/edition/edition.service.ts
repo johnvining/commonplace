@@ -35,6 +35,7 @@ import {
   matchPriorCoverage,
   mergeAiAssessments,
   migrateSection,
+  mustReadCarryoverEligible,
   normalizeSectionOrder,
   parseFeedXml,
   parseGeocode,
@@ -627,10 +628,12 @@ export async function buildEdition(
   const feedById = new Map(feeds.map((f) => [String(f._id), f]))
 
   // Disabled sources wait: their pending items are not placed
-  // until re-enabled (intake included). Ephemeral items older
-  // than the window expire (placement 'outside-window', never
-  // placed; a feed later marked must-read resurrects them).
-  // Future-dated items wait. Must-read items are always in.
+  // until re-enabled (intake included). Items older than the
+  // window expire (placement 'outside-window', never placed),
+  // must-read included: must-read only enters Still to read
+  // when published inside an edition window, so a newly added
+  // or newly marked feed's back catalog never floods in.
+  // Future-dated items wait.
   const expiredIds: string[] = []
   let futureCount = 0
   const storyItems = pending
@@ -674,21 +677,23 @@ export async function buildEdition(
 
   const affinity = await computeAffinity(now)
 
-  // Carryover: unhandled must-read stories from earlier editions.
-  // Also resurrect unhandled stories from a feed since marked
-  // must-read, even if they were demoted when ephemeral. Cluster
-  // members are excluded — their representative carries the story.
+  // Carryover: unhandled must-read stories from earlier editions
+  // that actually entered Still to read in their own edition
+  // (placement 'still-to-read'); once in, they carry until
+  // handled. Stories placed in a section or also-in-feeds do
+  // not resurrect when their feed is later marked must-read —
+  // entry is window-gated above, so back catalog stays out.
   const mustReadFeedIds = feeds.filter((f) => f.mustRead).map((f) => f._id)
   const carryoverDocs = await EditionItem.find({
     editionDate: { $exists: true, $lt: dateKey },
-    placement: { $ne: 'clustered' },
+    placement: 'still-to-read',
     readAt: { $exists: false },
     dismissedAt: { $exists: false },
     readLaterAt: { $exists: false },
     $or: [{ mustRead: true }, { feed: { $in: mustReadFeedIds } }],
   }).lean()
   const carryoverStories: Story[] = carryoverDocs
-    .filter((item) => !isHandled(item))
+    .filter((item) => mustReadCarryoverEligible(item) && !isHandled(item))
     .flatMap((item) => {
       const feed = feedById.get(String(item.feed))
       if (!feed) return []
@@ -1089,8 +1094,9 @@ export async function buildEdition(
  *  fetch unchanged); the build then places only items published
  *  in the edition's window — since the previous standard
  *  edition was generated, so Monday covers the weekend and a
- *  post-holiday edition covers the gap. Older ephemeral items
- *  expire unplaced; unhandled must-read carryover is exempt.
+ *  post-holiday edition covers the gap. Older items expire
+ *  unplaced, must-read included; only must-read stories that
+ *  entered Still to read in an earlier window carry over.
  *  Caveat: an item that rolls off its feed before the next
  *  publish day is never seen — feeds are only fetched on
  *  publish days (or manual fetch), so short-retention feeds
