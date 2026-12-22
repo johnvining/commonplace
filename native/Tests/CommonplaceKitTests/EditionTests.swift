@@ -271,6 +271,20 @@ final class EditionTests: XCTestCase {
         XCTAssertEqual(settings.followedTopics?.first?.topic, "Rates")
     }
 
+    func testEditionRoutesRoundTrip() {
+        let routes: [Route] = [
+            .edition(), .edition(date: "2026-12-22"),
+            .editionArchive, .editionFeeds,
+            .editionStory(id: "abc"), .editionArticle(id: "xyz"),
+        ]
+        for route in routes {
+            XCTAssertEqual(Route(path: route.path), route, route.path)
+            XCTAssertEqual(route.section, .edition, route.path)
+        }
+        XCTAssertNil(Route(path: "/edition/not-a-date"))
+        XCTAssertNil(Route(path: "/edition/2026-1-2"))
+    }
+
     func testSettingsBodyOmitsUntouchedAndNullsCleared() throws {
         var body = EditionSettingsBody()
         body.skipHolidays = false

@@ -8,7 +8,7 @@ import Foundation
 
 public enum SectionID: String, CaseIterable, Hashable, Sendable {
     case notes, time, timeline, piles, works, authors, ideas, filter, search
-    case flip, starred, files, listen
+    case flip, starred, files, listen, edition
     case importLoad = "import"
     case maintenance, settings, more
 }
@@ -39,6 +39,15 @@ public enum Route: Hashable, Sendable {
     /// The timeline; a pile id scopes it (web `/timeline?pile=`).
     case timeline(pileId: String? = nil)
     case flip, files, load, maintenance, starred, search, settings, listen
+    /// The daily Edition newspaper: today's front page (nil) or
+    /// a frozen past edition by YYYY-MM-DD date key (#555/#556).
+    case edition(date: String? = nil)
+    case editionArchive, editionFeeds
+    /// Retired web reader route: saves the story to Read Later
+    /// and opens it there, replacing itself in the stack.
+    case editionStory(id: String)
+    /// A saved Read Later article opened from the edition.
+    case editionArticle(id: String)
 
     /// The shell section whose stack shows this route.
     public var section: SectionID {
@@ -67,6 +76,8 @@ public enum Route: Hashable, Sendable {
         case .starred: return .starred
         case .settings: return .settings
         case .listen: return .listen
+        case .edition, .editionArchive, .editionFeeds,
+             .editionStory, .editionArticle: return .edition
         }
     }
 
@@ -111,6 +122,11 @@ public enum Route: Hashable, Sendable {
         case .search: return "/search"
         case .settings: return "/settings"
         case .listen: return "/articles?listen=1"
+        case .edition(let date): return date.map { "/edition/\($0)" } ?? "/edition"
+        case .editionArchive: return "/edition/archive"
+        case .editionFeeds: return "/edition/feeds"
+        case .editionStory(let id): return "/edition/story/\(id)"
+        case .editionArticle(let id): return "/edition/article/\(id)"
         }
     }
 
@@ -149,6 +165,14 @@ public enum Route: Hashable, Sendable {
         self.init(segments: [host] + rest, queryItems: query)
     }
 
+    /// YYYY-MM-DD, the edition date-key shape (server route guard).
+    private static func isEditionDateKey(_ s: String) -> Bool {
+        let parts = s.split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[0].count == 4,
+              parts[1].count == 2, parts[2].count == 2 else { return false }
+        return parts.allSatisfy { $0.allSatisfy { ("0"..."9").contains($0) } }
+    }
+
     /// Shared segment matcher for web paths and `commonplace://`
     /// hosts (the host plays the role of the first path segment).
     private init?(segments: [String], queryItems: [URLQueryItem]) {
@@ -173,6 +197,7 @@ public enum Route: Hashable, Sendable {
             case "starred": self = .starred
             case "search": self = .search
             case "settings": self = .settings
+            case "edition": self = .edition()
             case "articles" where queryValue("listen") == "1": self = .listen
             case "filter": self = .filter(pileIds: idList("piles"), ideaIds: idList("ideas"))
             case "time": self = .time(subject: queryValue("subject"))
@@ -194,10 +219,22 @@ public enum Route: Hashable, Sendable {
             case "pile": self = .pile(id: tail)
             case "find": self = .find(query: tail, category: nil)
             case "recent": self = .recent(type: tail)
+            case "edition" where tail == "archive": self = .editionArchive
+            case "edition" where tail == "feeds": self = .editionFeeds
+            case "edition" where Self.isEditionDateKey(tail):
+                self = .edition(date: tail)
             default: return nil
             }
         case 3:
             let (head, mid, tail) = (segments[0], segments[1], segments[2])
+            if head == "edition", mid == "story" {
+                self = .editionStory(id: tail)
+                return
+            }
+            if head == "edition", mid == "article" {
+                self = .editionArticle(id: tail)
+                return
+            }
             switch (head, tail) {
             case ("note", "edit"): self = .note(id: mid, editFirst: true)
             case ("auth", "notes"), ("author", "notes"): self = .authorNotes(id: mid)

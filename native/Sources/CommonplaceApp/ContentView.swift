@@ -53,6 +53,7 @@ struct ContentView: View {
                     router.sectionRedirect = [
                         .works: .more, .authors: .more, .ideas: .more,
                         .flip: .more, .files: .more, .timeline: .more, .listen: .more,
+                        .edition: .more,
                         .importLoad: .more, .maintenance: .more,
                         .settings: .more, .filter: .notes,
                     ]
@@ -177,6 +178,7 @@ struct MoreView: View {
             NavigationLink(value: Route.flip) { Text("Review (Flip)") }
             NavigationLink(value: Route.timeline()) { Text("Timeline") }
             NavigationLink(value: Route.listen) { Text("Listen playlist") }
+            NavigationLink(value: Route.edition()) { Text("Edition") }
             NavigationLink(value: Route.files) { Text("Notes to file") }
             NavigationLink(value: Route.load) { Text("Import / Load") }
             NavigationLink(value: Route.maintenance) { Text("Maintenance") }

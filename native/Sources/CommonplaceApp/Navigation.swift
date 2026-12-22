@@ -82,6 +82,7 @@ final class AppRouter: ObservableObject {
         case .maintenance: return .maintenance
         case .settings: return .settings
         case .listen: return .listen
+        case .edition: return .edition()
         default: return .notes
         }
     }
@@ -97,6 +98,10 @@ final class AppRouter: ObservableObject {
         case .notes, .piles, .search, .flip, .files, .load,
              .maintenance, .starred, .settings, .find, .filter, .time, .listen:
             return true
+        case .edition(let date):
+            // Today's paper is the section root; a dated edition
+            // pushes over it (archive taps, deep links).
+            return date == nil
         default:
             return false
         }
@@ -247,6 +252,16 @@ struct RouteDestination: View {
             SettingsView()
         case .listen:
             ListenPlaylistView()
+        case .edition(let date):
+            EditionView(date: date)
+        case .editionArchive:
+            EditionArchiveView()
+        case .editionFeeds:
+            EditionFeedsView()
+        case .editionStory(let id):
+            EditionStoryRedirectView(storyId: id)
+        case .editionArticle(let id):
+            MacArticleReaderView(articleId: id)
         }
     }
 }

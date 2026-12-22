@@ -50,6 +50,7 @@ struct MacRootView: View {
         // doesn't renumber existing section shortcuts.
         (.timeline, "Timeline", "chart.bar.xaxis"),
         (.listen, "Listen", "headphones"),
+        (.edition, "Edition", "newspaper"),
         (.files, "Notes to file", "tray"),
         (.importLoad, "Import", "square.and.arrow.down"),
         (.maintenance, "Maintenance", "wrench"),
@@ -442,6 +443,7 @@ struct MacRootView: View {
         case .flip: FlipView()
         case .starred: PinsView()
         case .listen: ListenPlaylistView()
+        case .edition: EditionView()
         case .files: FileListView()
         case .importLoad: ImportView()
         case .maintenance: MaintenanceView()
