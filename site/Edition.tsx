@@ -657,7 +657,6 @@ function StoryBlock({
   const [why, setWhy] = useState(false)
   const [coverage, setCoverage] = useState(false)
   const [commentOpen, setCommentOpen] = useState(false)
-  const navigate = useNavigate()
   // Keyboard o on the selected story toggles its coverage panel
   // (same window-event path as send-to-loose-ends).
   useEffect(() => {
@@ -677,7 +676,6 @@ function StoryBlock({
       window.removeEventListener('edition-feedback-comment', onThumbKey)
     }
   }, [story._id])
-  const location = useLocation()
   const Head = level === 'lead' ? 'h2' : 'h3'
   // Why this rank, complete and quiet: importance, vitriol,
   // affinity/thumbs effect, every blend part, rationale.
@@ -743,32 +741,17 @@ function StoryBlock({
         ) : null
       })()}
       <Head>
-        <button
-          type="button"
+        <a
           className="edition-title-button"
+          href={story.url}
           title={
             story.originalTitle
-              ? `Original: ${story.originalTitle} — read in Read Later (Enter)`
-              : 'Read in Read Later (Enter)'
+              ? `Original: ${story.originalTitle}`
+              : undefined
           }
-          onClick={(e) => {
-            e.stopPropagation()
-            onSelect()
-            const now = new Date().toISOString()
-            openInReadLater(story, navigate, location.pathname).then(
-              (opened) => {
-                if (opened) {
-                  onChange({
-                    readLaterAt: now,
-                    handled: true,
-                  })
-                }
-              }
-            )
-          }}
         >
           {story.title}
-        </button>
+        </a>
       </Head>
       {story.dek ? <p className="edition-dek">{story.dek}</p> : null}
       {story.author || story.outlet || story.summaryOnly || story.language ? (
@@ -1365,26 +1348,9 @@ export default function Edition({
           <ul className="edition-also">
             {alsoStories.map((s) => (
               <li key={s._id}>
-                <button
-                  type="button"
-                  className="edition-title-button"
-                  title="Read in Read Later"
-                  onClick={() => {
-                    const now = new Date().toISOString()
-                    openInReadLater(s, navigate, location.pathname).then(
-                      (opened) => {
-                        if (opened) {
-                          patchStory(s._id, {
-                            readLaterAt: now,
-                            handled: true,
-                          })
-                        }
-                      }
-                    )
-                  }}
-                >
+                <a className="edition-title-button" href={s.url}>
                   {s.title}
-                </button>{' '}
+                </a>{' '}
                 <span className="edition-byline">
                   {s.outlet ? (
                     <Publication name={s.outlet} />
