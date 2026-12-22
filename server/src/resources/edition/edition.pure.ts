@@ -465,6 +465,126 @@ export function titleSimilarity(a: string, b: string): number {
   return shared / Math.min(ta.size, tb.size)
 }
 
+// --- same-story evidence -------------------------------------------------
+// Grouping gate for both deterministic clustering and AI groups.
+// The model (and title overlap alone) happily groups stories that
+// share one generic word ("time", "America"), a broad topic, a
+// person, or an outlet. A group is only the same story when the
+// headlines/deks carry shared event evidence: several shared
+// content tokens, or shared named entities/acronyms/numbers.
+// When in doubt the stories stay separate — a missed grouping
+// costs a duplicate cell, a wrong grouping hides a story and
+// invents an "also covered by" that never happened.
+
+const GENERIC = new Set(
+  ('time times america american americans world new news opinion live update updates ' +
+    'best first another report reports story stories year years day days week ' +
+    'how what why watch says said could would should may might one two ' +
+    'man woman men women people home state city national local ' +
+    'plan plans deal talks chief head top big major key')
+    .split(' ')
+)
+
+function stem(w: string): string {
+  if (w.length > 4 && w.endsWith('ies')) return `${w.slice(0, -3)}y`
+  if (w.length > 4 && w.endsWith('ing')) return w.slice(0, -3)
+  if (w.length > 3 && w.endsWith('ed')) return w.slice(0, -2)
+  if (w.length > 3 && w.endsWith('es')) return w.slice(0, -2)
+  if (w.length > 3 && w.endsWith('s') && !w.endsWith('ss')) return w.slice(0, -1)
+  return w
+}
+
+function contentTokens(text: string): Set<string> {
+  const out = new Set<string>()
+  for (const raw of text.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/)) {
+    if (raw.length <= 2 || STOP.has(raw)) continue
+    const w = stem(raw)
+    if (!GENERIC.has(raw) && !GENERIC.has(w)) out.add(w)
+  }
+  return out
+}
+
+const TITLE_STARTERS = new Set(
+  'the a an how what why when where who opinion live breaking watch listen read inside after before as in on at to for with'.split(' ')
+)
+
+/** Named-entity-ish tokens in a headline: capitalized words that
+ *  are not sentence starters, acronyms, and numbers. A headline in
+ *  full Title Case capitalizes everything, so only its acronyms
+ *  and numbers count. */
+function entityTokens(title: string): Set<string> {
+  const words = title.replace(/[^A-Za-z0-9\s'-]/g, ' ').split(/\s+/).filter(Boolean)
+  const alpha = words.filter((w) => /[A-Za-z]/.test(w))
+  const capped = alpha.filter((w) => /^[A-Z]/.test(w)).length
+  const titleCase = alpha.length >= 4 && capped / alpha.length > 0.7
+  const out = new Set<string>()
+  words.forEach((word, i) => {
+    const lower = word.toLowerCase().replace(/'s$/, '')
+    if (/^\d/.test(word)) {
+      out.add(lower)
+      return
+    }
+    if (/^[A-Z]{2,}$/.test(word)) {
+      out.add(stem(lower))
+      return
+    }
+    if (titleCase) return
+    if (!/^[A-Z][a-z]/.test(word)) return
+    if (i === 0 && TITLE_STARTERS.has(lower)) return
+    if (STOP.has(lower) || GENERIC.has(lower)) return
+    out.add(stem(lower))
+  })
+  return out
+}
+
+export interface StoryEvidenceInput {
+  title: string
+  summary?: string | null
+  dek?: string | null
+}
+
+export function sameStoryEvidence(
+  a: StoryEvidenceInput,
+  b: StoryEvidenceInput
+): boolean {
+  const ta = contentTokens(cleanHeadline(a.title))
+  const tb = contentTokens(cleanHeadline(b.title))
+  if (!ta.size || !tb.size) return false
+  const shared = [...ta].filter((t) => tb.has(t))
+  const jaccard = shared.length / (ta.size + tb.size - shared.length)
+  const ea = entityTokens(cleanHeadline(a.title))
+  const eb = entityTokens(cleanHeadline(b.title))
+  const sharedEntities = [...ea].filter((t) => eb.has(t))
+  // Near-identical headlines (wire copy, duplicates).
+  if (jaccard >= 0.5 && shared.length >= 2) return true
+  // Several shared content tokens: same event, different wording.
+  if (shared.length >= 3 && jaccard >= 0.18) return true
+  // Two shared named entities/acronyms/numbers.
+  if (sharedEntities.length >= 2 && shared.length >= 2) return true
+  // Two shared tokens capitalized in both headlines (a name in a
+  // Title Case headline, where entity detection above abstains).
+  const capitalized = (title: string) =>
+    new Set(
+      title
+        .replace(/[^A-Za-z0-9\s'-]/g, ' ')
+        .split(/\s+/)
+        .filter((w) => /^[A-Z]/.test(w))
+        .map((w) => stem(w.toLowerCase().replace(/'s$/, '')))
+    )
+  const ca = capitalized(cleanHeadline(a.title))
+  const cb = capitalized(cleanHeadline(b.title))
+  const sharedCapitalized = shared.filter((t) => ca.has(t) && cb.has(t))
+  if (sharedCapitalized.length >= 2) return true
+  // Paraphrase: one shared entity plus dek support.
+  if (sharedEntities.length >= 1 && shared.length >= 2) {
+    const ca = contentTokens(`${a.title} ${a.summary ?? a.dek ?? ''}`)
+    const cb = contentTokens(`${b.title} ${b.summary ?? b.dek ?? ''}`)
+    const sharedAll = [...ca].filter((t) => cb.has(t))
+    if (sharedAll.length >= 5) return true
+  }
+  return false
+}
+
 /** Exact duplicates: same canonical URL, or near-identical title from
  *  the same feed. Keeps the fullest copy. */
 export function dedupeItems(items: StoryItem[]): StoryItem[] {
@@ -501,12 +621,12 @@ export function dedupeItems(items: StoryItem[]): StoryItem[] {
   return [...new Set(byKey.values())]
 }
 
-/** Same story across outlets: title similarity at or above the
- *  threshold, different feeds. Representative is the fullest text
- *  from the heaviest source. */
+/** Same story across outlets: shared event evidence (see
+ *  sameStoryEvidence), different feeds. Representative is the
+ *  fullest text from the heaviest source. */
 export function clusterItems(
   items: StoryItem[],
-  threshold = 0.6
+  _threshold = 0.6
 ): Array<{
   item: StoryItem
   alsoCovered: Story['alsoCovered']
@@ -521,8 +641,7 @@ export function clusterItems(
     const home = clusters.find((c) =>
       c.some(
         (other) =>
-          other.feedId !== item.feedId &&
-          titleSimilarity(other.title, item.title) >= threshold
+          other.feedId !== item.feedId && sameStoryEvidence(other, item)
       )
     )
     if (home) home.push(item)
@@ -543,14 +662,34 @@ export function clusterItems(
         ...new Set(members.flatMap((m) => m.memberIds ?? [m.id])),
       ],
       members,
-      alsoCovered: rest.map((r) => ({
-        title: r.title,
-        url: r.url,
-        outlet: r.outlet ?? r.feedTitle,
-        dek: dekFrom(r.summary, r.markdown, 200),
-      })),
+      alsoCovered: alsoCoveredFor(item, rest),
     }
   })
+}
+
+/** "Also covered by" entries: other outlets' versions. The same
+ *  outlet's duplicate of the same headline (section feeds carry
+ *  it twice) is not other coverage. */
+export function alsoCoveredFor(
+  rep: StoryItem,
+  rest: StoryItem[]
+): Story['alsoCovered'] {
+  const repOutlet = rep.outlet ?? rep.feedTitle
+  const repTitle = cleanHeadline(rep.title).toLowerCase()
+  return rest
+    .filter(
+      (r) =>
+        !(
+          (r.outlet ?? r.feedTitle) === repOutlet &&
+          cleanHeadline(r.title).toLowerCase() === repTitle
+        )
+    )
+    .map((r) => ({
+      title: r.title,
+      url: r.url,
+      outlet: r.outlet ?? r.feedTitle,
+      dek: dekFrom(r.summary, r.markdown, 200),
+    }))
 }
 
 // --- sections ----------------------------------------------------------
@@ -811,10 +950,13 @@ export interface Cluster {
   disagreement?: string | null
 }
 
-/** Merge deterministic clusters the AI grouped as the same event /
- *  topic. Representative is the fullest text from the heaviest
- *  source; the rest become "also covered by". Must-read inherits
- *  from any member, as with deterministic clustering. */
+/** Merge deterministic clusters the AI grouped as the same event.
+ *  The model's groups are not trusted: parts are pruned to the
+ *  largest component linked by same-story evidence (see
+ *  sameStoryEvidence); unlinked parts stay separate stories and
+ *  the disagreement line dies with a pruned group. Representative
+ *  is the fullest text from the heaviest source; the rest become
+ *  "also covered by". Must-read inherits from any member. */
 export function applyAiGroups(
   clusters: Cluster[],
   groups: AiGroup[]
@@ -828,25 +970,62 @@ export function applyAiGroups(
       .map((id) => byId.get(id))
       .filter((c): c is Cluster => Boolean(c) && !grouped.has(c!.item.id))
     if (parts.length < 2) continue
-    for (const part of parts) grouped.add(part.item.id)
-    const members = parts.flatMap((c) => c.members)
+    // Evidence graph between parts (any member pair counts: a
+    // deterministic cluster's members are already the same story).
+    const linked = (a: Cluster, b: Cluster) =>
+      a.members.some((m) => b.members.some((n) => sameStoryEvidence(m, n)))
+    const seen = new Set<string>()
+    const components: Cluster[][] = []
+    for (const part of parts) {
+      if (seen.has(part.item.id)) continue
+      const component: Cluster[] = []
+      const queue = [part]
+      seen.add(part.item.id)
+      while (queue.length) {
+        const cur = queue.pop() as Cluster
+        component.push(cur)
+        for (const other of parts) {
+          if (!seen.has(other.item.id) && linked(cur, other)) {
+            seen.add(other.item.id)
+            queue.push(other)
+          }
+        }
+      }
+      components.push(component)
+    }
+    const weight = (c: Cluster[]) =>
+      c.reduce(
+        (sum, part) =>
+          sum +
+          part.members.reduce(
+            (s, m) => s + m.wordCount * m.sourceWeight,
+            0
+          ),
+        0
+      )
+    components.sort(
+      (a, b) => b.length - a.length || weight(b) - weight(a)
+    )
+    const kept = components[0]
+    if (!kept || kept.length < 2) continue
+    for (const part of kept) grouped.add(part.item.id)
+    const members = kept.flatMap((c) => c.members)
     const sorted = [...members].sort(
       (a, b) => b.wordCount * b.sourceWeight - a.wordCount * a.sourceWeight
     )
     const [rep, ...rest] = sorted
+    const outlets = new Set(members.map((m) => m.outlet ?? m.feedTitle))
     merged.push({
       item: { ...rep, mustRead: members.some((m) => m.mustRead) },
       mustRead: members.some((m) => m.mustRead),
       memberIds: [...new Set(members.flatMap((m) => m.memberIds ?? [m.id]))],
       members,
       topic: group.topic,
-      disagreement: group.disagreement,
-      alsoCovered: rest.map((r) => ({
-        title: r.title,
-        url: r.url,
-        outlet: r.outlet ?? r.feedTitle,
-        dek: dekFrom(r.summary, r.markdown, 200),
-      })),
+      // A disagreement line only for a surviving multi-outlet
+      // group; a pruned or single-outlet group has no framing
+      // difference to name.
+      disagreement: outlets.size >= 2 ? group.disagreement : null,
+      alsoCovered: alsoCoveredFor(rep, rest),
     })
   }
   return [...merged, ...clusters.filter((c) => !grouped.has(c.item.id))]
@@ -2018,12 +2197,22 @@ export function fallbackNovelty(
 // line, and it quotes the headlines rather than inventing spin.
 
 export function fallbackDisagreement(
-  members: Array<{ title: string; outlet: string | null; feedTitle: string }>
+  members: Array<{
+    title: string
+    outlet: string | null
+    feedTitle: string
+    summary?: string
+  }>
 ): string | null {
   if (members.length < 2) return null
   const [first, ...rest] = members
+  // Only a genuinely same-story cluster can frame differently;
+  // divergent headlines with no shared evidence are unrelated
+  // stories, not a disagreement.
   const divergent = rest.find(
-    (m) => titleSimilarity(first.title, m.title) < 0.35
+    (m) =>
+      sameStoryEvidence(first, m) &&
+      titleSimilarity(first.title, m.title) < 0.35
   )
   if (!divergent) return null
   const name = (m: (typeof members)[number]) => m.outlet ?? m.feedTitle

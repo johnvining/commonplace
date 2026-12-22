@@ -32,6 +32,7 @@ import {
   parseFeedXml,
   parseOpml,
   resolvePublishSchedule,
+  sameStoryEvidence,
   scoreStory,
   selectAiCandidates,
   selectStillToRead,
@@ -564,7 +565,7 @@ describe('AI grouping validation (mocked replies, no live calls)', () => {
   it('applyAiGroups merges clusters, fullest readable, must-read inherits', () => {
     const clusters = clusterItems([
       item({ id: 'a', feedId: 'f1', wordCount: 200, title: 'Harbor strike talks resume' }),
-      item({ id: 'b', feedId: 'f2', wordCount: 900, mustRead: true, title: 'Ferry workers walk out', canonicalUrl: 'https://other.example/ferry' }),
+      item({ id: 'b', feedId: 'f1', wordCount: 900, mustRead: true, title: 'Harbor ferry strike talks resume Monday', canonicalUrl: 'https://other.example/ferry' }),
       item({ id: 'c', feedId: 'f3', title: 'Orchard harvest report', canonicalUrl: 'https://third.example/orchard' }),
     ])
     const merged = applyAiGroups(clusters, [{ ids: ['a', 'b'], topic: 'harbor strike', disagreement: null }])
@@ -1150,11 +1151,82 @@ describe('Sunday long read (D5)', () => {
   })
 })
 
+describe('same-story evidence gate', () => {
+  it('rejects unrelated stories sharing a word, topic, or outlet', () => {
+    // Statue unveiling grouped with a soccer coach story.
+    expect(sameStoryEvidence(
+      { title: 'Statue honoring fishing-rights activist unveiled in capitol' },
+      { title: 'National team could have done better than its new coach' }
+    )).toBe(false)
+    // One shared generic word is not a group.
+    expect(sameStoryEvidence(
+      { title: 'Life in the time of fever' },
+      { title: 'Winter? Time to think about gardening' }
+    )).toBe(false)
+    expect(sameStoryEvidence(
+      { title: 'The bitter war over a continent political future' },
+      { title: 'Sports gambling is destroying America' }
+    )).toBe(false)
+    // Short generic headline inside a longer unrelated one.
+    expect(sameStoryEvidence(
+      { title: 'Watch men' },
+      { title: 'He could not watch his men die, so he jumped in his truck' }
+    )).toBe(false)
+    // Same broad topic, different stories.
+    expect(sameStoryEvidence(
+      { title: 'The future of weight loss' },
+      { title: 'Why women lose more muscle during weight loss after 40' }
+    )).toBe(false)
+  })
+  it('accepts the same event in different words', () => {
+    expect(sameStoryEvidence(
+      { title: 'Governor-elect names representative to replace her in Senate' },
+      { title: 'Governor-elect picks representative for Senate successor' }
+    )).toBe(true)
+    expect(sameStoryEvidence(
+      { title: 'Federal agent charged in killing of Alex Pretti' },
+      { title: 'State files charges against federal agent in Alex Pretti killing' }
+    )).toBe(true)
+    expect(sameStoryEvidence(
+      { title: 'Singer, group leader with enduring falsetto, dies at 92' },
+      { title: 'Group front man with mighty falsetto dies at 92' }
+    )).toBe(true)
+  })
+  it('prunes an AI group to its evidence-linked component', () => {
+    const clusters = clusterItems([
+      item({ id: 'a', feedId: 'f1', title: 'Statue honoring fishing-rights activist unveiled in capitol', canonicalUrl: 'https://a.example/1' }),
+      item({ id: 'b', feedId: 'f2', title: 'National team could have done better than its new coach', canonicalUrl: 'https://b.example/2' }),
+      item({ id: 'c', feedId: 'f3', title: 'National team could have done better than its new coach', canonicalUrl: 'https://c.example/3' }),
+    ])
+    const merged = applyAiGroups(clusters, [
+      { ids: ['a', 'b', 'c'], topic: 'mixed', disagreement: 'Mixed focus on appointments versus policy.' },
+    ])
+    // Coach pair stays grouped; statue stands alone, no disagreement.
+    expect(merged).toHaveLength(2)
+    const statue = merged.find((x) => x.item.id === 'a')
+    expect(statue.alsoCovered).toEqual([])
+    expect(statue.disagreement ?? null).toBeNull()
+    const coach = merged.find((x) => x.item.id !== 'a')
+    expect(coach.memberIds.sort()).toEqual(['b', 'c'])
+  })
+  it('a wholly unlinked AI group merges nothing', () => {
+    const clusters = clusterItems([
+      item({ id: 'a', feedId: 'f1', title: 'Statue honoring fishing-rights activist unveiled in capitol', canonicalUrl: 'https://a.example/1' }),
+      item({ id: 'b', feedId: 'f2', title: 'National team could have done better than its new coach', canonicalUrl: 'https://b.example/2' }),
+    ])
+    const merged = applyAiGroups(clusters, [
+      { ids: ['a', 'b'], topic: 'mixed', disagreement: 'Nonsense line.' },
+    ])
+    expect(merged).toHaveLength(2)
+    expect(merged.every((x) => !x.disagreement)).toBe(true)
+  })
+})
+
 describe('disagreement, thin day, follow, corrections, weird (E)', () => {
   it('fallback disagreement only when headlines diverge', () => {
     const line = fallbackDisagreement([
-      { title: 'Council saves the harbor', outlet: 'A', feedTitle: 'A' },
-      { title: 'Taxpayers stuck with harbor bill', outlet: 'B', feedTitle: 'B' },
+      { title: 'Senator Alvarez and Governor Brooks announce harbor ferry rescue package for coastal towns', outlet: 'A', feedTitle: 'A' },
+      { title: 'Alvarez Brooks ferry plan draws fire from taxpayers over rising winter cost', outlet: 'B', feedTitle: 'B' },
     ])
     expect(line).toContain('Framed differently')
     expect(fallbackDisagreement([
