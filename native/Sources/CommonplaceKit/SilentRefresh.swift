@@ -78,6 +78,34 @@ public func silentContentSignature<T: Encodable>(_ value: T) -> Data {
     return (try? encoder.encode(value)) ?? Data()
 }
 
+/// The reader-page merge (web Article.tsx silent poll, #530
+/// there): highlights/metadata made on another client publish
+/// only on change. Position/progress are excluded from the
+/// comparison (own scrolling writes them) and the local ones
+/// are kept in the published value; `updatedAt` is excluded
+/// too, because those same position writes may bump it. A
+/// changed body is deferred whole while the reader is
+/// scrolled — re-rendering then would shift the reading
+/// place; at the top it lands. Returns nil for no publish.
+public func articleSilentMerge(
+    current: Article, fresh: Article, scrolled: Bool
+) -> Article? {
+    guard fresh._id == current._id else { return nil }
+    func stripped(_ article: Article) -> Article {
+        var copy = article
+        copy.position = nil
+        copy.progress = nil
+        copy.updatedAt = nil
+        return copy
+    }
+    if stripped(current) == stripped(fresh) { return nil }
+    if fresh.markdown != current.markdown, scrolled { return nil }
+    var merged = fresh
+    merged.position = current.position
+    merged.progress = current.progress
+    return merged
+}
+
 /// True when publishing `newIds` would remove the row the user is
 /// focused on: the cycle defers (data stays stale one cycle)
 /// rather than moving focus out from under the keyboard.

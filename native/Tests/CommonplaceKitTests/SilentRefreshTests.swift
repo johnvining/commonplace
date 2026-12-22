@@ -7,6 +7,57 @@ import XCTest
 final class SilentRefreshTests: XCTestCase {
     private let t0 = Date(timeIntervalSince1970: 1_700_000_000)
 
+    private func article(
+        markdown: String = "Body text.", progress: Double? = nil
+    ) -> Article {
+        var a = Article(url: "https://example.com/a")
+        a._id = "a1"
+        a.title = "Title"
+        a.markdown = markdown
+        a.progress = progress
+        a.highlights = []
+        return a
+    }
+
+    // Reader merge: publish highlights/metadata only on
+    // change; never for position echoes; never a changed
+    // body under a scrolled reader.
+    func testArticleSilentMerge() {
+        let current = article(progress: 0.4)
+        XCTAssertNil(articleSilentMerge(
+            current: current, fresh: article(progress: 0.9), scrolled: true),
+            "position/progress echoes never publish")
+        var stamped = article(progress: 0.9)
+        stamped.updatedAt = Date(timeIntervalSince1970: 99)
+        XCTAssertNil(articleSilentMerge(
+            current: current, fresh: stamped, scrolled: true),
+            "updatedAt bumps from own position writes never publish")
+        var marked = article()
+        marked.highlights = [ArticleHighlight(text: "Body")]
+        let merged = articleSilentMerge(
+            current: current, fresh: marked, scrolled: true)
+        XCTAssertEqual(merged?.highlights?.count, 1,
+                       "a highlight made elsewhere publishes mid-read")
+        XCTAssertEqual(merged?.progress, 0.4, "local progress is kept")
+        let rebodied = article(markdown: "New body.")
+        XCTAssertNil(articleSilentMerge(
+            current: current, fresh: rebodied, scrolled: true),
+            "a changed body defers while scrolled")
+        XCTAssertEqual(
+            articleSilentMerge(current: current, fresh: rebodied, scrolled: false)?.markdown,
+            "New body.", "at the top the changed body lands")
+        var other = article()
+        other._id = "a2"
+        XCTAssertNil(articleSilentMerge(
+            current: current, fresh: other, scrolled: false),
+            "a different article never merges")
+        var retitled = article()
+        retitled.title = "Renamed"
+        XCTAssertEqual(
+            articleSilentMerge(current: current, fresh: retitled, scrolled: true)?.title,
+            "Renamed", "metadata publishes mid-read")
+    }
+
     func testIntervalInsideContractRange() {
         XCTAssertGreaterThanOrEqual(silentRefreshInterval, 30)
         XCTAssertLessThanOrEqual(silentRefreshInterval, 60)
