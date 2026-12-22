@@ -481,7 +481,10 @@ const GENERIC = new Set(
     'best first another report reports story stories year years day days week ' +
     'how what why watch says said could would should may might one two ' +
     'man woman men women people home state city national local ' +
-    'plan plans deal talks chief head top big major key')
+    'plan plans deal talks chief head top big major key ' +
+    'trump family supreme court senate congress president governor administration ' +
+    'department committee justice prime minister democrat republican democrats republicans ' +
+    'notable quotable letter transcript quiz last minute sen gov rep')
     .split(' ')
 )
 
@@ -573,14 +576,16 @@ export function sameStoryEvidence(
     )
   const ca = capitalized(cleanHeadline(a.title))
   const cb = capitalized(cleanHeadline(b.title))
-  const sharedCapitalized = shared.filter((t) => ca.has(t) && cb.has(t))
+  const sharedCapitalized = shared.filter(
+    (t) => t.length >= 5 && ca.has(t) && cb.has(t)
+  )
   if (sharedCapitalized.length >= 2) return true
   // Paraphrase: one shared entity plus dek support.
   if (sharedEntities.length >= 1 && shared.length >= 2) {
     const ca = contentTokens(`${a.title} ${a.summary ?? a.dek ?? ''}`)
     const cb = contentTokens(`${b.title} ${b.summary ?? b.dek ?? ''}`)
     const sharedAll = [...ca].filter((t) => cb.has(t))
-    if (sharedAll.length >= 5) return true
+    if (sharedAll.length >= 8) return true
   }
   return false
 }
@@ -638,12 +643,16 @@ export function clusterItems(
 }> {
   const clusters: StoryItem[][] = []
   for (const item of items) {
-    const home = clusters.find((c) =>
-      c.some(
-        (other) =>
-          other.feedId !== item.feedId && sameStoryEvidence(other, item)
-      )
-    )
+    const home = clusters.find((c) => {
+      const others = c.filter((other) => other.feedId !== item.feedId)
+      if (!others.length) return false
+      const matches = others.filter((other) =>
+        sameStoryEvidence(other, item)
+      ).length
+      // Majority, not any: one bridge story must not chain two
+      // unrelated stories into one cluster.
+      return matches >= Math.ceil(others.length / 2)
+    })
     if (home) home.push(item)
     else clusters.push([item])
   }
@@ -970,42 +979,19 @@ export function applyAiGroups(
       .map((id) => byId.get(id))
       .filter((c): c is Cluster => Boolean(c) && !grouped.has(c!.item.id))
     if (parts.length < 2) continue
-    // Evidence graph between parts (any member pair counts: a
-    // deterministic cluster's members are already the same story).
+    // Evidence-linked directly to the heaviest part (the anchor),
+    // not transitive closure: a bridge story must not chain
+    // unrelated stories into one group.
+    const anchor = [...parts].sort(
+      (a, b) =>
+        b.members.reduce((sum, m) => sum + m.wordCount * m.sourceWeight, 0) -
+        a.members.reduce((sum, m) => sum + m.wordCount * m.sourceWeight, 0)
+    )[0]
     const linked = (a: Cluster, b: Cluster) =>
       a.members.some((m) => b.members.some((n) => sameStoryEvidence(m, n)))
-    const seen = new Set<string>()
-    const components: Cluster[][] = []
-    for (const part of parts) {
-      if (seen.has(part.item.id)) continue
-      const component: Cluster[] = []
-      const queue = [part]
-      seen.add(part.item.id)
-      while (queue.length) {
-        const cur = queue.pop() as Cluster
-        component.push(cur)
-        for (const other of parts) {
-          if (!seen.has(other.item.id) && linked(cur, other)) {
-            seen.add(other.item.id)
-            queue.push(other)
-          }
-        }
-      }
-      components.push(component)
-    }
-    const weight = (c: Cluster[]) =>
-      c.reduce(
-        (sum, part) =>
-          sum +
-          part.members.reduce(
-            (s, m) => s + m.wordCount * m.sourceWeight,
-            0
-          ),
-        0
-      )
-    components.sort(
-      (a, b) => b.length - a.length || weight(b) - weight(a)
-    )
+    const components = [
+      parts.filter((part) => part === anchor || linked(anchor, part)),
+    ]
     const kept = components[0]
     if (!kept || kept.length < 2) continue
     for (const part of kept) grouped.add(part.item.id)

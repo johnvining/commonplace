@@ -1180,8 +1180,8 @@ describe('same-story evidence gate', () => {
   })
   it('accepts the same event in different words', () => {
     expect(sameStoryEvidence(
-      { title: 'Governor-elect names representative to replace her in Senate' },
-      { title: 'Governor-elect picks representative for Senate successor' }
+      { title: 'Governor-elect Alvarez names Brooks to replace her in Senate' },
+      { title: 'Governor-elect Alvarez picks Brooks for Senate successor' }
     )).toBe(true)
     expect(sameStoryEvidence(
       { title: 'Federal agent charged in killing of Alex Pretti' },
