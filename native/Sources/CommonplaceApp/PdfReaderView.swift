@@ -166,6 +166,29 @@ struct PdfReaderView: View {
             }
         }
         .task { await load() }
+        // Silent 45s poll (#543/#544): PDF highlights/metadata
+        // made elsewhere publish only on change. The reading
+        // position is never adopted from a poll (own paging
+        // writes it; resume stays a load-time decision).
+        .task {
+            var lastRun: Date?
+            while !Task.isCancelled {
+                try? await Task.sleep(
+                    nanoseconds: UInt64(silentRefreshInterval * 1_000_000_000))
+                if Task.isCancelled { break }
+                let blocked = silentRefreshBlock(
+                    context: SilentRefreshContext(
+                        surfaceIsActive: scenePhase == .active,
+                        isEditing: activeHighlight != nil || editorBusy
+                            || creatingHighlight || mode != .select,
+                        isPicking: showOutline || showHighlights,
+                        lastRunAt: lastRun),
+                    now: Date())
+                if blocked != nil { continue }
+                lastRun = Date()
+                await silentRefreshHighlights()
+            }
+        }
         .onDisappear { flushPendingPosition() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background || phase == .inactive {
@@ -194,6 +217,33 @@ struct PdfReaderView: View {
                 closeEditor()
             }
         })
+    }
+
+    /// One silent cycle: highlights (and the record's counts)
+    /// publish only on change; a selected highlight remaps by
+    /// id or clears if another client deleted it.
+    private func silentRefreshHighlights() async {
+        let id = activeId
+        guard document != nil,
+              let fresh = try? await state.client.pdfHighlights(id: id),
+              id == activeId
+        else { return }
+        if silentShouldPublish(old: highlights, new: fresh) {
+            highlights = fresh
+            if let selected = selectedHighlight {
+                selectedHighlight = fresh.first { $0._id == selected._id }
+            }
+        }
+        if let record = try? await state.client.pdf(id: id), id == activeId,
+           silentShouldPublish(
+            old: silentContentSignature(pdfRecord),
+            new: silentContentSignature(record)) {
+            // Keep the locally-synced reading position; only
+            // metadata (counts, works) is adopted.
+            var merged = record
+            merged.readingPosition = pdfRecord?.readingPosition
+            pdfRecord = merged
+        }
     }
 
     private func load() async {

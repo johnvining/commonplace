@@ -1546,6 +1546,36 @@ struct MacArticleReaderView: View {
             }
         }
         .task { await load() }
+        // Silent 45s poll (#543/#544): same merge as the Reader
+        // app (Kit articleSilentMerge) — highlights/metadata
+        // publish only on change; a changed body defers while
+        // scrolled (bodyOffset goes negative past the top).
+        .task {
+            var lastRun: Date?
+            while !Task.isCancelled {
+                try? await Task.sleep(
+                    nanoseconds: UInt64(silentRefreshInterval * 1_000_000_000))
+                if Task.isCancelled { break }
+                var editing = archiveBusy || !restored
+                    || player?.isPlaying == true
+                #if os(macOS)
+                editing = editing || activeMac != nil || barTakeFocused
+                var picking = selectedMacNote != nil
+                #else
+                let picking = false
+                #endif
+                let blocked = silentRefreshBlock(
+                    context: SilentRefreshContext(
+                        surfaceIsActive: scenePhase == .active,
+                        isEditing: editing,
+                        isPicking: picking,
+                        lastRunAt: lastRun),
+                    now: Date())
+                if blocked != nil { continue }
+                lastRun = Date()
+                await silentMerge()
+            }
+        }
         .onDisappear {
             flushReadPosition()
             player?.teardown()
@@ -1684,6 +1714,19 @@ struct MacArticleReaderView: View {
             loadError = "Could not load this article: \(describe(error))"
         }
         loading = false
+    }
+
+    private func silentMerge() async {
+        guard let current = article,
+              let fresh = try? await state.client.article(id: articleId),
+              article?._id == current._id,
+              let merged = articleSilentMerge(
+                current: current, fresh: fresh, scrolled: bodyOffset < 0)
+        else { return }
+        article = merged
+        #if os(macOS)
+        rebuildMacBody(for: merged)
+        #endif
     }
 
     private struct StoredLocalPosition: Codable {

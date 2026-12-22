@@ -147,6 +147,34 @@ struct ArticleReaderView: View {
         #endif
         .background(InteractivePopGestureEnabler())
         .task { await load() }
+        // Silent 45s poll (#543/#544, web Article.tsx): publish
+        // highlights/metadata made elsewhere only on change.
+        // Skips while the highlight bar is up, a write is in
+        // flight, the take field has focus, a sheet is open,
+        // audio is playing, or the restore scroll has not
+        // landed; a changed body defers while scrolled (the
+        // Kit merge policy decides).
+        .task {
+            var lastRun: Date?
+            while !Task.isCancelled {
+                try? await Task.sleep(
+                    nanoseconds: UInt64(silentRefreshInterval * 1_000_000_000))
+                if Task.isCancelled { break }
+                let listening = listenPlayer?.isPlaying == true
+                    || playlist.currentPlayer?.isPlaying == true
+                let blocked = silentRefreshBlock(
+                    context: SilentRefreshContext(
+                        surfaceIsActive: scenePhase == .active,
+                        isEditing: active != nil || busy || takeFocused
+                            || listening || !restored,
+                        isPicking: selectedMark != nil || showPileSheet,
+                        lastRunAt: lastRun),
+                    now: Date())
+                if blocked != nil { continue }
+                lastRun = Date()
+                await silentMerge()
+            }
+        }
         .onChange(of: active?.anchor.text) { _, _ in looseEndsHighlight.reset() }
         .onDisappear {
             flushProgress()
@@ -746,6 +774,20 @@ struct ArticleReaderView: View {
             loadError = (error as? APIError)?.readerMessage ?? "Could not load this article."
         }
         loading = false
+    }
+
+    /// One silent cycle: merge per the Kit policy, then let
+    /// rebuild() repaint marks only when the body source
+    /// actually changed (its own equality guard).
+    private func silentMerge() async {
+        guard let current = article,
+              let fresh = try? await state.client.article(id: articleId),
+              article?._id == current._id,
+              let merged = articleSilentMerge(
+                current: current, fresh: fresh, scrolled: scrollOffset > 0)
+        else { return }
+        article = merged
+        rebuild()
     }
 
     @State private var rebuiltWidthToken: CGFloat = -2
