@@ -485,7 +485,7 @@ function StoryActions({
         aria-label={story.dismissedAt ? 'Undismiss' : 'Dismiss'}
         aria-pressed={!!story.dismissedAt}
         className={story.dismissedAt ? 'active' : ''}
-        title={story.dismissedAt ? 'Undismiss (x)' : 'Dismiss (x)'}
+        title={story.dismissedAt ? 'Undismiss (x)' : 'Dismiss (x) — neutral, no penalty'}
         onClick={() =>
           act('x', async () => {
             const undo = !!story.dismissedAt

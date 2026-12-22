@@ -696,23 +696,12 @@ export const reqUpdateFeed = async (req: Request) => {
     new: true,
   }).lean()
   if (!feed) throw httpError(404, 'Feed not found')
-  // Toggling must-read stamps the feed's unhandled stories, but
-  // entry stays window-gated at build: marking a source must-read
-  // only brings in stories published inside an edition window
-  // (back catalog never floods Still to read); unmarking releases
-  // its carried stories back to ephemeral.
-  if (before && Boolean(before.mustRead) !== Boolean(feed.mustRead)) {
-    await EditionItem.updateMany(
-      {
-        feed: feed._id,
-        placement: { $ne: 'clustered' },
-        readAt: { $exists: false },
-        dismissedAt: { $exists: false },
-        readLaterAt: { $exists: false },
-      },
-      { mustRead: Boolean(feed.mustRead) }
-    )
-  }
+  // Must-read is derived from this feed flag at build time, so
+  // toggling needs no per-item stamping (stamps went stale).
+  // Entry stays window-gated: marking a source must-read only
+  // brings in stories published inside an edition window (back
+  // catalog never floods Still to read); unmarking releases its
+  // carried stories back to ephemeral at the next build.
   return { feed }
 }
 

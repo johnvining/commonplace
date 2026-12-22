@@ -36,6 +36,8 @@ import {
   mergeAiAssessments,
   migrateSection,
   mustReadCarryoverEligible,
+  storyMustRead,
+  implicitAffinityDelta,
   normalizeSectionOrder,
   parseFeedXml,
   parseGeocode,
@@ -264,8 +266,8 @@ async function ingestFeed(feed: EditionFeedDoc): Promise<number> {
 /** Affinity events from past actions, for computeAffinityFromEvents
  *  (90-day half-life decay, squashed -1..1 per feed/author/section/
  *  topic). Explicit thumbs feedback is the strongest signal (±2);
- *  save/email/highlight lift (+1 each, highlights capped), dismiss
- *  sinks (-1). Feedback targets were snapshotted at placement, so
+ *  save/email/highlight lift (+1 each, highlights capped).
+ *  Dismiss is neutral — thumbs-down is the negative signal. Feedback targets were snapshotted at placement, so
  *  cluster members count half. Applies from the next edition —
  *  today's frozen layout never reorders. */
 export async function affinityEvents(): Promise<AffinityEvent[]> {
@@ -275,12 +277,11 @@ export async function affinityEvents(): Promise<AffinityEvent[]> {
       { feedback: { $exists: true } },
       { readLaterAt: { $exists: true } },
       { emailedAt: { $exists: true } },
-      { dismissedAt: { $exists: true } },
       { highlightCount: { $gt: 0 } },
     ],
   })
     .select(
-      'feed author section topic feedback feedbackAt feedbackTargets readLaterAt emailedAt dismissedAt highlightCount updatedAt'
+      'feed author section topic feedback feedbackAt feedbackTargets readLaterAt emailedAt highlightCount updatedAt'
     )
     .lean()
   const events: AffinityEvent[] = []
@@ -303,11 +304,7 @@ export async function affinityEvents(): Promise<AffinityEvent[]> {
         at: item.feedbackAt ?? item.updatedAt ?? new Date(),
       })
     }
-    const delta =
-      (item.readLaterAt ? 1 : 0) +
-      (item.emailedAt ? 1 : 0) +
-      Math.min(2, item.highlightCount ?? 0) -
-      (item.dismissedAt ? 1 : 0)
+    const delta = implicitAffinityDelta(item)
     if (delta) {
       events.push({
         targets,
@@ -315,7 +312,6 @@ export async function affinityEvents(): Promise<AffinityEvent[]> {
         at:
           item.readLaterAt ??
           item.emailedAt ??
-          item.dismissedAt ??
           item.updatedAt ??
           new Date(),
       })
@@ -338,7 +334,7 @@ function toStoryItem(
     feedId: String(feed._id),
     feedTitle: feed.title,
     sourceWeight: feed.sourceWeight,
-    mustRead: Boolean(feed.mustRead || item.mustRead),
+    mustRead: storyMustRead(feed.mustRead, item),
     firstEditionDate: item.editionDate ?? null,
     title: item.title,
     url: item.url,
@@ -690,7 +686,10 @@ export async function buildEdition(
     readAt: { $exists: false },
     dismissedAt: { $exists: false },
     readLaterAt: { $exists: false },
-    $or: [{ mustRead: true }, { feed: { $in: mustReadFeedIds } }],
+    $or: [
+      { feed: { $in: mustReadFeedIds } },
+      { sourceKind: 'intake', mustRead: true },
+    ],
   }).lean()
   const carryoverStories: Story[] = carryoverDocs
     .filter((item) => mustReadCarryoverEligible(item) && !isHandled(item))
@@ -1029,7 +1028,9 @@ export async function buildEdition(
         { _id: { $in: memberIds } },
         {
           editionDate: dateKey,
-          mustRead: story.mustRead,
+          // Members never inherit the cluster flag: must-read is
+          // derived from each story's own feed at build.
+          mustRead: false,
           section: placed.section,
           topic: story.topic ?? undefined,
           vitriol: story.vitriol,

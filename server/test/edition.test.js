@@ -35,6 +35,8 @@ import {
   itemWindowVerdict,
   layoutEdition,
   mustReadCarryoverEligible,
+  storyMustRead,
+  implicitAffinityDelta,
   mergeAiAssessments,
   nextPublishDay,
   parseFeedXml,
@@ -1061,6 +1063,24 @@ describe('publish window (since previous standard edition)', () => {
     ]) {
       expect(mustReadCarryoverEligible({ placement })).toBe(false)
     }
+  })
+  it('must-read derives from feed flag, not stale item flag', () => {
+    // Stale stamp on an RSS item whose feed is not must-read.
+    expect(storyMustRead(false, { mustRead: true, sourceKind: 'rss' }))
+      .toBe(false)
+    expect(storyMustRead(true, { mustRead: false })).toBe(true)
+    expect(storyMustRead(undefined, {})).toBe(false)
+    // Intake post explicitly flagged by its job still counts.
+    expect(storyMustRead(false, { mustRead: true, sourceKind: 'intake' }))
+      .toBe(true)
+  })
+  it('dismiss is neutral, thumbs-down is the negative signal', () => {
+    expect(implicitAffinityDelta({ dismissedAt: new Date() })).toBe(0)
+    expect(implicitAffinityDelta({
+      dismissedAt: new Date(), readLaterAt: new Date(),
+    })).toBe(1)
+    expect(implicitAffinityDelta({ highlightCount: 5 })).toBe(2)
+    expect(implicitAffinityDelta({})).toBe(0)
   })
   it('legacy edition anchors on scheduled morning generation', () => {
     // No stored windowEnd (regenerated late that day): anchor is

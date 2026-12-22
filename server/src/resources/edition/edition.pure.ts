@@ -1279,8 +1279,8 @@ export function sectionForStory(
 }
 
 // --- feedback affinity ---------------------------------------------------
-// Thumbs up/down (and the older save/email/highlight/dismiss
-// signals) become affinity per feed, author, section, and AI topic.
+// Thumbs up/down (and the older save/email/highlight signals;
+// dismiss is neutral) become affinity per feed, author, section, and AI topic.
 // Effects decay with a 90-day half-life so taste can change, and
 // are squashed to -1..1. Feedback applies from the next edition;
 // today's frozen layout never reorders. It can sink an ephemeral
@@ -1319,7 +1319,7 @@ export function feedbackTargets(story: {
 
 export interface AffinityEvent {
   targets: FeedbackTarget[]
-  /** +1 liked/saved, -1 disliked/dismissed; fractional allowed. */
+  /** +1 liked/saved, -1 disliked; fractional allowed. */
   value: number
   at: Date
 }
@@ -2097,6 +2097,37 @@ export function mustReadCarryoverEligible(item: {
   placement?: string | null
 }): boolean {
   return item.placement === 'still-to-read'
+}
+
+/** Must-read is derived from the feed flag at build time, never
+ *  from a stale per-item flag: cluster placement once stamped
+ *  mustRead onto member items from other feeds, and carryover
+ *  then trusted it forever. The one item-level exception is an
+ *  intake post explicitly flagged must-read by its job. */
+export function storyMustRead(
+  feedMustRead: boolean | undefined,
+  item: { mustRead?: boolean; sourceKind?: string | null }
+): boolean {
+  return Boolean(
+    feedMustRead || (item.sourceKind === 'intake' && item.mustRead)
+  )
+}
+
+/** Implicit affinity from handling a story. Dismiss is neutral
+ *  (John, 2026-12-21): clearing a story says nothing about
+ *  taste — thumbs-down is the negative signal. Save/email/
+ *  highlight still lift. */
+export function implicitAffinityDelta(item: {
+  readLaterAt?: unknown
+  emailedAt?: unknown
+  highlightCount?: number | null
+  dismissedAt?: unknown
+}): number {
+  return (
+    (item.readLaterAt ? 1 : 0) +
+    (item.emailedAt ? 1 : 0) +
+    Math.min(2, item.highlightCount ?? 0)
+  )
 }
 
 // --- thumbs comments (John, 2026-12-21) ---------------------------
