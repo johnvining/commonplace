@@ -7,6 +7,7 @@ import {
   reqDismiss,
   reqEditionByDate,
   reqMarkEmailOpened,
+  reqMarkLooseEnds,
   reqExportOpml,
   reqFetchNow,
   reqGetSettings,
@@ -57,6 +58,7 @@ router.route('/story/:id/read').post(asyncWrapper(reqMarkRead, 200))
 router.route('/story/:id/read-now').post(asyncWrapper(reqReadNow, 200))
 router.route('/story/:id/dismiss').post(asyncWrapper(reqDismiss, 200))
 router.route('/story/:id/email').post(asyncWrapper(reqMarkEmailOpened, 200))
+router.route('/story/:id/loose-ends').post(asyncWrapper(reqMarkLooseEnds, 200))
 router.route('/story/:id/read-later')
   .post(asyncWrapper(reqReadLater, 200))
   .delete(asyncWrapper(reqUndoReadLater, 200))

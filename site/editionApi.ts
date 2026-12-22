@@ -149,6 +149,28 @@ export interface EditionFeed {
     inPaper: number
     paperShare: number
   }
+  /** All-time per-feed scoring (trim candidates suggest only). */
+  stats?: {
+    fetched: number
+    placed: number
+    alsoInFeeds: number
+    clustered: number
+    read: number
+    saved: number
+    dismissed: number
+    thumbsUp: number
+    thumbsDown: number
+    emailed: number
+    looseEnds: number
+    editionsActive: number
+    editionsSincePlaced: number | null
+    lastPlacedDate: string | null
+    lastSavedDate: string | null
+    placementRate: number | null
+    saveRate: number | null
+    trimCandidate: boolean
+    trimReasons: string[]
+  }
 }
 
 const data = <T,>(p: Promise<{ data: { data: T } }>) =>
@@ -274,6 +296,8 @@ export const dismiss = (id: string, undo = false) =>
 // sent from the user's mail app; this just records it was opened.
 export const markEmailOpened = (id: string) =>
   data<{ emailOpened: boolean }>(axios.post(url_api + `story/${id}/email`, {}))
+export const markLooseEnds = (id: string, undo = false) =>
+  data(axios.post(url_api + `story/${id}/loose-ends`, { undo }))
 export const readLater = (id: string) =>
   data<EditionReadResult & { inReadLater: boolean }>(
     axios.post(url_api + `story/${id}/read-later`, {})

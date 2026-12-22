@@ -478,6 +478,7 @@ function StoryActions({
         title="Send to Loose Ends (l)"
         icon={<ActionIcon paths={ICONS.inbox} />}
         triggerId={story._id}
+        onSent={() => api.markLooseEnds(story._id).catch(() => {})}
       />
       <button
         disabled={!!busy}
@@ -1551,6 +1552,53 @@ export function EditionFeeds() {
   const [translate, setTranslate] = useState(false)
   const [language, setLanguage] = useState('')
   const [opml, setOpml] = useState('')
+  const [sortKey, setSortKey] = useState('title')
+  const [sortDir, setSortDir] = useState(1)
+  const [trimOnly, setTrimOnly] = useState(false)
+  const trimCount = feeds.filter((f) => f.stats?.trimCandidate).length
+  const shownFeeds = useMemo(() => {
+    const value = (f: api.EditionFeed): number | string => {
+      if (sortKey === 'title') return f.title.toLowerCase()
+      if (sortKey === 'lastPlaced') return f.stats?.lastPlacedDate ?? ''
+      if (sortKey === 'lastSaved') return f.stats?.lastSavedDate ?? ''
+      const v = (f.stats as Record<string, unknown> | undefined)?.[sortKey]
+      return typeof v === 'number' ? v : -1
+    }
+    return feeds
+      .filter((f) => !trimOnly || f.stats?.trimCandidate)
+      .slice()
+      .sort((a, b) => {
+        const va = value(a)
+        const vb = value(b)
+        const cmp =
+          typeof va === 'string'
+            ? va.localeCompare(String(vb))
+            : va - Number(vb)
+        return cmp * sortDir || a.title.localeCompare(b.title)
+      })
+  }, [feeds, sortKey, sortDir, trimOnly])
+  const sortBy = (key: string) => {
+    if (key === sortKey) setSortDir(-sortDir)
+    else {
+      setSortKey(key)
+      setSortDir(key === 'title' ? 1 : -1)
+    }
+  }
+  const SortTh = ({ label, k, title }: { label: string; k: string; title?: string }) => (
+    <th title={title}>
+      <button
+        type="button"
+        className="edition-sort"
+        aria-label={`Sort by ${label}`}
+        onClick={() => sortBy(k)}
+      >
+        {label}
+        {sortKey === k ? (sortDir === 1 ? ' ↑' : ' ↓') : ''}
+      </button>
+    </th>
+  )
+  const pct = (v: number | null | undefined) =>
+    v == null ? '—' : `${Math.round(v * 100)}%`
 
   const reload = useCallback(() => {
     api.listFeeds().then((r) => setFeeds(r.feeds)).catch(() => {})
@@ -1568,23 +1616,45 @@ export function EditionFeeds() {
         ]}
       />
       <h2>Feeds</h2>
+      <label className="checkbox-label">
+        <input
+          type="checkbox"
+          checked={trimOnly}
+          onChange={(e) => setTrimOnly(e.target.checked)}
+        />{' '}
+        Trim candidates only ({trimCount}) — never placed, not placed
+        lately, or placed but never saved. Suggest only; nothing is
+        deleted automatically.
+      </label>
       <div className="edition-table-wrap">
       <table>
         <thead>
           <tr>
-            <th>Feed</th>
+            <SortTh label="Feed" k="title" />
             <th>Must read</th>
             <th>Translate</th>
             <th>Weight</th>
             <th>On</th>
             <th>Last success</th>
-            <th>Contributed</th>
-            <th>Share of paper</th>
+            <SortTh label="Fetched" k="fetched" />
+            <SortTh label="Placed" k="placed" title="Made a section (the top)" />
+            <SortTh label="Also" k="alsoInFeeds" title="Also in feeds only" />
+            <SortTh label="Place %" k="placementRate" title="Placed / (placed + also)" />
+            <SortTh label="Read" k="read" />
+            <SortTh label="Saved" k="saved" title="Saved to Read Later" />
+            <SortTh label="Save %" k="saveRate" title="Saved / placed" />
+            <SortTh label="Dismissed" k="dismissed" />
+            <SortTh label="Thumbs" k="thumbsUp" title="Up / down" />
+            <SortTh label="Emailed" k="emailed" />
+            <SortTh label="Loose ends" k="looseEnds" />
+            <SortTh label="Editions" k="editionsActive" />
+            <SortTh label="Last placed" k="lastPlaced" />
+            <SortTh label="Last saved" k="lastSaved" />
             <th></th>
           </tr>
         </thead>
         <tbody>
-          {feeds.map((f) => (
+          {shownFeeds.map((f) => (
             <tr key={f._id}>
               <td>
                 <Publication name={f.title} />
@@ -1601,6 +1671,11 @@ export function EditionFeeds() {
                 {f.mustRead ? (
                   <div className="edition-why">
                     Must read — keep until read
+                  </div>
+                ) : null}
+                {f.stats?.trimCandidate ? (
+                  <div className="edition-why">
+                    Trim candidate: {f.stats.trimReasons.join('; ')}
                   </div>
                 ) : null}
               </td>
@@ -1673,12 +1748,22 @@ export function EditionFeeds() {
                   ? f.health.lastSuccessAt.slice(0, 10)
                   : 'never'}
               </td>
-              <td>{f.health?.contributed ?? 0}</td>
+              <td>{f.stats?.fetched ?? 0}</td>
+              <td>{f.stats?.placed ?? 0}</td>
+              <td>{f.stats?.alsoInFeeds ?? 0}</td>
+              <td>{pct(f.stats?.placementRate)}</td>
+              <td>{f.stats?.read ?? 0}</td>
+              <td>{f.stats?.saved ?? 0}</td>
+              <td>{pct(f.stats?.saveRate)}</td>
+              <td>{f.stats?.dismissed ?? 0}</td>
               <td>
-                {f.health
-                  ? `${Math.round(f.health.paperShare * 100)}%`
-                  : '0%'}
+                {f.stats?.thumbsUp ?? 0} / {f.stats?.thumbsDown ?? 0}
               </td>
+              <td>{f.stats?.emailed ?? 0}</td>
+              <td>{f.stats?.looseEnds ?? 0}</td>
+              <td>{f.stats?.editionsActive ?? 0}</td>
+              <td>{f.stats?.lastPlacedDate ?? 'never'}</td>
+              <td>{f.stats?.lastSavedDate ?? 'never'}</td>
               <td>
                 <button className="edition-button"
                   onClick={() => api.deleteFeed(f._id).then(reload)}

@@ -142,6 +142,8 @@ export interface EditionItemDoc {
   dismissedAt?: Date
   /** When the mailto compose window was opened (not sent). */
   emailedAt?: Date
+  /** When sent to Loose Ends from edition (record-only). */
+  looseEndsAt?: Date
   readLaterAt?: Date
   highlightCount: number
   /** Thumbs up (+1) / down (-1); absent = no feedback. Applies to
@@ -214,6 +216,7 @@ const itemSchema = new Schema<EditionItemDoc>(
     readAt: Date,
     dismissedAt: Date,
     emailedAt: Date,
+    looseEndsAt: Date,
     readLaterAt: Date,
     highlightCount: { type: Number, default: 0 },
     feedback: { type: Number, enum: [1, -1] },

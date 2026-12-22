@@ -2664,6 +2664,131 @@ export function sourceHealth(
   return out
 }
 
+
+// --- per-feed scoring ---------------------------------------------------------
+// All-time (persisted in item history) score per feed, so a feed
+// that never makes the paper or is never saved can be trimmed
+// later. Suggest-only: trimCandidates flags, never deletes.
+// placed = section/front placement (the top); also = also-in-feeds.
+// placementRate = placed / (placed + also); saveRate = saved / placed.
+
+export interface FeedStatItem {
+  feedId: string
+  editionDate?: string | null
+  placement?: string | null
+  readAt?: Date | string | null
+  readLaterAt?: Date | string | null
+  dismissedAt?: Date | string | null
+  emailedAt?: Date | string | null
+  looseEndsAt?: Date | string | null
+  feedback?: number | null
+}
+
+export interface FeedStats {
+  fetched: number
+  placed: number
+  alsoInFeeds: number
+  clustered: number
+  read: number
+  saved: number
+  dismissed: number
+  thumbsUp: number
+  thumbsDown: number
+  emailed: number
+  looseEnds: number
+  editionsActive: number
+  editionsSincePlaced: number | null
+  lastPlacedDate: string | null
+  lastSavedDate: string | null
+  placementRate: number | null
+  saveRate: number | null
+  trimCandidate: boolean
+  trimReasons: string[]
+}
+
+const isPlaced = (placement?: string | null): boolean =>
+  !!placement &&
+  placement !== 'also' &&
+  placement !== 'clustered' &&
+  placement !== 'outside-window'
+
+export function feedStats(
+  feedIds: string[],
+  items: FeedStatItem[],
+  editionDates: string[]
+): Record<string, FeedStats> {
+  const dates = [...new Set(editionDates)].sort()
+  const out: Record<string, FeedStats> = {}
+  for (const feedId of feedIds) {
+    const mine = items.filter((i) => i.feedId === feedId)
+    const placedItems = mine.filter((i) => isPlaced(i.placement))
+    const also = mine.filter((i) => i.placement === 'also').length
+    const savedItems = mine.filter((i) => i.readLaterAt)
+    const activeDates = new Set(
+      mine.map((i) => i.editionDate).filter(Boolean) as string[]
+    )
+    const lastPlacedDate =
+      placedItems
+        .map((i) => i.editionDate)
+        .filter(Boolean)
+        .sort()
+        .at(-1) ?? null
+    const lastSavedDate =
+      savedItems
+        .map((i) => new Date(i.readLaterAt as string).toISOString().slice(0, 10))
+        .sort()
+        .at(-1) ?? null
+    const editionsSincePlaced = lastPlacedDate
+      ? dates.filter((d) => d > lastPlacedDate).length
+      : activeDates.size || null
+    const considered = placedItems.length + also
+    const placementRate = considered ? placedItems.length / considered : null
+    const saveRate = placedItems.length
+      ? savedItems.length / placedItems.length
+      : null
+    const trimReasons: string[] = []
+    if (activeDates.size >= 5 && placedItems.length === 0)
+      trimReasons.push(`never placed in ${activeDates.size} editions`)
+    else if (
+      editionsSincePlaced != null &&
+      editionsSincePlaced >= 10 &&
+      activeDates.size >= 10
+    )
+      trimReasons.push(`not placed in last ${editionsSincePlaced} editions`)
+    if (activeDates.size >= 5 && placedItems.length >= 5 && savedItems.length === 0)
+      trimReasons.push('placed but never saved')
+    if (
+      considered >= 50 &&
+      placementRate != null &&
+      placementRate < 0.02 &&
+      savedItems.length === 0
+    )
+      trimReasons.push('placement under 2%, never saved')
+    out[feedId] = {
+      fetched: mine.length,
+      placed: placedItems.length,
+      alsoInFeeds: also,
+      clustered: mine.filter((i) => i.placement === 'clustered').length,
+      read: mine.filter((i) => i.readAt).length,
+      saved: savedItems.length,
+      dismissed: mine.filter((i) => i.dismissedAt).length,
+      thumbsUp: mine.filter((i) => i.feedback === 1).length,
+      thumbsDown: mine.filter((i) => i.feedback === -1).length,
+      emailed: mine.filter((i) => i.emailedAt).length,
+      looseEnds: mine.filter((i) => i.looseEndsAt).length,
+      editionsActive: activeDates.size,
+      editionsSincePlaced,
+      lastPlacedDate,
+      lastSavedDate,
+      placementRate,
+      saveRate,
+      trimCandidate: trimReasons.length > 0,
+      trimReasons,
+    }
+  }
+  return out
+}
+
 // --- why this rank ---------------------------------------------------------------
 // The complete, quiet explanation: both scores, affinity, every
 // blend part, and the rationale. Shown on demand only.

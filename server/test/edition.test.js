@@ -67,6 +67,7 @@ import {
   parseOpenMeteoDaily,
   saveArticleBodyForItem,
   selectSundayLongRead,
+  feedStats,
   sourceHealth,
   validateIntakePayload,
   validLatLon,
@@ -1633,5 +1634,43 @@ describe('interestingness and translation', () => {
       .toBe('la Repubblica')
     expect(outletForUrl('https://www.eluniversal.com.mx/cultura/x', ''))
       .toBe('El Universal')
+  })
+})
+
+describe('per-feed scoring', () => {
+  const dates = ['2026-12-01','2026-12-02','2026-12-03','2026-12-04','2026-12-07','2026-12-08']
+  it('counts, rates, last dates', () => {
+    const stats = feedStats(['a','b'], [
+      { feedId:'a', editionDate:'2026-12-07', placement:'section:World', readAt:'2026-12-07T12:00:00Z', readLaterAt:'2026-12-07T13:00:00Z', feedback:1, emailedAt:'2026-12-07T14:00:00Z', looseEndsAt:'2026-12-07T15:00:00Z' },
+      { feedId:'a', editionDate:'2026-12-08', placement:'also', dismissedAt:'2026-12-08T12:00:00Z', feedback:-1 },
+      { feedId:'a', editionDate:'2026-12-08', placement:'clustered' },
+      { feedId:'b', editionDate:'2026-12-08', placement:'also' },
+    ], dates)
+    expect(stats.a.fetched).toBe(3)
+    expect(stats.a.placed).toBe(1)
+    expect(stats.a.alsoInFeeds).toBe(1)
+    expect(stats.a.placementRate).toBe(0.5)
+    expect(stats.a.saveRate).toBe(1)
+    expect(stats.a.saved).toBe(1)
+    expect(stats.a.thumbsUp).toBe(1)
+    expect(stats.a.thumbsDown).toBe(1)
+    expect(stats.a.looseEnds).toBe(1)
+    expect(stats.a.lastPlacedDate).toBe('2026-12-07')
+    expect(stats.a.lastSavedDate).toBe('2026-12-07')
+    expect(stats.a.editionsSincePlaced).toBe(1)
+    expect(stats.a.trimCandidate).toBe(false)
+    expect(stats.b.placementRate).toBe(0)
+    expect(stats.b.saveRate).toBeNull()
+  })
+  it('trim candidates suggest only: never placed / never saved', () => {
+    const items = dates.map((d) => ({ feedId:'never', editionDate:d, placement:'also' }))
+    for (let i=0;i<5;i++) items.push({ feedId:'unsaved', editionDate:dates[i], placement:'section:Essays' })
+    const stats = feedStats(['never','unsaved','new'], items, dates)
+    expect(stats.never.trimCandidate).toBe(true)
+    expect(stats.never.trimReasons.join(' ')).toContain('never placed')
+    expect(stats.unsaved.trimCandidate).toBe(true)
+    expect(stats.unsaved.trimReasons.join(' ')).toContain('never saved')
+    expect(stats.new.fetched).toBe(0)
+    expect(stats.new.trimCandidate).toBe(false)
   })
 })

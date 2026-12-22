@@ -33,6 +33,7 @@ import {
   parseOpml,
   previousStandardEdition,
   recentFeedbackComments,
+  feedStats,
   sourceHealth,
   validLatLon,
   validateIntakePayload,
@@ -316,6 +317,18 @@ export const reqMarkEmailOpened = async (req: Request) => {
   return { emailOpened: true }
 }
 
+// Record-only: the story was sent to Loose Ends (the send itself
+// goes through /api/loose-ends). For per-feed scoring.
+export const reqMarkLooseEnds = async (req: Request) => {
+  const item = await getItemOr404(req.params.id)
+  const undo = req.body?.undo === true
+  await EditionItem.updateOne(
+    { _id: item._id },
+    undo ? { $unset: { looseEndsAt: 1 } } : { looseEndsAt: new Date() }
+  )
+  return { inLooseEnds: !undo }
+}
+
 export const reqReadLater = async (req: Request) => {
   const item = await getItemOr404(req.params.id)
   const { articleId, workId, readerPath } = await sendToReadLater(
@@ -511,11 +524,38 @@ export const reqListFeeds = async () => {
       placement: i.placement ?? null,
     }))
   )
+  // Per-feed scoring, all-time from item history: fetched, placed,
+  // also-in-feeds, read/saved/dismissed/thumbs/emailed/loose-ends,
+  // rates, last placed/saved, trim candidates (suggest only).
+  const [allItems, editions] = await Promise.all([
+    EditionItem.find()
+      .select(
+        'feed editionDate placement readAt readLaterAt dismissedAt emailedAt looseEndsAt feedback'
+      )
+      .lean(),
+    Edition.find().select('date').lean(),
+  ])
+  const stats = feedStats(
+    feeds.map((f) => String(f._id)),
+    allItems.map((i) => ({
+      feedId: String(i.feed),
+      editionDate: i.editionDate ?? null,
+      placement: i.placement ?? null,
+      readAt: i.readAt ?? null,
+      readLaterAt: i.readLaterAt ?? null,
+      dismissedAt: i.dismissedAt ?? null,
+      emailedAt: i.emailedAt ?? null,
+      looseEndsAt: i.looseEndsAt ?? null,
+      feedback: i.feedback ?? null,
+    })),
+    editions.map((e) => e.date)
+  )
   return {
     feeds: feeds.map((f) => ({
       ...f,
       type: isIntakeFeed(f) ? 'intake' : 'rss',
       health: health[String(f._id)],
+      stats: stats[String(f._id)],
     })),
   }
 }
