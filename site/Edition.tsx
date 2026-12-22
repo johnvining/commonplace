@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import * as api from './editionApi'
 import type { EditionPayload, EditionStory } from './editionApi'
@@ -100,25 +101,53 @@ function EditionHeader({
   )
 }
 
-function byline(s: EditionStory): string {
-  const parts = [s.author, s.outlet].filter(Boolean) as string[]
+// Publication names are italic (John, 2026-12-21); author and
+// other byline parts stay upright.
+function Publication({ name }: { name: string }) {
+  return <em className="edition-publication">{name}</em>
+}
+
+function Byline({ story: s }: { story: EditionStory }) {
+  const parts: ReactNode[] = []
+  if (s.author) parts.push(s.author)
+  if (s.outlet) parts.push(<Publication name={s.outlet} />)
   if (s.summaryOnly) parts.push('summary only')
-  return parts.join(' · ')
+  return (
+    <>
+      {parts.map((part, i) => (
+        <span key={i}>
+          {i > 0 ? ' · ' : ''}
+          {part}
+        </span>
+      ))}
+    </>
+  )
 }
 
 // Other outlets on the same story, named: "Also covered by
 // The Washington Post, MarketWatch" (first three, then +N).
 // The full list with headlines is the coverage panel (o).
-function alsoCoveredLabel(s: EditionStory): string | null {
+function alsoCoveredLabel(s: EditionStory): ReactNode | null {
   const others = s.alsoCovered ?? []
   if (!others.length) return null
   const names = others.map((c) => c.outlet).filter(Boolean) as string[]
   if (!names.length) {
     return `Also covered by ${plural(others.length, 'other outlet', 'other outlets')}`
   }
-  const shown = names.slice(0, 3).join(', ')
+  const shown = names.slice(0, 3)
   const rest = names.length - 3
-  return `Also covered by ${shown}${rest > 0 ? ` +${rest}` : ''}`
+  return (
+    <>
+      Also covered by{' '}
+      {shown.map((name, i) => (
+        <span key={name + i}>
+          {i > 0 ? ', ' : ''}
+          <Publication name={name} />
+        </span>
+      ))}
+      {rest > 0 ? ` +${rest}` : ''}
+    </>
+  )
 }
 
 
@@ -499,7 +528,11 @@ function CoveragePanel({ story }: { story: EditionStory }) {
       <ul>
         <li>
           <span className="edition-coverage-outlet">
-            {story.outlet ?? 'This outlet'}
+            {story.outlet ? (
+              <Publication name={story.outlet} />
+            ) : (
+              'This outlet'
+            )}
           </span>
           <a href={story.url} target="_blank" rel="noreferrer">
             {story.title}
@@ -511,7 +544,11 @@ function CoveragePanel({ story }: { story: EditionStory }) {
         {others.map((c) => (
           <li key={c.url}>
             <span className="edition-coverage-outlet">
-              {c.outlet ?? 'Another outlet'}
+              {c.outlet ? (
+                <Publication name={c.outlet} />
+              ) : (
+                'Another outlet'
+              )}
             </span>
             <a href={c.url} target="_blank" rel="noreferrer">
               {c.title}
@@ -532,12 +569,17 @@ function StoryBlock({
   selected,
   onSelect,
   onChange,
+  showSection,
 }: {
   story: EditionStory
   level: 'lead' | 'secondary' | 'section'
   selected: boolean
   onSelect: () => void
   onChange: (patch: Partial<EditionStory>) => void
+  // Only where the heading does not already name the section
+  // (Still to read, Sunday long read). Section grids label
+  // themselves; repeating it per cell is noise (John).
+  showSection?: boolean
 }) {
   const [why, setWhy] = useState(false)
   const [coverage, setCoverage] = useState(false)
@@ -593,16 +635,25 @@ function StoryBlock({
       onClick={onSelect}
       data-story-id={story._id}
     >
-      <div className="edition-kicker">
-        {story.section}
-        {story.topic ? ` · ${story.topic}` : ''}
-        {story.correction ? ' · Corrected' : ''}
-        {story.isUpdate && !story.correction ? ' · Update' : ''}
-        {story.followedTopic ? ` · Following ${story.followedTopic}` : ''}
-        {story.mustRead && story.ageLabel && story.ageLabel !== 'today'
-          ? ` · ${story.ageLabel}`
-          : ''}
-      </div>
+      {(() => {
+        const kicker = [
+          showSection ? story.section : null,
+          story.topic,
+          story.correction ? 'Corrected' : null,
+          story.isUpdate && !story.correction ? 'Update' : null,
+          story.followedTopic
+            ? `Following ${story.followedTopic}`
+            : null,
+          story.mustRead &&
+          story.ageLabel &&
+          story.ageLabel !== 'today'
+            ? story.ageLabel
+            : null,
+        ].filter(Boolean)
+        return kicker.length ? (
+          <div className="edition-kicker">{kicker.join(' · ')}</div>
+        ) : null
+      })()}
       <Head>
         <button
           type="button"
@@ -628,7 +679,7 @@ function StoryBlock({
         </button>
       </Head>
       {story.dek ? <p className="edition-dek">{story.dek}</p> : null}
-      <div className="edition-byline">{byline(story)}</div>
+      <div className="edition-byline"><Byline story={story} /></div>
       {alsoCoveredLabel(story) ? (
         <button
           type="button"
@@ -1023,6 +1074,7 @@ export default function Edition({
           <section className="edition-still">
             <h2>Sunday long read</h2>
             <StoryBlock
+              showSection
               story={payload.sundayLongRead}
               level="section"
               selected={false}
@@ -1154,6 +1206,7 @@ export default function Edition({
           <div className="edition-cols">
             {stillToRead.map((s) => (
               <StoryBlock
+                showSection
                 key={s._id}
                 story={s}
                 level="section"
@@ -1219,7 +1272,11 @@ export default function Edition({
                   {s.title}
                 </button>{' '}
                 <span className="edition-byline">
-                  {s.outlet ?? s.section}
+                  {s.outlet ? (
+                    <Publication name={s.outlet} />
+                  ) : (
+                    s.section
+                  )}
                 </span>{' '}
                 <span className="edition-feedback">
                   <button
@@ -1488,7 +1545,7 @@ export function EditionFeeds() {
           {feeds.map((f) => (
             <tr key={f._id}>
               <td>
-                {f.title}
+                <Publication name={f.title} />
                 {f.type === 'intake' ? (
                   <div className="edition-why">
                     Intake source — posted by a scheduled job, not fetched
