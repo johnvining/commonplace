@@ -271,6 +271,29 @@ final class EditionTests: XCTestCase {
         XCTAssertEqual(settings.followedTopics?.first?.topic, "Rates")
     }
 
+    func testSettingsBodyOmitsUntouchedAndNullsCleared() throws {
+        var body = EditionSettingsBody()
+        body.skipHolidays = false
+        var json = String(data: try JSONEncoder().encode(body), encoding: .utf8) ?? ""
+        XCTAssertEqual(json, #"{"skipHolidays":false}"#)
+        body.weatherLat = .some(nil)
+        body.weatherLon = .some(nil)
+        json = String(data: try JSONEncoder().encode(body), encoding: .utf8) ?? ""
+        XCTAssertTrue(json.contains(#""weatherLat":null"#), json)
+        XCTAssertTrue(json.contains(#""weatherLon":null"#), json)
+        body.weatherLat = .some(43.07)
+        json = String(data: try JSONEncoder().encode(body), encoding: .utf8) ?? ""
+        XCTAssertTrue(json.contains(#""weatherLat":43.07"#), json)
+    }
+
+    func testFeedBodyOmitsNilKeepsEmptyLanguage() throws {
+        let body = EditionFeedBody(translate: true, language: "")
+        let json = String(data: try JSONEncoder().encode(body), encoding: .utf8) ?? ""
+        XCTAssertTrue(json.contains(#""translate":true"#), json)
+        XCTAssertTrue(json.contains(#""language":"""#), json)
+        XCTAssertFalse(json.contains("xmlUrl"), json)
+    }
+
     func testArchiveDecodeAndPlural() throws {
         let archive = try decode(EditionArchivePayload.self, #"""
         {"editions": [{"date": "2026-12-22", "number": 3, "storyCount": 1,

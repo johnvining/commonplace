@@ -1508,6 +1508,211 @@ public final class APIClient: Sendable {
     public func maintenanceJob(id: String) async throws -> MaintenanceJob {
         try await get("maintenance/jobs/\(id)")
     }
+
+    // MARK: - Edition (`/api/edition`, `/api/loose-ends`)
+    //
+    // The daily newspaper (#555/#556), mirroring site/editionApi.ts.
+    // Reading a story saves it to Read Later server-side and
+    // returns the article to open; story actions patch the frozen
+    // payload locally, never refetch (web patchStory).
+
+    public func editionToday() async throws -> EditionPayload {
+        try await get("edition/today")
+    }
+
+    public func edition(date: String) async throws -> EditionPayload {
+        try await get("edition/\(date)")
+    }
+
+    public func editionArchive() async throws -> EditionArchivePayload {
+        try await get("edition/archive")
+    }
+
+    /// Full story text (markdown included).
+    public func editionStory(id: String) async throws -> EditionStory {
+        try await get("edition/story/\(id)")
+    }
+
+    /// Read: save to Read Later and open it there (read-now).
+    public func editionReadNow(id: String) async throws -> EditionReadResult {
+        try await post("edition/story/\(id)/read-now", body: EmptyBody())
+    }
+
+    /// Mark read only (no Read Later save).
+    public func editionMarkRead(id: String) async throws {
+        let _: EditionReadResult = try await post(
+            "edition/story/\(id)/read", body: EmptyBody())
+    }
+
+    public func editionReadLater(id: String) async throws -> EditionReadResult {
+        try await post("edition/story/\(id)/read-later", body: EmptyBody())
+    }
+
+    public func editionUndoReadLater(id: String) async throws {
+        let _: EmptyResponse = try await delete("edition/story/\(id)/read-later")
+    }
+
+    /// Mark read (dismiss) or undo it; neutral, no ranking penalty.
+    @discardableResult
+    public func editionDismiss(id: String, undo: Bool = false) async throws -> EditionDismissResult {
+        try await post("edition/story/\(id)/dismiss", body: ["undo": undo])
+    }
+
+    /// Record-only: the mailto compose window was opened.
+    public func editionMarkEmailOpened(id: String) async throws {
+        let _: EditionEmailResult = try await post(
+            "edition/story/\(id)/email", body: EmptyBody())
+    }
+
+    /// Record-only marker paired with the loose-ends send below.
+    public func editionMarkLooseEnds(id: String, undo: Bool = false) async throws {
+        let _: EditionLooseEndsMarker = try await post(
+            "edition/story/\(id)/loose-ends", body: ["undo": undo])
+    }
+
+    /// Send an article (or highlight) to Loose Ends (#557/#558):
+    /// the Commonplace server proxies it into the Loose Ends
+    /// inbox. The caller mints `clientId` once per send and
+    /// reuses it on retry, so a lost response cannot duplicate.
+    public func sendToLooseEnds(
+        kind: String, title: String? = nil, url: String? = nil,
+        outlet: String? = nil, text: String? = nil,
+        source: String, clientId: String
+    ) async throws -> LooseEndsSendResult {
+        try await post("loose-ends", body: LooseEndsBody(
+            kind: kind, title: title, url: url, outlet: outlet, text: text,
+            source: source, clientId: clientId))
+    }
+
+    /// Undo a send: routes the Loose Ends item to its trash.
+    public func undoLooseEnds(itemId: String) async throws {
+        let _: EmptyResponse = try await delete("loose-ends/\(itemId)")
+    }
+
+    private struct LooseEndsBody: Encodable {
+        var kind: String
+        var title: String?
+        var url: String?
+        var outlet: String?
+        var text: String?
+        var source: String
+        var clientId: String
+    }
+
+    /// Thumbs up/down (1/-1), 0 clears thumb and comment. A
+    /// non-nil comment (even empty) is sent; nil leaves it alone.
+    public func editionSetFeedback(
+        id: String, value: Int, comment: String? = nil
+    ) async throws -> EditionFeedbackResult {
+        try await post("edition/story/\(id)/feedback",
+                       body: FeedbackBody(value: value, comment: comment))
+    }
+
+    private struct FeedbackBody: Encodable {
+        var value: Int
+        var comment: String?
+    }
+
+    @discardableResult
+    public func editionFollowTopic(_ topic: String) async throws -> EditionFollowResult {
+        try await post("edition/topics/follow", body: ["topic": topic])
+    }
+
+    @discardableResult
+    public func editionUnfollowTopic(_ topic: String) async throws -> EditionFollowResult {
+        try await post("edition/topics/unfollow", body: ["topic": topic])
+    }
+
+    public func editionFeeds() async throws -> EditionFeedsPayload {
+        try await get("edition/feeds")
+    }
+
+    @discardableResult
+    public func editionCreateFeed(_ body: EditionFeedBody) async throws -> EditionFeedResult {
+        try await post("edition/feeds", body: body)
+    }
+
+    @discardableResult
+    public func editionUpdateFeed(id: String, _ body: EditionFeedBody) async throws -> EditionFeedResult {
+        try await put("edition/feeds/\(id)", body: body)
+    }
+
+    public func editionDeleteFeed(id: String) async throws {
+        let _: EditionFeedResult = try await delete("edition/feeds/\(id)")
+    }
+
+    public func editionImportOpml(_ opml: String) async throws -> EditionOpmlResult {
+        try await post("edition/feeds/opml", body: ["opml": opml])
+    }
+
+    /// OPML export answers text/x-opml, not the JSON envelope.
+    public func editionExportOpml() async throws -> String {
+        let req = try request(path: "edition/feeds.opml", method: "GET")
+        let (data, response): (Data, URLResponse)
+        do { (data, response) = try await session.data(for: req) }
+        catch { throw Self.transportError(error) }
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw mapError(status: (response as? HTTPURLResponse)?.statusCode ?? 0, body: data)
+        }
+        return String(data: data, encoding: .utf8) ?? ""
+    }
+
+    public func editionSettings() async throws -> EditionSettings {
+        try await get("edition/settings")
+    }
+
+    public func editionUpdateSettings(_ body: EditionSettingsBody) async throws {
+        let _: EmptyResponse = try await put("edition/settings", body: body)
+    }
+
+    public func editionResetFeedback() async throws -> EditionFeedbackResetResult {
+        try await post("edition/feedback/reset", body: EmptyBody())
+    }
+}
+
+/// Feed create/update body (server `feedFields`). Nil fields
+/// are omitted; an empty language string clears the language.
+public struct EditionFeedBody: Encodable, Sendable {
+    public var xmlUrl: String?
+    public var title: String?
+    public var sourceWeight: Double?
+    public var enabled: Bool?
+    public var mustRead: Bool?
+    public var translate: Bool?
+    public var language: String?
+
+    public init(xmlUrl: String? = nil, title: String? = nil,
+                sourceWeight: Double? = nil, enabled: Bool? = nil,
+                mustRead: Bool? = nil, translate: Bool? = nil,
+                language: String? = nil) {
+        self.xmlUrl = xmlUrl
+        self.title = title
+        self.sourceWeight = sourceWeight
+        self.enabled = enabled
+        self.mustRead = mustRead
+        self.translate = translate
+        self.language = language
+    }
+}
+
+/// Settings update body (server `reqUpdateSettings` allowlist).
+/// Nil fields are omitted, except weatherLat/weatherLon where
+/// `.some(nil)` sends an explicit null to clear the pair.
+public struct EditionSettingsBody: Encodable, Sendable {
+    public var fetchTime: String?
+    public var timeZone: String?
+    public var publishDays: [Int]?
+    public var skipHolidays: Bool?
+    public var perSectionCap: Int?
+    public var vitriolWeight: Double?
+    public var sectionOrder: [String]?
+    public var weatherLat: Double??
+    public var weatherLon: Double??
+    public var weatherPlace: String?
+    public var weirdCap: Int?
+    public var weirdThreshold: Double?
+
+    public init() {}
 }
 
 // MARK: - Helpers
