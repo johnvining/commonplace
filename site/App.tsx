@@ -493,6 +493,11 @@ class App extends React.Component<any, any> {
                 path="/time"
                 element={<Time setPageTitle={this.setPageTitle.bind(this)} />}
               />
+              {/* Property URL for the timer surface (Ctrl+O quick bar) */}
+              <Route
+                path="/timer"
+                element={<Time setPageTitle={this.setPageTitle.bind(this)} />}
+              />
               <Route
                 path="/timeline"
                 element={<Timeline setPageTitle={this.setPageTitle.bind(this)} />}
