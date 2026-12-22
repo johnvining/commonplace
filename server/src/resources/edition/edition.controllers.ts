@@ -713,9 +713,14 @@ export const reqGetSettings = async () => {
   const editions = await Edition.find({ date: { $lte: today } })
     .select('date windowStart windowEnd')
     .lean()
+  // Today's edition already out: it anchors tomorrow. Not out
+  // yet: the previous standard edition anchors today's window.
+  const anchorBefore = editions.some((e) => e.date === today)
+    ? (nextPublishDay(today, schedule) ?? today)
+    : today
   const lastStandard = previousStandardEdition(
     editions,
-    nextPublishDay(today, schedule, { inclusive: true }) ?? today,
+    anchorBefore,
     schedule
   )
   const lastEdition = editions.sort((a, b) =>
