@@ -12,8 +12,8 @@ import editionFavicon from 'url:./favicon-edition.svg'
 // edition: the weekday newspaper (publish days default Mon-Fri,
 // skipping US federal holidays). Front page + sections, frozen
 // at fetch. Keyboard: j/k move, Enter read (saves to Read Later and
-// opens it there), e email, l loose ends, r read later, x dismiss,
-// + / - thumbs, d show/hide dismissed (hidden by default,
+// opens it there), e email, l loose ends, r read later, x mark read,
+// + / - thumbs, d show/hide read (hidden by default,
 // persisted),
 // up/down, o other outlets, plain 1-8 section (never Cmd/Ctrl+digit: browser tabs), ? help. No refresh button — the edition
 // does not change during the day. There is no edition reader:
@@ -100,14 +100,14 @@ function EditionHeader({
             aria-pressed={dismissedToggle.show}
             title={
               dismissedToggle.show
-                ? 'Hide dismissed stories (d)'
-                : 'Show dismissed stories (d)'
+                ? 'Hide read stories (d)'
+                : 'Show read stories (d)'
             }
             onClick={dismissedToggle.onToggle}
           >
             {dismissedToggle.show
-              ? 'Hide dismissed'
-              : `Show dismissed${
+              ? 'Hide read'
+              : `Show read${
                   dismissedToggle.count
                     ? ` (${dismissedToggle.count})`
                     : ''
@@ -509,10 +509,10 @@ function StoryActions({
       />
       <button
         disabled={!!busy}
-        aria-label={story.dismissedAt ? 'Undismiss' : 'Dismiss'}
+        aria-label={story.dismissedAt ? 'Mark unread' : 'Mark read'}
         aria-pressed={!!story.dismissedAt}
         className={story.dismissedAt ? 'active' : ''}
-        title={story.dismissedAt ? 'Undismiss (x)' : 'Dismiss (x) — neutral, no penalty'}
+        title={story.dismissedAt ? 'Mark unread (x)' : 'Mark read (x) — neutral, no penalty'}
         onClick={() =>
           act('x', async () => {
             const undo = !!story.dismissedAt
@@ -1354,8 +1354,8 @@ export default function Edition({
                 <tr><td>Email</td><td className="key">e</td></tr>
                 <tr><td>Send to Loose Ends</td><td className="key">l</td></tr>
                 <tr><td>Read later</td><td className="key">r</td></tr>
-                <tr><td>Dismiss</td><td className="key">x</td></tr>
-                <tr><td>Show / hide dismissed</td><td className="key">d</td></tr>
+                <tr><td>Mark read</td><td className="key">x</td></tr>
+                <tr><td>Show / hide read</td><td className="key">d</td></tr>
                 <tr><td>Other outlets covering this story</td><td className="key">o</td></tr>
                 <tr><td>More like this</td><td className="key">+</td></tr>
                 <tr><td>Less like this</td><td className="key">-</td></tr>
@@ -1719,7 +1719,7 @@ export function EditionFeeds() {
             <SortTh label="Read" k="read" />
             <SortTh label="Saved" k="saved" title="Saved to Read Later" />
             <SortTh label="Save %" k="saveRate" title="Saved / placed" />
-            <SortTh label="Dismissed" k="dismissed" />
+            <SortTh label="Marked read" k="dismissed" />
             <SortTh label="Thumbs" k="thumbsUp" title="Up / down" />
             <SortTh label="Emailed" k="emailed" />
             <SortTh label="Loose ends" k="looseEnds" />
