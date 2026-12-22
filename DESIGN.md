@@ -44,7 +44,7 @@ work is scheduled separately.
 
 ## Version
 
-App version: **1.0.0** (`site/package.json`). Design-system
+App version: **1.1.0** (`site/package.json`). Design-system
 pin: **v0.14.0**. Versioning: major = server/client
 incompatibility (server accepts the previous major client, or
 deploy waits for TestFlight); minor = new feature, backward

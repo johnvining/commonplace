@@ -1,6 +1,6 @@
 {
   "name": "commonplace-site",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "scripts": {
     "predev": "node scripts/copy-pdf-worker.js",
     "dev": "parcel index.html",
