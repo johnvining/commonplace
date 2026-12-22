@@ -813,6 +813,7 @@ final class KeyboardResolverTests: XCTestCase {
             "item.open": ShortcutID.noteListOpenReturn,
             "item.openPage": ShortcutID.noteListOpen,
             "select.toggle": ShortcutID.noteListToggleSelect,
+            "select.range": ShortcutID.noteListSelectRange,
             "select.all": ShortcutID.noteListSelectAll,
             "item.delete": ShortcutID.noteListDeleteSelected,
             "item.copy": ShortcutID.noteListCopySelected,
@@ -913,9 +914,9 @@ final class KeyboardResolverTests: XCTestCase {
         XCTAssertTrue(registry.commonplaceConcepts.contains("nav.section"))
         XCTAssertTrue(registry.commonplaceConcepts.contains("timer.stop"))
 
-        // Under the real registry the only help rows gated out are
-        // the ones with no registered concept: Shift+X range
-        // select is the known one today.
+        // Under the real registry every help row is concept-backed
+        // (Shift+X range select registered as select.range, #551):
+        // rows only leave help when the registry drops a concept.
         let allHelp = HelpModel.sections(
             activeScopes: Set(KeyboardScopeID.allCases), viewModeFull: true,
             registry: registry)
@@ -923,8 +924,15 @@ final class KeyboardResolverTests: XCTestCase {
         XCTAssertTrue(visible.contains(ShortcutID.nativeSections))
         XCTAssertTrue(visible.contains(ShortcutID.searchExecute),
                       "search-bar field keys stay listed (web exception)")
-        XCTAssertFalse(visible.contains(ShortcutID.noteListSelectRange),
-                       "no registry concept, no help row")
+        XCTAssertTrue(visible.contains(ShortcutID.editionNext),
+                      "edition rows render while the edition scope is live")
+        // Range select's row lives in Selecting Notes (slim
+        // mode, no search bar open).
+        let selectingVisible = Set(HelpModel.sections(
+            activeScopes: [.global, .noteList], viewModeFull: false,
+            registry: registry).flatMap { $0.rows.map(\.id) })
+        XCTAssertTrue(selectingVisible.contains(ShortcutID.noteListSelectRange),
+                      "registered concept, help row shows")
 
         let unfiltered = HelpModel.sections(
             activeScopes: Set(KeyboardScopeID.allCases), viewModeFull: true,

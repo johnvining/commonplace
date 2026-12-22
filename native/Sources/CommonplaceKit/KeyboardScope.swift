@@ -784,6 +784,7 @@ extension ShortcutTable {
         ShortcutID.noteListEditCtrl: "item.edit",
         ShortcutID.noteListDeselect: "escape",
         ShortcutID.noteListToggleSelect: "select.toggle",
+        ShortcutID.noteListSelectRange: "select.range",
         ShortcutID.noteListSelectAll: "select.all",
         ShortcutID.noteListDeleteSelected: "item.delete",
         ShortcutID.noteListAddIdea: "assign.tags",

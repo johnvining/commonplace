@@ -56,6 +56,7 @@ Ctrl chords, and registered Cmd chords (Cmd+K) still work there.
 | `w` | Add work to selected notes | commonplace-web |
 | `@` | Add author to selected notes | commonplace-web |
 | `Ctrl+R` | Run OCR | commonplace-web |
+| `X` | select range — native list range select to the focused note (#551) | commonplace |
 
 ## Review (Flip) (`review`, priority 5)
 

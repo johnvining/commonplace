@@ -1079,6 +1079,16 @@
    "concept": "edition.section",
    "note": "jump to section (plain digit, never Cmd/Ctrl)",
    "scope": "edition"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "shift+x",
+   "concept": "select.range",
+   "display": "X",
+   "note": "native list range select to the focused note (#551)",
+   "scope": "list"
   }
  ],
  "scopes": [
