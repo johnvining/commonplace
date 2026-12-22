@@ -107,6 +107,13 @@ function Byline({ story: s }: { story: EditionStory }) {
   const parts: ReactNode[] = []
   if (s.author) parts.push(s.author)
   if (s.outlet) parts.push(<Publication name={s.outlet} />)
+  if (s.translated) {
+    parts.push(
+      s.language ? `translated from ${s.language}` : 'translated'
+    )
+  } else if (s.language) {
+    parts.push(s.language)
+  }
   if (s.summaryOnly) parts.push('summary only')
   return (
     <>
@@ -676,7 +683,14 @@ function StoryBlock({
   const whyData = story.why
   const whyLines: string[] = []
   if (whyData) {
-    if (whyData.longTermImportance != null) {
+    if (
+      story.section === 'Arts and Culture' ||
+      story.section === 'Essays'
+    ) {
+      if (whyData.interestingness != null) {
+        whyLines.push(`interestingness ${whyData.interestingness}/100`)
+      }
+    } else if (whyData.longTermImportance != null) {
       whyLines.push(`long-term importance ${whyData.longTermImportance}/100`)
     }
     if (whyData.vitriol != null) whyLines.push(`vitriol ${whyData.vitriol}/100`)
@@ -731,7 +745,11 @@ function StoryBlock({
         <button
           type="button"
           className="edition-title-button"
-          title="Read in Read Later (Enter)"
+          title={
+            story.originalTitle
+              ? `Original: ${story.originalTitle} — read in Read Later (Enter)`
+              : 'Read in Read Later (Enter)'
+          }
           onClick={(e) => {
             e.stopPropagation()
             onSelect()
@@ -752,7 +770,7 @@ function StoryBlock({
         </button>
       </Head>
       {story.dek ? <p className="edition-dek">{story.dek}</p> : null}
-      {story.author || story.outlet || story.summaryOnly ? (
+      {story.author || story.outlet || story.summaryOnly || story.language ? (
         <div className="edition-byline"><Byline story={story} /></div>
       ) : null}
       {alsoCoveredLabel(story) ? (
@@ -1530,6 +1548,8 @@ export function EditionFeeds() {
     useState<api.EditionSettings | null>(null)
   const [xmlUrl, setXmlUrl] = useState('')
   const [mustRead, setMustRead] = useState(false)
+  const [translate, setTranslate] = useState(false)
+  const [language, setLanguage] = useState('')
   const [opml, setOpml] = useState('')
 
   const reload = useCallback(() => {
@@ -1554,6 +1574,7 @@ export function EditionFeeds() {
           <tr>
             <th>Feed</th>
             <th>Must read</th>
+            <th>Translate</th>
             <th>Weight</th>
             <th>On</th>
             <th>Last success</th>
@@ -1593,6 +1614,31 @@ export function EditionFeeds() {
                       .updateFeed(f._id, { mustRead: e.target.checked })
                       .then(reload)
                   }
+                />
+              </td>
+              <td>
+                <input
+                  type="checkbox"
+                  aria-label={`Translate ${f.title} headlines to English`}
+                  checked={!!f.translate}
+                  onChange={(e) =>
+                    api
+                      .updateFeed(f._id, { translate: e.target.checked })
+                      .then(reload)
+                  }
+                />
+                <input
+                  aria-label={`Language of ${f.title}`}
+                  placeholder="language"
+                  defaultValue={f.language ?? ''}
+                  size={9}
+                  onBlur={(e) => {
+                    if ((f.language ?? '') !== e.target.value.trim()) {
+                      api
+                        .updateFeed(f._id, { language: e.target.value })
+                        .then(reload)
+                    }
+                  }}
                 />
               </td>
               <td>
@@ -1663,13 +1709,33 @@ export function EditionFeeds() {
         Must read — keep until read (otherwise stories are ephemeral:
         that day's edition only)
       </label>
+      <label className="checkbox-label">
+        <input
+          type="checkbox"
+          checked={translate}
+          onChange={(e) => setTranslate(e.target.checked)}
+        />{' '}
+        Translate displayed headlines to English (reading stays in
+        the original)
+      </label>
+      <label>
+        Language
+        <input
+          value={language}
+          onChange={(e) => setLanguage(e.target.value)}
+          size={16}
+          placeholder="e.g. German"
+        />
+      </label>
       <button className="edition-button"
         onClick={() =>
           api
-            .createFeed({ xmlUrl, mustRead })
+            .createFeed({ xmlUrl, mustRead, translate, language })
             .then(() => {
               setXmlUrl('')
               setMustRead(false)
+              setTranslate(false)
+              setLanguage('')
               reload()
             })
             .catch(() => {})

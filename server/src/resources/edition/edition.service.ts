@@ -47,6 +47,7 @@ import {
   saveArticleBodyForItem,
   scoreStory,
   selectAiCandidates,
+  selectForTranslation,
   selectSundayLongRead,
   validLatLon,
   DEFAULT_PER_SECTION_CAP,
@@ -63,7 +64,7 @@ import {
   type Story,
   type StoryItem,
 } from './edition.pure.js'
-import { analyzeClusters } from './edition.ai.js'
+import { analyzeClusters, translateStories } from './edition.ai.js'
 import {
   assertPublicUrl,
   countWords,
@@ -349,6 +350,8 @@ function toStoryItem(
     summaryOnly: item.summaryOnly,
     sourceKind: isIntakeFeed(feed) ? 'intake' : 'rss',
     sectionHint: item.sectionHint ?? null,
+    translate: Boolean(feed.translate),
+    language: feed.language ?? item.language ?? null,
   }
 }
 
@@ -669,6 +672,9 @@ export async function buildEdition(
           longTermImportance: item.longTermImportance,
           longTermRationale: item.longTermRationale ?? null,
           vitriol: item.vitriol,
+          interestingness: item.interestingness,
+          translatedTitle: item.translatedTitle ?? null,
+          translatedDek: item.translatedDek ?? null,
           mustRead: true,
           handled: false,
           memberIds: item.memberIds?.length ? item.memberIds : [storyItem.id],
@@ -713,6 +719,9 @@ export async function buildEdition(
         longTermRationale: item.longTermRationale ?? null,
         vitriol: item.vitriol,
         weirdness: item.weirdness,
+        interestingness: item.interestingness,
+        translatedTitle: item.translatedTitle ?? null,
+        translatedDek: item.translatedDek ?? null,
         mustRead: Boolean(item.mustRead),
         handled: false,
         correction: true,
@@ -810,6 +819,7 @@ export async function buildEdition(
         longTermRationale: assessment?.rationale ?? null,
         vitriol: calibratedVitriol(assessment?.vitriol, item),
         weirdness: assessment?.weirdness ?? undefined,
+        interestingness: assessment?.interestingness ?? undefined,
         disagreement:
           cluster.disagreement ??
           fallbackDisagreement(
@@ -857,6 +867,32 @@ export async function buildEdition(
     weirdCap: settings.weirdCap ?? DEFAULT_WEIRD_CAP,
     weirdThreshold: settings.weirdThreshold ?? WEIRD_THRESHOLD,
   })
+  // Translation, display only and cost-bounded: after ranking
+  // and layout, only stories that will be displayed (Still to
+  // read, front, sections — never also-in-feeds), only from
+  // feeds with the translate toggle on, only title + dek.
+  // Cached on the item; reading stays in the original.
+  const displayed = [
+    ...layout.stillToRead,
+    ...(layout.frontLead ? [layout.frontLead] : []),
+    ...layout.frontSecondary,
+    ...layout.frontBriefs,
+    ...layout.sections.flatMap((sec) => [
+      ...(sec.lead ? [sec.lead] : []),
+      ...sec.stories,
+    ]),
+  ]
+  const translations = await translateStories(
+    selectForTranslation(displayed)
+  )
+  for (const story of displayed) {
+    const t = translations.get(story.id)
+    if (t) {
+      story.translatedTitle = t.title
+      story.translatedDek = t.dek
+    }
+  }
+
   // Feedback targets snapshot per fresh story, from the placed
   // story (a Weird placement teaches the Weird section), lead
   // full and cluster members half.
@@ -921,6 +957,10 @@ export async function buildEdition(
         longTermRationale: story.longTermRationale ?? undefined,
         vitriol: story.vitriol,
         weirdness: story.weirdness,
+        interestingness: story.interestingness,
+        language: story.item.language ?? undefined,
+        translatedTitle: story.translatedTitle ?? undefined,
+        translatedDek: story.translatedDek ?? undefined,
         disagreement: story.disagreement ?? undefined,
         updateOfDate: story.updateOfDate ?? undefined,
         updateTopic: story.updateTopic ?? undefined,
@@ -957,7 +997,16 @@ export async function buildEdition(
   for (const story of carryoverStories) {
     await EditionItem.updateOne(
       { _id: story.id },
-      { mustRead: true }
+      {
+        mustRead: true,
+        ...(story.translatedTitle
+          ? {
+              translatedTitle: story.translatedTitle,
+              translatedDek: story.translatedDek ?? undefined,
+              language: story.item.language ?? undefined,
+            }
+          : {}),
+      }
     )
   }
   // Correction resurfaces are once-only: clear the pending flag

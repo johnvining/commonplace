@@ -5,10 +5,13 @@ import {
   dekFrom,
   validateAiAssessments,
   validateAiGroups,
+  validateTranslations,
   SECTIONS,
   type AiAssessment,
   type AiGroup,
   type Cluster,
+  type StoryTranslation,
+  type TranslationInput,
 } from './edition.pure.js'
 
 // AI pass at edition build: group similar stories, assign each a
@@ -76,11 +79,12 @@ const PROMPT = [
   '4. VITRIOL: score each story 0-100 for heated, mocking, or contemptuous tone in the writing itself — irony and ridicule count, not just profanity or insult. Anchors: straight news reporting is 0-5 even about furious events. Dry or pointed opinion is 15-25. Mocking, ironic, snarky writing that calls things ridiculous or absurd, or dismisses opponents with loaded words (squabbles, nonsense, clownish), is 25-40. Angry, contemptuous, name-calling writing is 55-75. Outrage, insult, and ranting is 75-100. Judge the author\'s own voice; heated words quoted from a source count for less. A calm story about a furious event scores low; a smirking story about a calm event scores by its smirk.',
   '5. WEIRDNESS: score each story 0-100 for strangeness — how odd, incongruous, or delightful it is, entirely apart from importance. A bizarre animal incident or an absurd record scores high even though it matters little; a major policy story scores near 0 however important. This fills a small Weird section and never boosts normal ranking.',
   '6. NOVELTY: the input may include priorCoverage (topics/headlines from recent editions). Score each story 0-100 for how much is genuinely new compared with that prior coverage: a repeat or minor incremental update is low, a real development is high. With no matching prior coverage, score 100.',
-  '7. READER PREFERENCE: the input may include preferenceComments — the reader\'s own short notes on why they thumbed past stories up or down. Use them only to nudge LONG-TERM IMPORTANCE for similar stories (a story matching a thumbs-up reason scores somewhat higher, matching a thumbs-down reason somewhat lower). They never change grouping, section, vitriol, or weirdness, and a clearly important story stays important.',
+  '7. INTERESTINGNESS: score each story 0-100 for how interesting it is to read — curiosity, delight, a sharp eye, an unusual subject or angle, beautiful or surprising material. This is the primary rank axis for style/culture pieces (Arts and Culture, Essays), which are NOT weighed by long-term importance: a wonderful essay on a minor subject scores high here and low on importance, and that is correct. Routine listings, celebrity churn, and press-release culture score low.',
+  '8. READER PREFERENCE: the input may include preferenceComments — the reader\'s own short notes on why they thumbed past stories up or down. Use them only to nudge LONG-TERM IMPORTANCE (or INTERESTINGNESS for style/culture) for similar stories (a story matching a thumbs-up reason scores somewhat higher, matching a thumbs-down reason somewhat lower). They never change grouping, section, vitriol, or weirdness, and a clearly important story stays important.',
   'Also give each story a short topic label (2-5 words) and a rationale of at most 10 words covering the scores. Keep the reply compact.',
   'Reply with one JSON object only:',
   '{"groups":[{"ids":["<id>",...],"topic":"short label","disagreement":"one line, only when framing differs"}],',
-  '"stories":[{"id":"<id>","section":"<section>","longTermImportance":0,"vitriol":0,"weirdness":0,"novelty":0,"rationale":"one line","topic":"short label"}]}',
+  '"stories":[{"id":"<id>","section":"<section>","longTermImportance":0,"interestingness":0,"vitriol":0,"weirdness":0,"novelty":0,"rationale":"one line","topic":"short label"}]}',
   'Use only the ids given. Every story gets one entry in "stories".',
 ].join('\n')
 
@@ -199,4 +203,61 @@ export async function analyzeClusters(
     `[edition] AI grouping done in ${Date.now() - started}ms, aiUsed=${allOk}`
   )
   return { groups, assessments, aiUsed: allOk }
+}
+
+// --- translation ------------------------------------------------------
+// Display only: title + dek of stories that made the paper, from
+// feeds whose translate toggle is on. Reading stays in the
+// original. One batched call per 20 stories, same model/key;
+// failure leaves the original headline standing, never blocks.
+
+export type TranslateFetcher = (
+  inputs: TranslationInput[]
+) => Promise<unknown>
+
+const fetchTranslation: TranslateFetcher = async (inputs) => {
+  const completion = await openai().chat.completions.create({
+    messages: [
+      {
+        role: 'user',
+        content: [
+          'Translate each newspaper headline and dek into English.',
+          'Faithful and plain: keep proper names, do not add or',
+          'explain anything, keep the dek about the same length.',
+          'Reply with one JSON object only:',
+          '{"translations":[{"id":"<id>","title":"...","dek":"..."}]}',
+          'Use only the ids given.',
+        ].join(' '),
+      },
+      { role: 'user', content: JSON.stringify({ stories: inputs }) },
+    ],
+    model: EDITION_AI_MODEL,
+    response_format: { type: 'json_object' },
+    max_tokens: 2600,
+  })
+  return JSON.parse(completion.choices[0]?.message.content ?? '')
+}
+
+export async function translateStories(
+  inputs: TranslationInput[],
+  fetcher: TranslateFetcher = fetchTranslation
+): Promise<Map<string, StoryTranslation>> {
+  const out = new Map<string, StoryTranslation>()
+  if (!inputs.length) return out
+  if (fetcher === fetchTranslation && !isEditionAiConfigured()) return out
+  for (const part of chunk(inputs)) {
+    const validIds = new Set(part.map((i) => i.id))
+    try {
+      const raw = await fetcher(part)
+      for (const [id, t] of validateTranslations(raw, validIds)) {
+        out.set(id, t)
+      }
+    } catch (e) {
+      console.error('[edition] translation chunk failed, originals stand', e)
+    }
+  }
+  console.log(
+    `[edition] translated ${out.size}/${inputs.length} displayed stories`
+  )
+  return out
 }

@@ -94,14 +94,29 @@ function serializeStory(
     // Display-time cleanup: a frozen edition cleans without
     // regenerating (headline prefixes/suffixes, byline roles,
     // placeholder authors/deks).
-    title: cleanHeadline(item.title, item.outlet),
+    // Translated display (title/dek only, feed toggle on):
+    // English headline, original kept alongside; reading and
+    // the stored text stay in the original language.
+    title: item.translatedTitle
+      ? cleanHeadline(item.translatedTitle, item.outlet)
+      : cleanHeadline(item.title, item.outlet),
+    originalTitle: item.translatedTitle
+      ? cleanHeadline(item.title, item.outlet)
+      : null,
+    translated: Boolean(item.translatedTitle),
+    language: item.language ?? null,
     author: cleanAuthorName(item.author),
     alsoCovered: (item.alsoCovered ?? []).map((c) => ({
       ...c,
       title: cleanHeadline(c.title, c.outlet),
       dek: cleanDek(c.dek),
     })),
-    dek: cleanDek(dekFrom(item.summary, item.markdown)),
+    dek: item.translatedTitle
+      ? cleanDek(item.translatedDek ?? '')
+      : cleanDek(dekFrom(item.summary, item.markdown)),
+    originalDek: item.translatedTitle
+      ? cleanDek(dekFrom(item.summary, item.markdown))
+      : null,
     section: migrateSection(item.section) ?? item.section,
     vitriol: item.vitriol ?? null,
     weirdness: item.weirdness ?? null,
@@ -584,6 +599,12 @@ function feedFields(body: Record<string, unknown>, partial: boolean) {
   }
   if (body.enabled !== undefined) out.enabled = body.enabled === true
   if (body.mustRead !== undefined) out.mustRead = body.mustRead === true
+  if (body.translate !== undefined) out.translate = body.translate === true
+  if (body.language !== undefined) {
+    const language =
+      typeof body.language === 'string' ? body.language.trim() : ''
+    out.language = language ? language.slice(0, 40) : undefined
+  }
   return out
 }
 
@@ -594,6 +615,8 @@ export const reqCreateFeed = async (req: Request) => {
     'sourceWeight',
     'enabled',
     'mustRead',
+    'translate',
+    'language',
   ])
   const fields = feedFields(body, false)
   const existing = await EditionFeed.findOne({
@@ -617,7 +640,7 @@ export const reqUpdateFeed = async (req: Request) => {
     // Renaming would split the source: future posts under the
     // original name would mint a second pseudo-feed. Weight,
     // must-read, and enabled stay editable.
-    throw httpError(400, 'Intake sources: only weight, must-read, and enabled can change')
+    throw httpError(400, 'Intake sources: only weight, must-read, translate, and enabled can change')
   }
   const body = pickAllowed(req.body, [
     'xmlUrl',
@@ -625,6 +648,8 @@ export const reqUpdateFeed = async (req: Request) => {
     'sourceWeight',
     'enabled',
     'mustRead',
+    'translate',
+    'language',
   ])
   const fields = feedFields(body, true)
   const feed = await EditionFeed.findByIdAndUpdate(req.params.id, fields, {

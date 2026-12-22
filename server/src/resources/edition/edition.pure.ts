@@ -43,6 +43,10 @@ export interface StoryItem {
   /** 'rss' feed item or 'intake' pseudo-feed item (scheduled-job
    *  POST). Ranking/placement treat them identically. */
   sourceKind?: 'rss' | 'intake'
+  /** Feed translate toggle: displayed title/dek to English. */
+  translate?: boolean
+  /** Feed language label (e.g. German). */
+  language?: string | null
   /** Intake sectionHint, already migrated to a fixed section. */
   sectionHint?: string | null
 }
@@ -70,6 +74,11 @@ export interface Story {
   /** 0-100 strangeness, distinct from importance. Drives the
    *  Weird section only; never boosts normal ranking. */
   weirdness?: number
+  /** 0-100 interestingness; primary axis for style/culture. */
+  interestingness?: number
+  /** English title/dek when translated for display. */
+  translatedTitle?: string | null
+  translatedDek?: string | null
   /** One line naming how grouped outlets frame the story
    *  differently, when they do. */
   disagreement?: string | null
@@ -845,6 +854,8 @@ export interface AiAssessment {
   weirdness: number | null
   /** 0-100 how much is new vs the prior coverage supplied. */
   novelty: number | null
+  /** 0-100 interestingness (style/culture rank axis). */
+  interestingness: number | null
   rationale: string | null
   topic: string | null
 }
@@ -906,6 +917,7 @@ export function validateAiAssessments(
       vitriol: clampAiScore(r.vitriol),
       weirdness: clampAiScore(r.weirdness),
       novelty: clampAiScore(r.novelty),
+      interestingness: clampAiScore(r.interestingness),
       rationale: cleanLabel(r.rationale, 160),
       topic: cleanLabel(r.topic, 80),
     })
@@ -931,6 +943,9 @@ export function mergeAiAssessments(
   const mostHeated = [...assessments].sort(
     (a, b) => (b.vitriol ?? -1) - (a.vitriol ?? -1)
   )[0]
+  const mostInteresting = [...assessments].sort(
+    (a, b) => (b.interestingness ?? -1) - (a.interestingness ?? -1)
+  )[0]
   const weirdest = [...assessments].sort(
     (a, b) => (b.weirdness ?? -1) - (a.weirdness ?? -1)
   )[0]
@@ -942,6 +957,7 @@ export function mergeAiAssessments(
     vitriol: rep?.vitriol ?? mostHeated.vitriol,
     weirdness: rep?.weirdness ?? weirdest.weirdness,
     novelty: rep?.novelty ?? strongest.novelty,
+    interestingness: rep?.interestingness ?? mostInteresting.interestingness,
     rationale: rep?.rationale ?? strongest.rationale,
     topic: rep?.topic ?? strongest.topic,
   }
@@ -1060,6 +1076,90 @@ export function fallbackLongTermImportance(story: {
     else score -= 10
   }
   return Math.round(Math.max(0, Math.min(100, score)))
+}
+
+// --- interestingness (style/culture) -----------------------------------
+// Style/culture pieces are not weighed by long-term importance:
+// a delightful essay or a sharp review matters because it is
+// interesting, not because it will matter in a year. AI scores
+// interestingness 0-100; this fallback estimates it from depth,
+// a real dek, and strangeness when AI is unavailable.
+
+export function isCultureSection(section: string | null | undefined): boolean {
+  return section === 'Arts and Culture' || section === 'Essays'
+}
+
+export function fallbackInterestingness(story: {
+  item: StoryItem
+  clusterSize: number
+  section: string
+}): number {
+  const { item } = story
+  let score = 40
+  score += Math.min(25, Math.max(0, Math.log10(item.wordCount + 10) - 2) * 18)
+  score += Math.min(12, (story.clusterSize - 1) * 4)
+  if (item.summary && item.summary.length >= 80) score += 8
+  if (/\?/.test(item.title)) score += 4
+  score += fallbackWeirdness(item) * 0.15
+  if (item.summaryOnly) score -= 8
+  if (item.sourceWeight >= 2) score += 5
+  if (item.sourceWeight <= 0.5) score -= 5
+  return Math.round(Math.max(0, Math.min(100, score)))
+}
+
+// --- translation (display only) -----------------------------------------
+// Only stories that will be displayed are translated, and only
+// title + dek; reading stays in the original. Selection and
+// reply validation are pure; the model call is in edition.ai.
+
+export interface TranslationInput {
+  id: string
+  title: string
+  dek: string
+  language: string | null
+}
+
+/** Displayed stories whose feed asks for translation and that
+ *  have no cached translation yet. Also-in-feeds is not
+ *  displayed, so it is never translated (cost bound). */
+export function selectForTranslation(
+  displayed: Story[],
+  cachedIds: Set<string> = new Set()
+): TranslationInput[] {
+  return displayed
+    .filter((s) => s.item.translate && !s.translatedTitle && !cachedIds.has(s.id))
+    .map((s) => ({
+      id: s.id,
+      title: s.item.title,
+      dek: dekFrom(s.item.summary, s.item.markdown, 280),
+      language: s.item.language ?? null,
+    }))
+}
+
+export interface StoryTranslation {
+  title: string
+  dek: string
+}
+
+/** Validate a translation reply: only ids given, non-empty
+ *  title, dek capped. Anything else is dropped, never shown. */
+export function validateTranslations(
+  raw: unknown,
+  validIds: Set<string>
+): Map<string, StoryTranslation> {
+  const out = new Map<string, StoryTranslation>()
+  if (!raw || typeof raw !== 'object') return out
+  const list = (raw as Record<string, unknown>).translations
+  if (!Array.isArray(list)) return out
+  for (const entry of list) {
+    if (!entry || typeof entry !== 'object') continue
+    const r = entry as Record<string, unknown>
+    if (typeof r.id !== 'string' || !validIds.has(r.id) || out.has(r.id)) continue
+    const title = cleanLabel(r.title, 300)
+    if (!title) continue
+    out.set(r.id, { title, dek: cleanLabel(r.dek, 400) ?? '' })
+  }
+  return out
 }
 
 // --- vitriol fallback ----------------------------------------------------
@@ -1250,9 +1350,23 @@ export function scoreStory(
       clusterSize: story.clusterSize,
       section: story.section,
     })
-  const longTerm = (longTermImportance / 100) * 7
+  // Style/culture is not weighed by long-term importance: the
+  // primary axis there is interestingness, same 7-point scale.
+  const culture = isCultureSection(story.section)
+  const interestingness =
+    story.interestingness ??
+    fallbackInterestingness({
+      item,
+      clusterSize: story.clusterSize,
+      section: story.section,
+    })
+  const primary = ((culture ? interestingness : longTermImportance) / 100) * 7
   if (story.longTermRationale) reasons.push(story.longTermRationale)
-  reasons.push(`long-term importance ${longTermImportance}/100`)
+  reasons.push(
+    culture
+      ? `interestingness ${interestingness}/100`
+      : `long-term importance ${longTermImportance}/100`
+  )
 
   const vitriol = story.vitriol ?? fallbackVitriol(item)
   if (vitriol >= 30) reasons.push(`heated tone (vitriol ${vitriol}/100)`)
@@ -1314,7 +1428,9 @@ export function scoreStory(
   const freshness = Math.max(0, 1 - ageHours / 48)
 
   const breakdown = {
-    longTerm: longTerm * w.longTerm,
+    ...(culture
+      ? { interesting: primary * w.longTerm }
+      : { longTerm: primary * w.longTerm }),
     source: source * w.source,
     cluster: cluster * w.cluster,
     depth: depth * w.depth,
@@ -1325,7 +1441,7 @@ export function scoreStory(
     follow: followBoost,
   }
   const score = Object.values(breakdown).reduce((a, b) => a + b, 0)
-  return { ...story, longTermImportance, vitriol, weirdness, followedTopic: followed?.topic ?? story.followedTopic ?? null, score, breakdown, reasons }
+  return { ...story, longTermImportance, interestingness, vitriol, weirdness, followedTopic: followed?.topic ?? story.followedTopic ?? null, score, breakdown, reasons }
 }
 
 // --- layout --------------------------------------------------------------
@@ -2262,11 +2378,17 @@ export function selectAiCandidates(
   const scored = clusters.map((cluster) => {
     const section = assignSection(cluster.item, learned)
     const score =
-      fallbackLongTermImportance({
-        item: cluster.item,
-        clusterSize: cluster.members.length,
-        section,
-      }) +
+      (isCultureSection(section)
+        ? fallbackInterestingness({
+            item: cluster.item,
+            clusterSize: cluster.members.length,
+            section,
+          })
+        : fallbackLongTermImportance({
+            item: cluster.item,
+            clusterSize: cluster.members.length,
+            section,
+          })) +
       Math.min(15, (cluster.members.length - 1) * 5) +
       cluster.item.sourceWeight * 4 +
       fallbackWeirdness(cluster.item) * 0.15
@@ -2549,6 +2671,7 @@ export function sourceHealth(
 export interface WhyThisRank {
   score: number | null
   longTermImportance: number | null
+  interestingness: number | null
   vitriol: number | null
   weirdness: number | null
   affinity: number | null
@@ -2563,6 +2686,7 @@ export interface WhyThisRank {
 export function whyThisRank(story: {
   score?: number | null
   longTermImportance?: number | null
+  interestingness?: number | null
   vitriol?: number | null
   weirdness?: number | null
   novelty?: number | null
@@ -2576,6 +2700,7 @@ export function whyThisRank(story: {
   return {
     score: story.score ?? null,
     longTermImportance: story.longTermImportance ?? null,
+    interestingness: story.interestingness ?? null,
     vitriol: story.vitriol ?? null,
     weirdness: story.weirdness ?? null,
     affinity: breakdown.affinity ?? null,

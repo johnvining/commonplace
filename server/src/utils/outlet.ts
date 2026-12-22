@@ -60,6 +60,17 @@ const KNOWN: Record<string, string> = {
   'restofworld.org': 'Rest of World',
   'newatlantis.com': 'The New Atlantis',
   'bostonreview.net': 'Boston Review',
+  'lemonde.fr': 'Le Monde',
+  'faz.net': 'Frankfurter Allgemeine Zeitung',
+  'sueddeutsche.de': 'Süddeutsche Zeitung',
+  'kathimerini.gr': 'Kathimerini',
+  'ekathimerini.com': 'Kathimerini',
+  'eluniversal.com.mx': 'El Universal',
+  'reforma.com': 'Reforma',
+  'milenio.com': 'Milenio',
+  'elpais.com': 'El País',
+  'corriere.it': 'Corriere della Sera',
+  'repubblica.it': 'la Repubblica',
 }
 
 // Abbreviated / section-mangled names a person or feed may supply,

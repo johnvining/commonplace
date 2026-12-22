@@ -1549,3 +1549,89 @@ describe('headline and byline cleanup', () => {
     expect(cleanDek('A real dek.')).toBe('A real dek.')
   })
 })
+
+describe('interestingness and translation', () => {
+  const now = new Date('2026-12-21T06:00:00Z')
+  const base = (over = {}) => ({
+    id: 's1',
+    item: item(),
+    alsoCovered: [],
+    clusterSize: 1,
+    section: 'World',
+    mustRead: false,
+    handled: false,
+    memberIds: ['s1'],
+    ...over,
+  })
+  it('culture ranks by interestingness, not long-term importance', () => {
+    const dullImportant = scoreStory(
+      base({ section: 'Essays', longTermImportance: 95, interestingness: 10 }),
+      { now }
+    )
+    const delightfulMinor = scoreStory(
+      base({ section: 'Essays', longTermImportance: 10, interestingness: 90 }),
+      { now }
+    )
+    expect(delightfulMinor.score).toBeGreaterThan(dullImportant.score)
+    expect(delightfulMinor.breakdown.interesting).toBeGreaterThan(0)
+    expect(delightfulMinor.breakdown.longTerm).toBeUndefined()
+    expect(delightfulMinor.reasons.join(' ')).toContain('interestingness 90/100')
+    // News sections still rank by importance.
+    const news = scoreStory(
+      base({ section: 'World', longTermImportance: 90, interestingness: 10 }),
+      { now }
+    )
+    expect(news.breakdown.longTerm).toBeGreaterThan(0)
+    expect(news.breakdown.interesting).toBeUndefined()
+  })
+  it('AI assessment carries interestingness, clamped', () => {
+    const out = validateAiAssessments(
+      [{ id: 'a', section: 'Essays', interestingness: 140 }],
+      new Set(['a'])
+    )
+    expect(out.get('a').interestingness).toBe(100)
+  })
+  it('only displayed, toggle-on, uncached stories are translated', async () => {
+    const { selectForTranslation, validateTranslations } = await import(
+      '../src/resources/edition/edition.pure.js'
+    )
+    const displayed = [
+      { id: 'a', item: item({ id: 'a', translate: true, language: 'German' }) },
+      { id: 'b', item: item({ id: 'b', translate: false, language: 'French' }) },
+      {
+        id: 'c',
+        item: item({ id: 'c', translate: true, language: 'Greek' }),
+        translatedTitle: 'Cached',
+      },
+    ]
+    const picked = selectForTranslation(displayed)
+    expect(picked.map((p) => p.id)).toEqual(['a'])
+    expect(picked[0].language).toBe('German')
+    const valid = validateTranslations(
+      {
+        translations: [
+          { id: 'a', title: 'English headline', dek: 'English dek' },
+          { id: 'zzz', title: 'Hallucinated', dek: '' },
+          { id: 'a', title: 'Duplicate', dek: '' },
+        ],
+      },
+      new Set(['a'])
+    )
+    expect(valid.size).toBe(1)
+    expect(valid.get('a').title).toBe('English headline')
+  })
+  it('foreign outlets get proper publication names', () => {
+    expect(outletForUrl('https://www.lemonde.fr/culture/x', 'Culture : Le Monde'))
+      .toBe('Le Monde')
+    expect(outletForUrl('https://www.faz.net/aktuell/x', 'Aktuell - FAZ.NET'))
+      .toBe('Frankfurter Allgemeine Zeitung')
+    expect(outletForUrl('https://www.kathimerini.gr/culture/x', 'ΡΟΗ'))
+      .toBe('Kathimerini')
+    expect(outletForUrl('https://feeds.elpais.com/x', 'Cultura en EL PAÍS'))
+      .toBe('El País')
+    expect(outletForUrl('https://www.repubblica.it/cultura/x', 'Repubblica.it'))
+      .toBe('la Repubblica')
+    expect(outletForUrl('https://www.eluniversal.com.mx/cultura/x', ''))
+      .toBe('El Universal')
+  })
+})

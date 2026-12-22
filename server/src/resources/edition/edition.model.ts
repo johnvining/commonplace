@@ -22,6 +22,11 @@ export interface EditionFeedDoc {
   /** Must-read source: stories keep carrying into each new edition
    *  until handled. Default false = ephemeral (that day only). */
   mustRead: boolean
+  /** Translate displayed title/dek to English (per-feed toggle).
+   *  Reading stays in the original. Default false. */
+  translate: boolean
+  /** Feed language label (e.g. German), shown in the byline. */
+  language?: string
   enabled: boolean
   etag?: string
   lastModified?: string
@@ -41,6 +46,8 @@ const feedSchema = new Schema<EditionFeedDoc>(
     htmlUrl: String,
     sourceWeight: { type: Number, default: 1, min: 0.1, max: 4 },
     mustRead: { type: Boolean, default: false },
+    translate: { type: Boolean, default: false },
+    language: { type: String, trim: true },
     enabled: { type: Boolean, default: true },
     etag: String,
     lastModified: String,
@@ -90,6 +97,16 @@ export interface EditionItemDoc {
   vitriol?: number
   /** 0-100 strangeness (Weird section), distinct from importance. */
   weirdness?: number
+  /** 0-100 interestingness: primary rank axis for style/culture
+   *  (Arts and Culture, Essays) instead of long-term importance. */
+  interestingness?: number
+  /** Feed language snapshot (e.g. German), for the byline. */
+  language?: string
+  /** English title/dek, translated only when the story is
+   *  displayed and its feed's translate toggle is on. The
+   *  original title/summary/markdown are never overwritten. */
+  translatedTitle?: string
+  translatedDek?: string
   /** How grouped outlets frame the story differently, one line. */
   disagreement?: string
   /** Prior edition date this story updates (developing story). */
@@ -168,6 +185,10 @@ const itemSchema = new Schema<EditionItemDoc>(
     longTermRationale: String,
     vitriol: { type: Number, min: 0, max: 100 },
     weirdness: { type: Number, min: 0, max: 100 },
+    interestingness: { type: Number, min: 0, max: 100 },
+    language: String,
+    translatedTitle: String,
+    translatedDek: String,
     disagreement: String,
     updateOfDate: String,
     updateTopic: String,

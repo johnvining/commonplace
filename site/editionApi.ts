@@ -25,6 +25,12 @@ export interface EditionStory {
   topic?: string
   longTermImportance?: number
   longTermRationale?: string
+  interestingness?: number
+  /** Translated display: title/dek in English, original kept. */
+  translated?: boolean
+  originalTitle?: string | null
+  originalDek?: string | null
+  language?: string | null
   /** Optional ranking signals; absent in older payloads. */
   vitriol?: number
   vitriolScore?: number
@@ -40,6 +46,7 @@ export interface EditionStory {
   why?: {
     score: number | null
     longTermImportance: number | null
+    interestingness: number | null
     vitriol: number | null
     weirdness: number | null
     affinity: number | null
@@ -129,6 +136,9 @@ export interface EditionFeed {
   xmlUrl: string
   sourceWeight: number
   mustRead: boolean
+  /** Translate displayed title/dek to English. */
+  translate?: boolean
+  language?: string
   enabled: boolean
   lastFetchedAt?: string
   lastIntakeAt?: string
