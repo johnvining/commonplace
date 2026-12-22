@@ -271,6 +271,33 @@ final class EditionTests: XCTestCase {
         XCTAssertEqual(settings.followedTopics?.first?.topic, "Rates")
     }
 
+    func testLooseEndsSendMachine() {
+        var machine = LooseEndsSendMachine()
+        var mints = 0
+        let mint = { mints += 1; return "cp-test-\(mints)" }
+        XCTAssertEqual(machine.beginSend(mint: mint), "cp-test-1")
+        XCTAssertTrue(machine.isBusy)
+        XCTAssertNil(machine.beginSend(mint: mint), "no double send in flight")
+        machine.sendFailed()
+        XCTAssertEqual(machine.beginSend(mint: mint), "cp-test-1",
+                       "retry reuses the clientId (idempotent)")
+        XCTAssertEqual(mints, 1)
+        machine.sendSucceeded(itemId: "item-9")
+        XCTAssertTrue(machine.isSent)
+        XCTAssertNil(machine.beginSend(mint: mint))
+        XCTAssertEqual(machine.beginUndo(), "item-9")
+        machine.undoFailed()
+        XCTAssertTrue(machine.isSent)
+        XCTAssertEqual(machine.beginUndo(), "item-9")
+        machine.undoSucceeded()
+        XCTAssertFalse(machine.isSent)
+        XCTAssertEqual(machine.beginSend(mint: mint), "cp-test-2",
+                       "a fresh send mints a fresh clientId")
+        machine.sendSucceeded(itemId: nil)
+        XCTAssertNil(machine.beginUndo(), "unknown item id resets locally")
+        XCTAssertFalse(machine.isSent)
+    }
+
     func testEditionRoutesRoundTrip() {
         let routes: [Route] = [
             .edition(), .edition(date: "2026-12-22"),

@@ -368,6 +368,86 @@ public func editionLooseEndsClientId(now: Date = Date()) -> String {
     return "cp-" + String(ms, radix: 36) + "-" + suffix
 }
 
+/// The send/undo state machine behind every Loose Ends button
+/// (web SendToLooseEndsButton), shared by Edition story rows
+/// and the reader surfaces (#557/#558). Pure transitions; the
+/// view performs the client calls the machine asks for. The
+/// clientId is minted once per send and kept across a failed
+/// attempt, so a retry dedupes instead of duplicating.
+public struct LooseEndsSendMachine: Equatable, Sendable {
+    public enum Phase: Equatable, Sendable {
+        case idle(clientId: String?)
+        case sending(clientId: String)
+        case sent(itemId: String?)
+        case undoing(itemId: String?)
+    }
+
+    public var phase: Phase = .idle(clientId: nil)
+    public init() {}
+
+    public var isSent: Bool {
+        switch phase {
+        case .sent, .undoing: return true
+        case .idle, .sending: return false
+        }
+    }
+
+    public var isBusy: Bool {
+        switch phase {
+        case .sending, .undoing: return true
+        case .idle, .sent: return false
+        }
+    }
+
+    /// Start a send; returns the clientId to send with, or nil
+    /// when a send/undo is already in flight (or already sent).
+    public mutating func beginSend(mint: () -> String = { editionLooseEndsClientId() }) -> String? {
+        guard case .idle(let existing) = phase else { return nil }
+        let clientId = existing ?? mint()
+        phase = .sending(clientId: clientId)
+        return clientId
+    }
+
+    public mutating func sendSucceeded(itemId: String?) {
+        phase = .sent(itemId: itemId)
+    }
+
+    /// Keep the clientId: the send may have landed without a
+    /// response, and the same id makes the retry idempotent.
+    public mutating func sendFailed() {
+        if case .sending(let clientId) = phase {
+            phase = .idle(clientId: clientId)
+        }
+    }
+
+    /// Start an undo; returns the item id to delete. A nil item
+    /// id (sent elsewhere, id unknown) just resets locally.
+    public mutating func beginUndo() -> String? {
+        guard case .sent(let itemId) = phase else { return nil }
+        guard let itemId else {
+            phase = .idle(clientId: nil)
+            return nil
+        }
+        phase = .undoing(itemId: itemId)
+        return itemId
+    }
+
+    public mutating func undoSucceeded() {
+        phase = .idle(clientId: nil)
+    }
+
+    public mutating func undoFailed() {
+        if case .undoing(let itemId) = phase {
+            phase = .sent(itemId: itemId)
+        }
+    }
+
+    /// A different article/highlight now owns the button.
+    public mutating func reset() {
+        phase = .idle(clientId: nil)
+    }
+}
+
 // MARK: - Feeds and settings
 
 public struct EditionFeedHealth: Codable, Equatable, Sendable {

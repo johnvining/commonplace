@@ -31,19 +31,11 @@ struct EditionView: View {
     @State private var commentFor: String?
     @State private var busyActions: Set<String> = []
     @State private var alsoOpen = false
-    @State private var looseEnds: [String: LooseEndsSendState] = [:]
+    /// Per-story Loose Ends send machines (Kit state machine).
+    @State private var looseEnds: [String: LooseEndsSendMachine] = [:]
     /// Marked-read stories show by default; the choice persists
     /// across visits and editions (web localStorage key).
     @AppStorage("edition-show-read") private var showDismissed = true
-
-    /// Per-story Loose Ends send state (web SendToLooseEndsButton):
-    /// the clientId is minted once per send and reused on retry.
-    private enum LooseEndsSendState {
-        case idle(clientId: String?)
-        case sending(clientId: String)
-        case sent(itemId: String?)
-        case undoing(itemId: String?)
-    }
 
     private var display: EditionDisplay? {
         payload.map { editionDisplay($0, showDismissed: showDismissed) }
@@ -528,9 +520,7 @@ struct EditionView: View {
     }
 
     private func isLooseEndsSent(_ id: String) -> Bool {
-        if case .sent = looseEnds[id] ?? .idle(clientId: nil) { return true }
-        if case .undoing = looseEnds[id] ?? .idle(clientId: nil) { return true }
-        return false
+        looseEnds[id]?.isSent ?? false
     }
 
     private func handle(_ action: StoryAction, story: EditionStory) {
@@ -620,41 +610,36 @@ struct EditionView: View {
     }
 
     private func toggleLooseEnds(story: EditionStory) {
-        switch looseEnds[story._id] ?? .idle(clientId: nil) {
-        case .sending, .undoing:
-            return
-        case .sent(let itemId):
-            guard let itemId else {
-                looseEnds[story._id] = .idle(clientId: nil)
+        var machine = looseEnds[story._id] ?? LooseEndsSendMachine()
+        if machine.isSent {
+            guard let itemId = machine.beginUndo() else {
+                looseEnds[story._id] = machine
                 return
             }
-            looseEnds[story._id] = .undoing(itemId: itemId)
+            looseEnds[story._id] = machine
             Task {
                 do {
                     try await state.client.undoLooseEnds(itemId: itemId)
-                    looseEnds[story._id] = .idle(clientId: nil)
+                    looseEnds[story._id]?.undoSucceeded()
                     payload?.patchStory(id: story._id) { $0.looseEndsAt = nil }
                     try? await state.client.editionMarkLooseEnds(
                         id: story._id, undo: true)
                 } catch {
-                    looseEnds[story._id] = .sent(itemId: itemId)
+                    looseEnds[story._id]?.undoFailed()
                 }
             }
-        case .idle(let existing):
-            let clientId = existing ?? editionLooseEndsClientId()
-            looseEnds[story._id] = .sending(clientId: clientId)
+        } else if let clientId = machine.beginSend() {
+            looseEnds[story._id] = machine
             Task {
                 do {
                     let result = try await state.client.sendToLooseEnds(
                         kind: "article", title: story.title, url: story.url,
                         outlet: story.outlet, source: "edition", clientId: clientId)
-                    looseEnds[story._id] = .sent(itemId: result.itemId)
+                    looseEnds[story._id]?.sendSucceeded(itemId: result.itemId)
                     payload?.patchStory(id: story._id) { $0.looseEndsAt = Date() }
                     try? await state.client.editionMarkLooseEnds(id: story._id)
                 } catch {
-                    // Same clientId on retry: a send that landed
-                    // without a response dedupes server-side.
-                    looseEnds[story._id] = .idle(clientId: clientId)
+                    looseEnds[story._id]?.sendFailed()
                 }
             }
         }

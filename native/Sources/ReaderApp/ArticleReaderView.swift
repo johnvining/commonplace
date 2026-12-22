@@ -41,6 +41,10 @@ struct ArticleReaderView: View {
     @State private var pasteTitle = ""
     @State private var selectedMark: NoteSheetItem?
     @State private var showPileSheet = false
+    /// Loose Ends sends (#557/#558): one machine for the whole
+    /// article, one for the active highlight (reset per highlight).
+    @State private var looseEndsArticle = LooseEndsSendMachine()
+    @State private var looseEndsHighlight = LooseEndsSendMachine()
 
     // Highlight-on-select state (web Article.tsx refs).
     private struct ActiveHighlight {
@@ -143,6 +147,7 @@ struct ArticleReaderView: View {
         #endif
         .background(InteractivePopGestureEnabler())
         .task { await load() }
+        .onChange(of: active?.anchor.text) { _, _ in looseEndsHighlight.reset() }
         .onDisappear {
             flushProgress()
             if usesPlaylistPlayer {
@@ -522,6 +527,14 @@ struct ArticleReaderView: View {
                         showPileSheet = true
                     }
                     .disabled(article.workId == nil)
+                    Button(
+                        looseEndsArticle.isSent
+                            ? "In Loose Ends — undo" : "Send to Loose Ends",
+                        systemImage: "tray"
+                    ) {
+                        toggleLooseEndsArticle(article)
+                    }
+                    .disabled(looseEndsArticle.isBusy)
                 } label: {
                     // ReaderButtonStyle's shape, spelled out:
                     // a Menu label does not take a ButtonStyle.
@@ -593,6 +606,57 @@ struct ArticleReaderView: View {
         NSPasteboard.general.setString(article.url, forType: .string)
         #endif
         state.showToast(.success, "Copied link.")
+    }
+
+    // MARK: Loose Ends (#557/#558, web SendToLooseEndsButton)
+
+    /// One toggle over a Kit send machine: send, or undo a
+    /// send this surface made (the item routes to Loose Ends
+    /// trash). Failures toast through the client error path
+    /// and the machine keeps its clientId for an idempotent retry.
+    private func toggleLooseEnds(
+        _ machine: Binding<LooseEndsSendMachine>,
+        send: @escaping (String) async throws -> LooseEndsSendResult
+    ) {
+        if machine.wrappedValue.isSent {
+            guard let itemId = machine.wrappedValue.beginUndo() else { return }
+            Task {
+                do {
+                    try await state.client.undoLooseEnds(itemId: itemId)
+                    machine.wrappedValue.undoSucceeded()
+                } catch {
+                    machine.wrappedValue.undoFailed()
+                }
+            }
+        } else if let clientId = machine.wrappedValue.beginSend() {
+            Task {
+                do {
+                    let result = try await send(clientId)
+                    machine.wrappedValue.sendSucceeded(itemId: result.itemId)
+                } catch {
+                    machine.wrappedValue.sendFailed()
+                }
+            }
+        }
+    }
+
+    private func toggleLooseEndsArticle(_ article: Article) {
+        toggleLooseEnds($looseEndsArticle) { clientId in
+            try await state.client.sendToLooseEnds(
+                kind: "article", title: article.title ?? article.url,
+                url: article.url,
+                outlet: article.workOutlet ?? article.siteName,
+                source: "reader", clientId: clientId)
+        }
+    }
+
+    private func toggleLooseEndsHighlight(_ article: Article, active: ActiveHighlight) {
+        toggleLooseEnds($looseEndsHighlight) { clientId in
+            try await state.client.sendToLooseEnds(
+                kind: "highlight", title: article.title ?? article.url,
+                url: article.url, outlet: article.workOutlet ?? article.siteName,
+                text: active.anchor.text, source: "reader", clientId: clientId)
+        }
     }
 
     // MARK: Paste box (failed or partial fetch)
@@ -1252,6 +1316,16 @@ struct ArticleReaderView: View {
                         Button("Note") { openActiveNote() }
                             .buttonStyle(ReaderButtonStyle())
                     }
+                    // A different highlight owns a fresh send
+                    // state (web keys the button per highlight).
+                    Button(looseEndsHighlight.isSent ? "In Loose Ends — undo" : "Loose Ends") {
+                        if let article { toggleLooseEndsHighlight(article, active: active) }
+                    }
+                    .buttonStyle(ReaderButtonStyle())
+                    .disabled(looseEndsHighlight.isBusy || article == nil)
+                    .accessibilityLabel(
+                        looseEndsHighlight.isSent
+                            ? "In Loose Ends — undo" : "Send highlight to Loose Ends")
                     Spacer()
                     Button("Done") { dismissBar() }
                         .buttonStyle(ReaderButtonStyle())

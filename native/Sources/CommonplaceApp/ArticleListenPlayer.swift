@@ -1477,6 +1477,9 @@ struct MacArticleReaderView: View {
     @State private var suppressReadReportsUntil: Date?
     @State private var wasListening = false
     @State private var archiveBusy = false
+    /// Loose Ends sends (#557/#558): article + active highlight.
+    @State private var looseEndsArticle = LooseEndsSendMachine()
+    @State private var looseEndsHighlight = LooseEndsSendMachine()
     #if os(macOS)
     @State private var macBody: MacBuiltBody?
     @State private var activeMac: ActiveMacHighlight?
@@ -1638,11 +1641,18 @@ struct MacArticleReaderView: View {
             Text(articleMetaLine(article))
                 .font(DS.ui(DS.FontSize.sm))
                 .foregroundStyle(DS.muted)
-            Button(article.isArchived ? "Unarchive" : "Archive") {
-                Task { await setArchived(!article.isArchived) }
+            HStack(spacing: DS.Space.sm) {
+                Button(article.isArchived ? "Unarchive" : "Archive") {
+                    Task { await setArchived(!article.isArchived) }
+                }
+                .buttonStyle(DSButtonStyle())
+                .disabled(archiveBusy)
+                DSButton(
+                    title: looseEndsArticle.isSent
+                        ? "In Loose Ends — undo" : "Send to Loose Ends"
+                ) { toggleLooseEndsArticle(article) }
+                .disabled(looseEndsArticle.isBusy)
             }
-            .buttonStyle(DSButtonStyle())
-            .disabled(archiveBusy)
         }
         .padding(.top, DS.Space.xl)
     }
@@ -1794,6 +1804,53 @@ struct MacArticleReaderView: View {
         .frame(maxWidth: .infinity, alignment: .center)
     }
 
+    // MARK: Loose Ends (#557/#558)
+
+    private func toggleLooseEnds(
+        _ machine: Binding<LooseEndsSendMachine>,
+        send: @escaping (String) async throws -> LooseEndsSendResult
+    ) {
+        if machine.wrappedValue.isSent {
+            guard let itemId = machine.wrappedValue.beginUndo() else { return }
+            Task {
+                do {
+                    try await state.client.undoLooseEnds(itemId: itemId)
+                    machine.wrappedValue.undoSucceeded()
+                } catch {
+                    machine.wrappedValue.undoFailed()
+                }
+            }
+        } else if let clientId = machine.wrappedValue.beginSend() {
+            Task {
+                do {
+                    let result = try await send(clientId)
+                    machine.wrappedValue.sendSucceeded(itemId: result.itemId)
+                } catch {
+                    machine.wrappedValue.sendFailed()
+                }
+            }
+        }
+    }
+
+    private func toggleLooseEndsArticle(_ article: Article) {
+        toggleLooseEnds($looseEndsArticle) { clientId in
+            try await state.client.sendToLooseEnds(
+                kind: "article", title: article.title ?? article.url,
+                url: article.url,
+                outlet: article.workOutlet ?? article.siteName,
+                source: "reader", clientId: clientId)
+        }
+    }
+
+    private func toggleLooseEndsHighlight(_ article: Article, text: String) {
+        toggleLooseEnds($looseEndsHighlight) { clientId in
+            try await state.client.sendToLooseEnds(
+                kind: "highlight", title: article.title ?? article.url,
+                url: article.url, outlet: article.workOutlet ?? article.siteName,
+                text: text, source: "reader", clientId: clientId)
+        }
+    }
+
     private func setArchived(_ archived: Bool) async {
         flushPositionBeforeNavigate()
         archiveBusy = true
@@ -1842,6 +1899,7 @@ struct MacArticleReaderView: View {
             barIdeas = []
             barPiles = []
             barError = nil
+            looseEndsHighlight.reset()
             activeMac = ActiveMacHighlight(
                 highlight: highlight,
                 noteId: highlight.noteId ?? mark.noteId,
@@ -1926,6 +1984,7 @@ struct MacArticleReaderView: View {
                 savedBarTake = ""
                 barIdeas = []
                 barPiles = []
+                looseEndsHighlight.reset()
                 activeMac = ActiveMacHighlight(
                     highlight: highlight, noteId: highlight.noteId,
                     anchor: anchor, isNew: true)
@@ -2081,6 +2140,13 @@ struct MacArticleReaderView: View {
                     if activeMac.noteId != nil {
                         Button("Note") { openMacActiveNote() }
                     }
+                    Button(looseEndsHighlight.isSent ? "In Loose Ends — undo" : "Loose Ends") {
+                        if let article { toggleLooseEndsHighlight(article, text: activeMac.anchor.text) }
+                    }
+                    .disabled(looseEndsHighlight.isBusy || article == nil)
+                    .accessibilityLabel(
+                        looseEndsHighlight.isSent
+                            ? "In Loose Ends — undo" : "Send highlight to Loose Ends")
                     Button("Done") { dismissMacBar() }
                 }
                 Text("“\(activeMac.anchor.text)”")
