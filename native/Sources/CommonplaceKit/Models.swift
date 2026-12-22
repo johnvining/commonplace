@@ -605,10 +605,21 @@ public struct UnifiedSearchItem: Codable, Sendable {
         /// attached PDF, 1-based page, file name, matched snippet,
         /// and the linked work in `work` above when there is one.
         public var pdfId: String?
+        /// The wire `page` key is one slot with two types (#562):
+        /// an Int page number on pdf hits, the note citation
+        /// String ("Page: 86", often "") on note hits. Decoding
+        /// splits them; `note` below carries the citation through.
         public var page: Int?
+        public var notePage: String?
         public var filename: String?
         public var snippet: String?
         public var _hybridScore: Double?
+
+        enum CodingKeys: String, CodingKey {
+            case _id, title, name, text, take, year, authors
+            case work, ideas, images, nick, openCount, _semantic
+            case pdfId, page, filename, snippet, _hybridScore
+        }
     }
 
     /// A PDF passage hit, ready to render and open at its page.
@@ -650,8 +661,70 @@ public struct UnifiedSearchItem: Codable, Sendable {
         note.ideas = item.ideas
         note.images = item.images
         note.nick = item.nick
+        note.page = item.notePage
         note.openCount = item.openCount
         return note
+    }
+}
+
+/// Flexible `page` decoding (#562): an Int on pdf hits goes to
+/// `page`, a String on note hits goes to `notePage`; when the
+/// key is absent both stay nil. Encoding writes whichever is
+/// set back under the same wire key. (In an extension so the
+/// memberwise initializer survives.)
+extension UnifiedSearchItem.Item {
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        _id = try c.decodeIfPresent(String.self, forKey: ._id)
+        title = try c.decodeIfPresent(String.self, forKey: .title)
+        name = try c.decodeIfPresent(String.self, forKey: .name)
+        text = try c.decodeIfPresent(String.self, forKey: .text)
+        take = try c.decodeIfPresent(String.self, forKey: .take)
+        year = try c.decodeIfPresent(Int.self, forKey: .year)
+        authors = try c.decodeIfPresent([PopulatedRef].self, forKey: .authors)
+        work = try c.decodeIfPresent(WorkRef.self, forKey: .work)
+        ideas = try c.decodeIfPresent([PopulatedRef].self, forKey: .ideas)
+        images = try c.decodeIfPresent([String].self, forKey: .images)
+        nick = try c.decodeIfPresent(String.self, forKey: .nick)
+        openCount = try c.decodeIfPresent(Int.self, forKey: .openCount)
+        _semantic = try c.decodeIfPresent(Bool.self, forKey: ._semantic)
+        pdfId = try c.decodeIfPresent(String.self, forKey: .pdfId)
+        if let intPage = try? c.decodeIfPresent(Int.self, forKey: .page) {
+            page = intPage
+            notePage = nil
+        } else {
+            page = nil
+            notePage = try? c.decodeIfPresent(String.self, forKey: .page)
+        }
+        filename = try c.decodeIfPresent(String.self, forKey: .filename)
+        snippet = try c.decodeIfPresent(String.self, forKey: .snippet)
+        _hybridScore = try c.decodeIfPresent(Double.self, forKey: ._hybridScore)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(_id, forKey: ._id)
+        try c.encodeIfPresent(title, forKey: .title)
+        try c.encodeIfPresent(name, forKey: .name)
+        try c.encodeIfPresent(text, forKey: .text)
+        try c.encodeIfPresent(take, forKey: .take)
+        try c.encodeIfPresent(year, forKey: .year)
+        try c.encodeIfPresent(authors, forKey: .authors)
+        try c.encodeIfPresent(work, forKey: .work)
+        try c.encodeIfPresent(ideas, forKey: .ideas)
+        try c.encodeIfPresent(images, forKey: .images)
+        try c.encodeIfPresent(nick, forKey: .nick)
+        try c.encodeIfPresent(openCount, forKey: .openCount)
+        try c.encodeIfPresent(_semantic, forKey: ._semantic)
+        try c.encodeIfPresent(pdfId, forKey: .pdfId)
+        if let page {
+            try c.encode(page, forKey: .page)
+        } else if let notePage {
+            try c.encode(notePage, forKey: .page)
+        }
+        try c.encodeIfPresent(filename, forKey: .filename)
+        try c.encodeIfPresent(snippet, forKey: .snippet)
+        try c.encodeIfPresent(_hybridScore, forKey: ._hybridScore)
     }
 }
 
