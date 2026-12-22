@@ -870,7 +870,7 @@ export default function Edition({
         (a, b) =>
           (b.why?.score ?? b.score ?? 0) - (a.why?.score ?? a.score ?? 0)
       )
-      const cap = section.section === 'Weird' ? 6 : 9
+      const cap = section.section === 'Weird' ? 6 : 12
       overflow.push(...merged.slice(cap))
       return { section: section.section, stories: merged.slice(0, cap) }
     })
@@ -897,7 +897,7 @@ export default function Edition({
     if (!payload?.edition) return []
     const list: EditionStory[] = []
     if (payload.sundayLongRead) list.push(payload.sundayLongRead)
-    list.push(...(payload.stillToRead ?? []))
+    list.push(...(payload.stillToRead ?? []).filter((s) => !s.handled))
     for (const section of displaySections) list.push(...section.stories)
     // Also-in-feeds is always checkable, keyboard included.
     list.push(...alsoStories)
@@ -1206,7 +1206,7 @@ export default function Edition({
     undefined,
     { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }
   )
-  const stillToRead = payload.stillToRead ?? []
+  const stillToRead = (payload.stillToRead ?? []).filter((s) => !s.handled)
   const stillRemaining = stillToRead.filter((s) => !s.handled).length
   const ephemeral = allStories.filter(
     (s) =>

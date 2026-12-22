@@ -215,12 +215,16 @@
   opacity: 1;
   pointer-events: auto;
 }
-.edition-grid .edition-story { margin: 0; }
+/* Grid cells keep the negative inline margin: story text
+   aligns with section heading/content edge, selection
+   ground sits in the gutter. */
 /* Breakpoint tokens: phone <768, desktop >=1024. Media queries
    cannot read custom properties, so the token values are spelled
    here and nowhere else. */
 @media (max-width: 1023px) {
   .edition-cols, .edition-grid { grid-template-columns: 1fr 1fr; }
+  /* Header counts drop before they truncate mid-word. */
+  .edition-brand .brand-meta-rest { display: none; }
 }
 @media (max-width: 767px) {
   .edition-cols, .edition-grid { grid-template-columns: 1fr; }
