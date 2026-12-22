@@ -142,9 +142,12 @@ function alsoCoveredLabel(s: EditionStory): ReactNode | null {
   )
   const shown = names.slice(0, 3)
   const rest = names.length - 3
+  // Companion pieces from the same outlet are related coverage,
+  // not other outlets covering the same story.
+  const related = rawNames.every((n) => n === s.outlet)
   return (
     <>
-      Also covered by{' '}
+      {related ? 'Related in ' : 'Also covered by '}
       {shown.map((name, i) => (
         <span key={name + i}>
           {i > 0 ? ', ' : ''}

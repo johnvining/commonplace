@@ -10,6 +10,7 @@ import {
   cleanAuthorName,
   cleanDek,
   cleanHeadline,
+  companionEvidence,
   clusterItems,
   computeAffinityFromEvents,
   decayFactor,
@@ -1208,6 +1209,13 @@ describe('same-story evidence gate', () => {
     expect(statue.disagreement ?? null).toBeNull()
     const coach = merged.find((x) => x.item.id !== 'a')
     expect(coach.memberIds.sort()).toEqual(['b', 'c'])
+  })
+  it('companion pieces: same outlet, same subject groups; unrelated does not', () => {
+    const a = { title: 'The Conscious Pariah', outlet: 'Quarterly', summary: 'Hannah Arendt on exile, friendship, and the homeland of thought.' }
+    const b = { title: "The Knife's Edge", outlet: 'Quarterly', summary: 'By 1945 Hannah Arendt believed the movement had lost its way; exile from friendship threatened anew.' }
+    expect(companionEvidence(a, b)).toBe(true)
+    expect(companionEvidence(a, { ...b, outlet: 'Other' })).toBe(false)
+    expect(companionEvidence(a, { title: 'Statue unveiled in capitol', outlet: 'Quarterly', summary: 'A fishing-rights activist honored.' })).toBe(false)
   })
   it('a wholly unlinked AI group merges nothing', () => {
     const clusters = clusterItems([

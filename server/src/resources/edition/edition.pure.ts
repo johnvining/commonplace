@@ -486,14 +486,15 @@ const GENERIC = new Set(
     'department committee justice prime minister democrat republican democrats republicans ' +
     'notable quotable letter transcript quiz last minute sen gov rep ' +
     'madison wisconsin county capitol doctor ceo board poll health center program ' +
-    'artificial intelligence')
+    'artificial intelligence they them their these those than more ever see already instead ' +
+    'had has have been were will would there here when where which while about into over under again')
     .split(' ')
 )
 
 function stem(w: string): string {
   if (w.length > 4 && w.endsWith('ies')) return `${w.slice(0, -3)}y`
   if (w.length > 4 && w.endsWith('ing')) return w.slice(0, -3)
-  if (w.length > 3 && w.endsWith('ed')) return w.slice(0, -2)
+  if (w.length > 5 && w.endsWith('ed')) return w.slice(0, -2)
   if (w.length > 3 && w.endsWith('es')) return w.slice(0, -2)
   if (w.length > 3 && w.endsWith('s') && !w.endsWith('ss')) return w.slice(0, -1)
   return w
@@ -587,6 +588,39 @@ export function sameStoryEvidence(
 
 /** Exact duplicates: same canonical URL, or near-identical title from
  *  the same feed. Keeps the fullest copy. */
+/** Companion pieces: same outlet, same subject, not the same
+ *  event (two essays on one thinker in one issue). Allowed as
+ *  related coverage when a named subject appears in both
+ *  title/dek and the pieces share real content tokens. Same
+ *  outlet alone, or a ubiquitous subject, is not enough. */
+export function companionEvidence(
+  a: StoryEvidenceInput & { outlet?: string | null; feedTitle?: string },
+  b: StoryEvidenceInput & { outlet?: string | null; feedTitle?: string }
+): boolean {
+  const outletA = a.outlet ?? a.feedTitle
+  const outletB = b.outlet ?? b.feedTitle
+  if (!outletA || outletA !== outletB) return false
+  const textA = `${a.title} ${a.summary ?? a.dek ?? ''}`
+  const textB = `${b.title} ${b.summary ?? b.dek ?? ''}`
+  const entities = (text: string) =>
+    new Set(
+      text
+        .replace(/[^A-Za-z0-9\s'-]/g, ' ')
+        .split(/\s+/)
+        .filter((w) => /^[A-Z][a-z]{4,}$/.test(w))
+        .map((w) => stem(w.toLowerCase()))
+        .filter((w) => !GENERIC.has(w) && !STOP.has(w))
+    )
+  const ea = entities(textA)
+  const eb = entities(textB)
+  const sharedSubject = [...ea].filter((t) => eb.has(t))
+  if (!sharedSubject.length) return false
+  const ca = contentTokens(textA)
+  const cb = contentTokens(textB)
+  const shared = [...ca].filter((t) => cb.has(t))
+  return shared.length >= 3
+}
+
 export function dedupeItems(items: StoryItem[]): StoryItem[] {
   const byKey = new Map<string, StoryItem>()
   for (const raw of items) {
@@ -646,7 +680,7 @@ export function clusterItems(
       ).length
       // Majority, not any: one bridge story must not chain two
       // unrelated stories into one cluster.
-      return matches >= Math.ceil(others.length / 2)
+      return matches > others.length / 2
     })
     if (home) home.push(item)
     else clusters.push([item])
@@ -979,7 +1013,8 @@ export function applyAiGroups(
     // Representative titles only: those are what the model saw,
     // and a folded member must not bridge unrelated stories.
     const linked = (a: Cluster, b: Cluster) =>
-      sameStoryEvidence(a.item, b.item)
+      sameStoryEvidence(a.item, b.item) ||
+      companionEvidence(a.item, b.item)
     const byWeight = [...parts].sort(
       (a, b) =>
         b.members.reduce((sum, m) => sum + m.wordCount * m.sourceWeight, 0) -
