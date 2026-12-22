@@ -788,6 +788,7 @@ final class KeyboardResolverTests: XCTestCase {
             "selected": [.noteSelected],
             "list": [.noteList],
             "review": [.flip],
+            "edition": [.edition],
             "entity_edit": [.entityEdit],
             "entity_page": [.entityPage],
             // The registry scopes dialog.accept as global (one
@@ -834,6 +835,17 @@ final class KeyboardResolverTests: XCTestCase {
             "review.dealAgain": ShortcutID.flipDealAgain,
             "maintenance.dryRun": ShortcutID.maintenanceDryRun,
             "maintenance.run": ShortcutID.maintenanceRun,
+            "edition.next": ShortcutID.editionNext,
+            "edition.prev": ShortcutID.editionPrev,
+            "edition.read": ShortcutID.editionRead,
+            "edition.email": ShortcutID.editionEmail,
+            "edition.looseEnds": ShortcutID.editionLooseEnds,
+            "edition.readLater": ShortcutID.editionReadLater,
+            "edition.markRead": ShortcutID.editionMarkRead,
+            "edition.showRead": ShortcutID.editionShowRead,
+            "edition.coverage": ShortcutID.editionCoverage,
+            "edition.thumbDown": ShortcutID.editionThumbDown,
+            "edition.back": ShortcutID.editionBack,
         ]
         // concepts added in #550/#551 for the platform menu chords
         let byConceptPlatform: [String: String] = [
@@ -851,6 +863,18 @@ final class KeyboardResolverTests: XCTestCase {
             "search.quick|ctrl+k": ShortcutID.globalQuickSearchCtrl,
             "item.edit|e": ShortcutID.noteListEditKey,
             "item.edit|ctrl+e": ShortcutID.noteSelectedEdit,
+            "edition.next|down": ShortcutID.editionNextArrow,
+            "edition.prev|up": ShortcutID.editionPrevArrow,
+            "edition.thumbUp|shift+=": ShortcutID.editionThumbUp,
+            "edition.thumbUp|=": ShortcutID.editionThumbUpAlias,
+            "edition.section|1": ShortcutID.editionSection(1),
+            "edition.section|2": ShortcutID.editionSection(2),
+            "edition.section|3": ShortcutID.editionSection(3),
+            "edition.section|4": ShortcutID.editionSection(4),
+            "edition.section|5": ShortcutID.editionSection(5),
+            "edition.section|6": ShortcutID.editionSection(6),
+            "edition.section|7": ShortcutID.editionSection(7),
+            "edition.section|8": ShortcutID.editionSection(8),
         ]
 
         var checked = 0
@@ -1004,10 +1028,16 @@ final class KeyboardResolverTests: XCTestCase {
     /// Mac-only registry extras live in their own list so iOS
     /// builds neither resolve nor advertise them.
     func testIOSSurfaceTableRules() {
+        // The one plain-d binding is the Edition scope's
+        // show/hide-read (web Edition's own d, registry
+        // edition.showRead) — never a global theme key.
         let plainD = ShortcutTable.all.filter {
-            $0.chord == KeyChord(key: "d", modifiers: [])
+            $0.chord == KeyChord(key: "d", modifiers: []) && $0.scope != .edition
         }
         XCTAssertTrue(plainD.isEmpty, "native must not bind plain d (theme follows the OS)")
+        XCTAssertEqual(
+            ShortcutTable.binding(id: ShortcutID.editionShowRead)?.chord,
+            KeyChord(key: "d", modifiers: []))
         #if os(macOS)
         XCTAssertEqual(ShortcutTable.macGlobalExtras.map(\.id), [ShortcutID.nativeRefresh])
         #else

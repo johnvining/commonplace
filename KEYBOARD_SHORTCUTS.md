@@ -68,6 +68,34 @@ Ctrl chords, and registered Cmd chords (Cmd+K) still work there.
 | `p` | Flip: previous card | commonplace |
 | `Enter` | Flip: deal again (deck done) | commonplace |
 
+## edition (`edition`, priority 5)
+
+| Shortcut | Action | Surfaces |
+|----------|--------|----------|
+| `j` | edition next — next story | commonplace |
+| `down` | edition next — next story (arrow) | commonplace |
+| `k` | edition prev — previous story | commonplace |
+| `up` | edition prev — previous story (arrow) | commonplace |
+| `Enter` | edition read — read in Read Later (saves, then opens) | commonplace |
+| `e` | edition email — email in the mail app (mailto) | commonplace |
+| `l` | edition looseEnds — send to Loose Ends | commonplace |
+| `r` | edition readLater — read later (toggle) | commonplace |
+| `x` | edition markRead — mark read / unread (neutral) | commonplace |
+| `d` | edition showRead — show / hide marked-read stories | commonplace |
+| `o` | edition coverage — other outlets covering this story | commonplace |
+| `+` | edition thumbUp — more like this | commonplace |
+| `=` | edition thumbUp — more like this (unshifted +) | commonplace |
+| `-` | edition thumbDown — less like this | commonplace |
+| `Escape` | edition back — back out one level (comment, then selection) | commonplace |
+| `1–8` | edition section — jump to section (plain digit, never Cmd/Ctrl) | commonplace |
+| `2` | edition section — jump to section (plain digit, never Cmd/Ctrl) | commonplace |
+| `3` | edition section — jump to section (plain digit, never Cmd/Ctrl) | commonplace |
+| `4` | edition section — jump to section (plain digit, never Cmd/Ctrl) | commonplace |
+| `5` | edition section — jump to section (plain digit, never Cmd/Ctrl) | commonplace |
+| `6` | edition section — jump to section (plain digit, never Cmd/Ctrl) | commonplace |
+| `7` | edition section — jump to section (plain digit, never Cmd/Ctrl) | commonplace |
+| `8` | edition section — jump to section (plain digit, never Cmd/Ctrl) | commonplace |
+
 ## Entity Pages (`entity_page`, priority 7)
 
 | Shortcut | Action | Surfaces |

@@ -59,6 +59,12 @@ struct EditionView: View {
         }
         .background(DS.background)
         .navigationTitle(navigationTitle)
+        // Edition scope (registry `edition`): active only while
+        // this front page is the visible one — section root, or
+        // its own route on top of the stack (dated editions,
+        // the compact More push); the reader pushed over it
+        // stands it down.
+        .keyboardShortcuts(.edition, isActive: keyboardActive, actions: editionActions)
         .task { if payload == nil { await load() } }
         // Silent 45s poll (#543/#544 contract): publish only on
         // change, never while a thumb comment is being typed.
@@ -82,6 +88,79 @@ struct EditionView: View {
         .onChange(of: display?.flatStories.map(\._id) ?? []) { _, _ in
             repairSelection()
         }
+    }
+
+    private var keyboardActive: Bool {
+        guard isActiveSection, payload?.edition != nil else { return false }
+        let mine = Route.edition(date: date)
+        return router.currentStack.last == mine
+            || (router.currentStack.isEmpty && date == nil)
+    }
+
+    private var selectedStory: EditionStory? {
+        guard let selectedId else { return nil }
+        return payload?.story(id: selectedId)
+    }
+
+    private var editionActions: [String: () -> Void] {
+        var actions: [String: () -> Void] = [
+            ShortcutID.editionNext: { moveSelection(by: 1) },
+            ShortcutID.editionNextArrow: { moveSelection(by: 1) },
+            ShortcutID.editionPrev: { moveSelection(by: -1) },
+            ShortcutID.editionPrevArrow: { moveSelection(by: -1) },
+            ShortcutID.editionRead: {
+                if let story = selectedStory { read(story: story) }
+            },
+            ShortcutID.editionEmail: {
+                if let story = selectedStory { email(story: story) }
+            },
+            ShortcutID.editionLooseEnds: {
+                if let story = selectedStory { toggleLooseEnds(story: story) }
+            },
+            ShortcutID.editionReadLater: {
+                if let story = selectedStory { toggleReadLater(story: story) }
+            },
+            ShortcutID.editionMarkRead: {
+                if let story = selectedStory { toggleMarkRead(story: story) }
+            },
+            ShortcutID.editionShowRead: { showDismissed.toggle() },
+            ShortcutID.editionCoverage: {
+                if let story = selectedStory,
+                   !(story.alsoCovered ?? []).isEmpty {
+                    toggle(coverageOpen, story._id) { coverageOpen = $0 }
+                }
+            },
+            ShortcutID.editionThumbUp: {
+                if let story = selectedStory { setThumb(story: story, sign: 1) }
+            },
+            ShortcutID.editionThumbUpAlias: {
+                if let story = selectedStory { setThumb(story: story, sign: 1) }
+            },
+            ShortcutID.editionThumbDown: {
+                if let story = selectedStory { setThumb(story: story, sign: -1) }
+            },
+            ShortcutID.editionBack: {
+                // Back out one level: an open thumb comment
+                // first (help closes above every scope), then
+                // the selection.
+                if commentFor != nil { commentFor = nil } else { selectedId = nil }
+            },
+        ]
+        for n in 1...8 {
+            actions[ShortcutID.editionSection(n)] = {
+                if let display { jumpToSection(n - 1, in: display) }
+            }
+        }
+        return actions
+    }
+
+    private func moveSelection(by delta: Int) {
+        guard let display, !display.flatStories.isEmpty else { return }
+        let stories = display.flatStories
+        let index = stories.firstIndex { $0._id == selectedId } ?? -1
+        let next = min(max(index + delta, 0), stories.count - 1)
+        selectedId = stories[next]._id
+        scrollTarget = stories[next]._id
     }
 
     private var navigationTitle: String {

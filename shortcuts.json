@@ -632,7 +632,7 @@
    ],
    "chord": "left",
    "concept": "image.prev",
-   "display": "\u2190",
+   "display": "←",
    "scope": "selected"
   },
   {
@@ -641,7 +641,7 @@
    ],
    "chord": "right",
    "concept": "image.next",
-   "display": "\u2192",
+   "display": "→",
    "scope": "selected"
   },
   {
@@ -869,6 +869,216 @@
    "display": "a",
    "note": "Today only: hide/show done rows, display only",
    "scope": "list"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "j",
+   "concept": "edition.next",
+   "note": "next story",
+   "scope": "edition"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "down",
+   "concept": "edition.next",
+   "note": "next story (arrow)",
+   "scope": "edition"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "k",
+   "concept": "edition.prev",
+   "note": "previous story",
+   "scope": "edition"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "up",
+   "concept": "edition.prev",
+   "note": "previous story (arrow)",
+   "scope": "edition"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "return",
+   "concept": "edition.read",
+   "display": "Enter",
+   "note": "read in Read Later (saves, then opens)",
+   "scope": "edition"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "e",
+   "concept": "edition.email",
+   "note": "email in the mail app (mailto)",
+   "scope": "edition"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "l",
+   "concept": "edition.looseEnds",
+   "note": "send to Loose Ends",
+   "scope": "edition"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "r",
+   "concept": "edition.readLater",
+   "note": "read later (toggle)",
+   "scope": "edition"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "x",
+   "concept": "edition.markRead",
+   "note": "mark read / unread (neutral)",
+   "scope": "edition"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "d",
+   "concept": "edition.showRead",
+   "note": "show / hide marked-read stories",
+   "scope": "edition"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "o",
+   "concept": "edition.coverage",
+   "note": "other outlets covering this story",
+   "scope": "edition"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "shift+=",
+   "concept": "edition.thumbUp",
+   "display": "+",
+   "note": "more like this",
+   "scope": "edition"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "=",
+   "concept": "edition.thumbUp",
+   "note": "more like this (unshifted +)",
+   "scope": "edition"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "-",
+   "concept": "edition.thumbDown",
+   "note": "less like this",
+   "scope": "edition"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "escape",
+   "concept": "edition.back",
+   "note": "back out one level (comment, then selection)",
+   "scope": "edition"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "1",
+   "concept": "edition.section",
+   "display": "1–8",
+   "note": "jump to section (plain digit, never Cmd/Ctrl)",
+   "scope": "edition"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "2",
+   "concept": "edition.section",
+   "note": "jump to section (plain digit, never Cmd/Ctrl)",
+   "scope": "edition"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "3",
+   "concept": "edition.section",
+   "note": "jump to section (plain digit, never Cmd/Ctrl)",
+   "scope": "edition"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "4",
+   "concept": "edition.section",
+   "note": "jump to section (plain digit, never Cmd/Ctrl)",
+   "scope": "edition"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "5",
+   "concept": "edition.section",
+   "note": "jump to section (plain digit, never Cmd/Ctrl)",
+   "scope": "edition"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "6",
+   "concept": "edition.section",
+   "note": "jump to section (plain digit, never Cmd/Ctrl)",
+   "scope": "edition"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "7",
+   "concept": "edition.section",
+   "note": "jump to section (plain digit, never Cmd/Ctrl)",
+   "scope": "edition"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "8",
+   "concept": "edition.section",
+   "note": "jump to section (plain digit, never Cmd/Ctrl)",
+   "scope": "edition"
   }
  ],
  "scopes": [
@@ -894,6 +1104,10 @@
   },
   {
    "id": "review",
+   "priority": 5
+  },
+  {
+   "id": "edition",
    "priority": 5
   },
   {

@@ -60,6 +60,7 @@ Lower wins. Same names in every app; an app uses the subset it has.
 | 2 | selected | One item selected in a list |
 | 4 | list | List navigation and bulk actions |
 | 5 | review | Flip / daily grid / gantt-like modes |
+| 5 | edition | Daily newspaper front page (story grid) |
 | 6 | entity_edit | Editing a container (work, project) |
 | 7 | entity_page | Container page |
 | 10 | global | Always on |

@@ -27,6 +27,9 @@ public enum KeyboardScopeID: String, CaseIterable, Hashable, Sendable {
     case noteSelected = "note_selected"
     case noteList = "note_list"
     case flip
+    /// The daily Edition newspaper: another priority-5
+    /// daily-grid mode next to flip (registry scope `edition`).
+    case edition
     case entityEdit = "entity_edit"
     case entityPage = "entity_page"
     case global
@@ -38,7 +41,7 @@ public enum KeyboardScopeID: String, CaseIterable, Hashable, Sendable {
         case .searchBar, .noteEdit, .noteEditIdeas, .noteEditPiles, .noteEditLinks: return 1
         case .noteSelected: return 2
         case .noteList: return 4
-        case .flip: return 5
+        case .flip, .edition: return 5
         case .entityEdit: return 6
         case .entityPage: return 7
         case .global: return 10
@@ -284,11 +287,32 @@ public enum ShortcutID {
     public static let maintenanceRun = "maintenance.run"
     public static let maintenanceConfirm = "maintenance.confirm"
     public static let maintenanceCancel = "maintenance.cancel"
+
+    // Edition front page (web Edition.tsx key map): j/k move,
+    // Enter reads, e/l/r/x/d/o act, +/- thumbs, plain 1-8
+    // jumps to a section (never Cmd/Ctrl+digit).
+    public static let editionNext = "edition.next"
+    public static let editionNextArrow = "edition.nextArrow"
+    public static let editionPrev = "edition.prev"
+    public static let editionPrevArrow = "edition.prevArrow"
+    public static let editionRead = "edition.read"
+    public static let editionEmail = "edition.email"
+    public static let editionLooseEnds = "edition.looseEnds"
+    public static let editionReadLater = "edition.readLater"
+    public static let editionMarkRead = "edition.markRead"
+    public static let editionShowRead = "edition.showRead"
+    public static let editionCoverage = "edition.coverage"
+    public static let editionThumbUp = "edition.thumbUp"
+    public static let editionThumbUpAlias = "edition.thumbUpAlias"
+    public static let editionThumbDown = "edition.thumbDown"
+    public static let editionBack = "edition.back"
+    public static func editionSection(_ n: Int) -> String { "edition.section\(n)" }
 }
 
 /// Help overlay sections (web HelpOverlay order).
 public enum HelpSectionID: String, CaseIterable, Hashable, Sendable {
     case global, searchBar, entityPage, selectingNotes, noteListFull, flip, noteEditing
+    case edition
 
     public var title: String {
         switch self {
@@ -299,6 +323,7 @@ public enum HelpSectionID: String, CaseIterable, Hashable, Sendable {
         case .noteListFull: return "Note List (Full View)"
         case .flip: return "Flip"
         case .noteEditing: return "Note Editing"
+        case .edition: return "Edition"
         }
     }
 }
@@ -336,7 +361,7 @@ public enum ShortcutTable {
     public static let all: [ShortcutBinding] =
         dialogBindings + globalBindings + searchBindings + autocompleteBindings + entityBindings
         + noteListBindings + noteEditBindings + noteModeBindings + noteSelectedBindings + flipBindings
-        + maintenanceBindings
+        + maintenanceBindings + editionBindings
 
     public static func bindings(in scope: KeyboardScopeID) -> [ShortcutBinding] {
         all.filter { $0.scope == scope }
@@ -663,6 +688,48 @@ public enum ShortcutTable {
               display: "Escape", action: "Cancel maintenance run"),
     ]
 
+    // Edition front page (web Edition.tsx): the same rows the
+    // web help dialog lists, in its order. Arrows and the
+    // unshifted = are real bindings with no row of their own.
+    static let editionBindings: [ShortcutBinding] = [
+        .init(id: ShortcutID.editionNext, scope: .edition, chord: .plain("j"),
+              display: "j", action: "Next story", help: [.edition]),
+        .init(id: ShortcutID.editionNextArrow, scope: .edition, chord: .downArrow,
+              display: "↓", action: "Next story"),
+        .init(id: ShortcutID.editionPrev, scope: .edition, chord: .plain("k"),
+              display: "k", action: "Previous story", help: [.edition]),
+        .init(id: ShortcutID.editionPrevArrow, scope: .edition, chord: .upArrow,
+              display: "↑", action: "Previous story"),
+        .init(id: ShortcutID.editionRead, scope: .edition, chord: .returnKey,
+              display: "Enter", action: "Read in Read Later", help: [.edition]),
+        .init(id: ShortcutID.editionEmail, scope: .edition, chord: .plain("e"),
+              display: "e", action: "Email", help: [.edition]),
+        .init(id: ShortcutID.editionLooseEnds, scope: .edition, chord: .plain("l"),
+              display: "l", action: "Send to Loose Ends", help: [.edition]),
+        .init(id: ShortcutID.editionReadLater, scope: .edition, chord: .plain("r"),
+              display: "r", action: "Read later", help: [.edition]),
+        .init(id: ShortcutID.editionMarkRead, scope: .edition, chord: .plain("x"),
+              display: "x", action: "Mark read", help: [.edition]),
+        .init(id: ShortcutID.editionShowRead, scope: .edition, chord: .plain("d"),
+              display: "d", action: "Show / hide read", help: [.edition]),
+        .init(id: ShortcutID.editionCoverage, scope: .edition, chord: .plain("o"),
+              display: "o", action: "Other outlets covering this story", help: [.edition]),
+        .init(id: ShortcutID.editionThumbUp, scope: .edition, chord: .shift("="),
+              display: "+", action: "More like this", help: [.edition]),
+        .init(id: ShortcutID.editionThumbUpAlias, scope: .edition, chord: .plain("="),
+              display: "=", action: "More like this"),
+        .init(id: ShortcutID.editionThumbDown, scope: .edition, chord: .plain("-"),
+              display: "-", action: "Less like this", help: [.edition]),
+        .init(id: ShortcutID.editionBack, scope: .edition, chord: .escape,
+              display: "Escape", action: "Escape / close", help: [.edition]),
+    ] + (1...8).map { n in
+        ShortcutBinding(
+            id: ShortcutID.editionSection(n), scope: .edition,
+            chord: .plain("\(n)"), display: n == 1 ? "1–8" : "\(n)",
+            action: "Jump to section (plain digit, no Cmd/Ctrl)",
+            help: n == 1 ? [.edition] : [])
+    }
+
 }
 
 /// Native binding id -> registry concept, for every binding
@@ -786,6 +853,29 @@ extension ShortcutTable {
         ShortcutID.flipDealAgain: "review.dealAgain",
         ShortcutID.maintenanceDryRun: "maintenance.dryRun",
         ShortcutID.maintenanceRun: "maintenance.run",
+        ShortcutID.editionNext: "edition.next",
+        ShortcutID.editionNextArrow: "edition.next",
+        ShortcutID.editionPrev: "edition.prev",
+        ShortcutID.editionPrevArrow: "edition.prev",
+        ShortcutID.editionRead: "edition.read",
+        ShortcutID.editionEmail: "edition.email",
+        ShortcutID.editionLooseEnds: "edition.looseEnds",
+        ShortcutID.editionReadLater: "edition.readLater",
+        ShortcutID.editionMarkRead: "edition.markRead",
+        ShortcutID.editionShowRead: "edition.showRead",
+        ShortcutID.editionCoverage: "edition.coverage",
+        ShortcutID.editionThumbUp: "edition.thumbUp",
+        ShortcutID.editionThumbUpAlias: "edition.thumbUp",
+        ShortcutID.editionThumbDown: "edition.thumbDown",
+        ShortcutID.editionBack: "edition.back",
+        ShortcutID.editionSection(1): "edition.section",
+        ShortcutID.editionSection(2): "edition.section",
+        ShortcutID.editionSection(3): "edition.section",
+        ShortcutID.editionSection(4): "edition.section",
+        ShortcutID.editionSection(5): "edition.section",
+        ShortcutID.editionSection(6): "edition.section",
+        ShortcutID.editionSection(7): "edition.section",
+        ShortcutID.editionSection(8): "edition.section",
     ]
 
     /// Search-bar field keys: the web overlay's one stated
@@ -931,6 +1021,9 @@ public enum HelpModel {
         }
         if activeScopes.contains(.flip) {
             sections.append(HelpSection(id: .flip, title: HelpSectionID.flip.title, rows: rows(.flip)))
+        }
+        if activeScopes.contains(.edition) {
+            sections.append(HelpSection(id: .edition, title: HelpSectionID.edition.title, rows: rows(.edition)))
         }
         let noteMode: KeyboardScopeID? =
             activeScopes.contains(.noteEditLinks) ? .noteEditLinks
