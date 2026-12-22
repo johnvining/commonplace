@@ -591,14 +591,31 @@ export async function buildEdition(
   // ranking bonus so magazines/essays are not buried by wires.
   const freqRows = await EditionItem.aggregate([
     {
-      $match: {
-        publishedAt: {
-          $gte: new Date(now.getTime() - 30 * 24 * 3_600_000),
-          $lte: now,
+      $group: {
+        _id: '$feed',
+        // Known feed with nothing in 30 days is the slowest
+        // kind: rate 0, full bonus. Unknown feed: no entry.
+        n: {
+          $sum: {
+            $cond: [
+              {
+                $and: [
+                  {
+                    $gte: [
+                      '$publishedAt',
+                      new Date(now.getTime() - 30 * 24 * 3_600_000),
+                    ],
+                  },
+                  { $lte: ['$publishedAt', now] },
+                ],
+              },
+              1,
+              0,
+            ],
+          },
         },
       },
     },
-    { $group: { _id: '$feed', n: { $sum: 1 } } },
   ])
   const feedItemsPerDay = new Map<string, number>(
     freqRows.map((r: { _id: unknown; n: number }) => [
