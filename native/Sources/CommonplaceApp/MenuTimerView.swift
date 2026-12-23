@@ -2,63 +2,26 @@ import SwiftUI
 import CommonplaceKit
 
 #if os(macOS)
-/// Menu bar timer: running timer (elapsed + kind) plus today's total,
-/// or just today's total when idle. The popover can stop & log it.
+/// Status-item label: an explicit icon+text stack over
+/// store-kept text. Two traps, both #566: reading the App's
+/// @StateObject in the scene label closure binds a phantom
+/// instance (observe through the environment instead), and a
+/// SwiftUI Label in this host resolves icon-only — the item
+/// renders without its title. The HStack renders verbatim.
 struct MenuTimerLabel: View {
     @EnvironmentObject var state: AppState
-    @State private var now = Date()
-
-    // No TimelineView here: inside a MenuBarExtra label it re-invalidates
-    // the host's status button in a tight loop at launch (app hangs at
-    // 100% CPU resolving the symbol image). A 1s timer publisher ticks
-    // the elapsed text without that feedback cycle.
-    private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
-
-    private var todayText: String {
-        state.todayTotalMinutes > 0 ? formatMinutes(state.todayTotalMinutes) : ""
-    }
 
     var body: some View {
-        // The app icon's C as a template image (MenuBarIcon asset),
-        // then subject + elapsed. A Label maps straight onto the
-        // status item's image + title, so the icon tints and
-        // inverts with the bar like a system icon; arbitrary
-        // multi-view stacks can collapse there.
-        // System symbol + non-empty title: a custom asset with empty
-        // text can collapse to a zero-width status item that never
-        // registers in the menu bar / System Settings list.
-        Label(timerText.isEmpty ? "Timer" : timerText, systemImage: "timer")
-            .tabularDigits()
-        .task {
-            await state.refreshTodayTotal()
-            // Keep polling alive with the menu bar even when the
-            // main window is closed (its task would cancel).
-            state.startTimerPolling()
+        HStack(spacing: 4) {
+            Image(systemName: "timer")
+            Text(state.menuBarText)
+                .monospacedDigit()
         }
-        .onReceive(ticker) { tick in
-            if state.timerStartedAt != nil { now = tick }
-        }
-    }
-
-    private var timerText: String {
-        if let at = state.timerStartedAt {
-            let elapsed = formatElapsed(now.timeIntervalSince(at) * 1000)
-            return shortSubject.isEmpty ? elapsed : "\(shortSubject) \(elapsed)"
-        }
-        return todayText
-    }
-
-    private var shortSubject: String {
-        // No pile-name prefix in the bar ("Piece: X" → "X"): the
-        // prefix costs characters the 18-char cap needs for the
-        // value, and the popover still shows the full label.
-        let label = state.timerSubjectKey.map {
-            menuBarSubjectLabel(timeSubjectLabel(key: $0, pinLabel: state.timerSubjectLabel))
-        } ?? ""
-        return label.count > 18 ? String(label.prefix(17)) + "…" : label
     }
 }
 
+/// Menu bar timer popover: running timer (elapsed + kind) plus
+/// today's total, recents to start/switch, stop & log.
 struct MenuTimerView: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var router: AppRouter

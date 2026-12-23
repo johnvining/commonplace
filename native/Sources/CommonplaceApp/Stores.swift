@@ -240,14 +240,50 @@ final class PinStore: ObservableObject {
 /// must read as stopped, not resurrect on the next poll.
 @MainActor
 final class TimerStore: ObservableObject {
-    @Published var timerSubjectKey: String?
-    @Published var timerSubjectLabel: String?
+    @Published var timerSubjectKey: String? { didSet { refreshMenuBarText() } }
+    @Published var timerSubjectLabel: String? { didSet { refreshMenuBarText() } }
     @Published var timerKind = "writing"
-    @Published var timerStartedAt: Date?
+    @Published var timerStartedAt: Date? { didSet { refreshMenuBarText() } }
     /// Which application started the mirrored timer; nil = unknown.
     @Published var timerStartedBy: String?
     /// Minutes logged today (all kinds), shown next to the timer.
-    @Published var todayTotalMinutes: Int = 0
+    @Published var todayTotalMinutes: Int = 0 { didSet { refreshMenuBarText() } }
+    /// Menu-bar label text (#566), kept current here so the
+    /// MenuBarExtra label is a plain Label over stored text:
+    /// a custom label view (state + timer publishers + task)
+    /// never materialized as a status item at all.
+    @Published private(set) var menuBarText = "Timer"
+    private var menuTicker: Timer?
+
+    private func refreshMenuBarText() {
+        if let at = timerStartedAt {
+            let elapsed = formatElapsed(Date().timeIntervalSince(at) * 1000)
+            let subject = menuBarShortSubject
+            menuBarText = subject.isEmpty ? elapsed : "\(subject) \(elapsed)"
+            if menuTicker == nil {
+                menuTicker = Timer.scheduledTimer(
+                    withTimeInterval: 1, repeats: true
+                ) { [weak self] _ in
+                    Task { @MainActor in self?.refreshMenuBarText() }
+                }
+            }
+        } else {
+            menuTicker?.invalidate()
+            menuTicker = nil
+            menuBarText = todayTotalMinutes > 0
+                ? formatMinutes(todayTotalMinutes) : "Timer"
+        }
+    }
+
+    private var menuBarShortSubject: String {
+        // No pile-name prefix in the bar ("Piece: X" -> "X"): the
+        // 18-char cap needs the characters for the value, and
+        // the popover still shows the full label.
+        let label = timerSubjectKey.map {
+            menuBarSubjectLabel(timeSubjectLabel(key: $0, pinLabel: timerSubjectLabel))
+        } ?? ""
+        return label.count > 18 ? String(label.prefix(17)) + "…" : label
+    }
     /// The local day (`yyyy-MM-dd`) `todayTotalMinutes` belongs to
     /// (#443): the total is zeroed the moment the day rolls over,
     /// rather than yesterday's number lingering in the menu bar
@@ -337,6 +373,11 @@ final class TimerStore: ObservableObject {
         let refresh: @Sendable (Notification) -> Void = { [weak self] _ in
             Task { @MainActor in await self?.refreshTodayTotal() }
         }
+        refreshMenuBarText()
+        // The menu bar lives even with no window open (#566):
+        // the poll that keeps the mirror current is owned here,
+        // not by any view's lifetime. Idempotent start.
+        startTimerPolling()
         dayObservers.append(NotificationCenter.default.addObserver(
             forName: .NSCalendarDayChanged, object: nil, queue: .main, using: refresh))
         #if os(macOS)

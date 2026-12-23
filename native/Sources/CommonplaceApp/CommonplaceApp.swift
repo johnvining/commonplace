@@ -292,6 +292,10 @@ struct CommonplaceApp: App {
                 .environmentObject(state)
                 .environmentObject(state.router)
         } label: {
+            // Dedicated label view observing via EnvironmentObject:
+            // reading the App's @StateObject inside the label
+            // closure evaluates against a phantom instance during
+            // scene setup, and the item renders icon-only (#566).
             MenuTimerLabel()
                 .environmentObject(state)
         }

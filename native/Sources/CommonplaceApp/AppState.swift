@@ -115,6 +115,7 @@ final class AppState: ObservableObject {
     var timerStartedBy: String? { timerStore.timerStartedBy }
     var todayTotalMinutes: Int { timerStore.todayTotalMinutes }
     var timerIsRunning: Bool { timerStore.timerIsRunning }
+    var menuBarText: String { timerStore.menuBarText }
     func persistTimer() { timerStore.persistTimer() }
     @discardableResult
     func stopAndLogTimer(source: String? = nil) async -> String? {
