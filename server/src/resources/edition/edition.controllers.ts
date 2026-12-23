@@ -283,6 +283,9 @@ export const reqStory = async (req: Request) => {
 // Paywall queue: displayed summary-only stories from subscription
 // outlets the anonymous server fetch cannot read (401/paywall).
 // The signed-in browser fetch job fills them via /story/:id/fill.
+// PAYWALL_HOSTS is the single source for both queues: the Read Later
+// fetch job reads `hosts` from this endpoint instead of keeping its
+// own list, so adding an outlet here covers Edition and Read Later.
 const PAYWALL_HOSTS = [
   'wsj.com', 'barrons.com', 'washingtonpost.com', 'marketwatch.com',
   'madison.com', 'faz.net', 'lemonde.fr', 'zeit.de',
@@ -290,7 +293,7 @@ const PAYWALL_HOSTS = [
 ]
 export const reqPaywallQueue = async () => {
   const latest = await Edition.findOne().sort({ date: -1 }).lean()
-  if (!latest) return { items: [] }
+  if (!latest) return { hosts: PAYWALL_HOSTS, items: [] }
   const items = await EditionItem.find({
     editionDate: latest.date,
     summaryOnly: true,
@@ -298,6 +301,7 @@ export const reqPaywallQueue = async () => {
   }).lean()
   return {
     date: latest.date,
+    hosts: PAYWALL_HOSTS,
     items: items
       .filter((i) => PAYWALL_HOSTS.some((h) => (i.url || '').includes(h)))
       .map((i) => ({
