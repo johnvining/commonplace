@@ -863,6 +863,22 @@ function Article(props: any) {
     return () => window.clearTimeout(timer)
   }, [active, dismissBar])
 
+  // Clicking outside the highlight bar is Done: same save/close
+  // path (flushTake + close). Clicks on an existing highlight are
+  // left alone; they switch the bar to that highlight.
+  useEffect(() => {
+    if (!active) return
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null
+      if (!target) return
+      if (target.closest('.article-selection-bar')) return
+      if (target.closest('mark[data-highlight-id]')) return
+      dismissBar()
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => document.removeEventListener('pointerdown', onPointerDown)
+  }, [active, dismissBar])
+
   // Ideas/piles on the highlight's note, edited in place with the
   // same pill lists and link endpoints as elsewhere. Optimistic;
   // reverted if the server refuses.
