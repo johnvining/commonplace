@@ -342,6 +342,7 @@
   display: inline-block;
   width: 1.7em;
   color: var(--muted);
+  text-indent: 0;
 }
 .writing-live .md-bullet { text-align: center; font-size: 0.95em; color: var(--ink); opacity: 0.65; }
 .writing-live .md-checkbox-widget { width: 1.7em; }
@@ -402,6 +403,10 @@
   cursor: pointer;
   white-space: nowrap;
   vertical-align: baseline;
+  /* List lines use a hanging indent (text-indent: -1.7em);
+     inline-block pills inherit it and their text shifts left
+     out of the pill background. Reset it. */
+  text-indent: 0;
 }
 .writing-nick-pill-static { font-size: var(--text-sm); cursor: default; }
 .writing-live .md-nick-pill:hover,
