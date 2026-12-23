@@ -209,7 +209,57 @@ function IconButton(props: {
 }
 const wordCount = (text: string) => (text.trim() ? text.trim().split(/\s+/).length : 0)
 
+
+// Separate page to browse all pieces: /writing/pieces
+function WritingPieces() {
+  const [pieces, setPieces] = useState<Piece[]>(load)
+  useEffect(() => { document.title = 'writing pieces — commonplace' }, [])
+  useEffect(() => {
+    db.getWritingPieces().then((res: any) => {
+      const server: Piece[] = res?.data?.data || []
+      if (server.length) setPieces(server)
+    }).catch(() => {})
+  }, [])
+  const setStatus = (piece: Piece, status: string) => {
+    const next = { ...piece, status, updatedAt: now() }
+    setPieces((all) => all.map((p) => (p.id === piece.id ? next : p)))
+    db.saveWritingPiece(next).catch(() => {})
+  }
+  return (
+    <div className="writing writing-pieces-page">
+      <header className="writing-top">
+        <a className="writing-brand" href="/writing">writing</a>
+        <span className="writing-top-timer"><TopBarTimer /></span>
+      </header>
+      <main className="writing-pieces-list">
+        <h1>Pieces</h1>
+        {pieces.map((p) => {
+          const draft = p.files.find((f) => f.kind === 'draft')
+          return (
+            <div key={p.id} className="writing-piece-row">
+              <a className="writing-piece-title" href={`/writing?piece=${encodeURIComponent(p.id)}`}>
+                {p.title}
+              </a>
+              <span className="writing-row-meta">
+                {draft ? `${wordCount(draft.text).toLocaleString()} words · ` : ''}v{p.draftVersion} · {new Date(p.updatedAt).toLocaleDateString()}
+              </span>
+              <span className="writing-status-group" role="group" aria-label={`Status of ${p.title}`}>
+                {['idea', 'drafting', 'revising', 'done', 'published'].map((st) => (
+                  <button key={st} type="button"
+                    className={'writing-status-btn' + ((p.status || 'drafting') === st ? ' writing-status-btn-on' : '')}
+                    onClick={() => setStatus(p, st)}>{st}</button>
+                ))}
+              </span>
+            </div>
+          )
+        })}
+      </main>
+    </div>
+  )
+}
+
 export default function Writing() {
+  if (window.location.pathname === '/writing/pieces') return <WritingPieces />
   const [pieces, setPieces] = useState<Piece[]>(load)
   // Refresh stays on the same work: piece, panes, and active
   // pane are read from the URL on load and kept
@@ -234,6 +284,11 @@ export default function Writing() {
   // (versions, scrap pages, opened records) always in the
   // right pane. The right pane collapses.
   const [rightCollapsed, setRightCollapsed] = useState(false)
+  const [fontSize, setFontSize] = useState<number>(() => {
+    const v = Number(localStorage.getItem('writing-font-size'))
+    return v >= 12 && v <= 22 ? v : 15
+  })
+  useEffect(() => { localStorage.setItem('writing-font-size', String(fontSize)) }, [fontSize])
   const [pileWorks, setPileWorks] = useState<any[]>([])
   const [pileNotes, setPileNotes] = useState<any[]>([])
   const [pileStatus, setPileStatus] = useState('')
@@ -1144,6 +1199,12 @@ export default function Writing() {
               ? `${pileWorks.length} works · ${pileNotes.length} pile notes`
               : `${wordCount(top ? top.body : file.text).toLocaleString()} words`}
           </span>
+          <span className="writing-font-controls">
+            <button type="button" aria-label="Smaller font" title="Smaller font"
+              onClick={() => setFontSize((v) => Math.max(12, v - 1))}>A-</button>
+            <button type="button" aria-label="Larger font" title="Larger font"
+              onClick={() => setFontSize((v) => Math.min(22, v + 1))}>A+</button>
+          </span>
           {pane === 0 ? (
             <span>
               saved {savedAt} · server{nickStatus ? ` · ${nickStatus}` : ''}
@@ -1167,16 +1228,6 @@ export default function Writing() {
         {pileLinked === false ? (
           <span className="writing-unlinked" title="No linked Commonplace pile">unlinked</span>
         ) : null}
-        <select
-          className="writing-status"
-          aria-label="Piece status"
-          value={piece.status || 'drafting'}
-          onChange={(e) => updatePiece((p) => ({ ...p, status: e.target.value }))}
-        >
-          {['idea', 'drafting', 'revising', 'done', 'published'].map((st) => (
-            <option key={st} value={st}>{st}</option>
-          ))}
-        </select>
         <span className="writing-top-timer">
           <TopBarTimer />
         </span>
@@ -1196,7 +1247,7 @@ export default function Writing() {
       <div className="writing-body">
         <aside className="writing-side writing-side-left">
           <div className="writing-side-head">
-            <span>Pieces</span>
+            <a className="writing-side-link" href="/writing/pieces">Pieces</a>
             <IconButton icon="plus" label="New piece" onClick={newPiece} />
           </div>
           {pieces.map((p) => (
@@ -1283,7 +1334,7 @@ export default function Writing() {
 
         </aside>
 
-        <main className="writing-panes">
+        <main className="writing-panes" style={{ ["--writing-font-size" as any]: `${fontSize}px` }}>
           {renderPane(0)}
           {rightCollapsed ? (
             <button

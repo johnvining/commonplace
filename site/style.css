@@ -367,7 +367,7 @@ input .note-full .edit-work {
 .left-div {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-md);
 }
 
 .right-div {
@@ -2958,7 +2958,7 @@ div .top-bar {
   justify-content: center;
   min-width: 0;
 }
-.top-bar .topbar-timer {
+.timer, .top-bar .topbar-timer {
   display: inline-flex;
   align-items: baseline;
   gap: 6px;
@@ -2970,20 +2970,20 @@ div .top-bar {
 .top-bar .topbar-timer:hover {
   text-decoration: none;
 }
-.top-bar .topbar-timer-label {
+.timer-label {
   font-family: "Iowan Old Style", Charter, "Source Serif Pro", Georgia, serif;
   font-size: var(--font-size-sm);
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: 200px;
 }
-.top-bar .topbar-timer-kind {
+.timer-kind {
   font-size: 10px;
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--muted);
 }
-.top-bar .topbar-timer-elapsed {
+.timer-elapsed {
   font-variant-numeric: tabular-nums;
   font-size: var(--font-size-sm);
   color: var(--muted);

@@ -111,12 +111,12 @@ export default function TopBarTimer() {
   return (
     <Link
       to="/time"
-      className="topbar-timer"
+      className="timer topbar-timer"
       title={`Started ${new Date(timer.startedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} by ${timer.startedBy ?? 'unknown app'} — open the Time page`}
     >
-      <span className="topbar-timer-kind">{timer.kind === 'reading' ? 'Reading' : 'Writing'}</span>
-      <span className="topbar-timer-label">{label}</span>
-      <span className="topbar-timer-elapsed">{elapsed}</span>
+      <span className="timer-kind">{timer.kind === 'reading' ? 'Reading' : 'Writing'}</span>
+      <span className="timer-label">{label}</span>
+      <span className="timer-elapsed">{elapsed}</span>
     </Link>
   )
 }

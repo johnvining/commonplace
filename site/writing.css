@@ -295,7 +295,7 @@
   line-height: var(--leading-reading);
   overflow-y: auto;
 }
-.writing-live .cm-content { padding: var(--space-xxl) var(--pane-pad) 40vh; caret-color: var(--accent); }
+.writing-live .cm-content { font-size: var(--writing-font-size, 15px); padding: var(--space-xxl) var(--pane-pad) 40vh; caret-color: var(--accent); }
 .writing-live .cm-line { padding: 0; }
 .writing-live .cm-selectionBackground { background: var(--hover) !important; }
 .writing-live .cm-cursor { border-left-color: var(--accent); }
@@ -562,29 +562,6 @@
   align-items: center;
   max-width: 40%;
 }
-/* Timer in Writing header: same spacing as the main top bar
-   (styles there are scoped to .top-bar, so restate them). */
-.writing-top-timer .topbar-timer {
-  display: inline-flex;
-  align-items: baseline;
-  gap: var(--space-md);
-  color: inherit;
-  text-decoration: none;
-  white-space: nowrap;
-  min-width: 0;
-}
-.writing-top-timer .topbar-timer-kind {
-  color: var(--muted);
-  font-size: var(--text-sm);
-}
-.writing-top-timer .topbar-timer-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.writing-top-timer .topbar-timer-elapsed {
-  font-variant-numeric: tabular-nums;
-  color: var(--muted);
-}
 .writing-pane-foot {
   display: flex;
   gap: var(--space-lg);
@@ -636,3 +613,20 @@
 }
 .writing-pile-browser .writing-pile-options { left: var(--pane-pad); right: var(--pane-pad); }
 .writing-pile-browser .writing-browse-insert { margin-right: var(--pane-pad); }
+
+.writing-pieces-list { max-width: 760px; margin: 0 auto; padding: var(--space-xl) var(--main-pad); overflow-y: auto; }
+.writing-pieces-list h1 { font-size: var(--text-title); }
+.writing-piece-row { display: flex; align-items: baseline; gap: var(--space-lg);
+  padding: var(--space-md) 0; border-bottom: 1px solid var(--hairline); flex-wrap: wrap; }
+.writing-piece-title { color: inherit; text-decoration: none; font-weight: var(--weight-semibold); }
+.writing-status-group { margin-left: auto; display: inline-flex; gap: var(--space-xxs); }
+.writing-status-btn { border: 1px solid transparent; background: transparent; color: var(--muted);
+  border-radius: var(--radius-button); padding: 2px 8px; cursor: pointer; font: inherit; font-size: var(--text-sm); }
+.writing-status-btn:hover { background: var(--hover); color: var(--ink); }
+.writing-status-btn-on { background: var(--hover); color: var(--ink); border-color: var(--hairline); }
+.writing-side-link { color: inherit; text-decoration: none; }
+
+.writing-font-controls { display: inline-flex; gap: var(--space-xxs); }
+.writing-font-controls button { border: 1px solid transparent; background: transparent;
+  color: var(--muted); border-radius: var(--radius-button); padding: 1px 6px; cursor: pointer; font: inherit; }
+.writing-font-controls button:hover { background: var(--hover); color: var(--ink); }

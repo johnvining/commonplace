@@ -529,6 +529,7 @@ class App extends React.Component<any, any> {
                 element={<Edition setPageTitle={this.setPageTitle.bind(this)} />}
               />
               <Route path="/writing" element={<Writing />} />
+              <Route path="/writing/pieces" element={<Writing />} />
               <Route
                 path="/pdf/:id"
                 element={<Pdf setPageTitle={this.setPageTitle.bind(this)} />}
