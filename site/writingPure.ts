@@ -135,3 +135,42 @@ export function linkifyNicks(markdown: string): string {
     })
     .join('\n')
 }
+
+// URL state: the active piece, both panes' files, the active
+// pane, and preview toggles live in the query string, so a
+// refresh (or a copied link) stays on the same work:
+//   /writing?piece=<id>&left=<fileId>&right=<fileId>&pane=0&pv=00
+// File ids are scoped to the piece (every piece's first draft is
+// id "draft"), so piece is always present alongside them.
+
+export interface WritingUrlState {
+  pieceId: string
+  paneFiles: [string, string]
+  activePane: 0 | 1
+  preview: [boolean, boolean]
+}
+
+export function encodeWritingUrl(state: WritingUrlState): string {
+  const q = new URLSearchParams()
+  q.set('piece', state.pieceId)
+  q.set('left', state.paneFiles[0])
+  q.set('right', state.paneFiles[1])
+  q.set('pane', String(state.activePane))
+  q.set('pv', state.preview.map((p) => (p ? '1' : '0')).join(''))
+  return q.toString()
+}
+
+export function parseWritingUrl(search: string): Partial<WritingUrlState> {
+  const q = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search)
+  const out: Partial<WritingUrlState> = {}
+  const piece = q.get('piece')
+  if (piece) out.pieceId = piece
+  const left = q.get('left')
+  const right = q.get('right')
+  if (left || right) out.paneFiles = [left || '', right || '']
+  const pane = q.get('pane')
+  if (pane === '0' || pane === '1') out.activePane = Number(pane) as 0 | 1
+  const pv = q.get('pv')
+  if (pv && /^[01]{2}$/.test(pv)) out.preview = [pv[0] === '1', pv[1] === '1']
+  return out
+}

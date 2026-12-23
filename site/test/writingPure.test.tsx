@@ -46,3 +46,29 @@ describe('writing nicks', () => {
     )
   })
 })
+
+import { encodeWritingUrl, parseWritingUrl } from '../writingPure'
+
+describe('writing URL state', () => {
+  it('round-trips piece, panes, active pane, preview', () => {
+    const state = {
+      pieceId: 'abc123',
+      paneFiles: ['draft', 'scrap9'] as [string, string],
+      activePane: 1 as const,
+      preview: [false, true] as [boolean, boolean],
+    }
+    expect(encodeWritingUrl(state)).toBe(
+      'piece=abc123&left=draft&right=scrap9&pane=1&pv=01'
+    )
+    expect(parseWritingUrl('?' + encodeWritingUrl(state))).toEqual(state)
+  })
+
+  it('ignores missing and malformed params', () => {
+    expect(parseWritingUrl('')).toEqual({})
+    expect(parseWritingUrl('?pane=7&pv=2')).toEqual({})
+    expect(parseWritingUrl('piece=x&left=draft')).toEqual({
+      pieceId: 'x',
+      paneFiles: ['draft', ''],
+    })
+  })
+})

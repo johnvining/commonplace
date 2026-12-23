@@ -34,6 +34,10 @@ editable; versions are read-only until restored to the draft
   never the browser's save-page dialog. Autosave also runs on
   every change.
 - Each pane has a markdown Preview toggle.
+- The URL carries the active piece, both panes' files, the
+  active pane, and preview toggles
+  (`?piece=…&left=…&right=…&pane=0&pv=00`), so refreshing or
+  reopening a copied link stays on the same work.
 - **Export .md** downloads every file of the piece in one
   markdown file with file separators.
 

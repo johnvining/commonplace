@@ -1,7 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
-import { linkifyNicks, nickAt, parseHeadings, parseMarkers, wordCount } from './writingPure'
+import {
+  encodeWritingUrl,
+  linkifyNicks,
+  nickAt,
+  parseHeadings,
+  parseMarkers,
+  parseWritingUrl,
+  wordCount,
+  WritingUrlState,
+} from './writingPure'
 import * as db from './Database'
 import './writing.css'
 
@@ -96,17 +105,40 @@ function load(): Piece[] {
   return seed()
 }
 
+// Resolve URL state against the pieces that actually exist:
+// unknown piece/file ids fall back to the first piece, its first
+// draft left, and its first scrap page right.
+function resolveUrlState(pieces: Piece[], search: string): WritingUrlState {
+  const url = parseWritingUrl(search)
+  const piece = pieces.find((p) => p.id === url.pieceId) || pieces[0]
+  const draft = piece?.files.find((f) => f.kind === 'draft')
+  const scrap = piece?.files.find((f) => f.kind === 'scrap')
+  const valid = (id: string | undefined, fallback: string) =>
+    id && piece?.files.some((f) => f.id === id) ? id : fallback
+  return {
+    pieceId: piece?.id || '',
+    paneFiles: [
+      valid(url.paneFiles?.[0], draft?.id || 'draft'),
+      valid(url.paneFiles?.[1], scrap?.id || draft?.id || 'draft'),
+    ],
+    activePane: url.activePane ?? 0,
+    preview: url.preview ?? [false, false],
+  }
+}
+
 export default function Writing() {
   const [pieces, setPieces] = useState<Piece[]>(load)
-  const [pieceId, setPieceId] = useState<string>(() => pieces[0]?.id)
+  // Refresh stays on the same work: piece, panes, active pane,
+  // and preview toggles are read from the URL on load and kept
+  // in sync (replaceState, so no history spam) on every change.
+  const [initialUrl] = useState<WritingUrlState>(() =>
+    resolveUrlState(pieces, window.location.search)
+  )
+  const [pieceId, setPieceId] = useState<string>(initialUrl.pieceId)
   // Two panes, each pointing at a file id of the current piece.
-  // Default: draft left, first scrap pile right.
-  const [paneFiles, setPaneFiles] = useState<[string, string]>(() => [
-    'draft',
-    pieces[0]?.files.find((f) => f.kind === 'scrap')?.id || 'draft',
-  ])
-  const [activePane, setActivePane] = useState<0 | 1>(0)
-  const [preview, setPreview] = useState<[boolean, boolean]>([false, false])
+  const [paneFiles, setPaneFiles] = useState<[string, string]>(initialUrl.paneFiles)
+  const [activePane, setActivePane] = useState<0 | 1>(initialUrl.activePane)
+  const [preview, setPreview] = useState<[boolean, boolean]>(initialUrl.preview)
   const [savedAt, setSavedAt] = useState('')
   const [nickStatus, setNickStatus] = useState('')
   // Nick under the editor cursor, per pane: offered as an
@@ -133,6 +165,33 @@ export default function Writing() {
 
   useEffect(() => {
     document.title = 'writing — commonplace'
+  }, [])
+
+  useEffect(() => {
+    if (!pieceId) return
+    const search = '?' + encodeWritingUrl({ pieceId, paneFiles, activePane, preview })
+    if (window.location.search !== search) {
+      window.history.replaceState(
+        null,
+        '',
+        window.location.pathname + search + window.location.hash
+      )
+    }
+  }, [pieceId, paneFiles, activePane, preview])
+
+  // Back/forward or a pasted link: re-apply the URL state.
+  const piecesRef = useRef(pieces)
+  piecesRef.current = pieces
+  useEffect(() => {
+    const onPop = () => {
+      const s = resolveUrlState(piecesRef.current, window.location.search)
+      setPieceId(s.pieceId)
+      setPaneFiles(s.paneFiles)
+      setActivePane(s.activePane)
+      setPreview(s.preview)
+    }
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
   }, [])
 
   // Cmd+S / Ctrl+S save. Explicit exception to the design-system
@@ -328,15 +387,58 @@ export default function Writing() {
       next[pane] = false
       return next
     })
-    requestAnimationFrame(() => {
+    // Wait until the pane actually shows this file in edit mode
+    // (it may have been in preview, or showing another file), then
+    // scroll the heading into view. Measuring with a mirror div
+    // that copies the textarea's font/wrapping is exact even when
+    // long lines wrap; counting lines × line-height is not, which
+    // left clicked headings below the fold.
+    const targetText = piece.files.find((f) => f.id === fileId)?.text
+    let tries = 0
+    const attempt = () => {
       const ta = editors[pane].current
+      if ((!ta || (targetText !== undefined && ta.value !== targetText)) && tries++ < 30) {
+        requestAnimationFrame(attempt)
+        return
+      }
       if (!ta) return
-      ta.focus()
+      ta.focus({ preventScroll: true })
       ta.setSelectionRange(offset, offset)
-      const line = ta.value.slice(0, offset).split('\n').length
-      const lineHeight = parseFloat(getComputedStyle(ta).lineHeight) || 24
-      ta.scrollTop = Math.max(0, (line - 4) * lineHeight)
-    })
+      const cs = getComputedStyle(ta)
+      const mirror = document.createElement('div')
+      mirror.style.cssText =
+        'position:absolute;visibility:hidden;top:0;left:-9999px;white-space:pre-wrap;word-wrap:break-word;overflow-wrap:break-word;'
+      for (const prop of [
+        'fontFamily',
+        'fontSize',
+        'fontWeight',
+        'lineHeight',
+        'letterSpacing',
+        'paddingTop',
+        'paddingRight',
+        'paddingBottom',
+        'paddingLeft',
+        'borderTopWidth',
+        'borderRightWidth',
+        'borderBottomWidth',
+        'borderLeftWidth',
+        'boxSizing',
+      ] as const) {
+        mirror.style[prop] = cs[prop]
+      }
+      mirror.style.width = ta.clientWidth + 'px'
+      mirror.textContent = ta.value.slice(0, offset)
+      const marker = document.createElement('span')
+      marker.textContent = '​'
+      mirror.appendChild(marker)
+      document.body.appendChild(mirror)
+      const y = marker.offsetTop
+      mirror.remove()
+      const lineHeight = parseFloat(cs.lineHeight) || 24
+      // Heading near the top, a couple of lines of context above.
+      ta.scrollTop = Math.max(0, y - lineHeight * 2)
+    }
+    requestAnimationFrame(attempt)
   }
 
   // Browsing panel: works and notes linked to this piece through
