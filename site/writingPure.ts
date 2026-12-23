@@ -359,7 +359,7 @@ export function insertFootnote(
 // Disliked phrases: subtly highlighted in the editor so they
 // can be caught while writing. The list is configurable and
 // persisted on the server; these are the seed defaults.
-export const DEFAULT_DISLIKED_PHRASES = ['quite', 'seems', 'on the one hand']
+export const DEFAULT_DISLIKED_PHRASES = ['quite', 'quiet', 'quietly', 'seems', 'on the one hand']
 
 export interface DislikedMatch {
   from: number

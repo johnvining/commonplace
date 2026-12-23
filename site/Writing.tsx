@@ -297,7 +297,7 @@ export default function Writing() {
   })
   useEffect(() => { localStorage.setItem('writing-font-size', String(fontSize)) }, [fontSize])
   // Disliked phrases, subtly highlighted in both panes. The
-  // list lives on the server (seeded quite/seems/on the one
+  // list lives on the server (seeded quite/quiet/quietly/seems/on the one
   // hand); the seed shows until the server answers.
   const [dislikedPhrases, setDislikedPhrases] = useState<string[]>(
     DEFAULT_DISLIKED_PHRASES

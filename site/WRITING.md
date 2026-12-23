@@ -92,6 +92,6 @@ stubbed). Build: `npm run build`.
   nick pills). The list is configured in the sidebar —
   add/remove there, counts shown for the active file — and
   persisted on the server (`writingconfigs`, `GET/PUT
-  /api/writing/config`), seeded with "quite", "seems", and
-  "on the one hand". Matching is case-insensitive on word
+  /api/writing/config`), seeded with "quite", "quiet", "quietly",
+  "seems", and "on the one hand". Matching is case-insensitive on word
   boundaries.

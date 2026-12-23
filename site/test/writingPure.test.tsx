@@ -133,9 +133,11 @@ import {
 } from '../writingPure'
 
 describe('disliked phrases', () => {
-  it('seeds quite, seems, on the one hand', () => {
+  it('seeds quite, quiet, quietly, seems, on the one hand', () => {
     expect(DEFAULT_DISLIKED_PHRASES).toEqual([
       'quite',
+      'quiet',
+      'quietly',
       'seems',
       'on the one hand',
     ])
