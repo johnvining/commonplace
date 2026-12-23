@@ -186,7 +186,10 @@
   align-items: center;
   gap: var(--space-lg);
   height: var(--topbar-height);
-  padding: 0 var(--pane-pad);
+  /* Header controls hug the pane edges (action button to the
+     right, toward the divider); only the text below uses the
+     wider --pane-pad inset. */
+  padding: 0 var(--space-lg);
   border-bottom: 1px solid var(--hairline);
   flex: none;
 }
