@@ -1774,7 +1774,8 @@ function Pdf(props: any) {
     })
   }, [id, openBar])
 
-  // Cmd/Ctrl+Z undoes a just-made highlight while the bar is up;
+  // Ctrl+Z undoes a just-made highlight while the bar is up
+  // (Cmd+Z stays native undo);
   // Escape dismisses. Same as the article reader.
   useEffect(() => {
     if (!active && !failed) return
@@ -1788,7 +1789,8 @@ function Pdf(props: any) {
       if (
         active?.isNew &&
         !typing &&
-        (event.metaKey || event.ctrlKey) &&
+        event.ctrlKey &&
+        !event.metaKey &&
         !event.shiftKey &&
         event.key.toLowerCase() === 'z'
       ) {
@@ -2036,7 +2038,8 @@ function Pdf(props: any) {
   }
 
   // Paging keys. Typing in any field (take, page box, search,
-  // pill inputs) keeps its keys; Cmd/Ctrl+F is find-in-PDF here.
+  // pill inputs) keeps its keys; Ctrl+F is find-in-PDF here
+  // (Cmd+F stays the browser's find).
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
@@ -2045,13 +2048,13 @@ function Pdf(props: any) {
         (target.tagName === 'INPUT' ||
           target.tagName === 'TEXTAREA' ||
           target.isContentEditable)
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
+      if (event.ctrlKey && !event.metaKey && event.key.toLowerCase() === 'f') {
         event.preventDefault()
         setSearchOpen(true)
         requestAnimationFrame(() => searchInputRef.current?.select())
         return
       }
-      if ((event.metaKey || event.ctrlKey) && ['+', '=', '-', '0'].includes(event.key)) {
+      if (event.ctrlKey && !event.metaKey && ['+', '=', '-', '0'].includes(event.key)) {
         event.preventDefault()
         if (event.key === '0') {
           anchorPageRef.current = currentPageRef.current

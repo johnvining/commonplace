@@ -613,7 +613,7 @@ function AppWithKeyboard() {
         return true
       }
 
-      // Cmd/Ctrl+K: quick search (registry search.quick, #457)
+      // Ctrl+K: quick search (registry search.quick, #457; never Cmd+K)
       if (shortcuts.global.quickSearch(event)) {
         appRef.current.openBar()
         return true

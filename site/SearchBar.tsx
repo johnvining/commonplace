@@ -120,7 +120,7 @@ function SearchBar(props: any) {
         : (index + delta + properties.length) % properties.length
     )
   }
-  // Arrows and Cmd/Ctrl+Enter are handled on the input itself:
+  // Arrows and Ctrl+Enter are handled on the input itself:
   // the global keyboard shield does not pass plain arrows out of
   // a text field.
   const handlePropertyKeys = (event: any) => {
@@ -130,7 +130,8 @@ function SearchBar(props: any) {
       movePropertySelection(event.key === 'ArrowDown' ? 1 : -1)
     } else if (
       event.key === 'Enter' &&
-      (event.metaKey || event.ctrlKey) &&
+      event.ctrlKey &&
+      !event.metaKey &&
       goToProperty(true)
     ) {
       event.preventDefault()

@@ -818,7 +818,8 @@ function Article(props: any) {
     })
   }, [id])
 
-  // Cmd/Ctrl+Z undoes a just-made highlight while the bar is up
+  // Ctrl+Z undoes a just-made highlight while the bar is up
+  // (Cmd+Z stays native undo; web app chords are Ctrl)
   // (not while typing, where it is the text field's own undo, and
   // never for an existing highlight); Escape dismisses.
   useEffect(() => {
@@ -834,7 +835,8 @@ function Article(props: any) {
         active &&
         canUndoHighlightWithKeyboard(active.isNew) &&
         !typing &&
-        (event.metaKey || event.ctrlKey) &&
+        event.ctrlKey &&
+        !event.metaKey &&
         !event.shiftKey &&
         event.key.toLowerCase() === 'z'
       ) {

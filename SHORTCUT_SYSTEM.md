@@ -22,10 +22,13 @@ overlays render from the registry, never from hand-kept lists.
    version of a concept (`c` = create note / create task). It may
    never do an unrelated thing in another app.
 2. Plain keys are for navigation and selection. Ctrl keys are for
-   acting on the selected thing. Cmd keys belong to the platform
-   (menus, window, text editing) — apps add Cmd chords only where
-   the platform expects them (Cmd+N, Cmd+K search, Cmd+0–9 sections
-   on Mac).
+   acting on the selected thing. On web, app shortcuts are Ctrl
+   chords and Cmd is never bound or intercepted for an app action
+   (Cmd+L address bar, Cmd+K, Cmd+Enter, Cmd+A select-all, Cmd+O,
+   Cmd+digit stay with the system/browser; Cmd+click on a plain
+   anchor stays the browser's background-tab behavior). Native
+   apps may use Cmd where the platform expects it (Cmd+N, Cmd+K
+   search, Cmd+0–9 sections on Mac).
 3. One scope system everywhere (section 3). Most-specific scope
    wins; exactly one handler consumes a key.
 4. The input shield is part of the system, not per-field luck
@@ -43,10 +46,11 @@ overlays render from the registry, never from hand-kept lists.
 - Display form: `Ctrl+O`, `c`, `#`, `Shift+D`. Mac menus may show
   the Cmd equivalent; the registry stores the canonical chord.
 - Browser-reserved chords are never load-bearing on web
-  (Ctrl+T, Ctrl+N, Ctrl+Shift+N, Cmd+K in some browsers): bind
-  them as extras, always with a plain-key or quick-bar path to the
-  same action. Todo already does this (`l` beside Ctrl+T).
-- Escape aliases everywhere: `Cmd+.` and `Ctrl+[` are Escape,
+  (Ctrl+T, Ctrl+N, Ctrl+Shift+N): bind them as extras, always
+  with a plain-key or quick-bar path to the same action. Todo
+  already does this (`l` beside Ctrl+T). Cmd chords are never
+  bound on web at all (principle 2).
+- Escape aliases everywhere: `Ctrl+.` and `Ctrl+[` are Escape,
   for keyboards without one.
 
 ## 3. Scopes and priority
@@ -78,7 +82,8 @@ While any text field or editor has focus:
 - Only Escape (and its aliases), Return where the field defines
   it, Tab/Shift+Tab for the form chain, and Ctrl chords escape
   to the router.
-- Cmd chords pass only if the registry binds them (Cmd+K).
+- Cmd chords never pass to app handlers on web; they stay
+   native (text editing Cmd+A/C/V/X/Z included).
 
 Every text input must report editing state to the router. Three
 approved ways, in order of preference:
@@ -134,8 +139,10 @@ first, then the editor.
 John approved the proposals 2026-12-12, with Ctrl+O quick bar on
 every surface (verified present: Commonplace web, Mac, iOS, Todo).
 
-1. Cmd/Ctrl+K = quick search everywhere. Todo clean-up moves off
-   the chord (quick-bar command; key TBD in Todo).
+1. Ctrl+K = quick search on web (2026-12-23: Cmd+K unbound on
+   web, Cmd stays system/browser; native menus may keep Cmd+K).
+   Todo clean-up moves off the chord (quick-bar command; key
+   TBD in Todo).
 2. `d` theme stays on Commonplace web (updated 2026-12-13:
    Todo dropped its theme chord — button only — and `d` is the
    deadline overlay there). Native follows the OS; documented
@@ -159,9 +166,11 @@ every surface (verified present: Commonplace web, Mac, iOS, Todo).
   windows get their own router and scopes.
 - iOS: same registry, hardware keyboard only; no chord may be
   the only path to an action. Escape aliases required.
-- Web: browser-reserved chords are extras only (section 2).
-  Ctrl chords must not break text editing (Ctrl+A/C/V/X/Z stay
-  platform inside fields, per shield).
+- Web: app shortcuts are Ctrl chords; Cmd is never bound for
+  an app action. Browser-reserved chords are extras only
+  (section 2). Ctrl chords must not break text editing
+  (Ctrl+A/C/V/X/Z stay platform inside fields, per shield,
+  Ctrl+A dialog-accept excepted).
 
 ## 8. Change process
 

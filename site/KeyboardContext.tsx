@@ -11,13 +11,17 @@ interface KeyboardContextShape {
 
 const KeyboardContext = createContext<KeyboardContextShape | null>(null)
 
-// iPad keyboards have no Esc key (#340). Cmd+. is the iPadOS stand-in and
-// Ctrl+[ the terminal one; either counts as Escape everywhere.
+// iPad keyboards have no Esc key (#340). Ctrl+. and Ctrl+[
+// (the terminal one) count as Escape everywhere. Web app
+// shortcuts are Ctrl chords; Cmd is left to the system and
+// browser, so Cmd+. is not bound.
 export function isEscapeAlias(e: KeyboardEvent) {
-  if (e.shiftKey || e.altKey) return false
-  if (e.metaKey && !e.ctrlKey) return e.key === '.' || e.code === 'Period'
-  if (e.ctrlKey && !e.metaKey) return e.key === '[' || e.code === 'BracketLeft'
-  return false
+  if (e.shiftKey || e.altKey || e.metaKey) return false
+  if (!e.ctrlKey) return false
+  return (
+    e.key === '.' || e.code === 'Period' ||
+    e.key === '[' || e.code === 'BracketLeft'
+  )
 }
 
 // Swap an alias for a real Escape keypress at the same element before
@@ -146,14 +150,13 @@ export function KeyboardProvider({ children }: any) {
         target.getAttribute('contenteditable') !== 'false')
     const allowInputShortcuts = target.dataset?.allowShortcuts === 'true'
 
-    // For inputs, only process Escape, Enter, and Ctrl/Cmd+key
-    // combinations (input shield, SHORTCUT_SYSTEM §4: Cmd chords
-    // pass only where the registry binds them — Cmd+K today;
-    // other Cmd combos match no handler and stay the browser's)
+    // For inputs, only process Escape, Enter, and Ctrl+key
+    // combinations (input shield, SHORTCUT_SYSTEM §4). Cmd
+    // chords never reach handlers: Cmd stays the system and
+    // browser's (Cmd+A/C/V/X/Z text editing included).
     if (
       isInput &&
       !event.ctrlKey &&
-      !event.metaKey &&
       event.keyCode !== constants.keyCodes.esc &&
       event.keyCode !== constants.keyCodes.enter &&
       !(event.keyCode === constants.keyCodes.delete && allowInputShortcuts)
@@ -202,7 +205,8 @@ export function KeyboardProvider({ children }: any) {
     return () => document.removeEventListener('keydown', handleKeyDown)
   }, [handleKeyDown])
 
-  // Holding Ctrl/Cmd reveals shortcut badges (html.modifier-hints).
+  // Holding Ctrl reveals shortcut badges (html.modifier-hints).
+  // Cmd-hold does not: Cmd is the system/browser modifier on web.
   useEffect(() => {
     let timer: number | undefined
     const show = () => {
@@ -215,10 +219,10 @@ export function KeyboardProvider({ children }: any) {
       document.documentElement.classList.remove('modifier-hints')
     }
     const down = (e: KeyboardEvent) => {
-      if (e.key === 'Control' || e.key === 'Meta') show()
+      if (e.key === 'Control') show()
     }
     const up = (e: KeyboardEvent) => {
-      if (e.key === 'Control' || e.key === 'Meta') hide()
+      if (e.key === 'Control') hide()
     }
     window.addEventListener('keydown', down)
     window.addEventListener('keyup', up)
@@ -271,9 +275,9 @@ export function useKeyboardScopes() {
   return context?.activeScopes || new Set<string>()
 }
 
-// Helper to check key combinations. Only registered Cmd chords
-// (Cmd+K quick search) use Cmd; generic Cmd+key is left to the
-// browser (Cmd+C was creating a note as plain c).
+// Helper to check key combinations. Web app shortcuts are
+// Ctrl chords; Cmd+key is always left to the system/browser
+// (Cmd+C was creating a note as plain c).
 function isKey(event: KeyboardEvent, keyCode: number, { ctrl = false, shift = false, alt = false }: { ctrl?: boolean; shift?: boolean; alt?: boolean } = {}) {
   return (
     event.keyCode === keyCode &&
@@ -296,11 +300,12 @@ export const shortcuts = {
   // 1. Global
   global: {
     toggleSearchBar: (e: KeyboardEvent) => isKey(e, constants.keyCodes.open, { ctrl: true }),
-    // Cmd/Ctrl+K quick search (registry search.quick, #457):
-    // either modifier alone, never with Shift/Alt.
+    // Ctrl+K quick search (registry search.quick, #457):
+    // Ctrl only, never Cmd+K, never with Shift/Alt.
     quickSearch: (e: KeyboardEvent) =>
       e.keyCode === constants.keyCodes.quickSearch &&
-      (e.ctrlKey !== e.metaKey) &&
+      e.ctrlKey &&
+      !e.metaKey &&
       !e.shiftKey &&
       !e.altKey,
     toggleHelp: (e: KeyboardEvent) => isHelpToggle(e),

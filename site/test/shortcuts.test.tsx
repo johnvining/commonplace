@@ -53,11 +53,13 @@ describe('useKeyboardShortcuts', () => {
 })
 
 describe('Escape stand-ins (#340)', () => {
-  it('Cmd+. and Ctrl+[ count as Escape; plain [ does not', () => {
-    expect(isEscapeAlias(new KeyboardEvent('keydown', { key: '.', metaKey: true }))).toBe(true)
+  it('Ctrl+. and Ctrl+[ count as Escape; Cmd+. and plain [ do not', () => {
+    expect(isEscapeAlias(new KeyboardEvent('keydown', { key: '.', ctrlKey: true }))).toBe(true)
     expect(isEscapeAlias(new KeyboardEvent('keydown', { key: '[', ctrlKey: true }))).toBe(true)
+    expect(isEscapeAlias(new KeyboardEvent('keydown', { key: '.' }))).toBe(false)
     expect(isEscapeAlias(new KeyboardEvent('keydown', { key: '[' }))).toBe(false)
-    expect(isEscapeAlias(new KeyboardEvent('keydown', { key: '.', metaKey: true, shiftKey: true }))).toBe(false)
+    expect(isEscapeAlias(new KeyboardEvent('keydown', { key: '.', metaKey: true }))).toBe(false)
+    expect(isEscapeAlias(new KeyboardEvent('keydown', { key: '.', ctrlKey: true, shiftKey: true }))).toBe(false)
   })
 
   it('reaches shortcut handlers and a field as an Escape keypress', () => {
@@ -116,6 +118,7 @@ const MATCHERS: Record<string, Matcher> = {
   'quickbar.open': shortcuts.global.search,
   'help.toggle|shift+/': shortcuts.global.help,
   'help.toggle|ctrl+/': shortcuts.global.toggleHelp,
+  'dialog.accept': isAcceptChord,
   'nav.home': shortcuts.global.home,
   'item.create': shortcuts.global.newNote,
   'theme.cycle': shortcuts.global.theme,
@@ -183,7 +186,9 @@ describe('registry conformance (#457)', () => {
   it('every web-registered binding has a matcher for its chord', () => {
     expect(webBindings.length).toBeGreaterThanOrEqual(60)
     for (const b of webBindings) {
-      if (b.concept === 'escape' && (b.chord === 'cmd+.' || b.chord === 'ctrl+[')) {
+      // Edition bindings are handled in Edition.tsx, not KeyboardContext.
+      if (b.scope === 'edition') continue
+      if (b.concept === 'escape' && (b.chord === 'ctrl+.' || b.chord === 'ctrl+[')) {
         expect(isEscapeAlias(chordEvent(b.chord)), b.chord).toBe(true)
         continue
       }
@@ -196,9 +201,9 @@ describe('registry conformance (#457)', () => {
     }
   })
 
-  it('Cmd/Ctrl+K is quick search; plain k and Shift+K are not', () => {
+  it('Ctrl+K is quick search; Cmd+K, plain k and Shift+K are not', () => {
     expect(shortcuts.global.quickSearch(chordEvent('ctrl+k'))).toBe(true)
-    expect(shortcuts.global.quickSearch(chordEvent('cmd+k'))).toBe(true)
+    expect(shortcuts.global.quickSearch(chordEvent('cmd+k'))).toBe(false)
     expect(shortcuts.global.quickSearch(chordEvent('k'))).toBe(false)
     expect(shortcuts.global.quickSearch(chordEvent('ctrl+shift+k'))).toBe(false)
   })
@@ -239,7 +244,7 @@ describe('registry conformance (#457)', () => {
       if (b.display) return b.display
       const special: Record<string, string> = {
         'shift+8': '*', 'shift+3': '#', escape: 'Escape', return: 'Enter',
-        'cmd+k': 'Cmd+K', 'ctrl+k': 'Ctrl+K',
+        'ctrl+k': 'Ctrl+K',
       }
       if (special[b.chord]) return special[b.chord]
       return b.chord
@@ -254,6 +259,8 @@ describe('registry conformance (#457)', () => {
       // Maintenance keys are deliberately unlisted; form submit
       // is labeled on its buttons, not in the overlay.
       if (b.concept.startsWith('maintenance.') || b.concept === 'form.submit') continue
+      // Edition has its own help table in Edition.tsx.
+      if (b.scope === 'edition') continue
       const d = displayOf(b)
       expect(tokens.has(d), `help missing ${d} (${b.scope} ${b.chord} ${b.concept})`).toBe(true)
     }
@@ -261,7 +268,7 @@ describe('registry conformance (#457)', () => {
 })
 
 describe('input shield (#457, SHORTCUT_SYSTEM §4)', () => {
-  it('plain keys type in fields; Ctrl+O and Cmd+K still reach handlers', () => {
+  it('plain keys type in fields; Ctrl+O and Ctrl+K reach handlers, Cmd+K does not', () => {
     const seen: string[] = []
     function Global() {
       useKeyboardShortcuts(constants.keyboardScopes.GLOBAL, (e) => {
@@ -296,6 +303,6 @@ describe('input shield (#457, SHORTCUT_SYSTEM §4)', () => {
     fireEvent.keyDown(input, { key: 'o', keyCode: 79, ctrlKey: true })
     fireEvent.keyDown(input, { key: 'k', keyCode: 75, metaKey: true })
     fireEvent.keyDown(input, { key: 'k', keyCode: 75, ctrlKey: true })
-    expect(seen).toEqual(['ctrl+o', 'quick', 'quick'])
+    expect(seen).toEqual(['ctrl+o', 'quick'])
   })
 })

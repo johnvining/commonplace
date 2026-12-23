@@ -542,7 +542,7 @@
 .edition-settings a { color: var(--accent); }
 
 /* Help overlay: Label (shortcut), grouped, same shape as the
-   other apps. Hidden until ?, Escape or Ctrl/Cmd-A closes. */
+   other apps. Hidden until ?, Escape or Ctrl-A closes. */
 .edition-help-backdrop {
   position: fixed;
   inset: 0;

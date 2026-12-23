@@ -175,7 +175,8 @@ describe('article highlight bar', () => {
     expect(screen.getByText('Pile One')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Done' })).toBeTruthy()
 
-    // Cmd/Ctrl+Z must not delete an existing highlight.
+    // Cmd+Z (native undo, unbound on web) must not delete an
+    // existing highlight; Ctrl+Z is the app chord.
     fireEvent.keyDown(document, { key: 'z', metaKey: true })
     expect(db.deleteArticleHighlight).not.toHaveBeenCalled()
   })

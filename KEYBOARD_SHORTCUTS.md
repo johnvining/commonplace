@@ -5,8 +5,9 @@ edit by hand. Edit the registry, run `scripts/check-shortcuts.py`, then
 regenerate. Rules live in `SHORTCUT_SYSTEM.md`.
 
 Single-key shortcuts are ignored while typing in a field (the input
-shield). Escape, its aliases (Cmd+. / Ctrl+\[), field-defined Return/Tab,
-Ctrl chords, and registered Cmd chords (Cmd+K) still work there.
+shield). Escape, its aliases (Ctrl+. / Ctrl+\[), field-defined Return/Tab,
+and Ctrl chords still work there. Web app shortcuts are Ctrl chords;
+Cmd is left to the system and browser (native apps may use Cmd).
 
 ## Editing (`edit`, priority 1)
 
@@ -29,7 +30,7 @@ Ctrl chords, and registered Cmd chords (Cmd+K) still work there.
 | `Ctrl+E` | Edit item | commonplace, todo |
 | `p` | Edit piles / project assignment — ruled 2026-12-12: plain key edits assignment, ctrl jumps | commonplace, todo |
 | `Ctrl+T` | Edit ideas / zones — ideas / zones; browser-reserved on web, plain-key alt required | commonplace |
-| `Ctrl+L` | Edit links — chord TBD under plain-edit/ctrl-jump ruling; ctrl+l becomes jump-to-tag in todo | commonplace |
+| `Ctrl+Shift+L` | Edit links — ctrl+l is loose-ends capture; add-links is ctrl+shift+l | commonplace |
 | `Ctrl+S` | Star, or suggest a title while editing | commonplace |
 | `Ctrl+P` | Jump to assigned pile / project — jump to assigned pile/project | commonplace |
 | `m` | Show more — app-scoped keeper: show-more (Todo m is mark-missed) | commonplace-web |
@@ -56,7 +57,7 @@ Ctrl chords, and registered Cmd chords (Cmd+K) still work there.
 | `w` | Add work to selected notes | commonplace-web |
 | `@` | Add author to selected notes | commonplace-web |
 | `Ctrl+R` | Run OCR | commonplace-web |
-| `X` | select range — native list range select to the focused note (#551) | commonplace |
+| `X` | select range — native list range select to the focused note (#551) | commonplace-ios, commonplace-mac |
 
 ## Review (Flip) (`review`, priority 5)
 
@@ -128,10 +129,9 @@ Ctrl chords, and registered Cmd chords (Cmd+K) still work there.
 | `Ctrl+Shift+3` | Grid view | commonplace |
 | `Ctrl+Shift+4` | Tile view | commonplace |
 | `Escape` | Escape (close / back out one layer) | commonplace, todo |
-| `Cmd+.` | Escape (close / back out one layer) — alias | commonplace, todo |
+| `Ctrl+.` | Escape (close / back out one layer) — alias | commonplace, todo |
 | `Ctrl+[` | Escape (close / back out one layer) — alias | commonplace, todo |
-| `Cmd+K` | Quick search — ruled 2026-12-12: search wins; todo clean-up moves off this chord | commonplace, todo |
-| `Ctrl+K` | Quick search — web form of cmd+k | commonplace, todo |
+| `Ctrl+K` | Quick search — web: Ctrl only; Cmd+K stays system/browser | commonplace, todo |
 | `Cmd+R` | Reload current view (Mac) — mac platform reload (sidebar Refresh); registered during mac validation (#458) so no live mac binding is unregistered | commonplace-mac |
 | `Cmd+N` | Create a note / task — platform New menu chord beside plain c (#550/#551); browser-reserved on web only | commonplace-ios, commonplace-mac |
 | `⌘0 … ⌘9` | Go to a section (platform menu, Cmd+0 through Cmd+9) — platform menu sections, cmd+0 through cmd+9 (#550/#551) | commonplace-ios, commonplace-mac |

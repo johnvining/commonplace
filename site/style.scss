@@ -3675,7 +3675,7 @@ a.pdf-note-chip:hover, a.pdf-note-chip:focus-visible {
   }
   .result-meta { align-items: center; min-height: var(--tag-height); }
 }
-// Modifier-hold shortcut hints: holding Ctrl/Cmd reveals each control's
+// Modifier-hold shortcut hints: holding Ctrl reveals each control's
 // shortcut as an overlay badge (absolute, so no layout shift).
 html.modifier-hints [aria-keyshortcuts] { position: relative; }
 html.modifier-hints [aria-keyshortcuts]::after {

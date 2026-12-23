@@ -136,8 +136,9 @@ def generate():
         "regenerate. Rules live in `SHORTCUT_SYSTEM.md`.",
         "",
         "Single-key shortcuts are ignored while typing in a field (the input",
-        "shield). Escape, its aliases (Cmd+. / Ctrl+\\[), field-defined Return/Tab,",
-        "Ctrl chords, and registered Cmd chords (Cmd+K) still work there.",
+        "shield). Escape, its aliases (Ctrl+. / Ctrl+\\[), field-defined Return/Tab,",
+        "and Ctrl chords still work there. Web app shortcuts are Ctrl chords;",
+        "Cmd is left to the system and browser (native apps may use Cmd).",
         "",
     ]
     for scope in scopes:
