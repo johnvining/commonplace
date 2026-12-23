@@ -1,7 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
+  addFootnoteDefinition,
   encodeWritingUrl,
+  insertFootnote,
   nickAt,
+  parseFootnotes,
   parseHeadings,
   parseMarkers,
   parseWritingUrl,
@@ -186,6 +189,7 @@ const ICONS: Record<string, string> = {
   back: 'M10 3L5 8l5 5',
   plus: 'M8 3v10M3 8h10',
   refresh: 'M13 8a5 5 0 1 1-1.5-3.6M13 3v3h-3',
+  footnote: 'M5 3v10M3 3h4M8 13h5M10.5 10.5V13',
 }
 function IconButton(props: {
   icon: string
@@ -443,6 +447,10 @@ export default function Writing() {
     () => (activeFile ? parseHeadings(activeFile.text) : []),
     [activeFile?.text, activeFile?.id]
   )
+  const footnotes = useMemo(
+    () => (activeFile ? parseFootnotes(activeFile.text) : { refs: [], definitions: [], missing: [] }),
+    [activeFile?.text, activeFile?.id]
+  )
 
   if (!piece || !draft) return null
 
@@ -650,6 +658,41 @@ export default function Writing() {
       view.focus()
     }
     requestAnimationFrame(attempt)
+  }
+
+  // Footnotes: click a superscript reference to jump to its
+  // definition (creating it first when missing); click a
+  // definition's number to jump back to the first reference.
+  function openFootnote(label: string, kind: 'ref' | 'definition', file: WritingFile) {
+    const parsed = parseFootnotes(file.text)
+    if (kind === 'definition') {
+      const ref = parsed.refs.find((r) => r.label === label)
+      if (ref) jumpTo(ref.offset, file.id)
+      return
+    }
+    const def = parsed.definitions.find((d) => d.label === label && !d.duplicate)
+    if (def) {
+      jumpTo(def.textOffset, file.id)
+    } else if (file.kind !== 'version') {
+      const added = addFootnoteDefinition(file.text, label)
+      setFileText(file.id, added.text)
+      jumpTo(added.textOffset, file.id)
+      setNickStatus(`footnote ${label}: definition added at the end`)
+    }
+  }
+
+  // Insert a footnote at the pane editor's cursor and land in
+  // its new definition, ready to type.
+  function insertFootnoteInPane(pane: 0 | 1, file: WritingFile) {
+    const view = editors[pane].current
+    if (!view || file.kind === 'version') return
+    const result = insertFootnote(view.state.doc.toString(), view.state.selection.main.to)
+    view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: result.text },
+      selection: { anchor: result.textOffset },
+      scrollIntoView: true,
+    })
+    view.focus()
   }
 
   // Browsing panel: works and notes linked to this piece through
@@ -1110,6 +1153,7 @@ export default function Writing() {
     const stack = paneStacks[pane]
     const top = stack[stack.length - 1]
     const below = stack.length > 1 ? stack[stack.length - 2].title : isPile ? 'Linked pile' : file.name
+    const paneFootnotes = parseFootnotes(file.text)
     return (
       <section
         className={'writing-pane' + (activePane === pane ? ' writing-pane-active' : '')}
@@ -1160,6 +1204,9 @@ export default function Writing() {
                     Open {cursorNick[pane]}
                   </button>
                 ) : null}
+                {!isPile && !readOnly ? (
+                  <IconButton icon="footnote" label="Insert footnote (Ctrl+Shift+F)" onClick={() => insertFootnoteInPane(pane, file)} />
+                ) : null}
                 {isPile ? (
                   <IconButton icon="refresh" label="Refresh linked pile" onClick={() => loadPile()} />
                 ) : readOnly ? (
@@ -1191,13 +1238,18 @@ export default function Writing() {
             })
           }}
           onNickClick={(nick) => openNick(nick, pane)}
+          onFootnoteClick={(label, kind) => openFootnote(label, kind, file)}
         />
         )}
         <footer className="writing-pane-foot">
           <span>
             {isPile && !top
               ? `${pileWorks.length} works · ${pileNotes.length} pile notes`
-              : `${wordCount(top ? top.body : file.text).toLocaleString()} words`}
+              : `${wordCount(top ? top.body : file.text).toLocaleString()} words` +
+                (!top && paneFootnotes.refs.length
+                  ? ` · ${paneFootnotes.refs.length} footnote${paneFootnotes.refs.length === 1 ? '' : 's'}` +
+                    (paneFootnotes.missing.length ? ` (${paneFootnotes.missing.length} missing)` : '')
+                  : '')}
           </span>
           <span className="writing-font-controls">
             <button type="button" aria-label="Smaller font" title="Smaller font"
@@ -1306,6 +1358,48 @@ export default function Writing() {
                 <span className="writing-row-meta">:{m.line}</span>
               </button>
             ))
+          )}
+          <div className="writing-side-head writing-side-head-gap">
+            <span>Footnotes</span>
+            <span className="writing-side-note">
+              {footnotes.definitions.length + footnotes.missing.length || ''}
+            </span>
+          </div>
+          {footnotes.definitions.length === 0 && footnotes.missing.length === 0 ? (
+            <p className="writing-empty">None yet. Ctrl+Shift+F inserts one.</p>
+          ) : (
+            <>
+              {[...footnotes.definitions]
+                .sort((a, b) => a.number - b.number)
+                .map((d, i) => (
+                  <button
+                    key={d.label + '-' + i}
+                    type="button"
+                    className="writing-row writing-footnote-row"
+                    onClick={() => jumpTo(d.textOffset, activeFile!.id)}
+                    title="Jump to this footnote definition"
+                  >
+                    <span className="writing-footnote-num">{d.number}</span>
+                    <span className="writing-marker-text">
+                      {d.text || '(empty)'}
+                      {d.orphan ? ' · unreferenced' : ''}
+                      {d.duplicate ? ' · duplicate' : ''}
+                    </span>
+                  </button>
+                ))}
+              {footnotes.missing.map((m) => (
+                <button
+                  key={'missing-' + m.label}
+                  type="button"
+                  className="writing-row writing-footnote-row writing-footnote-missing-row"
+                  onClick={() => openFootnote(m.label, 'ref', activeFile!)}
+                  title="Add the missing definition"
+                >
+                  <span className="writing-footnote-num">{m.number}</span>
+                  <span className="writing-marker-text">missing definition — click to add</span>
+                </button>
+              ))}
+            </>
           )}
           <div className="writing-side-head writing-side-head-gap">
             <span>Files</span>

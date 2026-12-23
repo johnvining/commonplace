@@ -50,8 +50,33 @@ snapshots the current draft first).
 - **Export .md** downloads every file of the piece in one
   markdown file with file separators.
 
-Storage is still `localStorage` in the browser, so it touches
-no server data. Server persistence (pieces/files in the database) is next.
+Storage is the Commonplace server (`writingpieces` collection:
+pieces, status, draft/version/scrap markdown), autosaved;
+`localStorage` is an offline cache and migration source.
+
+- **Footnotes** are first-class standard markdown: `[^label]`
+  references render as superscript numbers (numbered by first
+  reference, then unreferenced definitions — the same numbering
+  the shared markdown renderer uses), definitions render smaller
+  with a number marker, indented continuation lines included.
+  Insert with the pane-head footnote button or Ctrl+Shift+F:
+  the reference lands at the cursor and the cursor lands in the
+  new definition at the end, ready to type. Labels are stable;
+  inserting never renumbers existing labels. Click a reference
+  to jump to its definition (a missing definition is created),
+  click a definition's number to jump back to the first
+  reference, hover a reference to preview its text. The sidebar
+  lists footnotes in number order, flagging missing,
+  unreferenced, and duplicate definitions; the pane footer
+  counts references and missing definitions.
+- **Hourly backup during the workday**: `scripts/backup-writing.sh`
+  dumps only the `writingpieces` collection (validated archive
+  plus JSON-lines copy, checksums, manifest with piece count).
+  On johnnyserv it runs from cron at minute 0, 06:00–18:00
+  America/Chicago, Monday–Friday, into `~/backups/writing/`
+  with 14-day retention, alongside the daily whole-Commonplace
+  backup (30 days). Restore instructions are in the script
+  header.
 
 Run locally: `cd site && npm ci --ignore-scripts && npm run dev`,
 then open `/writing` on the dev server (signed in to the API, or

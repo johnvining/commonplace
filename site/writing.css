@@ -630,3 +630,45 @@
 .writing-font-controls button { border: 1px solid transparent; background: transparent;
   color: var(--muted); border-radius: var(--radius-button); padding: 1px 6px; cursor: pointer; font: inherit; }
 .writing-font-controls button:hover { background: var(--hover); color: var(--ink); }
+
+/* Footnotes: superscript numbered references in the hybrid
+   editor, definitions set smaller with a number marker.
+   Clicking a reference jumps to its definition; clicking a
+   definition number jumps back. Missing definitions warn. */
+.writing-live .md-footnote-ref {
+  font-size: 0.72em;
+  vertical-align: super;
+  line-height: 0;
+  color: var(--accent);
+  cursor: pointer;
+  padding: 0 0.08em;
+  text-indent: 0;
+}
+.writing-live .md-footnote-ref:hover { text-decoration: underline; }
+.writing-live .md-footnote-raw { color: var(--accent); cursor: pointer; }
+.writing-live .md-footnote-missing { color: var(--warning); }
+.writing-live .md-footnote-def {
+  font-size: 0.88em;
+  color: var(--muted);
+  padding-left: 1.7em;
+  text-indent: -1.7em;
+}
+.writing-live .md-footnote-cont { text-indent: 0; }
+.writing-live .md-footnote-def-marker {
+  display: inline-block;
+  width: 1.7em;
+  color: var(--accent);
+  cursor: pointer;
+  text-indent: 0;
+}
+.writing-live .md-footnote-def-marker:hover { text-decoration: underline; }
+.writing-live .md-footnote-orphan { opacity: 0.65; }
+.writing-footnote-row { align-items: baseline; }
+.writing-footnote-num {
+  flex: none;
+  min-width: 1.4em;
+  color: var(--accent);
+  font-size: var(--text-sm);
+}
+.writing-footnote-missing-row .writing-footnote-num,
+.writing-footnote-missing-row .writing-marker-text { color: var(--warning); }

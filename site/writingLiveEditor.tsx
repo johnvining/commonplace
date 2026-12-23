@@ -10,7 +10,7 @@ import {
   keymap,
 } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
-import { normalizeBulletPaste } from './writingPure'
+import { insertFootnote, normalizeBulletPaste, parseFootnotes } from './writingPure'
 
 // Hybrid live-preview editor, Obsidian-style: there is no
 // separate Preview or Edit mode. Markdown renders in place —
@@ -35,12 +35,20 @@ class SpanWidget extends WidgetType {
   constructor(
     private cls: string,
     private text: string,
-    private nick?: string
+    private nick?: string,
+    private footnote?: { label: string; kind: 'ref' | 'definition'; title: string }
   ) {
     super()
   }
   eq(other: SpanWidget) {
-    return other.cls === this.cls && other.text === this.text && other.nick === this.nick
+    return (
+      other.cls === this.cls &&
+      other.text === this.text &&
+      other.nick === this.nick &&
+      other.footnote?.label === this.footnote?.label &&
+      other.footnote?.kind === this.footnote?.kind &&
+      other.footnote?.title === this.footnote?.title
+    )
   }
   toDOM() {
     const el = document.createElement('span')
@@ -49,6 +57,11 @@ class SpanWidget extends WidgetType {
     if (this.nick) {
       el.dataset.nick = this.nick
       el.title = `Open ${this.nick}`
+    }
+    if (this.footnote) {
+      el.dataset.footnote = this.footnote.label
+      el.dataset.footnoteKind = this.footnote.kind
+      el.title = this.footnote.title
     }
     return el
   }
@@ -77,7 +90,7 @@ class ImageWidget extends WidgetType {
 }
 
 const INLINE =
-  /!\[([^\]]*)\]\(([^)\s]+)\)|(`[^`]+`)|\[([^\]]*)\]\(([^)]*)\)|(\*\*[^*]+\*\*|__[^_]+__)|(\*[^*\n]+\*|_[^_\n]+_)|(~~[^~]+~~)|\b(TODO|TK)\b|:?\b([nwipa]\d{6})\b/g
+  /!\[([^\]]*)\]\(([^)\s]+)\)|(`[^`]+`)|\[\^([^\]\s]+)\](?!:)|\[([^\]]*)\]\(([^)]*)\)|(\*\*[^*]+\*\*|__[^_]+__)|(\*[^*\n]+\*|_[^_\n]+_)|(~~[^~]+~~)|\b(TODO|TK)\b|:?\b([nwipa]\d{6})\b/g
 
 function buildDecorations(view: EditorView): DecorationSet {
   const builder = new RangeSetBuilder<Decoration>()
@@ -88,6 +101,16 @@ function buildDecorations(view: EditorView): DecorationSet {
   // and only while this editor has focus.
   const revealed = (from: number, to: number) =>
     focused && sel.from <= to && sel.to >= from
+  // Footnotes for the whole document: display numbers, definition
+  // text for ref tooltips, and definition ranges for styling.
+  const footnotes = parseFootnotes(doc.toString())
+  const footnoteByLabel = new Map(
+    footnotes.definitions.filter((d) => !d.duplicate).map((d) => [d.label, d])
+  )
+  const footnoteNumber = new Map<string, number>()
+  for (const r of footnotes.refs) footnoteNumber.set(r.label, r.number)
+  for (const d of footnotes.definitions)
+    if (!footnoteNumber.has(d.label)) footnoteNumber.set(d.label, d.number)
 
   for (const { from, to } of view.visibleRanges) {
     let inFence = false
@@ -153,10 +176,37 @@ function buildDecorations(view: EditorView): DecorationSet {
       } else if (inFence) {
         builder.add(line.from, line.from, lineDeco('md-codeblock'))
       } else {
+        const footnoteDef = text.match(/^[ \t]{0,3}(\[\^([^\]\s]+)\]:[ \t]?)/)
+        const inFootnoteDef = footnotes.definitions.some(
+          (d) => line.from > d.offset && line.from <= d.endOffset
+        )
         const heading = text.match(/^(#{1,6})(\s+)(.*)$/)
         const quote = text.match(/^(\s*>\s?)(.*)$/)
         const list = text.match(/^(\s*)([-*+]|\d+[.)])(\s+)(\[[ xX]\]\s+)?/)
-        if (heading) {
+        if (footnoteDef) {
+          const label = footnoteDef[2]
+          const def = footnoteByLabel.get(label)
+          builder.add(line.from, line.from, lineDeco('md-footnote-def'))
+          if (lineRevealed) {
+            add(0, footnoteDef[1].length, 'md-marker')
+          } else {
+            builder.add(
+              line.from,
+              line.from + footnoteDef[1].length,
+              Decoration.replace({
+                widget: new SpanWidget(
+                  'md-footnote-def-marker',
+                  String(footnoteNumber.get(label) ?? label),
+                  undefined,
+                  { label, kind: 'definition', title: 'Back to reference' }
+                ),
+              })
+            )
+          }
+          if (def?.orphan) add(footnoteDef[1].length, text.length, 'md-footnote-orphan')
+        } else if (inFootnoteDef) {
+          builder.add(line.from, line.from, lineDeco('md-footnote-def md-footnote-cont'))
+        } else if (heading) {
           builder.add(line.from, line.from, lineDeco(`md-h${heading[1].length}`))
           marker(0, heading[1].length + heading[2].length, lineRevealed)
         } else if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(text)) {
@@ -231,7 +281,7 @@ function buildDecorations(view: EditorView): DecorationSet {
         INLINE.lastIndex = 0
         let m: RegExpExecArray | null
         while ((m = INLINE.exec(text))) {
-          const [whole, imgAlt, imgSrc, code, linkText, , bold, italic, strike, markerWord, nick] = m
+          const [whole, imgAlt, imgSrc, code, footnoteLabel, linkText, , bold, italic, strike, markerWord, nick] = m
           const at = m.index
           const tokenRevealed = revealed(line.from + at, line.from + at + whole.length)
           const codeNick = code?.match(/^`:?([nwipa]\d{6})`$/)
@@ -243,6 +293,41 @@ function buildDecorations(view: EditorView): DecorationSet {
                 line.from + at + whole.length,
                 Decoration.replace({ widget: new ImageWidget(imgSrc, imgAlt || '') })
               )
+          } else if (footnoteLabel !== undefined) {
+            const def = footnoteByLabel.get(footnoteLabel)
+            if (tokenRevealed) {
+              builder.add(
+                line.from + at,
+                line.from + at + whole.length,
+                Decoration.mark({
+                  class: 'md-footnote-raw' + (def ? '' : ' md-footnote-missing'),
+                  attributes: {
+                    'data-footnote': footnoteLabel,
+                    'data-footnote-kind': 'ref',
+                    title: def ? def.text || `Footnote ${footnoteNumber.get(footnoteLabel)}` : 'Missing footnote definition — click to add',
+                  },
+                })
+              )
+            } else {
+              builder.add(
+                line.from + at,
+                line.from + at + whole.length,
+                Decoration.replace({
+                  widget: new SpanWidget(
+                    'md-footnote-ref' + (def ? '' : ' md-footnote-missing'),
+                    String(footnoteNumber.get(footnoteLabel) ?? footnoteLabel),
+                    undefined,
+                    {
+                      label: footnoteLabel,
+                      kind: 'ref',
+                      title: def
+                        ? def.text || `Footnote ${footnoteNumber.get(footnoteLabel)}`
+                        : 'Missing footnote definition — click to add',
+                    }
+                  ),
+                })
+              )
+            }
           } else if (codeNick) addNick(at, at + whole.length, codeNick[1])
           else if (code) {
             marker(at, at + 1, tokenRevealed)
@@ -402,6 +487,21 @@ function insertLink(view: EditorView): boolean {
   return true
 }
 
+// Insert a footnote at the cursor and land in its new
+// definition at the end of the document, ready to type.
+function insertFootnoteAtCursor(view: EditorView): boolean {
+  if (!view.state.facet(EditorView.editable)) return false
+  const sel = view.state.selection.main
+  const result = insertFootnote(view.state.doc.toString(), sel.to)
+  view.dispatch({
+    changes: { from: 0, to: view.state.doc.length, insert: result.text },
+    selection: { anchor: result.textOffset },
+    scrollIntoView: true,
+  })
+  view.focus()
+  return true
+}
+
 export interface LiveEditorProps {
   value: string
   readOnly: boolean
@@ -409,6 +509,7 @@ export interface LiveEditorProps {
   onChange: (text: string) => void
   onCursor: (offset: number) => void
   onNickClick: (nick: string) => void
+  onFootnoteClick: (label: string, kind: 'ref' | 'definition') => void
   registerView: (view: EditorView | null) => void
 }
 
@@ -434,6 +535,7 @@ export default function LiveEditor(props: LiveEditorProps) {
             { key: 'Mod-b', run: (v) => wrapSelection(v, '**') },
             { key: 'Mod-i', run: (v) => wrapSelection(v, '*') },
             { key: 'Mod-k', run: insertLink },
+            { key: 'Ctrl-Shift-f', run: insertFootnoteAtCursor },
             ...defaultKeymap,
             ...historyKeymap,
           ]),
@@ -467,6 +569,16 @@ export default function LiveEditor(props: LiveEditorProps) {
             // page in a background tab. Arrow the cursor into a
             // pill to reveal and edit its raw form.
             click: (event, v) => {
+              const fn = (event.target as HTMLElement).closest?.(
+                '.md-footnote-ref, .md-footnote-raw, .md-footnote-def-marker'
+              ) as HTMLElement | null
+              if (fn?.dataset.footnote && v.state.selection.main.empty) {
+                propsRef.current.onFootnoteClick(
+                  fn.dataset.footnote,
+                  fn.dataset.footnoteKind === 'definition' ? 'definition' : 'ref'
+                )
+                return true
+              }
               const el = (event.target as HTMLElement).closest?.(
                 '.md-nick-pill, .md-nick'
               ) as HTMLElement | null

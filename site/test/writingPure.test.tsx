@@ -81,3 +81,47 @@ describe('normalizeBulletPaste', () => {
     expect(normalizeBulletPaste('- one', 'plain')).toBeNull()
   })
 })
+
+import { parseFootnotes, insertFootnote, addFootnoteDefinition } from '../writingPure'
+describe('writing footnotes', () => {
+  const md = [
+    'A claim.[^b] Another.[^1] Again.[^b] Missing.[^x]',
+    '',
+    '[^1]: First defined.',
+    '[^b]: Bee note,',
+    '    continued here.',
+    '[^orphan]: Never referenced.',
+    '',
+    '```',
+    '[^code] not a footnote',
+    '```',
+    'Inline `[^code]` neither.',
+  ].join('\n')
+  it('numbers by first reference, then orphans; finds missing', () => {
+    const f = parseFootnotes(md)
+    expect(f.refs.map((r) => [r.label, r.number])).toEqual([
+      ['b', 1], ['1', 2], ['b', 1], ['x', 3],
+    ])
+    const byLabel = Object.fromEntries(f.definitions.map((d) => [d.label, d]))
+    expect(byLabel.b.number).toBe(1)
+    expect(byLabel.b.text).toBe('Bee note,\ncontinued here.')
+    expect(byLabel.orphan.orphan).toBe(true)
+    expect(byLabel.orphan.number).toBe(4)
+    expect(f.missing).toEqual([{ label: 'x', number: 3, offset: md.indexOf('[^x]') }])
+    expect(md.slice(byLabel['1'].textOffset, byLabel['1'].textOffset + 5)).toBe('First')
+  })
+  it('inserts a reference and definition without renumbering labels', () => {
+    const r = insertFootnote('Hello world.\n\n[^7]: Seven.\n', 5)
+    expect(r.label).toBe('8')
+    expect(r.text).toContain('Hello[^8] world.')
+    expect(r.text.endsWith('[^8]: ')).toBe(true)
+    expect(r.textOffset).toBe(r.text.length)
+    const empty = insertFootnote('', 0)
+    expect(empty.text).toBe('[^1]\n\n[^1]: ')
+  })
+  it('adds a missing definition at the end', () => {
+    const r = addFootnoteDefinition('Text.[^x]', 'x')
+    expect(r.text).toBe('Text.[^x]\n\n[^x]: ')
+    expect(r.textOffset).toBe(r.text.length)
+  })
+})

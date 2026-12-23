@@ -193,3 +193,165 @@ export function normalizeBulletPaste(pasted: string, currentLine: string): strin
   })
   return out.join('\n')
 }
+
+// Footnotes: standard markdown [^label] references with
+// [^label]: definitions (indented continuation lines included).
+// Display numbers follow first-reference order, then orphan
+// definitions in definition order — the same numbering
+// safeMarkdown renders with, so the hybrid editor, the sidebar
+// list, and rendered output all agree. Labels are stable text;
+// inserting a footnote never renumbers existing labels.
+
+export interface FootnoteRef {
+  label: string
+  offset: number
+  line: number
+  number: number
+}
+
+export interface FootnoteDefinition {
+  label: string
+  text: string
+  offset: number // start of the [^label]: marker
+  textOffset: number // where the definition text starts (edit point)
+  endOffset: number // end of the definition block
+  line: number
+  number: number
+  orphan: boolean // defined, never referenced
+  duplicate: boolean // a later definition of the same label
+}
+
+export interface Footnotes {
+  refs: FootnoteRef[]
+  definitions: FootnoteDefinition[]
+  missing: { label: string; number: number; offset: number }[] // referenced, no definition
+}
+
+const FOOTNOTE_DEF_RE = /^[ \t]{0,3}\[\^([^\]\s]+)\]:[ \t]?/
+const FOOTNOTE_REF_RE = /(?<!\\)\[\^([^\]\s]+)\](?!:)/g
+
+export function parseFootnotes(markdown: string): Footnotes {
+  const lines = markdown.split('\n')
+  const starts: number[] = []
+  let offset = 0
+  for (const raw of lines) {
+    starts.push(offset)
+    offset += raw.length + 1
+  }
+  const refs: FootnoteRef[] = []
+  const definitions: FootnoteDefinition[] = []
+  const seenDefLabels = new Set<string>()
+  let inFence = false
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i]
+    if (/^\s*(```|~~~)/.test(raw)) {
+      inFence = !inFence
+      continue
+    }
+    if (inFence) continue
+    const def = raw.match(FOOTNOTE_DEF_RE)
+    if (def) {
+      const parts = [raw.slice(def[0].length)]
+      let end = i
+      // Continuation: indented lines, and blank lines leading to one.
+      while (end + 1 < lines.length) {
+        const next = lines[end + 1]
+        if (/^(?: {4}|\t)/.test(next)) {
+          parts.push(next.replace(/^(?: {4}|\t)/, ''))
+          end++
+        } else if (
+          !next.trim() &&
+          end + 2 < lines.length &&
+          /^(?: {4}|\t)/.test(lines[end + 2])
+        ) {
+          parts.push('')
+          end++
+        } else break
+      }
+      definitions.push({
+        label: def[1],
+        text: parts.join('\n').trim(),
+        offset: starts[i],
+        textOffset: starts[i] + def[0].length,
+        endOffset: starts[end] + lines[end].length,
+        line: i + 1,
+        number: 0,
+        orphan: false,
+        duplicate: seenDefLabels.has(def[1]),
+      })
+      seenDefLabels.add(def[1])
+      i = end
+      continue
+    }
+    // References, skipping inline code spans (blanked, offsets kept).
+    const scrubbed = raw.replace(/`[^`\n]*`/g, (s) => ' '.repeat(s.length))
+    let m: RegExpExecArray | null
+    const re = new RegExp(FOOTNOTE_REF_RE.source, 'g')
+    while ((m = re.exec(scrubbed))) {
+      refs.push({ label: m[1], offset: starts[i] + m.index, line: i + 1, number: 0 })
+    }
+  }
+  // Numbering: first-reference order, then orphan definitions.
+  const numbers = new Map<string, number>()
+  const numberFor = (label: string) => {
+    let n = numbers.get(label)
+    if (n === undefined) {
+      n = numbers.size + 1
+      numbers.set(label, n)
+    }
+    return n
+  }
+  for (const ref of refs) ref.number = numberFor(ref.label)
+  const referenced = new Set(refs.map((r) => r.label))
+  for (const def of definitions) {
+    def.orphan = !referenced.has(def.label)
+    def.number = numberFor(def.label)
+  }
+  const defined = new Set(definitions.map((d) => d.label))
+  const missing: Footnotes['missing'] = []
+  for (const ref of refs) {
+    if (!defined.has(ref.label) && !missing.some((x) => x.label === ref.label))
+      missing.push({ label: ref.label, number: ref.number, offset: ref.offset })
+  }
+  return { refs, definitions, missing }
+}
+
+// Append a definition for `label` at the end of the document.
+// Returns the new text and the offset where its text starts.
+export function addFootnoteDefinition(
+  markdown: string,
+  label: string
+): { text: string; textOffset: number } {
+  const sep = markdown === '' || markdown.endsWith('\n\n')
+    ? ''
+    : markdown.endsWith('\n')
+      ? '\n'
+      : '\n\n'
+  const marker = `[^${label}]: `
+  const text = markdown + sep + marker
+  return { text, textOffset: text.length }
+}
+
+// Insert a footnote reference at `at` and its (empty) definition
+// at the end. The label is one past the largest numeric label in
+// use, so existing labels never change. textOffset is where the
+// cursor should land: in the new definition, ready to type.
+export function insertFootnote(
+  markdown: string,
+  at: number
+): { text: string; label: string; refOffset: number; textOffset: number } {
+  const { refs, definitions } = parseFootnotes(markdown)
+  const used = new Set([...refs, ...definitions].map((x) => x.label))
+  let n = 1
+  for (const label of used) {
+    const num = Number(label)
+    if (Number.isInteger(num) && num >= n) n = num + 1
+  }
+  while (used.has(String(n))) n++
+  const label = String(n)
+  const clamped = Math.max(0, Math.min(at, markdown.length))
+  const withRef =
+    markdown.slice(0, clamped) + `[^${label}]` + markdown.slice(clamped)
+  const { text, textOffset } = addFootnoteDefinition(withRef, label)
+  return { text, label, refOffset: clamped, textOffset }
+}
