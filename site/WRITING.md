@@ -2,8 +2,8 @@
 
 Branch-only prototype at `/writing`. Web only.
 
-A piece has one main draft, frozen versions, and scrap piles, all
-markdown. Two panes are visible; each pane's selector can show any
+A piece has multiple drafts, frozen versions, and multiple scrap
+pages, all markdown. Two panes are visible; each pane's selector can show any
 file of the piece — draft, version, or scrap pile — the same file
 in both panes or different files. Draft and scrap piles are
 editable; versions are read-only until restored to the draft
@@ -14,8 +14,25 @@ editable; versions are read-only until restored to the draft
 - **To scrap** moves the selection (or current line) from the
   active pane to the first scrap pile.
 - Left sidebar: pieces, the heading outline of the active
-  pane's file, open TODO / TK markers in the main draft, then
-  the piece's files. Click a heading or marker to jump to it.
+  pane's file, open TODO / TK markers in the active draft, the
+  piece's files, then the linked-pile browsing panel. Click a
+  heading or marker to jump to it.
+- **Linked pile** browses works and notes associated with the
+  piece through its Commonplace pile (`Piece: <title>` by
+  default, editable). Expand a work for its notes; click a note
+  to show it on the scrap page, `+` inserts a
+  `- \`n053993\` Title` reference into the active draft.
+- Commonplace nicks inline (`n053993`, `:n053993`, backticked
+  too) link in Preview. A plain click fetches the record and
+  shows it on the scrap page: appended once to the first scrap
+  pile, opened in the other pane. Cmd/Ctrl+click keeps the real
+  link. In the editor, Cmd/Ctrl+click a nick, or put the cursor
+  on it and use the pane-head "Open n053993" button.
+- **Cmd+S** (Ctrl+S too) saves explicitly. This is a deliberate
+  exception to the design-system rule that Cmd stays with the
+  system/browser — in a writing surface Cmd+S saves the piece,
+  never the browser's save-page dialog. Autosave also runs on
+  every change.
 - Each pane has a markdown Preview toggle.
 - **Export .md** downloads every file of the piece in one
   markdown file with file separators.

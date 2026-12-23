@@ -65,3 +65,73 @@ export function wordCount(markdown: string): number {
   const words = markdown.replace(/[#>*_`\-]/g, ' ').match(/\S+/g)
   return words ? words.length : 0
 }
+
+// Commonplace nicks inline in a draft: n/w/i/p/a + six digits,
+// optionally colon-prefixed (`:n053993`). In preview they link to
+// the nick page; a plain click instead shows the record in the
+// scrap pane. Code fences and inline code are left alone, as are
+// nicks already inside a markdown link.
+
+export const NICK_RE = /:?\b([nwipa]\d{6})\b/g
+
+export interface NickRef {
+  nick: string
+  offset: number
+  line: number
+}
+
+export function parseNicks(markdown: string): NickRef[] {
+  const out: NickRef[] = []
+  let offset = 0
+  let inFence = false
+  markdown.split('\n').forEach((raw, i) => {
+    if (/^\s*(```|~~~)/.test(raw)) inFence = !inFence
+    if (!inFence) {
+      const line = raw
+      let m: RegExpExecArray | null
+      const re = new RegExp(NICK_RE.source, 'g')
+      while ((m = re.exec(line))) {
+        out.push({ nick: m[1], offset: offset + m.index, line: i + 1 })
+      }
+    }
+    offset += raw.length + 1
+  })
+  return out
+}
+
+// Nick at a character offset (editor cursor), or null.
+export function nickAt(markdown: string, offset: number): string | null {
+  for (const ref of parseNicks(markdown)) {
+    const start = ref.offset
+    const end = start + (markdown[start] === ':' ? 8 : 7)
+    if (offset >= start && offset <= end) return ref.nick
+  }
+  return null
+}
+
+// Rewrite bare nicks as markdown links to /<nick>. The preview
+// click handler intercepts plain clicks; Cmd/Ctrl+click keeps the
+// real href and opens the nick page in a background tab.
+export function linkifyNicks(markdown: string): string {
+  let inFence = false
+  return markdown
+    .split('\n')
+    .map((raw) => {
+      if (/^\s*(```|~~~)/.test(raw)) {
+        inFence = !inFence
+        return raw
+      }
+      if (inFence) return raw
+      // A backticked nick is still a nick reference here.
+      const unbackticked = raw.replace(/`:?([nwipa]\d{6})`/g, '[$1](/$1)')
+      // Split out inline code and existing links, linkify the rest.
+      return unbackticked
+        .split(/(`[^`]*`|\[[^\]]*\]\([^)]*\))/)
+        .map((part) => {
+          if (!part || part.startsWith('`') || part.startsWith('[')) return part
+          return part.replace(/:?\b([nwipa]\d{6})\b/g, '[$1](/$1)')
+        })
+        .join('')
+    })
+    .join('\n')
+}

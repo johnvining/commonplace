@@ -28,3 +28,21 @@ describe('writing TODO/TK', () => {
     expect(m[0].text).toBe('check this')
   })
 })
+
+import { parseNicks, nickAt, linkifyNicks } from '../writingPure'
+
+describe('writing nicks', () => {
+  it('finds nicks, colon form included, skipping code', () => {
+    const md = '- `n053993` McPhee\n\nSee :w123456 and i000001.\n\n```\nn999999\n```\n'
+    expect(parseNicks(md).map((x) => x.nick)).toEqual(['n053993', 'w123456', 'i000001'])
+    expect(nickAt(md, md.indexOf('w123456') + 2)).toBe('w123456')
+    expect(nickAt(md, 0)).toBeNull()
+  })
+
+  it('linkifies bare nicks only', () => {
+    const md = 'a n053993 b `n053993` [x](/n053993) :p000001'
+    expect(linkifyNicks(md)).toBe(
+      'a [n053993](/n053993) b [n053993](/n053993) [x](/n053993) [p000001](/p000001)'
+    )
+  })
+})

@@ -1,13 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
-import { parseHeadings, parseMarkers, wordCount } from './writingPure'
+import { linkifyNicks, nickAt, parseHeadings, parseMarkers, wordCount } from './writingPure'
+import * as db from './Database'
 import './writing.css'
 
 // Writing prototype (branch only, not deployed to production).
 //
-// Model: a piece has one main draft, any number of frozen versions
-// (snapshots), and any number of scrap piles. Everything is
+// Model: a piece has multiple drafts, any number of frozen
+// versions (snapshots of a draft), and multiple scrap pages.
+// Everything is
 // markdown. Two panes are visible at once; each pane can show any
 // file of the piece — draft, a version, or a scrap pile — the same
 // file in both panes or different files. Draft and scrap piles are
@@ -29,7 +31,10 @@ interface Piece {
   id: string
   title: string
   draftVersion: number
-  files: WritingFile[] // exactly one draft, rest versions/scraps
+  // Commonplace pile linking this piece to its works/notes.
+  // Empty means the default `Piece: <title>`.
+  pileName?: string
+  files: WritingFile[] // drafts, versions, scrap pages
   updatedAt: string
 }
 
@@ -71,7 +76,7 @@ function seed(): Piece[] {
         {
           id: uid(),
           kind: 'scrap',
-          name: 'Scrap pile',
+          name: 'Scrap page',
           text: 'Cut lines and spare parts live here.\n\n---\n\nA paragraph that did not fit, kept for later.\n',
           createdAt: now(),
         },
@@ -103,10 +108,21 @@ export default function Writing() {
   const [activePane, setActivePane] = useState<0 | 1>(0)
   const [preview, setPreview] = useState<[boolean, boolean]>([false, false])
   const [savedAt, setSavedAt] = useState('')
+  const [nickStatus, setNickStatus] = useState('')
+  // Nick under the editor cursor, per pane: offered as an
+  // "Open n053993" button in the pane head.
+  const [cursorNick, setCursorNick] = useState<[string | null, string | null]>([null, null])
+  const [pileWorks, setPileWorks] = useState<any[]>([])
+  const [pileNotes, setPileNotes] = useState<any[]>([])
+  const [pileStatus, setPileStatus] = useState('')
+  const [expandedWork, setExpandedWork] = useState<string | null>(null)
+  const [workNotes, setWorkNotes] = useState<any[]>([])
   const editors = [useRef<HTMLTextAreaElement>(null), useRef<HTMLTextAreaElement>(null)]
+  const previews = [useRef<HTMLDivElement>(null), useRef<HTMLDivElement>(null)]
 
   const piece = pieces.find((p) => p.id === pieceId) || pieces[0]
-  const draft = piece?.files.find((f) => f.kind === 'draft')
+  const drafts = piece?.files.filter((f) => f.kind === 'draft') || []
+  const draft = drafts[0]
   const versions = piece?.files.filter((f) => f.kind === 'version') || []
   const scraps = piece?.files.filter((f) => f.kind === 'scrap') || []
 
@@ -119,8 +135,36 @@ export default function Writing() {
     document.title = 'writing — commonplace'
   }, [])
 
-  const markers = useMemo(() => (draft ? parseMarkers(draft.text) : []), [draft?.text])
+  // Cmd+S / Ctrl+S save. Explicit exception to the design-system
+  // rule that Cmd stays with the system/browser: in a writing
+  // surface Cmd+S must save the piece, never open the browser's
+  // save-page dialog. Autosave already runs on every change;
+  // this forces the write now and confirms it.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault()
+        localStorage.setItem(KEY, JSON.stringify(pieces))
+        setSavedAt(new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))
+        setNickStatus('saved')
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [pieces])
+
+  const pileName = piece?.pileName || (piece ? `Piece: ${piece.title}` : '')
+  useEffect(() => {
+    if (piece) loadPile()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [piece?.id])
+
   const activeFile = piece?.files.find((f) => f.id === paneFiles[activePane]) || draft
+  const markerFile = activeFile?.kind === 'draft' ? activeFile : draft
+  const markers = useMemo(
+    () => (markerFile ? parseMarkers(markerFile.text) : []),
+    [markerFile?.text, markerFile?.id]
+  )
   const headings = useMemo(
     () => (activeFile ? parseHeadings(activeFile.text) : []),
     [activeFile?.text, activeFile?.id]
@@ -147,7 +191,7 @@ export default function Writing() {
       updatedAt: now(),
       files: [
         { id: 'draft', kind: 'draft', name: 'Main draft', text: '# Untitled piece\n\n', createdAt: now() },
-        { id: uid(), kind: 'scrap', name: 'Scrap pile', text: '', createdAt: now() },
+        { id: uid(), kind: 'scrap', name: 'Scrap page', text: '', createdAt: now() },
       ],
     }
     setPieces((all) => [p, ...all])
@@ -155,14 +199,42 @@ export default function Writing() {
     setPaneFiles(['draft', p.files[1].id])
   }
 
-  // New version: freeze the current draft as a version, then keep
+  function newDraft() {
+    const name = window.prompt('Draft name', `Draft ${drafts.length + 1}`)
+    if (!name) return
+    const f: WritingFile = {
+      id: uid(),
+      kind: 'draft',
+      name,
+      text: `# ${piece.title}\n\n`,
+      createdAt: now(),
+    }
+    updatePiece((p) => ({ ...p, files: [...p.files, f] }))
+    setPaneFiles((pf) => {
+      const next: [string, string] = [...pf]
+      next[1 - activePane] = f.id
+      return next
+    })
+  }
+
+  function renameFile(file: WritingFile) {
+    const name = window.prompt('Name', file.name)
+    if (!name) return
+    updatePiece((p) => ({
+      ...p,
+      files: p.files.map((f) => (f.id === file.id ? { ...f, name } : f)),
+    }))
+  }
+
+  // New version: freeze the active draft as a version, then keep
   // editing the same text as the next draft version.
   function newVersion() {
+    const source = activeFile?.kind === 'draft' ? activeFile : draft!
     const v: WritingFile = {
       id: uid(),
       kind: 'version',
-      name: `v${piece.draftVersion} — ${new Date().toLocaleDateString()}`,
-      text: draft!.text,
+      name: `${source.name} v${piece.draftVersion} — ${new Date().toLocaleDateString()}`,
+      text: source.text,
       createdAt: now(),
     }
     updatePiece((p) => ({ ...p, draftVersion: p.draftVersion + 1, files: [...p.files, v] }))
@@ -179,26 +251,27 @@ export default function Writing() {
       id: uid(),
       kind: 'version',
       name: `v${piece.draftVersion} — before restore`,
-      text: draft!.text,
+      text: (activeFile?.kind === 'draft' ? activeFile : draft!).text,
       createdAt: now(),
     }
+    const targetDraft = activeFile?.kind === 'draft' ? activeFile : draft!
     updatePiece((p) => ({
       ...p,
       draftVersion: p.draftVersion + 1,
       files: [
-        ...p.files.map((f) => (f.kind === 'draft' ? { ...f, text: file.text } : f)),
+        ...p.files.map((f) => (f.id === targetDraft.id ? { ...f, text: file.text } : f)),
         snapshot,
       ],
     }))
     setPaneFiles((pf) => {
       const next: [string, string] = [...pf]
-      next[activePane] = 'draft'
+      next[activePane] = targetDraft.id
       return next
     })
   }
 
   function newScrapPile() {
-    const name = window.prompt('Scrap pile name', `Scrap ${scraps.length + 1}`)
+    const name = window.prompt('Scrap page name', `Scrap page ${scraps.length + 1}`)
     if (!name) return
     const f: WritingFile = { id: uid(), kind: 'scrap', name, text: '', createdAt: now() }
     updatePiece((p) => ({ ...p, files: [...p.files, f] }))
@@ -224,8 +297,9 @@ export default function Writing() {
     }
     const chunk = file.text.slice(start, end).trim()
     if (!chunk) return
-    const target = scraps[0]
-    if (!target) return
+    const otherFile = piece.files.find((f) => f.id === paneFiles[1 - activePane])
+    const target = otherFile?.kind === 'scrap' ? otherFile : scraps[0]
+    if (!target || target.id === file.id) return
     updatePiece((p) => ({
       ...p,
       files: p.files.map((f) => {
@@ -265,6 +339,136 @@ export default function Writing() {
     })
   }
 
+  // Browsing panel: works and notes linked to this piece through
+  // its Commonplace pile (`Piece: <title>` by default).
+  async function loadPile() {
+    setPileStatus(`loading ${pileName}…`)
+    try {
+      const piles = (await db.getAllPiles())?.data?.data || []
+      const pile = piles.find(
+        (x: any) => x.name?.toLowerCase() === pileName.toLowerCase()
+      )
+      if (!pile) {
+        setPileWorks([])
+        setPileNotes([])
+        setPileStatus(`No pile named “${pileName}”`)
+        return
+      }
+      const [works, notes] = await Promise.all([
+        db.getRecordsWithFilter(db.types.work, db.types.pile, pile._id),
+        db.getNotesPageForEntity(db.types.pile, pile._id, 1),
+      ])
+      setPileWorks(works?.data?.data || [])
+      setPileNotes(notes?.data?.data || [])
+      setPileStatus('')
+    } catch {
+      setPileStatus('Could not load pile')
+    }
+  }
+
+  async function toggleWork(work: any) {
+    if (expandedWork === work._id) {
+      setExpandedWork(null)
+      return
+    }
+    setExpandedWork(work._id)
+    setWorkNotes([])
+    try {
+      const notes = await db.getNotesPageForEntity(db.types.work, work._id, 1)
+      setWorkNotes(notes?.data?.data || [])
+    } catch {}
+  }
+
+  // Insert `- \`n053993\` Title` at the cursor in the active draft.
+  function insertNickRef(note: any) {
+    const file = activeFile?.kind === 'draft' ? activeFile : draft!
+    const ta = editors[activePane].current
+    const ref = `- \`${note.nick}\` ${note.title || note.work?.name || ''}`.trimEnd() + '\n'
+    const at = ta && paneFiles[activePane] === file.id ? ta.selectionStart : file.text.length
+    setFileText(file.id, file.text.slice(0, at) + ref + file.text.slice(at))
+    setNickStatus(`${note.nick} inserted in ${file.name}`)
+  }
+
+  // A nick inline in a draft links in preview; clicking it (or
+  // Cmd/Ctrl+clicking it in the editor, or the pane-head button
+  // when the cursor is on it) fetches the record and shows it on
+  // the scrap page: appended once to the first scrap pile, which
+  // opens in the other pane in preview, scrolled to it.
+  async function openNick(nick: string, fromPane: 0 | 1) {
+    const otherFile = piece.files.find((f) => f.id === paneFiles[1 - activePane])
+    const target = otherFile?.kind === 'scrap' ? otherFile : scraps[0]
+    if (!target) return
+    const showScrap = () => {
+      setPaneFiles((pf) => {
+        const next: [string, string] = [...pf]
+        next[1 - fromPane] = target.id
+        return next
+      })
+      setPreview((pv) => {
+        const next: [boolean, boolean] = [...pv]
+        next[1 - fromPane] = true
+        return next
+      })
+      requestAnimationFrame(() => {
+        const el = previews[1 - fromPane].current
+        if (el) el.scrollTop = el.scrollHeight
+      })
+    }
+    if (target.text.includes(`<!-- nick:${nick} -->`)) {
+      setNickStatus(`${nick} already on the scrap page`)
+      showScrap()
+      return
+    }
+    setNickStatus(`loading ${nick}…`)
+    try {
+      let title = nick
+      let meta = ''
+      let body = ''
+      if (nick[0] === 'n') {
+        const note = (await db.getNoteByNick(nick))?.data?.data?.[0]
+        if (!note) throw new Error('not found')
+        title = note.title || note.work?.name || nick
+        const authors = (note.authors || note.work?.authors || [])
+          .map((a: any) => a?.name || a)
+          .filter(Boolean)
+          .join(', ')
+        meta = [note.work?.name, authors].filter(Boolean).join(' — ')
+        body = note.text || ''
+      } else {
+        const nickData = (await db.getNick(nick))?.data?.data
+        const type = { w: 'work', i: 'idea', p: 'pile', a: 'auth' }[nick[0] as 'w']
+        const id = nickData?.[type]
+        if (!id || nickData?.retired) throw new Error('not found')
+        const raw = (await db.getInfo(type, id))?.data?.data
+        const record = Array.isArray(raw) ? raw[0] : raw
+        if (!record) throw new Error('not found')
+        title = record.name || record.title || nick
+        body = record.text || record.description || ''
+      }
+      const block = [
+        `<!-- nick:${nick} -->`,
+        `## ${title} (${nick})`,
+        meta ? `*${meta}*` : '',
+        body.trim(),
+        `[Open in Commonplace](/${nick})`,
+      ]
+        .filter(Boolean)
+        .join('\n\n')
+      updatePiece((p) => ({
+        ...p,
+        files: p.files.map((f) =>
+          f.id === target.id
+            ? { ...f, text: (f.text.trim() ? f.text.trim() + '\n\n---\n\n' : '') + block + '\n' }
+            : f
+        ),
+      }))
+      setNickStatus(`${nick} on the scrap page`)
+      showScrap()
+    } catch {
+      setNickStatus(`${nick} not found`)
+    }
+  }
+
   function exportPiece() {
     const body = piece.files
       .map((f) => `<!-- file: ${f.name} (${f.kind}) -->\n\n${f.text}`)
@@ -280,8 +484,12 @@ export default function Writing() {
   function fileOptions() {
     return (
       <>
-        <optgroup label="Draft">
-          <option value="draft">Main draft (v{piece.draftVersion})</option>
+        <optgroup label="Drafts">
+          {drafts.map((f) => (
+            <option key={f.id} value={f.id}>
+              {f.name}
+            </option>
+          ))}
         </optgroup>
         {versions.length ? (
           <optgroup label="Versions">
@@ -293,7 +501,7 @@ export default function Writing() {
           </optgroup>
         ) : null}
         {scraps.length ? (
-          <optgroup label="Scrap piles">
+          <optgroup label="Scrap pages">
             {scraps.map((f) => (
               <option key={f.id} value={f.id}>
                 {f.name}
@@ -333,11 +541,25 @@ export default function Writing() {
             {wordCount(file.text)} words
           </span>
           <span className="writing-pane-actions">
+            {cursorNick[pane] && !preview[pane] ? (
+              <button
+                type="button"
+                className="writing-nick-open"
+                onClick={() => openNick(cursorNick[pane]!, pane)}
+                title="Show this note on the scrap page"
+              >
+                Open {cursorNick[pane]}
+              </button>
+            ) : null}
             {readOnly ? (
               <button type="button" onClick={() => restoreVersion(file)}>
                 Restore to draft
               </button>
-            ) : null}
+            ) : (
+              <button type="button" onClick={() => renameFile(file)}>
+                Rename
+              </button>
+            )}
             <button
               type="button"
               onClick={() =>
@@ -354,9 +576,20 @@ export default function Writing() {
         </header>
         {preview[pane] ? (
           <div
+            ref={previews[pane]}
             className="writing-preview"
+            onClick={(e) => {
+              const a = (e.target as HTMLElement).closest('a')
+              const m = a?.getAttribute('href')?.match(/^\/([nwipa]\d{6})$/)
+              // Plain click shows it on the scrap page; modified
+              // click keeps the real link (background tab).
+              if (m && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                e.preventDefault()
+                openNick(m[1], pane)
+              }
+            }}
             dangerouslySetInnerHTML={{
-              __html: DOMPurify.sanitize(marked.parse(file.text) as string),
+              __html: DOMPurify.sanitize(marked.parse(linkifyNicks(file.text)) as string),
             }}
           />
         ) : (
@@ -368,6 +601,21 @@ export default function Writing() {
             spellCheck
             aria-label={file.name}
             onChange={(e) => setFileText(file.id, e.target.value)}
+            onSelect={(e) => {
+              const nick = nickAt(file.text, e.currentTarget.selectionStart)
+              setCursorNick((cn) => {
+                if (cn[pane] === nick) return cn
+                const next: [string | null, string | null] = [...cn]
+                next[pane] = nick
+                return next
+              })
+            }}
+            onClick={(e) => {
+              if (e.metaKey || e.ctrlKey) {
+                const nick = nickAt(file.text, e.currentTarget.selectionStart)
+                if (nick) openNick(nick, pane)
+              }
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Tab') {
                 e.preventDefault()
@@ -393,13 +641,16 @@ export default function Writing() {
           aria-label="Piece title"
           onChange={(e) => updatePiece((p) => ({ ...p, title: e.target.value }))}
         />
-        <span className="writing-saved">saved {savedAt} · this browser</span>
+        <span className="writing-saved">saved {savedAt} · this browser{nickStatus ? ` · ${nickStatus}` : ''}</span>
         <span className="writing-top-actions">
-          <button type="button" onClick={sendToScrap} title="Move selection (or line) to the first scrap pile">
+          <button type="button" onClick={sendToScrap} title="Move selection (or line) to a scrap page">
             To scrap
           </button>
+          <button type="button" onClick={newDraft}>
+            New draft
+          </button>
           <button type="button" onClick={newScrapPile}>
-            New scrap pile
+            New scrap page
           </button>
           <button type="button" onClick={newVersion} title="Freeze the draft as a version and keep editing">
             New version
@@ -457,14 +708,14 @@ export default function Writing() {
             <span className="writing-side-note">{markers.length}</span>
           </div>
           {markers.length === 0 ? (
-            <p className="writing-empty">Nothing open in the main draft.</p>
+            <p className="writing-empty">Nothing open in {markerFile?.name}.</p>
           ) : (
             markers.map((m, i) => (
               <button
                 key={i}
                 type="button"
                 className="writing-row writing-marker-row"
-                onClick={() => jumpTo(m.offset, 'draft')}
+                onClick={() => jumpTo(m.offset, markerFile!.id)}
               >
                 <span className={'writing-marker-kind writing-marker-' + m.kind.toLowerCase()}>
                   {m.kind}
@@ -494,6 +745,96 @@ export default function Writing() {
               <span className="writing-row-meta">{f.kind}</span>
             </button>
           ))}
+
+          <div className="writing-side-head writing-side-head-gap">
+            <span>Linked pile</span>
+            <button type="button" onClick={loadPile}>
+              Refresh
+            </button>
+          </div>
+          <input
+            className="writing-pile-name"
+            aria-label="Linked pile name"
+            value={pileName}
+            onChange={(e) => updatePiece((p) => ({ ...p, pileName: e.target.value }))}
+            onBlur={loadPile}
+          />
+          {pileStatus ? <p className="writing-empty">{pileStatus}</p> : null}
+          {pileWorks.map((w: any) => (
+            <React.Fragment key={w._id}>
+              <button
+                type="button"
+                className="writing-row writing-browse-row"
+                onClick={() => toggleWork(w)}
+                title="Show this work's notes"
+              >
+                <span className="writing-browse-title">{w.name}</span>
+                <span className="writing-row-meta">
+                  {w.note_count ?? w.notes?.length ?? ''}
+                </span>
+              </button>
+              {expandedWork === w._id
+                ? workNotes.map((n: any) => (
+                    <div key={n._id} className="writing-browse-note">
+                      <button
+                        type="button"
+                        className="writing-row writing-browse-row"
+                        onClick={() => n.nick && openNick(n.nick, activePane)}
+                        title="Show on the scrap page"
+                      >
+                        <span className="writing-browse-nick">{n.nick}</span>
+                        <span className="writing-browse-title">
+                          {n.title || w.name}
+                        </span>
+                      </button>
+                      {n.nick ? (
+                        <button
+                          type="button"
+                          className="writing-browse-insert"
+                          onClick={() => insertNickRef(n)}
+                          title="Insert reference in the draft"
+                        >
+                          +
+                        </button>
+                      ) : null}
+                    </div>
+                  ))
+                : null}
+            </React.Fragment>
+          ))}
+          {pileNotes.length ? (
+            <>
+              <div className="writing-side-head writing-side-head-gap">
+                <span>Pile notes</span>
+                <span className="writing-side-note">{pileNotes.length}</span>
+              </div>
+              {pileNotes.map((n: any) => (
+                <div key={n._id} className="writing-browse-note">
+                  <button
+                    type="button"
+                    className="writing-row writing-browse-row"
+                    onClick={() => n.nick && openNick(n.nick, activePane)}
+                    title="Show on the scrap page"
+                  >
+                    <span className="writing-browse-nick">{n.nick}</span>
+                    <span className="writing-browse-title">
+                      {n.title || n.work?.name || 'Note'}
+                    </span>
+                  </button>
+                  {n.nick ? (
+                    <button
+                      type="button"
+                      className="writing-browse-insert"
+                      onClick={() => insertNickRef(n)}
+                      title="Insert reference in the draft"
+                    >
+                      +
+                    </button>
+                  ) : null}
+                </div>
+              ))}
+            </>
+          ) : null}
         </aside>
 
         <main className="writing-panes">

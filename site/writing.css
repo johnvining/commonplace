@@ -220,7 +220,7 @@
   background: var(--surface);
   color: var(--ink);
   font-family: var(--font-reading);
-  font-size: var(--text-reading-body);
+  font-size: var(--text-title); /* 15px: smaller than reading body */
   line-height: var(--leading-reading);
   padding: var(--space-xxl) var(--space-xxl) 40vh;
 }
@@ -237,7 +237,7 @@
   overflow-y: auto;
   background: var(--surface);
   font-family: var(--font-reading);
-  font-size: var(--text-reading-body);
+  font-size: var(--text-title); /* 15px: smaller than reading body */
   line-height: var(--leading-reading);
   padding: var(--space-xxl);
 }
@@ -259,4 +259,59 @@
   .writing-panes { flex-direction: column; }
   .writing-pane { min-height: 60vh; }
   .writing-saved { display: none; }
+}
+
+/* Inline Commonplace nicks link in preview; plain click shows
+   the record on the scrap page. */
+.writing-preview a[href^='/n'],
+.writing-preview a[href^='/w'],
+.writing-preview a[href^='/i'],
+.writing-preview a[href^='/p'],
+.writing-preview a[href^='/a'] {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.writing .writing-nick-open {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.writing-pile-name {
+  box-sizing: border-box;
+  width: calc(100% - 2 * var(--main-pad));
+  margin: 0 var(--main-pad) var(--space-sm);
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--ink);
+  background: transparent;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-input);
+  height: var(--button-height);
+  padding: 0 var(--space-md);
+}
+.writing-browse-row { align-items: baseline; }
+.writing-browse-title {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.writing-browse-nick {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--accent);
+}
+.writing-browse-note {
+  display: flex;
+  align-items: baseline;
+  padding-left: var(--space-lg);
+}
+.writing-browse-note .writing-row { flex: 1; min-width: 0; }
+.writing .writing-browse-insert {
+  flex: none;
+  height: 22px;
+  padding: 0 var(--space-md);
+  margin-right: var(--main-pad);
+  border: none;
+  color: var(--muted);
 }
