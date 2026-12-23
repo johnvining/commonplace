@@ -140,6 +140,19 @@ describe('disliked phrases', () => {
       'quietly',
       'seems',
       'on the one hand',
+      'hone',
+      'pivot',
+      'proactive',
+      'icon',
+      'iconic',
+      'issues',
+      'awesome',
+      'aura',
+      'arguably',
+      'reach out',
+      'went viral',
+      'take it to the next level',
+      'the fact that',
     ])
   })
   it('matches case-insensitively on word boundaries', () => {
@@ -151,6 +164,12 @@ describe('disliked phrases', () => {
       'on the one hand',
       'quite',
     ])
+    const mixed = 'THE FACT THAT he would Reach Out is Quite clear.'
+    expect(
+      findDislikedPhrases(mixed, DEFAULT_DISLIKED_PHRASES).map((h) =>
+        mixed.slice(h.from, h.to)
+      )
+    ).toEqual(['THE FACT THAT', 'Reach Out', 'Quite'])
     // Not inside other words.
     expect(findDislikedPhrases('seemingly acquitted', ['seems', 'quite'])).toEqual([])
   })
@@ -164,5 +183,29 @@ describe('disliked phrases', () => {
       normalizeDislikedPhrases([' Quite ', 'quite', '', 'on   the one hand', 3])
     ).toEqual(['Quite', 'on the one hand'])
     expect(normalizeDislikedPhrases('nope')).toEqual([])
+  })
+})
+
+import { findRepeatedWords } from '../writingPure'
+
+describe('repeated unusual words', () => {
+  it('highlights every occurrence of a repeated distinctive word', () => {
+    const text = 'Legions marched. The legions returned, and other legions waited.'
+    const hits = findRepeatedWords(text)
+    expect(hits.map((h) => text.slice(h.from, h.to))).toEqual([
+      'Legions',
+      'legions',
+      'legions',
+    ])
+    expect(hits[0].count).toBe(3)
+  })
+  it('ignores common words, short words, and names', () => {
+    const text =
+      'McPhee wrote that it would change things, and McPhee ' +
+      'was right about the things it changed.'
+    expect(findRepeatedWords(text)).toEqual([])
+  })
+  it('single use is fine', () => {
+    expect(findRepeatedWords('The legions marched home.')).toEqual([])
   })
 })

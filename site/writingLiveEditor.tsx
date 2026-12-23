@@ -17,6 +17,7 @@ import {
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import {
   findDislikedPhrases,
+  findRepeatedWords,
   insertFootnote,
   normalizeBulletPaste,
   parseFootnotes,
@@ -123,6 +124,7 @@ function buildDecorations(
   // Footnotes for the whole document: display numbers, definition
   // text for ref tooltips, and definition ranges for styling.
   const footnotes = parseFootnotes(doc.toString())
+  const repeatedWords = findRepeatedWords(doc.toString())
   const footnoteByLabel = new Map(
     footnotes.definitions.filter((d) => !d.duplicate).map((d) => [d.label, d])
   )
@@ -395,7 +397,8 @@ function buildDecorations(
         }
         // Disliked phrases: a subtle wash + dotted underline,
         // wherever they appear in prose (not code/URLs/nicks).
-        for (const hit of findDislikedPhrases(text, dislikedPhrases)) {
+        const disliked = findDislikedPhrases(text, dislikedPhrases)
+        for (const hit of disliked) {
           if (consumed.some(([a, b]) => hit.from < b && hit.to > a)) continue
           builder.add(
             line.from + hit.from,
@@ -403,6 +406,23 @@ function buildDecorations(
             Decoration.mark({
               class: 'md-disliked',
               attributes: { title: `Disliked phrase: ${hit.phrase}` },
+            })
+          )
+        }
+        // Repeated unusual words: dotted underline only, at
+        // every occurrence. Disliked phrases win overlaps.
+        for (const hit of repeatedWords) {
+          if (hit.from < line.from || hit.to > line.to) continue
+          const from = hit.from - line.from
+          const to = hit.to - line.from
+          if (consumed.some(([a, b]) => from < b && to > a)) continue
+          if (disliked.some((d) => from < d.to && to > d.from)) continue
+          builder.add(
+            hit.from,
+            hit.to,
+            Decoration.mark({
+              class: 'md-repeat',
+              attributes: { title: `Repeated word: ${hit.word} ×${hit.count}` },
             })
           )
         }

@@ -99,7 +99,7 @@ export const reqImportPieces = async (req: Request) => {
 // Disliked phrases: subtly highlighted in the editor. Seeded
 // on first read; after that the stored list is truth, even
 // when the writer empties it.
-export const DEFAULT_DISLIKED_PHRASES = ['quite', 'quiet', 'quietly', 'seems', 'on the one hand']
+export const DEFAULT_DISLIKED_PHRASES = ['quite', 'quiet', 'quietly', 'seems', 'on the one hand', 'hone', 'pivot', 'proactive', 'icon', 'iconic', 'issues', 'awesome', 'aura', 'arguably', 'reach out', 'went viral', 'take it to the next level', 'the fact that']
 
 export function parseDislikedPhrases(input: any): string[] {
   if (!Array.isArray(input)) return []

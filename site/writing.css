@@ -432,6 +432,11 @@
 .writing-live .md-tk { color: var(--category); font-weight: var(--weight-semibold); background: var(--hover); }
 /* Disliked phrases: subtle enough to write past, visible on
    a reread. Faint wash, dotted underline, no color change. */
+/* Repeated unusual words: dotted underline, no wash. */
+.writing-live .md-repeat {
+  text-decoration: underline dotted color-mix(in srgb, var(--accent) 55%, transparent);
+  text-underline-offset: 3px;
+}
 .writing-live .md-disliked {
   background: color-mix(in srgb, var(--warning) 13%, transparent);
   text-decoration: underline dotted color-mix(in srgb, var(--warning) 65%, transparent);

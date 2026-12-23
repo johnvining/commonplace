@@ -359,7 +359,7 @@ export function insertFootnote(
 // Disliked phrases: subtly highlighted in the editor so they
 // can be caught while writing. The list is configurable and
 // persisted on the server; these are the seed defaults.
-export const DEFAULT_DISLIKED_PHRASES = ['quite', 'quiet', 'quietly', 'seems', 'on the one hand']
+export const DEFAULT_DISLIKED_PHRASES = ['quite', 'quiet', 'quietly', 'seems', 'on the one hand', 'hone', 'pivot', 'proactive', 'icon', 'iconic', 'issues', 'awesome', 'aura', 'arguably', 'reach out', 'went viral', 'take it to the next level', 'the fact that']
 
 export interface DislikedMatch {
   from: number
@@ -412,4 +412,54 @@ export function findDislikedPhrases(
     }
   }
   return matches.sort((a, b) => a.from - b.from)
+}
+
+// Repeated unusual words: a distinctive word used more than
+// once in a document ("legions" twice) is subtly highlighted
+// at every occurrence, so the echo is visible on a reread.
+// Common words and short words never count; capitalized words
+// (names, sentence starts) are left alone.
+const COMMON_WORDS = new Set(
+  (
+    'about above across after again against along already also although always ' +
+    'among another because become before being below between beyond both cannot ' +
+    'could does doing done down during each either enough even every first from ' +
+    'further getting given goes going gone good great having here however into ' +
+    'itself just kept kind know known later least leave less like likely little ' +
+    'long made make many matter might more most much must never next often once ' +
+    'only other others ought over part perhaps rather really right same second ' +
+    'seems should since small some something still such sure take taken than that ' +
+    'their them then there these they thing things think third this those though ' +
+    'three through thus together too toward towards under until upon used using ' +
+    'very want wanted wants way ways well were what when where which while whole ' +
+    'whose will with within without word words work world would year years young ' +
+    'your yours'
+  ).split(' ')
+)
+
+export interface RepeatedWord {
+  from: number
+  to: number
+  word: string
+  count: number
+}
+
+export function findRepeatedWords(text: string): RepeatedWord[] {
+  const counts = new Map<string, number>()
+  const seenLowercase = new Set<string>()
+  const occurrences: { from: number; to: number; word: string }[] = []
+  const re = /[A-Za-z][A-Za-z'’-]*[A-Za-z]|[A-Za-z]/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(text))) {
+    const raw = m[0].replace(/['’]s$/i, '')
+    const word = raw.toLowerCase()
+    if (word.length < 5 || COMMON_WORDS.has(word)) continue
+    if (raw === word) seenLowercase.add(word)
+    counts.set(word, (counts.get(word) || 0) + 1)
+    occurrences.push({ from: m.index, to: m.index + raw.length, word })
+  }
+  // All-capitalized words are names; they repeat legitimately.
+  return occurrences
+    .filter((o) => (counts.get(o.word) || 0) > 1 && seenLowercase.has(o.word))
+    .map((o) => ({ ...o, count: counts.get(o.word)! }))
 }

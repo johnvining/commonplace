@@ -92,6 +92,13 @@ stubbed). Build: `npm run build`.
   nick pills). The list is configured in the sidebar —
   add/remove there, counts shown for the active file — and
   persisted on the server (`writingconfigs`, `GET/PUT
-  /api/writing/config`), seeded with "quite", "quiet", "quietly",
-  "seems", and "on the one hand". Matching is case-insensitive on word
+  /api/writing/config`), seeded with quite, quiet, quietly,
+  seems, on the one hand, hone, pivot, proactive, icon,
+  iconic, issues, awesome, aura, arguably, reach out,
+  went viral, take it to the next level, and the fact that. Matching is case-insensitive on word
   boundaries.
+- **Repeated unusual words** (distinctive words used more
+  than once in a document, e.g. "legions" twice) get a dotted
+  underline at every occurrence, hover shows the count.
+  Common/short words and all-capitalized names never count.
+  Phrase and repeated-word matching is case-insensitive.
