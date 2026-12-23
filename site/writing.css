@@ -3,6 +3,14 @@
    square selected row with accent bar, no animation. */
 
 .writing {
+  /* Same content column as the other Commonplace surfaces
+     (.main / .edition-page): --content-width, centered. The
+     reader wrapper removes .main's own cap, so re-apply it
+     here; inner --main-pad insets then line up exactly. */
+  box-sizing: border-box;
+  width: 100%;
+  max-width: var(--content-width);
+  margin: 0 auto;
   display: flex;
   flex-direction: column;
   height: 100vh;
