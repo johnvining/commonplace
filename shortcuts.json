@@ -51,15 +51,6 @@
     "commonplace",
     "todo"
    ],
-   "chord": "cmd+a",
-   "concept": "dialog.accept",
-   "scope": "global"
-  },
-  {
-   "apps": [
-    "commonplace",
-    "todo"
-   ],
    "chord": "h",
    "concept": "nav.home",
    "scope": "global"
@@ -309,7 +300,7 @@
    ],
    "chord": "ctrl+a",
    "concept": "edit.save",
-   "note": "ctrl/cmd+a accepts the dialog, including from text fields",
+   "note": "ctrl+a accepts the dialog, including from text fields; cmd+a stays native select-all",
    "scope": "edit"
   },
   {

@@ -40,12 +40,13 @@ function redispatchEscapeAlias(e: KeyboardEvent) {
   target.dispatchEvent(escape)
 }
 
-// Ctrl+A / Cmd+A accepts a dialog (2026-12-20 ruling): inside a
-// dialog it overrides select-all, including focus in a text field.
+// Ctrl+A accepts a dialog: inside a dialog it overrides
+// select-all, including focus in a text field. Cmd+A is never
+// intercepted; it stays native select-all.
 // Destructive confirms are native confirm() and never wired here.
 export function isAcceptChord(e: KeyboardEvent) {
   if (e.shiftKey || e.altKey) return false
-  if (e.ctrlKey === e.metaKey) return false
+  if (!e.ctrlKey || e.metaKey) return false
   return e.keyCode === constants.keyCodes.accept || e.key === 'a' || e.key === 'A'
 }
 

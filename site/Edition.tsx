@@ -1042,12 +1042,13 @@ export default function Edition({
         target.tagName === 'TEXTAREA' ||
         target.tagName === 'SELECT' ||
         target.isContentEditable
-      // Ctrl/Cmd-A accepts an open dialog (here: closes help),
-      // even with focus in a field inside it. No other modifier
+      // Ctrl-A accepts an open dialog (here: closes help),
+      // even with focus in a field inside it. Cmd-A is not
+      // intercepted; it stays native select-all. No other modifier
       // chords are bound — browser-reserved chords stay the
       // browser's (Cmd/Ctrl+L/T/W/N/R, Ctrl+P, Cmd+D, Cmd+1..9,
       // Cmd/Ctrl+S); section jump is the plain digit.
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+      if (e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'a') {
         if (help) {
           e.preventDefault()
           setHelp(false)

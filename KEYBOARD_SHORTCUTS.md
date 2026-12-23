@@ -12,7 +12,7 @@ Ctrl chords, and registered Cmd chords (Cmd+K) still work there.
 
 | Shortcut | Action | Surfaces |
 |----------|--------|----------|
-| `Ctrl+A` | Save changes — ctrl/cmd+a accepts the dialog, including from text fields | commonplace |
+| `Ctrl+A` | Save changes — ctrl+a accepts the dialog, including from text fields; cmd+a stays native select-all | commonplace |
 | `Ctrl+return` | Submit a multi-line / import form | commonplace, todo |
 | `Ctrl+F` | Format text — web extra in edit scope; browser find still works in fields (shield) | commonplace-web |
 | `Ctrl+R` | Run OCR | commonplace-web |
@@ -120,7 +120,6 @@ Ctrl chords, and registered Cmd chords (Cmd+K) still work there.
 | `?` | Toggle this help | commonplace, todo |
 | `Ctrl+/` | Toggle this help | commonplace, todo |
 | `Ctrl+A` | dialog accept | commonplace, todo |
-| `Cmd+A` | dialog accept | commonplace, todo |
 | `h` | Go home | commonplace, todo |
 | `c` | Create a note / task | commonplace, todo |
 | `d` | Cycle day / night / follow system (web surfaces) — ruled 2026-12-13: todo has no theme shortcut (button only); d is deadline in todo | commonplace-web |

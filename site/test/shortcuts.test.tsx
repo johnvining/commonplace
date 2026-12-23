@@ -1,7 +1,7 @@
 import React from 'react'
 import { describe, it, expect, afterEach } from 'vitest'
 import { render, screen, cleanup, fireEvent } from '@testing-library/react'
-import { KeyboardProvider, useKeyboardShortcuts, useKeyboardScopes, shortcuts, isEscapeAlias } from '../KeyboardContext'
+import { KeyboardProvider, useKeyboardShortcuts, useKeyboardScopes, shortcuts, isEscapeAlias, isAcceptChord } from '../KeyboardContext'
 import * as constants from '../constants'
 
 function key(keyCode: number, mods: Partial<KeyboardEvent> = {}) {
@@ -15,6 +15,12 @@ describe('shortcuts', () => {
 
   it('Cmd+C is left to the browser for copying', () => {
     expect(shortcuts.global.newNote(key(constants.keyCodes.create, { metaKey: true }))).toBe(false)
+  })
+
+  it('Ctrl+A accepts a dialog; Cmd+A stays native select-all', () => {
+    expect(isAcceptChord(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true }))).toBe(true)
+    expect(isAcceptChord(new KeyboardEvent('keydown', { key: 'a', metaKey: true }))).toBe(false)
+    expect(isAcceptChord(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, metaKey: true }))).toBe(false)
   })
 
   it('Cmd+J does not move through the list', () => {

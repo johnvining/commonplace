@@ -254,7 +254,7 @@ function Author(props: any) {
               }}
             />
             <TopLevelStandardButtonContainer>
-              <TopLevelStandardButton name="Done" shortcut="Ctrl+A or Cmd+A" position="left" onClick={handleAcceptUpdates} />
+              <TopLevelStandardButton name="Done" shortcut="Ctrl+A" position="left" onClick={handleAcceptUpdates} />
               <TopLevelStandardButton name="Cancel" shortcut="Esc" position="right" onClick={editor.cancel} />
             </TopLevelStandardButtonContainer>
           </TopLevelFormContainer>
