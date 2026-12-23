@@ -1,7 +1,5 @@
 import PileName from './PileName'
 import PdfNoteChip, { PdfNoteAnchor } from './PdfNoteChip'
-import circle from 'url:./icons/circle.svg'
-import check_circle from 'url:./icons/check_circle.svg'
 
 // Pieces shared by the compact note views (slim, grid, tile), which all
 // take the same props from NoteList (#155):
@@ -24,16 +22,28 @@ export interface CompactNoteProps {
 }
 
 // The circle that selects a note for multi-select; Shift extends the
-// selection from the last one touched.
+// selection from the last one touched. Standard selection circle
+// (Not Busy): 18px circle/check_circle in a 28px hit area, opacity
+// .55 unchecked, 1 on hover/selected, checked accent-filled.
 export function SelectToggle(props: CompactNoteProps) {
   return (
     <button
       onClick={(e) => (e.shiftKey ? props.markShiftChecked(props.index) : props.markChecked(props.index))}
-      className="button grid-button"
+      className={'button grid-button' + (props.selected ? ' is-selected' : '')}
       title="Select (x)"
       tabIndex={-1}
+      aria-pressed={!!props.selected}
     >
-      <img src={props.selected ? check_circle : circle} />
+      {props.selected ? (
+        <svg className="select-circle" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+          <circle cx="9" cy="9" r="8" fill="currentColor" />
+          <path d="m5.5 9.5 2.5 2.5 4.5-5" fill="none" stroke="var(--background)" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      ) : (
+        <svg className="select-circle" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+          <circle cx="9" cy="9" r="7.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+        </svg>
+      )}
     </button>
   )
 }

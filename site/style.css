@@ -2875,6 +2875,18 @@ body {
   outline-offset: 1px;
 }
 
+/* Native checkbox/radio: same 18px size and accent fill as the
+   custom selection circle; focus outline is the global rule above. */
+input[type='checkbox'],
+input[type='radio'] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+  vertical-align: -3px;
+  cursor: pointer;
+  flex: none;
+}
+
 .main {
   max-width: var(--content-width);
   padding: 0 var(--main-pad);
@@ -3656,19 +3668,21 @@ input {
 }
 
 .note-slim.button .grid-button {
-  height: 20px;
-  width: 20px;
+  height: 28px;
+  width: 28px;
   min-width: 0;
-  margin: 1px 4px 0 0;
-  padding: 2px;
+  margin: 0;
+  padding: 0;
   border: none;
 }
-.note-slim.button .grid-button img {
-  width: 14px;
-  height: 14px;
+.note-slim.button .grid-button .select-circle {
+  width: 18px;
+  height: 18px;
   opacity: 0.55;
 }
-.note-slim.button .grid-button:hover img {
+.note-slim.button .grid-button:hover .select-circle,
+.note-slim.outer:hover .grid-button .select-circle,
+.note-slim.button .grid-button.is-selected .select-circle {
   opacity: 1;
 }
 
@@ -4181,7 +4195,7 @@ mark.search-highlight {
   gap: 8px;
 }
 .note-slim.outer:not(.tile) > .note-slim.button {
-  flex: 0 0 20px;
+  flex: 0 0 28px;
 }
 .note-slim.outer:not(.tile) > .note-slim:not(.button) {
   flex: 1;
@@ -4233,24 +4247,37 @@ mark.search-highlight {
 }
 
 .button.grid-button {
-  height: 20px;
-  width: 20px;
+  height: 28px;
+  width: 28px;
   min-width: 0;
   margin: 0;
-  padding: 2px;
+  padding: 0;
   border: none;
   background: transparent;
+  color: var(--ink);
+  flex: none;
 }
-.button.grid-button img {
-  width: 14px;
-  height: 14px;
+.button.grid-button .select-circle {
+  width: 18px;
+  height: 18px;
   opacity: 0.55;
+  pointer-events: none;
 }
 .button.grid-button:hover {
   background: transparent;
 }
-.button.grid-button:hover img {
+.button.grid-button:hover .select-circle,
+.grid:hover .grid-button .select-circle,
+.grid-selected .grid-button .select-circle,
+.button.grid-button.is-selected .select-circle {
   opacity: 1;
+}
+.button.grid-button.is-selected {
+  color: var(--accent);
+}
+.button.grid-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .grid,

@@ -526,6 +526,15 @@
   display: inline;
   margin: 0 var(--space-sm) 0 0;
 }
+/* Native checkboxes: 18px, accent-filled when checked (standard
+   selection circle size); focus outline is the rule at the top. */
+.edition-settings input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+  vertical-align: -3px;
+  cursor: pointer;
+}
 .edition-button {
   font: inherit;
   font-size: var(--text-sm);
@@ -685,8 +694,8 @@
   }
   .edition-feedback button { min-width: 44px; min-height: 44px; }
   .edition-settings input[type='checkbox'] {
-    width: 20px;
-    height: 20px;
+    width: 18px;
+    height: 18px;
   }
 }
 
