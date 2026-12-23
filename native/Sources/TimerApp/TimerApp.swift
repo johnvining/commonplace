@@ -47,6 +47,11 @@ enum TDS {
                                 dark: (0.494, 0.643, 1.0))
     /// One left edge on iPhone/iPad/Mac.
     static let contentMargin: CGFloat = 20
+    /// The shared 44pt header row, hairline included
+    /// (DS.Layout.topbarHeight in the main app).
+    static let topbarHeight: CGFloat = 44
+    /// Right-aligned totals column, the main Time view's width.
+    static let totalColumnWidth: CGFloat = 56
     static let ink = dynamic(light: (0.106, 0.106, 0.102),
                              dark: (0.894, 0.894, 0.878))
     static let muted = dynamic(light: (0.431, 0.431, 0.420),
@@ -720,40 +725,44 @@ struct TimerView: View {
     private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                header
-                Divider().overlay(TDS.hairline)
-                if state.isRunning {
-                    runningCard
-                } else {
-                    startCard
-                    if !state.recents.isEmpty { recentsList }
+        VStack(spacing: 0) {
+            header
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    if state.isRunning {
+                        runningCard
+                    } else {
+                        startCard
+                        if !state.recents.isEmpty { recentsList }
+                    }
+                    if let error = state.error {
+                        Text(error).font(TDS.ui(13)).foregroundStyle(TDS.danger)
+                    }
+                    totalsBlock
                 }
-                if let error = state.error {
-                    Text(error).font(TDS.ui(13)).foregroundStyle(TDS.danger)
-                }
-                weekLine
+                .padding(.horizontal, TDS.contentMargin)
+                .padding(.vertical, 16)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, TDS.contentMargin)
-            .padding(.vertical, 16)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .refreshable { await state.refreshAll() }
         }
         .background(TDS.background)
         .onReceive(ticker) { tick in
             if state.isRunning { now = tick }
         }
-        .refreshable { await state.refreshAll() }
     }
 
-    // One baseline header row (#552): lowercase brand + system
-    // details left, the one global action right. The window
-    // title already says the product name at title size, so the
-    // view never repeats it underneath.
+    // The shared header (#552, #568): one 44pt row pinned above
+    // the scroll, hairline included and confined to the content
+    // edges. Lowercase brand at 15/600 with one glanceable
+    // system detail beside it, the one global action right —
+    // kind splits live in the totals block, not crammed in here.
+    // The window title already says the product name at title
+    // size, so the view never repeats it underneath.
     private var header: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text("timer")
-                .font(TDS.ui(13, weight: .semibold))
+                .font(TDS.ui(15, weight: .semibold))
                 .foregroundStyle(TDS.ink)
             Text(headerDetails)
                 .font(TDS.ui(12))
@@ -766,33 +775,58 @@ struct TimerView: View {
                 .font(TDS.ui(13))
                 .foregroundStyle(TDS.muted)
         }
+        .frame(height: TDS.topbarHeight)
+        .padding(.horizontal, TDS.contentMargin)
+        .frame(maxWidth: .infinity)
+        .background(TDS.background)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(TDS.hairline)
+                .frame(height: 1)
+                .padding(.horizontal, TDS.contentMargin)
+        }
     }
 
-    private var weekLine: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text("This week")
-                .font(TDS.ui(13, weight: .semibold))
-                .foregroundStyle(TDS.muted)
-            Text(formatMinutes(state.weekTotalMinutes))
-                .font(TDS.mono(15, weight: .semibold))
-                .foregroundStyle(TDS.ink)
-            if state.weekTotalMinutes > 0 {
-                Text("\(formatMinutes(state.weekWritingMinutes)) writing · \(formatMinutes(state.weekReadingMinutes)) reading")
-                    .font(TDS.ui(13))
-                    .foregroundStyle(TDS.muted)
-            }
-            Spacer()
+    private var headerDetails: String {
+        "today \(formatMinutes(state.todayTotalMinutes))"
+    }
+
+    // Today / this week on shared tracks (#568): the label
+    // column and the right-aligned total column line up with
+    // the recent rows above, so every total on the screen
+    // shares one right edge. Kind splits sit muted between.
+    private var totalsBlock: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            totalRow("Today", total: state.todayTotalMinutes,
+                     writing: state.todayWritingMinutes,
+                     reading: state.todayReadingMinutes)
+            totalRow("This week", total: state.weekTotalMinutes,
+                     writing: state.weekWritingMinutes,
+                     reading: state.weekReadingMinutes)
         }
         .padding(.top, 2)
     }
 
-    private var headerDetails: String {
-        var parts = ["today \(formatMinutes(state.todayTotalMinutes))"]
-        if state.todayTotalMinutes > 0 {
-            parts.append("\(formatMinutes(state.todayWritingMinutes)) writing")
-            parts.append("\(formatMinutes(state.todayReadingMinutes)) reading")
+    private func totalRow(_ label: String, total: Int, writing: Int, reading: Int) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(label)
+                .font(TDS.ui(13, weight: .semibold))
+                .foregroundStyle(TDS.ink)
+                .frame(width: 72, alignment: .leading)
+            if total > 0 {
+                Text("\(formatMinutes(writing)) writing · \(formatMinutes(reading)) reading")
+                    .font(TDS.ui(12))
+                    .foregroundStyle(TDS.muted)
+                    .monospacedDigit()
+                    .lineLimit(1)
+            }
+            Spacer()
+            Text(formatMinutes(total))
+                .font(TDS.ui(13, weight: .semibold))
+                .foregroundStyle(TDS.ink)
+                .monospacedDigit()
+                .frame(minWidth: TDS.totalColumnWidth, alignment: .trailing)
         }
-        return parts.joined(separator: " · ")
     }
 
     private var runningCard: some View {
@@ -824,11 +858,10 @@ struct TimerView: View {
             }
             .padding(.top, 6)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
+        .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(TDS.surface, in: RoundedRectangle(cornerRadius: 6))
-        .overlay(RoundedRectangle(cornerRadius: 6)
+        .background(TDS.surface, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8)
             .strokeBorder(TDS.hairline, lineWidth: 1))
     }
 
@@ -898,9 +931,12 @@ struct TimerView: View {
                     if picking { suggestionPanel.offset(y: 32) }
                 }
                 .zIndex(1)
-            // One shared 28pt control track: segmented kind left,
-            // the one primary action right, edges flush with the
-            // field above.
+            // Full-width controls on one 28pt track (#568): the
+            // segmented kind takes every point the primary action
+            // does not, and Start sits directly beside it — no
+            // fixed 220pt segment with the button stranded at
+            // the far edge. Both edges stay flush with the field
+            // above at any window width.
             HStack(spacing: 10) {
                 Picker("Kind", selection: $kind) {
                     Text("Writing").tag("writing")
@@ -908,20 +944,17 @@ struct TimerView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 220, height: 28)
-                Spacer()
+                .frame(maxWidth: .infinity)
                 Button(state.busy ? "Starting…" : "Start") { startTyped() }
                     .buttonStyle(TimerButtonStyle(primary: true))
                     .disabled(state.busy
                         || subject.trimmingCharacters(in: .whitespaces).isEmpty)
             }
-            .frame(height: 28)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
+        .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(TDS.surface, in: RoundedRectangle(cornerRadius: 6))
-        .overlay(RoundedRectangle(cornerRadius: 6)
+        .background(TDS.surface, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8)
             .strokeBorder(TDS.hairline, lineWidth: 1))
     }
 
@@ -1024,11 +1057,16 @@ struct TimerView: View {
         }
     }
 
+    // Recent rows (#568): the name owns the first line, kind and
+    // span drop to a muted second line, and the 7-day total sits
+    // in the shared right-aligned column — names no longer
+    // truncate against an inline total while the category
+    // crowds the right edge.
     private var recentsList: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("RECENT")
-                .font(TDS.ui(12))
-                .tracking(12 * 0.04)
+                .font(TDS.ui(11, weight: .semibold))
+                .tracking(11 * 0.04)
                 .foregroundStyle(TDS.muted)
                 .padding(.bottom, 6)
             ForEach(state.recents, id: \.key) { recent in
@@ -1039,21 +1077,28 @@ struct TimerView: View {
                         Image(systemName: "play.fill")
                             .font(TDS.ui(11))
                             .foregroundStyle(TDS.accent)
-                        Text(timeSubjectLabel(recent))
-                            .font(TDS.ui(14))
-                            .foregroundStyle(TDS.ink)
-                            .lineLimit(1)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(timeSubjectLabel(recent))
+                                .font(TDS.ui(14))
+                                .foregroundStyle(TDS.ink)
+                                .lineLimit(1)
+                            if let detail = recentDetail(recent) {
+                                Text(detail)
+                                    .font(TDS.ui(12))
+                                    .foregroundStyle(TDS.muted)
+                                    .lineLimit(1)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         // Per-subject total, main Time parity.
                         if let minutes = recent.minutes, minutes > 0 {
-                            Text("· \(formatMinutes(minutes)) in the last 7 days")
-                                .font(TDS.ui(12))
-                                .foregroundStyle(TDS.muted)
+                            Text(formatMinutes(minutes))
+                                .font(TDS.ui(13))
+                                .foregroundStyle(TDS.ink)
+                                .monospacedDigit()
                                 .lineLimit(1)
+                                .frame(minWidth: TDS.totalColumnWidth, alignment: .trailing)
                         }
-                        Spacer()
-                        Text(recent.kind?.capitalized ?? "")
-                            .font(TDS.ui(12))
-                            .foregroundStyle(TDS.muted)
                     }
                     .padding(.vertical, 8)
                     .contentShape(Rectangle())
@@ -1063,6 +1108,16 @@ struct TimerView: View {
                 Divider().overlay(TDS.hairline)
             }
         }
+    }
+
+    /// "Writing · last 7 days" under the name — the total's span
+    /// stated once per row beside its kind, instead of trailing
+    /// the name inline.
+    private func recentDetail(_ recent: RecentSubject) -> String? {
+        var parts: [String] = []
+        if let kind = recent.kind, !kind.isEmpty { parts.append(kind.capitalized) }
+        if let minutes = recent.minutes, minutes > 0 { parts.append("last 7 days") }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
 }
