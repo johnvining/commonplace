@@ -69,12 +69,12 @@ pieces, status, draft/version/scrap markdown), autosaved;
   lists footnotes in number order, flagging missing,
   unreferenced, and duplicate definitions; the pane footer
   counts references and missing definitions.
-- **Hourly backup during the workday**: `scripts/backup-writing.sh`
-  dumps only the `writingpieces` collection (validated archive
-  plus JSON-lines copy, checksums, manifest with piece count).
-  On johnnyserv it runs from cron at minute 0, 06:00–18:00
-  America/Chicago, Monday–Friday, into `~/backups/writing/`
-  with 14-day retention, alongside the daily whole-Commonplace
+- **Change-triggered backup**: `scripts/backup-writing.sh`
+  hashes the `writingpieces` collection every 10 minutes from
+  cron on johnnyserv and snapshots only when the hash changed
+  (validated archive plus JSON-lines copy, checksums, manifest
+  with piece count and hash), into `~/backups/writing/` with
+  14-day retention, alongside the daily whole-Commonplace
   backup (30 days). Restore instructions are in the script
   header.
 
