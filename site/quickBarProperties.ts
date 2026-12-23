@@ -14,6 +14,7 @@ export const QUICK_BAR_PROPERTIES: QuickBarProperty[] = [
   { name: 'read later', path: '/articles' },
   { name: 'timer', path: '/timer' },
   { name: 'edition', path: '/edition' },
+  { name: 'writing', path: '/writing' },
   { name: 'not busy', port: 8443 },
   { name: 'daily', port: 8444 },
   { name: 'nutrition', port: 8445 },
@@ -36,6 +37,7 @@ export function currentQuickBarProperty(pathname: string): string {
   if (/^\/(articles|article)(\/|$)/.test(pathname)) return 'read later'
   if (/^\/(timer|time)(\/|$)/.test(pathname)) return 'timer'
   if (/^\/edition(\/|$)/.test(pathname)) return 'edition'
+  if (/^\/writing(\/|$)/.test(pathname)) return 'writing'
   return 'commonplace'
 }
 

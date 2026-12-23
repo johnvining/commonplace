@@ -10,12 +10,13 @@ import { shortcuts } from '../KeyboardContext'
 const loc = { protocol: 'https:', hostname: 'example.invalid' }
 
 describe('quick bar properties', () => {
-  it('lists the nine properties in the shared order, no shoebox', () => {
+  it('lists the ten properties in the shared order, no shoebox', () => {
     expect(QUICK_BAR_PROPERTIES.map((p) => p.name)).toEqual([
       'commonplace',
       'read later',
       'timer',
       'edition',
+      'writing',
       'not busy',
       'daily',
       'nutrition',
@@ -31,6 +32,7 @@ describe('quick bar properties', () => {
       'https://example.invalid/articles',
       'https://example.invalid/timer',
       'https://example.invalid/edition',
+      'https://example.invalid/writing',
       'https://example.invalid:8443/',
       'https://example.invalid:8444/',
       'https://example.invalid:8445/',
@@ -40,7 +42,7 @@ describe('quick bar properties', () => {
   })
 
   it('filters by case-insensitive name substring', () => {
-    expect(filterQuickBarProperties('').length).toBe(9)
+    expect(filterQuickBarProperties('').length).toBe(10)
     expect(filterQuickBarProperties('NUT').map((p) => p.name)).toEqual([
       'nutrition',
     ])
@@ -59,6 +61,7 @@ describe('quick bar properties', () => {
     expect(currentQuickBarProperty('/time')).toBe('timer')
     expect(currentQuickBarProperty('/edition')).toBe('edition')
     expect(currentQuickBarProperty('/edition/2026-12-22')).toBe('edition')
+    expect(currentQuickBarProperty('/writing')).toBe('writing')
   })
 })
 

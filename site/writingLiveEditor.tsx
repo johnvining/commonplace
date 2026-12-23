@@ -1,0 +1,511 @@
+import React, { useEffect, useRef } from 'react'
+import { Compartment, EditorState, RangeSetBuilder } from '@codemirror/state'
+import {
+  Decoration,
+  DecorationSet,
+  EditorView,
+  ViewPlugin,
+  ViewUpdate,
+  WidgetType,
+  keymap,
+} from '@codemirror/view'
+import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
+
+// Hybrid live-preview editor, Obsidian-style: there is no
+// separate Preview or Edit mode. Markdown renders in place —
+// headings sized, emphasis applied, links as link text, list
+// markers as bullet dots with indent guides, Commonplace nicks
+// as pills — and the syntax markers (`#`, `**`, backticks, link
+// URLs) stay hidden until the cursor moves into that token or
+// line, when the raw markdown reveals itself for editing.
+// CodeMirror decorations/widgets keep caret, selection,
+// wrapping, and undo exact.
+
+const lineDeco = (cls: string) => Decoration.line({ class: cls })
+const markDeco = (cls: string) => Decoration.mark({ class: cls })
+const hideDeco = Decoration.replace({})
+const nickMarkDeco = (nick: string) =>
+  Decoration.mark({
+    class: 'md-nick',
+    attributes: { 'data-nick': nick, title: `Open ${nick}` },
+  })
+
+class SpanWidget extends WidgetType {
+  constructor(
+    private cls: string,
+    private text: string,
+    private nick?: string
+  ) {
+    super()
+  }
+  eq(other: SpanWidget) {
+    return other.cls === this.cls && other.text === this.text && other.nick === this.nick
+  }
+  toDOM() {
+    const el = document.createElement('span')
+    el.className = this.cls
+    el.textContent = this.text
+    if (this.nick) {
+      el.dataset.nick = this.nick
+      el.title = `Open ${this.nick}`
+    }
+    return el
+  }
+  ignoreEvent() {
+    return false
+  }
+}
+
+class ImageWidget extends WidgetType {
+  constructor(
+    private src: string,
+    private alt: string
+  ) {
+    super()
+  }
+  eq(other: ImageWidget) {
+    return other.src === this.src && other.alt === this.alt
+  }
+  toDOM() {
+    const el = document.createElement('img')
+    el.className = 'md-image'
+    el.src = this.src
+    el.alt = this.alt
+    return el
+  }
+}
+
+const INLINE =
+  /!\[([^\]]*)\]\(([^)\s]+)\)|(`[^`]+`)|\[([^\]]*)\]\(([^)]*)\)|(\*\*[^*]+\*\*|__[^_]+__)|(\*[^*\n]+\*|_[^_\n]+_)|(~~[^~]+~~)|\b(TODO|TK)\b|:?\b([nwipa]\d{6})\b/g
+
+function buildDecorations(view: EditorView): DecorationSet {
+  const builder = new RangeSetBuilder<Decoration>()
+  const doc = view.state.doc
+  const sel = view.state.selection.main
+  const focused = view.hasFocus
+  // Syntax reveals only where the cursor/selection actually is,
+  // and only while this editor has focus.
+  const revealed = (from: number, to: number) =>
+    focused && sel.from <= to && sel.to >= from
+
+  for (const { from, to } of view.visibleRanges) {
+    let inFence = false
+    const startLine = doc.lineAt(from).number
+    for (let n = 1; n < startLine; n++) {
+      if (/^\s*(```|~~~)/.test(doc.line(n).text)) inFence = !inFence
+    }
+    let pos = from
+    while (pos <= to) {
+      const line = doc.lineAt(pos)
+      const text = line.text
+      const lineRevealed = revealed(line.from, line.to)
+      const add = (start: number, end: number, cls: string) => {
+        if (end > start) builder.add(line.from + start, line.from + end, markDeco(cls))
+      }
+      const hide = (start: number, end: number) => {
+        if (end > start) builder.add(line.from + start, line.from + end, hideDeco)
+      }
+      // A syntax marker: hidden in hybrid view, faint when the
+      // cursor is in its token/line and it reveals.
+      const marker = (start: number, end: number, show: boolean) => {
+        if (show) add(start, end, 'md-marker')
+        else hide(start, end)
+      }
+      const addNick = (start: number, end: number, nick: string) => {
+        if (end <= start) return
+        if (revealed(line.from + start, line.from + end)) {
+          // Cursor in: raw form shows, backticks/colon faint,
+          // the nick itself keeps the pill styling.
+          const raw = text.slice(start, end)
+          const nickAt = raw.indexOf(nick)
+          marker(start, start + nickAt, true)
+          builder.add(
+            line.from + start + nickAt,
+            line.from + start + nickAt + nick.length,
+            nickMarkDeco(nick)
+          )
+          marker(start + nickAt + nick.length, end, true)
+        } else {
+          // Cursor out: a pill, no backticks, like Obsidian.
+          builder.add(
+            line.from + start,
+            line.from + end,
+            Decoration.replace({ widget: new SpanWidget('md-nick-pill', nick, nick) })
+          )
+        }
+      }
+
+      if (/^\s*(```|~~~)/.test(text)) {
+        builder.add(line.from, line.from, lineDeco('md-fence'))
+        if (lineRevealed) add(0, text.length, 'md-marker')
+        else {
+          const lang = text.replace(/^\s*(```|~~~)/, '').trim()
+          builder.add(
+            line.from,
+            line.to,
+            Decoration.replace({
+              widget: new SpanWidget('md-fence-label', lang),
+            })
+          )
+        }
+        inFence = !inFence
+      } else if (inFence) {
+        builder.add(line.from, line.from, lineDeco('md-codeblock'))
+      } else {
+        const heading = text.match(/^(#{1,6})(\s+)(.*)$/)
+        const quote = text.match(/^(\s*>\s?)(.*)$/)
+        const list = text.match(/^(\s*)([-*+]|\d+[.)])(\s+)(\[[ xX]\]\s+)?/)
+        if (heading) {
+          builder.add(line.from, line.from, lineDeco(`md-h${heading[1].length}`))
+          marker(0, heading[1].length + heading[2].length, lineRevealed)
+        } else if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(text)) {
+          builder.add(line.from, line.from, lineDeco('md-hr'))
+          if (lineRevealed) add(0, text.length, 'md-marker')
+          else
+            builder.add(
+              line.from,
+              line.to,
+              Decoration.replace({ widget: new SpanWidget('md-hr-widget', '') })
+            )
+        } else if (quote) {
+          builder.add(line.from, line.from, lineDeco('md-quote'))
+          marker(0, quote[1].length, lineRevealed)
+        } else if (list) {
+          const indent = list[1].replace(/\t/g, '  ').length
+          const depth = Math.min(6, Math.floor(indent / 2))
+          const ordered = /\d/.test(list[2])
+          builder.add(
+            line.from,
+            line.from,
+            lineDeco(
+              `md-list md-depth-${depth}` + (lineRevealed ? ' md-list-raw' : '')
+            )
+          )
+          if (lineRevealed) {
+            add(list[1].length, list[1].length + list[2].length, 'md-list-marker')
+            if (list[4]) {
+              const at = list[1].length + list[2].length + list[3].length
+              add(at, at + list[4].trimEnd().length, 'md-checkbox')
+            }
+          } else {
+            // Bullet dot (or the number) in a fixed-width slot,
+            // indent spaces collapsed into the guide gutter.
+            if (indent) hide(0, list[1].length)
+            builder.add(
+              line.from + list[1].length,
+              line.from + list[1].length + list[2].length + list[3].length,
+              Decoration.replace({
+                widget: new SpanWidget(
+                  list[4]
+                    ? 'md-bullet-empty'
+                    : ordered
+                      ? 'md-list-number'
+                      : 'md-bullet',
+                  list[4] ? '' : ordered ? list[2] : '•'
+                ),
+              })
+            )
+            if (list[4]) {
+              const at = list[1].length + list[2].length + list[3].length
+              const checked = /[xX]/.test(list[4])
+              builder.add(
+                line.from + at,
+                line.from + at + list[4].length,
+                Decoration.replace({
+                  widget: new SpanWidget(
+                    'md-checkbox-widget' + (checked ? ' md-checkbox-done' : ''),
+                    checked ? '☑' : '☐'
+                  ),
+                })
+              )
+              if (checked) add(at + list[4].length, text.length, 'md-done')
+            }
+          }
+        } else if (/^\s*\|.*\|\s*$/.test(text)) {
+          builder.add(line.from, line.from, lineDeco('md-table'))
+        }
+        // Inline formatting. Code, images, and links consume
+        // their span; TODO/TK and nicks highlight wherever
+        // they appear.
+        INLINE.lastIndex = 0
+        let m: RegExpExecArray | null
+        while ((m = INLINE.exec(text))) {
+          const [whole, imgAlt, imgSrc, code, linkText, , bold, italic, strike, markerWord, nick] = m
+          const at = m.index
+          const tokenRevealed = revealed(line.from + at, line.from + at + whole.length)
+          const codeNick = code?.match(/^`:?([nwipa]\d{6})`$/)
+          if (imgSrc !== undefined) {
+            if (tokenRevealed) add(at, at + whole.length, 'md-marker')
+            else
+              builder.add(
+                line.from + at,
+                line.from + at + whole.length,
+                Decoration.replace({ widget: new ImageWidget(imgSrc, imgAlt || '') })
+              )
+          } else if (codeNick) addNick(at, at + whole.length, codeNick[1])
+          else if (code) {
+            marker(at, at + 1, tokenRevealed)
+            add(at + 1, at + whole.length - 1, 'md-code')
+            marker(at + whole.length - 1, at + whole.length, tokenRevealed)
+          } else if (linkText !== undefined) {
+            marker(at, at + 1, tokenRevealed)
+            add(at + 1, at + 1 + linkText.length, 'md-link')
+            marker(at + 1 + linkText.length, at + whole.length, tokenRevealed)
+          } else if (bold) {
+            marker(at, at + 2, tokenRevealed)
+            add(at + 2, at + whole.length - 2, 'md-bold')
+            marker(at + whole.length - 2, at + whole.length, tokenRevealed)
+          } else if (italic) {
+            marker(at, at + 1, tokenRevealed)
+            add(at + 1, at + whole.length - 1, 'md-italic')
+            marker(at + whole.length - 1, at + whole.length, tokenRevealed)
+          } else if (strike) {
+            marker(at, at + 2, tokenRevealed)
+            add(at + 2, at + whole.length - 2, 'md-strike')
+            marker(at + whole.length - 2, at + whole.length, tokenRevealed)
+          } else if (markerWord) add(at, at + whole.length, `md-${markerWord.toLowerCase()}`)
+          else if (nick) addNick(at, at + whole.length, nick)
+        }
+      }
+      if (line.to >= to) break
+      pos = line.to + 1
+    }
+  }
+  return builder.finish()
+}
+
+const livePreview = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet
+    constructor(view: EditorView) {
+      this.decorations = buildDecorations(view)
+    }
+    update(update: ViewUpdate) {
+      if (
+        update.docChanged ||
+        update.viewportChanged ||
+        update.selectionSet ||
+        update.focusChanged
+      )
+        this.decorations = buildDecorations(update.view)
+    }
+  },
+  { decorations: (v) => v.decorations }
+)
+
+// Markdown editing affordances: Enter continues a list (or
+// quote), Enter on an empty item exits it, Tab/Shift-Tab
+// indent/outdent, Cmd+B/I/K wrap bold/italic/link (allowed
+// Cmd exceptions in a writing surface, like Cmd+S).
+function continueList(view: EditorView): boolean {
+  const sel = view.state.selection.main
+  if (!sel.empty) return false
+  const line = view.state.doc.lineAt(sel.head)
+  const before = line.text.slice(0, sel.head - line.from)
+  const list = before.match(/^(\s*)([-*+]|\d+[.)])(\s+)(\[[ xX]\]\s+)?(.*)$/)
+  const quote = list ? null : before.match(/^(\s*>\s?)(.*)$/)
+  if (!list && !quote) return false
+  const rest = line.text.slice(sel.head - line.from)
+  if (list) {
+    const [, indent, marker, , checkbox, content] = list
+    if (!content.trim() && !rest.trim()) {
+      // Empty item: exit the list instead of another bullet.
+      view.dispatch({
+        changes: { from: line.from, to: line.to, insert: '' },
+        selection: { anchor: line.from },
+      })
+      return true
+    }
+    const next = /\d/.test(marker)
+      ? marker.replace(/\d+/, (n) => String(parseInt(n, 10) + 1))
+      : marker
+    const insert = `\n${indent}${next} ${checkbox ? '[ ] ' : ''}`
+    view.dispatch({
+      changes: { from: sel.head, insert },
+      selection: { anchor: sel.head + insert.length },
+      scrollIntoView: true,
+    })
+    return true
+  }
+  if (!quote) return false
+  const insert = `\n${quote[1]}`
+  view.dispatch({
+    changes: { from: sel.head, insert },
+    selection: { anchor: sel.head + insert.length },
+    scrollIntoView: true,
+  })
+  return true
+}
+
+function indentLines(view: EditorView, outdent: boolean): boolean {
+  const sel = view.state.selection.main
+  const fromLine = view.state.doc.lineAt(sel.from)
+  const toLine = view.state.doc.lineAt(sel.to)
+  // Single caret in plain text: Tab still inserts two spaces.
+  if (sel.empty && !/^\s*([-*+]|\d+[.)])\s/.test(fromLine.text) && !outdent) {
+    view.dispatch(view.state.replaceSelection('  '))
+    return true
+  }
+  const changes: { from: number; to?: number; insert: string }[] = []
+  for (let n = fromLine.number; n <= toLine.number; n++) {
+    const line = view.state.doc.line(n)
+    if (outdent) {
+      const cut = line.text.match(/^( {1,2}|\t)/)
+      if (cut) changes.push({ from: line.from, to: line.from + cut[0].length, insert: '' })
+    } else if (line.text.trim()) {
+      changes.push({ from: line.from, insert: '  ' })
+    }
+  }
+  if (!changes.length) return outdent
+  view.dispatch({ changes, scrollIntoView: true })
+  return true
+}
+
+function wrapSelection(view: EditorView, mark: string): boolean {
+  const sel = view.state.selection.main
+  const text = view.state.sliceDoc(sel.from, sel.to)
+  const already =
+    view.state.sliceDoc(Math.max(0, sel.from - mark.length), sel.from) === mark &&
+    view.state.sliceDoc(sel.to, sel.to + mark.length) === mark
+  if (already) {
+    view.dispatch({
+      changes: [
+        { from: sel.from - mark.length, to: sel.from, insert: '' },
+        { from: sel.to, to: sel.to + mark.length, insert: '' },
+      ],
+      selection: { anchor: sel.from - mark.length, head: sel.to - mark.length },
+    })
+  } else {
+    view.dispatch({
+      changes: [
+        { from: sel.from, insert: mark },
+        { from: sel.to, insert: mark },
+      ],
+      selection: { anchor: sel.from + mark.length, head: sel.to + mark.length },
+    })
+  }
+  return true
+}
+
+function insertLink(view: EditorView): boolean {
+  const sel = view.state.selection.main
+  const text = view.state.sliceDoc(sel.from, sel.to) || 'text'
+  const insert = `[${text}](url)`
+  view.dispatch({
+    changes: { from: sel.from, to: sel.to, insert },
+    selection: {
+      anchor: sel.from + text.length + 3,
+      head: sel.from + text.length + 6,
+    },
+  })
+  return true
+}
+
+export interface LiveEditorProps {
+  value: string
+  readOnly: boolean
+  ariaLabel: string
+  onChange: (text: string) => void
+  onCursor: (offset: number) => void
+  onNickClick: (nick: string) => void
+  registerView: (view: EditorView | null) => void
+}
+
+export default function LiveEditor(props: LiveEditorProps) {
+  const host = useRef<HTMLDivElement>(null)
+  const viewRef = useRef<EditorView | null>(null)
+  const propsRef = useRef(props)
+  propsRef.current = props
+  const editable = useRef(new Compartment())
+
+  useEffect(() => {
+    if (!host.current) return
+    const view = new EditorView({
+      parent: host.current,
+      state: EditorState.create({
+        doc: propsRef.current.value,
+        extensions: [
+          history(),
+          keymap.of([
+            { key: 'Enter', run: continueList },
+            { key: 'Tab', run: (v) => indentLines(v, false) },
+            { key: 'Shift-Tab', run: (v) => indentLines(v, true) },
+            { key: 'Mod-b', run: (v) => wrapSelection(v, '**') },
+            { key: 'Mod-i', run: (v) => wrapSelection(v, '*') },
+            { key: 'Mod-k', run: insertLink },
+            ...defaultKeymap,
+            ...historyKeymap,
+          ]),
+          EditorView.lineWrapping,
+          editable.current.of(EditorView.editable.of(!propsRef.current.readOnly)),
+          livePreview,
+          EditorView.updateListener.of((update) => {
+            if (update.docChanged) propsRef.current.onChange(update.state.doc.toString())
+            if (update.selectionSet || update.docChanged)
+              propsRef.current.onCursor(update.state.selection.main.head)
+          }),
+          EditorView.domEventHandlers({
+            // Nick pills are inline links: a plain click opens
+            // the record (the caller pushes it on the material
+            // pane's stack). Cmd/Ctrl+click keeps the real nick
+            // page in a background tab. Arrow the cursor into a
+            // pill to reveal and edit its raw form.
+            click: (event, v) => {
+              const el = (event.target as HTMLElement).closest?.(
+                '.md-nick-pill, .md-nick'
+              ) as HTMLElement | null
+              const nick = el?.dataset.nick
+              if (nick && v.state.selection.main.empty) {
+                if (event.metaKey || event.ctrlKey) {
+                  window.open(`/${nick}`, '_blank')
+                } else {
+                  propsRef.current.onNickClick(nick)
+                }
+                return true
+              }
+              return false
+            },
+          }),
+          EditorView.contentAttributes.of({
+            'aria-label': propsRef.current.ariaLabel,
+            spellcheck: 'true',
+          }),
+        ],
+      }),
+    })
+    viewRef.current = view
+    propsRef.current.registerView(view)
+    return () => {
+      propsRef.current.registerView(null)
+      view.destroy()
+      viewRef.current = null
+    }
+    // Mount once; value/readOnly sync in effects below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // External change (file switch, restore, scrap move): replace
+  // the document, keeping the caret where it was if it fits.
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view) return
+    const current = view.state.doc.toString()
+    if (current !== props.value) {
+      const head = Math.min(view.state.selection.main.head, props.value.length)
+      view.dispatch({
+        changes: { from: 0, to: current.length, insert: props.value },
+        selection: { anchor: head },
+      })
+    }
+  }, [props.value])
+
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view) return
+    view.dispatch({
+      effects: editable.current.reconfigure(EditorView.editable.of(!props.readOnly)),
+    })
+  }, [props.readOnly])
+
+  return <div ref={host} className="writing-live" />
+}

@@ -1,0 +1,73 @@
+import { describe, it, expect } from 'vitest'
+import { parseHeadings, parseMarkers } from '../writingPure'
+
+describe('writing outline', () => {
+  it('parses heading hierarchy with offsets, skipping fences', () => {
+    const md = '# Title\n\n## One\n\n```\n## not a heading\n```\n\n### Deep\n'
+    const h = parseHeadings(md)
+    expect(h.map((x) => [x.level, x.text])).toEqual([
+      [1, 'Title'],
+      [2, 'One'],
+      [3, 'Deep'],
+    ])
+    expect(md.slice(h[1].offset, h[1].offset + 6)).toBe('## One')
+  })
+})
+
+describe('writing TODO/TK', () => {
+  it('finds open markers, ignores done ones', () => {
+    const md = [
+      'TODO: check this',
+      'TK — verify the date',
+      '- [ ] TODO: open box',
+      '- [x] TODO: done box',
+      '~~TK struck~~',
+    ].join('\n')
+    const m = parseMarkers(md)
+    expect(m.map((x) => x.kind)).toEqual(['TODO', 'TK', 'TODO'])
+    expect(m[0].text).toBe('check this')
+  })
+})
+
+import { parseNicks, nickAt, linkifyNicks } from '../writingPure'
+
+describe('writing nicks', () => {
+  it('finds nicks, colon form included, skipping code', () => {
+    const md = '- `n053993` McPhee\n\nSee :w123456 and i000001.\n\n```\nn999999\n```\n'
+    expect(parseNicks(md).map((x) => x.nick)).toEqual(['n053993', 'w123456', 'i000001'])
+    expect(nickAt(md, md.indexOf('w123456') + 2)).toBe('w123456')
+    expect(nickAt(md, 0)).toBeNull()
+  })
+
+  it('linkifies bare nicks only', () => {
+    const md = 'a n053993 b `n053993` [x](/n053993) :p000001'
+    expect(linkifyNicks(md)).toBe(
+      'a [n053993](/n053993) b [n053993](/n053993) [x](/n053993) [p000001](/p000001)'
+    )
+  })
+})
+
+import { encodeWritingUrl, parseWritingUrl } from '../writingPure'
+
+describe('writing URL state', () => {
+  it('round-trips piece, panes, active pane', () => {
+    const state = {
+      pieceId: 'abc123',
+      paneFiles: ['draft', 'scrap9'] as [string, string],
+      activePane: 1 as const,
+    }
+    expect(encodeWritingUrl(state)).toBe(
+      'piece=abc123&left=draft&right=scrap9&pane=1'
+    )
+    expect(parseWritingUrl('?' + encodeWritingUrl(state))).toEqual(state)
+  })
+
+  it('ignores missing and malformed params', () => {
+    expect(parseWritingUrl('')).toEqual({})
+    expect(parseWritingUrl('?pane=7')).toEqual({})
+    expect(parseWritingUrl('piece=x&left=draft')).toEqual({
+      pieceId: 'x',
+      paneFiles: ['draft', ''],
+    })
+  })
+})

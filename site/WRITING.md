@@ -1,0 +1,63 @@
+# Writing
+
+Promoted to production Dec 23, 2026, at `/writing`. Web only.
+In app navigation (Ctrl+Shift+O) as `writing`.
+
+A piece has one editable draft, frozen versions, and multiple scrap
+pages, all markdown. Layout rule: drafting always in the left
+pane, material (versions, scrap pages, opened records) always
+in the right pane. The right pane collapses (Hide material /
+the Material rail). Draft and scrap piles are editable;
+versions are read-only until restored to the draft (restoring
+snapshots the current draft first).
+
+- **New draft** freezes the current draft as a version and starts
+  the new editable draft from that same text. Only one editable
+  draft exists at a time.
+- **To scrap** moves the selection (or current line) from the
+  active pane to the first scrap pile.
+- Left sidebar: pieces, the heading outline of the active
+  pane's file, open TODO / TK markers in the active draft, the
+  piece's files, then the linked-pile browsing panel. Click a
+  heading or marker to jump to it.
+- **Linked pile** browses works and notes associated with the
+  piece through its Commonplace pile (`Piece: <title>` by
+  default, editable). Expand a work for its notes; click a note
+  to open it in the active pane, `+` inserts a
+  `- \`n053993\` Title` reference into the active draft.
+- No Preview/Edit toggle: always a hybrid view. Markdown
+  renders in place (headings, emphasis, link text, bullet dots
+  with indent guides, images) and syntax markers stay hidden
+  until the cursor moves into that token or line.
+- Commonplace nicks inline (`n053993`, `:n053993`, backticked
+  too) render as pills — light grey, rounded, mono blue-grey,
+  backticks hidden until the cursor clicks in. A plain click
+  fetches the record and pushes it as a new stack item on the
+  right (material) pane, wherever it was clicked; no file is
+  modified. Back in the pane head pops the stack, down to the
+  pane's file. Cmd/Ctrl+click opens the real nick page in a
+  background tab. Cursor on a nick also offers the pane-head
+  "Open n053993" button.
+- **Cmd+S** (Ctrl+S too) saves explicitly. This is a deliberate
+  exception to the design-system rule that Cmd stays with the
+  system/browser — in a writing surface Cmd+S saves the piece,
+  never the browser's save-page dialog. Autosave also runs on
+  every change.
+- The URL carries the active piece, both panes' files, and
+  the active pane (`?piece=…&left=…&right=…&pane=0`), so
+  refreshing or reopening a copied link stays on the same work.
+- Material hidden: the draft centers at a reading width.
+- **Export .md** downloads every file of the piece in one
+  markdown file with file separators.
+
+Storage is still `localStorage` in the browser, so it touches
+no server data. Server persistence (pieces/files in the database) is next.
+
+Run locally: `cd site && npm ci --ignore-scripts && npm run dev`,
+then open `/writing` on the dev server (signed in to the API, or
+stubbed). Build: `npm run build`.
+
+- Commonplace timer sits centered in the top bar. Buttons are
+  consolidated icons. Word count and saved info are in the pane
+  footer. Cmd+B/I/K wrap bold/italic/link; Enter continues a
+  list or quote (empty item exits); Tab/Shift-Tab indent/outdent.
