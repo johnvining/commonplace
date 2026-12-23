@@ -3,11 +3,12 @@
 Branch-only prototype at `/writing`. Web only.
 
 A piece has multiple drafts, frozen versions, and multiple scrap
-pages, all markdown. Two panes are visible; each pane's selector can show any
-file of the piece — draft, version, or scrap pile — the same file
-in both panes or different files. Draft and scrap piles are
-editable; versions are read-only until restored to the draft
-(restoring snapshots the current draft first).
+pages, all markdown. Layout rule: drafting always in the left
+pane, material (versions, scrap pages, opened records) always
+in the right pane. The right pane collapses (Hide material /
+the Material rail). Draft and scrap piles are editable;
+versions are read-only until restored to the draft (restoring
+snapshots the current draft first).
 
 - **New version** freezes the current draft as a version and keeps
   editing the same text as the next draft version.
@@ -20,14 +21,16 @@ editable; versions are read-only until restored to the draft
 - **Linked pile** browses works and notes associated with the
   piece through its Commonplace pile (`Piece: <title>` by
   default, editable). Expand a work for its notes; click a note
-  to show it on the scrap page, `+` inserts a
+  to open it in the active pane, `+` inserts a
   `- \`n053993\` Title` reference into the active draft.
 - Commonplace nicks inline (`n053993`, `:n053993`, backticked
   too) link in Preview. A plain click fetches the record and
-  shows it on the scrap page: appended once to the first scrap
-  pile, opened in the other pane. Cmd/Ctrl+click keeps the real
-  link. In the editor, Cmd/Ctrl+click a nick, or put the cursor
-  on it and use the pane-head "Open n053993" button.
+  pushes it as a new stack item on the right (material) pane,
+  wherever it was clicked; no file is modified. Back in the
+  pane head pops the stack, down to the pane's file. Cmd/Ctrl+click keeps the real
+  link. In the editor nicks are inline links too: click one to
+  open it on that pane's stack, or put the cursor on it and use
+  the pane-head "Open n053993" button.
 - **Cmd+S** (Ctrl+S too) saves explicitly. This is a deliberate
   exception to the design-system rule that Cmd stays with the
   system/browser — in a writing surface Cmd+S saves the piece,

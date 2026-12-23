@@ -261,8 +261,8 @@
   .writing-saved { display: none; }
 }
 
-/* Inline Commonplace nicks link in preview; plain click shows
-   the record on the scrap page. */
+/* Inline Commonplace nicks link in preview; plain click pushes
+   the record on that pane's stack. */
 .writing-preview a[href^='/n'],
 .writing-preview a[href^='/w'],
 .writing-preview a[href^='/i'],
@@ -376,8 +376,49 @@
 .writing-live .md-tk { color: var(--category); font-weight: var(--weight-semibold); background: var(--hover); }
 .writing-live .md-nick {
   color: var(--accent);
+  cursor: pointer;
   font-family: var(--font-mono);
   font-size: 0.92em;
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+
+/* Pane stack: an opened record sits above the pane's file,
+   with Back to whatever is below it. No file is modified. */
+.writing .writing-stack-back {
+  flex: none;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.writing-stack-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--weight-semibold);
+}
+.writing-stack-open {
+  color: var(--accent);
+  font-size: var(--text-sm);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  white-space: nowrap;
+}
+
+.writing .writing-material-rail {
+  flex: none;
+  width: 36px;
+  height: auto;
+  border: none;
+  border-left: 1px solid var(--hairline);
+  border-radius: 0;
+  writing-mode: vertical-rl;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  letter-spacing: var(--tracking-label-wide);
+  text-transform: uppercase;
 }

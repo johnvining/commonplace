@@ -20,6 +20,11 @@ import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 
 const lineDeco = (cls: string) => Decoration.line({ class: cls })
 const markDeco = (cls: string) => Decoration.mark({ class: cls })
+const nickDeco = (nick: string) =>
+  Decoration.mark({
+    class: 'md-nick',
+    attributes: { 'data-nick': nick, title: `Open ${nick}` },
+  })
 
 const INLINE =
   /(`[^`]+`)|\[([^\]]*)\]\(([^)]*)\)|(\*\*[^*]+\*\*|__[^_]+__)|(\*[^*\n]+\*|_[^_\n]+_)|(~~[^~]+~~)|\b(TODO|TK)\b|:?\b([nwipa]\d{6})\b/g
@@ -40,6 +45,9 @@ function buildDecorations(view: EditorView): DecorationSet {
       const text = line.text
       const add = (start: number, end: number, cls: string) => {
         if (end > start) builder.add(line.from + start, line.from + end, markDeco(cls))
+      }
+      const addNick = (start: number, end: number, nick: string) => {
+        if (end > start) builder.add(line.from + start, line.from + end, nickDeco(nick))
       }
       if (/^\s*(```|~~~)/.test(text)) {
         builder.add(line.from, line.from, lineDeco('md-fence'))
@@ -75,7 +83,9 @@ function buildDecorations(view: EditorView): DecorationSet {
         while ((m = INLINE.exec(text))) {
           const [whole, code, linkText, , bold, italic, strike, marker, nick] = m
           const at = m.index
-          if (code) add(at, at + whole.length, 'md-code')
+          const codeNick = code?.match(/^`:?([nwipa]\d{6})`$/)
+          if (codeNick) addNick(at, at + whole.length, codeNick[1])
+          else if (code) add(at, at + whole.length, 'md-code')
           else if (linkText !== undefined) {
             add(at, at + 1, 'md-marker')
             add(at + 1, at + 1 + linkText.length, 'md-link')
@@ -93,7 +103,7 @@ function buildDecorations(view: EditorView): DecorationSet {
             add(at + 2, at + whole.length - 2, 'md-strike')
             add(at + whole.length - 2, at + whole.length, 'md-marker')
           } else if (marker) add(at, at + whole.length, `md-${marker.toLowerCase()}`)
-          else if (nick) add(at, at + whole.length, 'md-nick')
+          else if (nick) addNick(at, at + whole.length, nick)
         }
       }
       if (line.to >= to) break
@@ -123,7 +133,7 @@ export interface LiveEditorProps {
   ariaLabel: string
   onChange: (text: string) => void
   onCursor: (offset: number) => void
-  onModClick: (offset: number) => void
+  onNickClick: (offset: number) => void
   registerView: (view: EditorView | null) => void
 }
 
@@ -162,10 +172,16 @@ export default function LiveEditor(props: LiveEditorProps) {
               propsRef.current.onCursor(update.state.selection.main.head)
           }),
           EditorView.domEventHandlers({
+            // Nicks are inline links in the editor too: a plain
+            // click on one opens it (the caller pushes it on
+            // this pane's stack). A drag-selection across a
+            // nick does not count as a click on it.
             click: (event, v) => {
-              if (event.metaKey || event.ctrlKey) {
+              const el = (event.target as HTMLElement).closest?.('.md-nick')
+              if (el && v.state.selection.main.empty) {
                 const offset = v.posAtCoords({ x: event.clientX, y: event.clientY })
-                if (offset !== null) propsRef.current.onModClick(offset)
+                if (offset !== null) propsRef.current.onNickClick(offset)
+                return true
               }
               return false
             },

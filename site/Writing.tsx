@@ -49,6 +49,17 @@ interface Piece {
   updatedAt: string
 }
 
+// A pane stack item: a Commonplace record opened from that pane.
+// Opening a nick pushes it onto the stack of the pane it was
+// opened from; it never modifies any file. Back pops it, down
+// to the pane's file at the bottom of the stack.
+interface StackItem {
+  nick: string
+  title: string
+  meta: string
+  body: string
+}
+
 const KEY = 'writing-prototype-v1'
 const uid = () => Math.random().toString(36).slice(2, 10)
 const now = () => new Date().toISOString()
@@ -115,13 +126,19 @@ function resolveUrlState(pieces: Piece[], search: string): WritingUrlState {
   const piece = pieces.find((p) => p.id === url.pieceId) || pieces[0]
   const draft = piece?.files.find((f) => f.kind === 'draft')
   const scrap = piece?.files.find((f) => f.kind === 'scrap')
-  const valid = (id: string | undefined, fallback: string) =>
-    id && piece?.files.some((f) => f.id === id) ? id : fallback
+  const valid = (id: string | undefined, fallback: string, pane: 0 | 1) => {
+    const f = id ? piece?.files.find((x) => x.id === id) : undefined
+    if (!f) return fallback
+    // Drafting left, material right.
+    if (pane === 0 && f.kind !== 'draft') return fallback
+    if (pane === 1 && f.kind === 'draft' && scrap) return fallback
+    return id!
+  }
   return {
     pieceId: piece?.id || '',
     paneFiles: [
-      valid(url.paneFiles?.[0], draft?.id || 'draft'),
-      valid(url.paneFiles?.[1], scrap?.id || draft?.id || 'draft'),
+      valid(url.paneFiles?.[0], draft?.id || 'draft', 0),
+      valid(url.paneFiles?.[1], scrap?.id || draft?.id || 'draft', 1),
     ],
     activePane: url.activePane ?? 0,
     preview: url.preview ?? [false, false],
@@ -146,6 +163,12 @@ export default function Writing() {
   // Nick under the editor cursor, per pane: offered as an
   // "Open n053993" button in the pane head.
   const [cursorNick, setCursorNick] = useState<[string | null, string | null]>([null, null])
+  // Per-pane stack of opened records, above the pane's file.
+  const [paneStacks, setPaneStacks] = useState<[StackItem[], StackItem[]]>([[], []])
+  // Layout rule: drafting always in the left pane, material
+  // (versions, scrap pages, opened records) always in the
+  // right pane. The right pane collapses.
+  const [rightCollapsed, setRightCollapsed] = useState(false)
   const [pileWorks, setPileWorks] = useState<any[]>([])
   const [pileNotes, setPileNotes] = useState<any[]>([])
   const [pileStatus, setPileStatus] = useState('')
@@ -249,6 +272,23 @@ export default function Writing() {
     }))
   }
 
+  function clearStack(pane: 0 | 1) {
+    setPaneStacks((st) => {
+      if (!st[pane].length) return st
+      const next: [StackItem[], StackItem[]] = [[...st[0]], [...st[1]]]
+      next[pane] = []
+      return next
+    })
+  }
+
+  function popStack(pane: 0 | 1) {
+    setPaneStacks((st) => {
+      const next: [StackItem[], StackItem[]] = [[...st[0]], [...st[1]]]
+      next[pane] = next[pane].slice(0, -1)
+      return next
+    })
+  }
+
   function newPiece() {
     const p: Piece = {
       id: uid(),
@@ -261,6 +301,7 @@ export default function Writing() {
       ],
     }
     setPieces((all) => [p, ...all])
+    setPaneStacks([[], []])
     setPieceId(p.id)
     setPaneFiles(['draft', p.files[1].id])
   }
@@ -276,11 +317,9 @@ export default function Writing() {
       createdAt: now(),
     }
     updatePiece((p) => ({ ...p, files: [...p.files, f] }))
-    setPaneFiles((pf) => {
-      const next: [string, string] = [...pf]
-      next[1 - activePane] = f.id
-      return next
-    })
+    clearStack(0)
+    setPaneFiles((pf) => [f.id, pf[1]])
+    setActivePane(0)
   }
 
   function renameFile(file: WritingFile) {
@@ -304,11 +343,8 @@ export default function Writing() {
       createdAt: now(),
     }
     updatePiece((p) => ({ ...p, draftVersion: p.draftVersion + 1, files: [...p.files, v] }))
-    setPaneFiles((pf) => {
-      const next: [string, string] = [...pf]
-      next[1 - activePane] = v.id
-      return next
-    })
+    setRightCollapsed(false)
+    setPaneFiles((pf) => [pf[0], v.id])
   }
 
   function restoreVersion(file: WritingFile) {
@@ -329,11 +365,9 @@ export default function Writing() {
         snapshot,
       ],
     }))
-    setPaneFiles((pf) => {
-      const next: [string, string] = [...pf]
-      next[activePane] = targetDraft.id
-      return next
-    })
+    clearStack(0)
+    setPaneFiles((pf) => [targetDraft.id, pf[1]])
+    setActivePane(0)
   }
 
   function newScrapPile() {
@@ -341,11 +375,8 @@ export default function Writing() {
     if (!name) return
     const f: WritingFile = { id: uid(), kind: 'scrap', name, text: '', createdAt: now() }
     updatePiece((p) => ({ ...p, files: [...p.files, f] }))
-    setPaneFiles((pf) => {
-      const next: [string, string] = [...pf]
-      next[1 - activePane] = f.id
-      return next
-    })
+    setRightCollapsed(false)
+    setPaneFiles((pf) => [pf[0], f.id])
   }
 
   // Send the active pane's selection (or current line) to a scrap
@@ -379,9 +410,11 @@ export default function Writing() {
   }
 
   function jumpTo(offset: number, fileId: string) {
-    let pane = paneFiles.indexOf(fileId) as number
-    if (pane === -1) {
-      pane = activePane
+    const kind = piece.files.find((f) => f.id === fileId)?.kind
+    let pane = kind === 'draft' ? 0 : 1
+    if (pane === 1) setRightCollapsed(false)
+    clearStack(pane as 0 | 1)
+    if (paneFiles[pane] !== fileId) {
       setPaneFiles((pf) => {
         const next: [string, string] = [...pf]
         next[pane] = fileId
@@ -506,36 +539,19 @@ export default function Writing() {
     setNickStatus(`${note.nick} inserted in ${file.name}`)
   }
 
-  // A nick inline in a draft links in preview; clicking it (or
-  // Cmd/Ctrl+clicking it in the editor, or the pane-head button
-  // when the cursor is on it) fetches the record and shows it on
-  // the scrap page: appended once to the first scrap pile, which
-  // opens in the other pane in preview, scrolled to it.
-  async function openNick(nick: string, fromPane: 0 | 1) {
-    const otherFile = piece.files.find((f) => f.id === paneFiles[1 - activePane])
-    const target = otherFile?.kind === 'scrap' ? otherFile : scraps[0]
-    if (!target) return
-    const showScrap = () => {
-      setPaneFiles((pf) => {
-        const next: [string, string] = [...pf]
-        next[1 - fromPane] = target.id
-        return next
-      })
-      setPreview((pv) => {
-        const next: [boolean, boolean] = [...pv]
-        next[1 - fromPane] = true
-        return next
-      })
-      requestAnimationFrame(() => {
-        const el = previews[1 - fromPane].current
-        if (el) el.scrollTop = el.scrollHeight
-      })
-    }
-    if (target.text.includes(`<!-- nick:${nick} -->`)) {
-      setNickStatus(`${nick} already on the scrap page`)
-      showScrap()
-      return
-    }
+  // A nick inline links in preview; clicking it (or
+  // clicking it in the editor, or the pane-head button
+  // when the cursor is on it, or a note in the browsing panel)
+  // fetches the record and pushes it as a new stack item on the
+  // pane it was opened from. No file is modified. Back in the
+  // pane head pops the stack, down to the pane's file.
+  async function openNick(nick: string, _fromPane: 0 | 1) {
+    // Material always goes in the right pane stack, wherever
+    // the nick was clicked; drafting stays on the left.
+    const fromPane: 0 | 1 = 1
+    setRightCollapsed(false)
+    setActivePane(1)
+    if (paneStacks[1][paneStacks[1].length - 1]?.nick === nick) return
     setNickStatus(`loading ${nick}…`)
     try {
       let title = nick
@@ -562,25 +578,13 @@ export default function Writing() {
         title = record.name || record.title || nick
         body = record.text || record.description || ''
       }
-      const block = [
-        `<!-- nick:${nick} -->`,
-        `## ${title} (${nick})`,
-        meta ? `*${meta}*` : '',
-        body.trim(),
-        `[Open in Commonplace](/${nick})`,
-      ]
-        .filter(Boolean)
-        .join('\n\n')
-      updatePiece((p) => ({
-        ...p,
-        files: p.files.map((f) =>
-          f.id === target.id
-            ? { ...f, text: (f.text.trim() ? f.text.trim() + '\n\n---\n\n' : '') + block + '\n' }
-            : f
-        ),
-      }))
-      setNickStatus(`${nick} on the scrap page`)
-      showScrap()
+      setPaneStacks((st) => {
+        const next: [StackItem[], StackItem[]] = [[...st[0]], [...st[1]]]
+        if (next[fromPane][next[fromPane].length - 1]?.nick !== nick)
+          next[fromPane] = [...next[fromPane], { nick, title, meta, body }]
+        return next
+      })
+      setNickStatus('')
     } catch {
       setNickStatus(`${nick} not found`)
     }
@@ -598,17 +602,19 @@ export default function Writing() {
     URL.revokeObjectURL(url)
   }
 
-  function fileOptions() {
+  function fileOptions(pane: 0 | 1) {
     return (
       <>
-        <optgroup label="Drafts">
-          {drafts.map((f) => (
-            <option key={f.id} value={f.id}>
-              {f.name}
-            </option>
-          ))}
-        </optgroup>
-        {versions.length ? (
+        {pane === 0 ? (
+          <optgroup label="Drafts">
+            {drafts.map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.name}
+              </option>
+            ))}
+          </optgroup>
+        ) : null}
+        {pane === 1 && versions.length ? (
           <optgroup label="Versions">
             {versions.map((f) => (
               <option key={f.id} value={f.id}>
@@ -617,7 +623,7 @@ export default function Writing() {
             ))}
           </optgroup>
         ) : null}
-        {scraps.length ? (
+        {pane === 1 && scraps.length ? (
           <optgroup label="Scrap pages">
             {scraps.map((f) => (
               <option key={f.id} value={f.id}>
@@ -633,6 +639,9 @@ export default function Writing() {
   function renderPane(pane: 0 | 1) {
     const file = piece.files.find((f) => f.id === paneFiles[pane]) || draft!
     const readOnly = file.kind === 'version'
+    const stack = paneStacks[pane]
+    const top = stack[stack.length - 1]
+    const below = stack.length > 1 ? stack[stack.length - 2].title : file.name
     return (
       <section
         className={'writing-pane' + (activePane === pane ? ' writing-pane-active' : '')}
@@ -640,65 +649,116 @@ export default function Writing() {
         onClick={() => setActivePane(pane as 0 | 1)}
       >
         <header className="writing-pane-head">
+          {top ? (
+            <>
+              <button
+                type="button"
+                className="writing-stack-back"
+                onClick={() => popStack(pane)}
+                title={`Back to ${below}`}
+              >
+                ← {below}
+              </button>
+              <span className="writing-stack-title" title={top.title}>
+                {top.title}
+              </span>
+              <span className="writing-pane-meta">{top.nick}</span>
+            </>
+          ) : null}
           <select
             aria-label={`Pane ${pane + 1} file`}
             value={file.id}
-            onChange={(e) =>
+            onChange={(e) => {
+              clearStack(pane)
               setPaneFiles((pf) => {
                 const next: [string, string] = [...pf]
                 next[pane] = e.target.value
                 return next
               })
-            }
+            }}
           >
-            {fileOptions()}
+            {fileOptions(pane)}
           </select>
           <span className="writing-pane-meta">
             {readOnly ? 'read-only · ' : ''}
             {wordCount(file.text)} words
           </span>
           <span className="writing-pane-actions">
-            {cursorNick[pane] && !preview[pane] ? (
+            {top ? (
+              <a className="writing-stack-open" href={`/${top.nick}`}>
+                Open in Commonplace
+              </a>
+            ) : null}
+            {!top && cursorNick[pane] && !preview[pane] ? (
               <button
                 type="button"
                 className="writing-nick-open"
                 onClick={() => openNick(cursorNick[pane]!, pane)}
-                title="Show this note on the scrap page"
+                title="Open this note in this pane"
               >
                 Open {cursorNick[pane]}
               </button>
             ) : null}
-            {readOnly ? (
+            {!top && readOnly ? (
               <button type="button" onClick={() => restoreVersion(file)}>
                 Restore to draft
               </button>
-            ) : (
+            ) : !top ? (
               <button type="button" onClick={() => renameFile(file)}>
                 Rename
               </button>
-            )}
-            <button
-              type="button"
-              onClick={() =>
-                setPreview((pv) => {
-                  const next: [boolean, boolean] = [...pv]
-                  next[pane] = !next[pane]
-                  return next
-                })
-              }
-            >
-              {preview[pane] ? 'Edit' : 'Preview'}
-            </button>
+            ) : null}
+            {!top ? (
+              <button
+                type="button"
+                onClick={() =>
+                  setPreview((pv) => {
+                    const next: [boolean, boolean] = [...pv]
+                    next[pane] = !next[pane]
+                    return next
+                  })
+                }
+              >
+                {preview[pane] ? 'Edit' : 'Preview'}
+              </button>
+            ) : null}
           </span>
         </header>
-        {preview[pane] ? (
+        {top ? (
+          <div
+            className="writing-preview writing-stack-body"
+            onClick={(e) => {
+              const a = (e.target as HTMLElement).closest('a')
+              const m = a?.getAttribute('href')?.match(/^\/([nwipa]\d{6})$/)
+              if (m && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                e.preventDefault()
+                openNick(m[1], pane)
+              }
+            }}
+            dangerouslySetInnerHTML={{
+              __html: DOMPurify.sanitize(
+                marked.parse(
+                  linkifyNicks(
+                    [
+                      `# ${top.title}`,
+                      top.meta ? `*${top.meta}*` : '',
+                      top.body.trim(),
+                    ]
+                      .filter(Boolean)
+                      .join('\n\n')
+                  )
+                ) as string
+              ),
+            }}
+          />
+        ) : preview[pane] ? (
           <div
             ref={previews[pane]}
             className="writing-preview"
             onClick={(e) => {
               const a = (e.target as HTMLElement).closest('a')
               const m = a?.getAttribute('href')?.match(/^\/([nwipa]\d{6})$/)
-              // Plain click shows it on the scrap page; modified
+              // Plain click pushes it on this pane's stack; modified
               // click keeps the real link (background tab).
               if (m && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
                 e.preventDefault()
@@ -727,7 +787,7 @@ export default function Writing() {
                 return next
               })
             }}
-            onModClick={(offset) => {
+            onNickClick={(offset) => {
               const nick = nickAt(file.text, offset)
               if (nick) openNick(nick, pane)
             }}
@@ -764,6 +824,13 @@ export default function Writing() {
           <button type="button" onClick={exportPiece}>
             Export .md
           </button>
+          <button
+            type="button"
+            onClick={() => setRightCollapsed((c) => !c)}
+            title={rightCollapsed ? 'Show the material pane' : 'Collapse the material pane'}
+          >
+            {rightCollapsed ? 'Show material' : 'Hide material'}
+          </button>
         </span>
       </header>
 
@@ -781,6 +848,7 @@ export default function Writing() {
               type="button"
               className={'writing-row' + (p.id === piece.id ? ' writing-row-selected' : '')}
               onClick={() => {
+                setPaneStacks([[], []])
                 setPieceId(p.id)
                 setPaneFiles(['draft', p.files.find((f) => f.kind === 'scrap')?.id || 'draft'])
               }}
@@ -839,13 +907,17 @@ export default function Writing() {
               key={f.id}
               type="button"
               className="writing-row"
-              onClick={() =>
+              onClick={() => {
+                const pane: 0 | 1 = f.kind === 'draft' ? 0 : 1
+                if (pane === 1) setRightCollapsed(false)
+                clearStack(pane)
+                setActivePane(pane)
                 setPaneFiles((pf) => {
                   const next: [string, string] = [...pf]
-                  next[activePane] = f.id
+                  next[pane] = f.id
                   return next
                 })
-              }
+              }}
             >
               {f.name}
               <span className="writing-row-meta">{f.kind}</span>
@@ -934,7 +1006,7 @@ export default function Writing() {
                         type="button"
                         className="writing-row writing-browse-row"
                         onClick={() => n.nick && openNick(n.nick, activePane)}
-                        title="Show on the scrap page"
+                        title="Open in the active pane"
                       >
                         <span className="writing-browse-nick">{n.nick}</span>
                         <span className="writing-browse-title">
@@ -968,7 +1040,7 @@ export default function Writing() {
                     type="button"
                     className="writing-row writing-browse-row"
                     onClick={() => n.nick && openNick(n.nick, activePane)}
-                    title="Show on the scrap page"
+                    title="Open in the active pane"
                   >
                     <span className="writing-browse-nick">{n.nick}</span>
                     <span className="writing-browse-title">
@@ -993,7 +1065,18 @@ export default function Writing() {
 
         <main className="writing-panes">
           {renderPane(0)}
-          {renderPane(1)}
+          {rightCollapsed ? (
+            <button
+              type="button"
+              className="writing-material-rail"
+              onClick={() => setRightCollapsed(false)}
+              title="Show the material pane"
+            >
+              Material
+            </button>
+          ) : (
+            renderPane(1)
+          )}
         </main>
       </div>
     </div>
