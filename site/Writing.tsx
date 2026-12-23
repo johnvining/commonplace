@@ -147,6 +147,7 @@ function resolveUrlState(pieces: Piece[], search: string): WritingUrlState {
   const draft = piece?.files.find((f) => f.kind === 'draft')
   const scrap = piece?.files.find((f) => f.kind === 'scrap')
   const valid = (id: string | undefined, fallback: string, pane: 0 | 1) => {
+    if (pane === 1 && id === '__pile') return id
     const f = id ? piece?.files.find((x) => x.id === id) : undefined
     if (!f) return fallback
     // Drafting left, material right.
@@ -796,12 +797,175 @@ export default function Writing() {
     )
   }
 
+  // Pile browsing lives in the material pane, not the sidebar:
+  // the linked pile's works and notes, click a note to open it
+  // on the material stack, + inserts a reference in the draft.
+  function renderPileBrowser() {
+    return (
+      <div className="writing-pile-browser">
+        <div className="writing-side-head writing-side-head-gap">
+          <span>Linked pile{pileLinked === false ? ' · unlinked' : ''}</span>
+          <IconButton icon="refresh" label="Refresh linked pile" onClick={() => loadPile()} />
+        </div>
+        <div className="writing-pile-typeahead">
+          <input
+            className="writing-pile-name"
+            aria-label="Linked pile name"
+            role="combobox"
+            aria-expanded={pileTypeahead}
+            aria-controls="writing-pile-options"
+            placeholder="Type to find a pile"
+            value={pileInput ?? pileName}
+            onFocus={() => { setPileInput(pileName); setPileTypeahead(true); setPileHighlight(0); fetchPileOptions() }}
+            onChange={(e) => {
+              setPileInput(e.target.value)
+              setPileTypeahead(true)
+              setPileHighlight(0)
+              searchPiles(e.target.value)
+            }}
+            onBlur={() =>
+              setTimeout(() => {
+                setPileTypeahead(false)
+                // Commit a typed exact pile name; otherwise revert.
+                setPileInput((input) => {
+                  if (input != null) {
+                    const exact = (pileOptions || []).find(
+                      (x: any) => x.name?.toLowerCase() === input.trim().toLowerCase()
+                    )
+                    if (exact && exact.name !== pileName) choosePile(exact.name)
+                  }
+                  return null
+                })
+              }, 150)
+            }
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                e.preventDefault()
+                setPileTypeahead(true)
+                setPileHighlight((h) =>
+                  Math.max(0, Math.min(pileMatches.length - 1, h + (e.key === 'ArrowDown' ? 1 : -1)))
+                )
+              } else if (e.key === 'Enter') {
+                e.preventDefault()
+                const m = pileTypeahead ? pileMatches[pileHighlight] : null
+                if (m) choosePile(m.name)
+                else if (pileInput?.trim()) choosePile(pileInput.trim())
+                else { setPileTypeahead(false); loadPile() }
+              } else if (e.key === 'Escape') {
+                setPileTypeahead(false)
+                setPileInput(null)
+              }
+            }}
+          />
+          {pileTypeahead && pileMatches.length ? (
+            <div className="writing-pile-options" id="writing-pile-options" role="listbox">
+              {pileMatches.map((x: any, i: number) => (
+                <button
+                  key={x._id}
+                  type="button"
+                  role="option"
+                  aria-selected={i === pileHighlight}
+                  className={
+                    'writing-row writing-pile-option' +
+                    (i === pileHighlight ? ' writing-row-selected' : '')
+                  }
+                  onMouseEnter={() => setPileHighlight(i)}
+                  onMouseDown={(e) => { e.preventDefault(); choosePile(x.name) }}
+                >
+                  <span className="writing-browse-title">{x.name}</span>
+                  {x.nick ? <span className="writing-row-meta">{x.nick}</span> : null}
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
+        {pileStatus ? <p className="writing-empty">{pileStatus}</p> : null}
+        {pileWorks.map((w: any) => (
+          <React.Fragment key={w._id}>
+            <button
+              type="button"
+              className="writing-row writing-browse-row"
+              onClick={() => toggleWork(w)}
+              title="Show this work's notes"
+            >
+              <span className="writing-browse-title">{w.name}</span>
+              <span className="writing-row-meta">
+                {w.note_count ?? w.notes?.length ?? ''}
+              </span>
+            </button>
+            {expandedWork === w._id
+              ? workNotes.map((n: any) => (
+                  <div key={n._id} className="writing-browse-note">
+                    <button
+                      type="button"
+                      className="writing-row writing-browse-row"
+                      onClick={() => n.nick && openNick(n.nick, 1)}
+                      title="Open in the material pane"
+                    >
+                      <span className="writing-browse-nick">{n.nick}</span>
+                      <span className="writing-browse-title">
+                        {n.title || w.name}
+                      </span>
+                    </button>
+                    {n.nick ? (
+                      <button
+                        type="button"
+                        className="writing-browse-insert"
+                        onClick={() => insertNickRef(n)}
+                        title="Insert reference in the draft"
+                      >
+                        +
+                      </button>
+                    ) : null}
+                  </div>
+                ))
+              : null}
+          </React.Fragment>
+        ))}
+        {pileNotes.length ? (
+          <>
+            <div className="writing-side-head writing-side-head-gap">
+              <span>Pile notes</span>
+              <span className="writing-side-note">{pileNotes.length}</span>
+            </div>
+            {pileNotes.map((n: any) => (
+              <div key={n._id} className="writing-browse-note">
+                <button
+                  type="button"
+                  className="writing-row writing-browse-row"
+                  onClick={() => n.nick && openNick(n.nick, 1)}
+                  title="Open in the material pane"
+                >
+                  <span className="writing-browse-nick">{n.nick}</span>
+                  <span className="writing-browse-title">
+                    {n.title || n.work?.name || 'Note'}
+                  </span>
+                </button>
+                {n.nick ? (
+                  <button
+                    type="button"
+                    className="writing-browse-insert"
+                    onClick={() => insertNickRef(n)}
+                    title="Insert reference in the draft"
+                  >
+                    +
+                  </button>
+                ) : null}
+              </div>
+            ))}
+          </>
+        ) : null}
+      </div>
+    )
+  }
+
   function renderPane(pane: 0 | 1) {
+    const isPile = pane === 1 && paneFiles[1] === '__pile'
     const file = piece.files.find((f) => f.id === paneFiles[pane]) || draft!
     const readOnly = file.kind === 'version'
     const stack = paneStacks[pane]
     const top = stack[stack.length - 1]
-    const below = stack.length > 1 ? stack[stack.length - 2].title : file.name
+    const below = stack.length > 1 ? stack[stack.length - 2].title : isPile ? 'Linked pile' : file.name
     return (
       <section
         className={'writing-pane' + (activePane === pane ? ' writing-pane-active' : '')}
@@ -823,7 +987,7 @@ export default function Writing() {
             <>
               <select
                 aria-label={`Pane ${pane + 1} file`}
-                value={file.id}
+                value={isPile ? '__pile' : file.id}
                 onChange={(e) => {
                   clearStack(pane)
                   setPaneFiles((pf) => {
@@ -833,9 +997,14 @@ export default function Writing() {
                   })
                 }}
               >
+                {pane === 1 ? <option value="__pile">Linked pile</option> : null}
                 {fileOptions(pane)}
               </select>
-              {readOnly ? <span className="writing-pane-meta">read-only</span> : null}
+              {isPile ? (
+                <span className="writing-pane-meta">
+                  {pileLinked === false ? 'unlinked' : pileName.replace(/^Piece: /, '')}
+                </span>
+              ) : readOnly ? <span className="writing-pane-meta">read-only</span> : null}
               <span className="writing-pane-actions">
                 {cursorNick[pane] ? (
                   <button
@@ -847,7 +1016,9 @@ export default function Writing() {
                     Open {cursorNick[pane]}
                   </button>
                 ) : null}
-                {readOnly ? (
+                {isPile ? (
+                  <IconButton icon="refresh" label="Refresh linked pile" onClick={() => loadPile()} />
+                ) : readOnly ? (
                   <IconButton icon="restore" label="Restore to draft" onClick={() => restoreVersion(file)} />
                 ) : (
                   <IconButton icon="rename" label={`Rename ${file.name}`} onClick={() => renameFile(file)} />
@@ -856,7 +1027,7 @@ export default function Writing() {
             </>
           )}
         </header>
-        {top ? renderStackItem(top, pane) : (
+        {top ? renderStackItem(top, pane) : isPile ? renderPileBrowser() : (
         <LiveEditor
           key={file.id}
           value={file.text}
@@ -879,7 +1050,11 @@ export default function Writing() {
         />
         )}
         <footer className="writing-pane-foot">
-          <span>{wordCount(top ? top.body : file.text).toLocaleString()} words</span>
+          <span>
+            {isPile && !top
+              ? `${pileWorks.length} works · ${pileNotes.length} pile notes`
+              : `${wordCount(top ? top.body : file.text).toLocaleString()} words`}
+          </span>
           {pane === 0 ? (
             <span>
               saved {savedAt} · this browser{nickStatus ? ` · ${nickStatus}` : ''}
@@ -1007,158 +1182,6 @@ export default function Writing() {
             </button>
           ))}
 
-          <div className="writing-side-head writing-side-head-gap">
-            <span>Linked pile{pileLinked === false ? ' · unlinked' : ''}</span>
-            <IconButton icon="refresh" label="Refresh linked pile" onClick={() => loadPile()} />
-          </div>
-          <div className="writing-pile-typeahead">
-            <input
-              className="writing-pile-name"
-              aria-label="Linked pile name"
-              role="combobox"
-              aria-expanded={pileTypeahead}
-              aria-controls="writing-pile-options"
-              placeholder="Type to find a pile"
-              value={pileInput ?? pileName}
-              onFocus={() => { setPileInput(pileName); setPileTypeahead(true); setPileHighlight(0); fetchPileOptions() }}
-              onChange={(e) => {
-                setPileInput(e.target.value)
-                setPileTypeahead(true)
-                setPileHighlight(0)
-                searchPiles(e.target.value)
-              }}
-              onBlur={() =>
-                setTimeout(() => {
-                  setPileTypeahead(false)
-                  // Commit a typed exact pile name; otherwise revert.
-                  setPileInput((input) => {
-                    if (input != null) {
-                      const exact = (pileOptions || []).find(
-                        (x: any) => x.name?.toLowerCase() === input.trim().toLowerCase()
-                      )
-                      if (exact && exact.name !== pileName) choosePile(exact.name)
-                    }
-                    return null
-                  })
-                }, 150)
-              }
-              onKeyDown={(e) => {
-                if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-                  e.preventDefault()
-                  setPileTypeahead(true)
-                  setPileHighlight((h) =>
-                    Math.max(0, Math.min(pileMatches.length - 1, h + (e.key === 'ArrowDown' ? 1 : -1)))
-                  )
-                } else if (e.key === 'Enter') {
-                  e.preventDefault()
-                  const m = pileTypeahead ? pileMatches[pileHighlight] : null
-                  if (m) choosePile(m.name)
-                  else if (pileInput?.trim()) choosePile(pileInput.trim())
-                  else { setPileTypeahead(false); loadPile() }
-                } else if (e.key === 'Escape') {
-                  setPileTypeahead(false)
-                  setPileInput(null)
-                }
-              }}
-            />
-            {pileTypeahead && pileMatches.length ? (
-              <div className="writing-pile-options" id="writing-pile-options" role="listbox">
-                {pileMatches.map((x: any, i: number) => (
-                  <button
-                    key={x._id}
-                    type="button"
-                    role="option"
-                    aria-selected={i === pileHighlight}
-                    className={
-                      'writing-row writing-pile-option' +
-                      (i === pileHighlight ? ' writing-row-selected' : '')
-                    }
-                    onMouseEnter={() => setPileHighlight(i)}
-                    onMouseDown={(e) => { e.preventDefault(); choosePile(x.name) }}
-                  >
-                    <span className="writing-browse-title">{x.name}</span>
-                    {x.nick ? <span className="writing-row-meta">{x.nick}</span> : null}
-                  </button>
-                ))}
-              </div>
-            ) : null}
-          </div>
-          {pileStatus ? <p className="writing-empty">{pileStatus}</p> : null}
-          {pileWorks.map((w: any) => (
-            <React.Fragment key={w._id}>
-              <button
-                type="button"
-                className="writing-row writing-browse-row"
-                onClick={() => toggleWork(w)}
-                title="Show this work's notes"
-              >
-                <span className="writing-browse-title">{w.name}</span>
-                <span className="writing-row-meta">
-                  {w.note_count ?? w.notes?.length ?? ''}
-                </span>
-              </button>
-              {expandedWork === w._id
-                ? workNotes.map((n: any) => (
-                    <div key={n._id} className="writing-browse-note">
-                      <button
-                        type="button"
-                        className="writing-row writing-browse-row"
-                        onClick={() => n.nick && openNick(n.nick, activePane)}
-                        title="Open in the active pane"
-                      >
-                        <span className="writing-browse-nick">{n.nick}</span>
-                        <span className="writing-browse-title">
-                          {n.title || w.name}
-                        </span>
-                      </button>
-                      {n.nick ? (
-                        <button
-                          type="button"
-                          className="writing-browse-insert"
-                          onClick={() => insertNickRef(n)}
-                          title="Insert reference in the draft"
-                        >
-                          +
-                        </button>
-                      ) : null}
-                    </div>
-                  ))
-                : null}
-            </React.Fragment>
-          ))}
-          {pileNotes.length ? (
-            <>
-              <div className="writing-side-head writing-side-head-gap">
-                <span>Pile notes</span>
-                <span className="writing-side-note">{pileNotes.length}</span>
-              </div>
-              {pileNotes.map((n: any) => (
-                <div key={n._id} className="writing-browse-note">
-                  <button
-                    type="button"
-                    className="writing-row writing-browse-row"
-                    onClick={() => n.nick && openNick(n.nick, activePane)}
-                    title="Open in the active pane"
-                  >
-                    <span className="writing-browse-nick">{n.nick}</span>
-                    <span className="writing-browse-title">
-                      {n.title || n.work?.name || 'Note'}
-                    </span>
-                  </button>
-                  {n.nick ? (
-                    <button
-                      type="button"
-                      className="writing-browse-insert"
-                      onClick={() => insertNickRef(n)}
-                      title="Insert reference in the draft"
-                    >
-                      +
-                    </button>
-                  ) : null}
-                </div>
-              ))}
-            </>
-          ) : null}
         </aside>
 
         <main className="writing-panes">

@@ -172,6 +172,7 @@
   min-width: 0;
 }
 .writing-pane {
+  --pane-pad: calc(var(--space-xxl) + var(--space-md));
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -183,9 +184,9 @@
 .writing-pane-head {
   display: flex;
   align-items: center;
-  gap: var(--space-md);
+  gap: var(--space-lg);
   height: var(--topbar-height);
-  padding: 0 var(--main-pad);
+  padding: 0 var(--pane-pad);
   border-bottom: 1px solid var(--hairline);
   flex: none;
 }
@@ -201,6 +202,7 @@
   border-radius: var(--radius-input);
   height: var(--button-height);
   max-width: 260px;
+  padding: 0 var(--space-md);
 }
 .writing-pane-meta {
   color: var(--muted);
@@ -290,7 +292,7 @@
   line-height: var(--leading-reading);
   overflow-y: auto;
 }
-.writing-live .cm-content { padding: var(--space-xxl) var(--space-xxl) 40vh; caret-color: var(--accent); }
+.writing-live .cm-content { padding: var(--space-xxl) var(--pane-pad) 40vh; caret-color: var(--accent); }
 .writing-live .cm-line { padding: 0; }
 .writing-live .cm-selectionBackground { background: var(--hover) !important; }
 .writing-live .cm-cursor { border-left-color: var(--accent); }
@@ -468,7 +470,7 @@
   flex: 1;
   overflow-y: auto;
   background: var(--surface);
-  padding: var(--space-xxl);
+  padding: var(--space-xxl) var(--pane-pad);
   font-size: var(--text-title);
   line-height: var(--leading-reading);
 }
@@ -562,7 +564,7 @@
   align-items: center;
   flex: none;
   height: 28px;
-  padding: 0 var(--main-pad);
+  padding: 0 var(--pane-pad);
   border-top: 1px solid var(--hairline);
   color: var(--muted);
   font-size: var(--text-sm);
@@ -588,3 +590,22 @@
   padding: 1px 8px;
   flex: none;
 }
+
+/* Linked pile browsing, in the material pane. */
+.writing-pile-browser {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-lg) 0 var(--space-xxl);
+  background: var(--surface);
+}
+.writing-pile-browser .writing-side-head { padding-left: var(--pane-pad); padding-right: var(--pane-pad); }
+.writing-pile-browser .writing-row { padding-left: var(--pane-pad); padding-right: var(--pane-pad); }
+.writing-pile-browser .writing-empty { padding-left: var(--pane-pad); padding-right: var(--pane-pad); }
+.writing-pile-browser .writing-pile-name {
+  width: calc(100% - 2 * var(--pane-pad));
+  margin-left: var(--pane-pad);
+  margin-right: var(--pane-pad);
+}
+.writing-pile-browser .writing-pile-options { left: var(--pane-pad); right: var(--pane-pad); }
+.writing-pile-browser .writing-browse-insert { margin-right: var(--pane-pad); }
