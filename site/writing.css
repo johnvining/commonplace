@@ -395,15 +395,15 @@
 .writing-live .md-nick,
 .writing-nick-pill-static {
   display: inline-block;
-  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
-  border: 1px solid color-mix(in srgb, var(--accent) 38%, transparent);
-  color: color-mix(in srgb, var(--accent) 78%, var(--ink));
+  background: color-mix(in srgb, var(--muted) 12%, var(--surface));
+  border: none;
+  color: color-mix(in srgb, var(--accent) 58%, var(--muted));
   font-family: var(--font-mono);
-  font-size: 0.92em;
-  font-weight: 500;
-  line-height: 1.45;
-  padding: 0.05em 0.6em;
-  margin: 0 0.12em;
+  font-size: 0.88em;
+  font-weight: 400;
+  line-height: 1.35;
+  padding: 0 0.45em;
+  margin: 0 0.08em;
   border-radius: 999px;
   cursor: pointer;
   white-space: nowrap;
@@ -416,7 +416,7 @@
 .writing-nick-pill-static { font-size: var(--text-sm); cursor: default; }
 .writing-live .md-nick-pill:hover,
 .writing-live .md-nick:hover {
-  background: color-mix(in srgb, var(--accent) 24%, var(--surface));
+  background: color-mix(in srgb, var(--muted) 20%, var(--surface));
 }
 
 /* Pane stack: an opened record sits above the pane's file,
@@ -526,15 +526,15 @@
 .writing-stack-note .note-take a[href^='/p'],
 .writing-stack-note .note-take a[href^='/a'] {
   display: inline-block;
-  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
-  border: 1px solid color-mix(in srgb, var(--accent) 38%, transparent);
-  color: color-mix(in srgb, var(--accent) 78%, var(--ink));
+  background: color-mix(in srgb, var(--muted) 12%, var(--surface));
+  border: none;
+  color: color-mix(in srgb, var(--accent) 58%, var(--muted));
   font-family: var(--font-mono);
-  font-size: 0.92em;
-  font-weight: 500;
-  line-height: 1.45;
-  padding: 0.05em 0.6em;
-  margin: 0 0.12em;
+  font-size: 0.88em;
+  font-weight: 400;
+  line-height: 1.35;
+  padding: 0 0.45em;
+  margin: 0 0.08em;
   border-radius: 999px;
   text-decoration: none;
   white-space: nowrap;
