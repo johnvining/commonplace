@@ -286,7 +286,7 @@ export const reqStory = async (req: Request) => {
 const PAYWALL_HOSTS = [
   'wsj.com', 'barrons.com', 'washingtonpost.com', 'marketwatch.com',
   'madison.com', 'faz.net', 'lemonde.fr', 'zeit.de',
-  'texasmonthly.com',
+  'texasmonthly.com', 'elpais.com', 'wortfm.org',
 ]
 export const reqPaywallQueue = async () => {
   const latest = await Edition.findOne().sort({ date: -1 }).lean()

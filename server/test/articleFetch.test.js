@@ -11,6 +11,7 @@ import {
   isPrivateIp,
   markdownToPlainText,
   normalizeUrl,
+  plainBodyToMarkdown,
 } from '../src/utils/articleFetch.js'
 
 const PARAS = [
@@ -52,7 +53,7 @@ ${para(1)}${para(2)}${para(3)}
 ${para(4)}${para(5)}
 <p>See <a href="/related">the related piece</a> for more.</p>
 <p><img src="/images/desk.png" alt="A tidy desk"></p>
-${para(6)}
+${para(6)}${para(1)}${para(2)}${para(3)}
 </article>
 <aside>ASIDEJUNK Most read this week</aside>
 <footer>FOOTERJUNK Copyright and privacy links</footer>
@@ -114,7 +115,7 @@ describe('extractFromHtml', () => {
   })
 
   it('falls back to JSON-LD articleBody when the body is a stub', () => {
-    const body = Array.from({ length: 6 }, (_, i) =>
+    const body = Array.from({ length: 12 }, (_, i) =>
       `Jsonld paragraph ${i + 1} holds the real text of this piece, ` +
       `shipped in structured data because the visible page is rendered ` +
       `by scripts and shows only a loading spinner to a plain fetch.`
@@ -161,7 +162,7 @@ describe('footnote extraction', () => {
 <h1>Footnoted Piece</h1>
 ${para(1)}${para(2)}
 ${inner}
-${para(3)}${para(4)}${para(5)}${para(6)}
+${para(3)}${para(4)}${para(5)}${para(6)}${para(1)}${para(2)}${para(3)}
 </article>
 </body></html>`
 
@@ -462,5 +463,15 @@ describe('markdownToPlainText', () => {
     expect(text).toContain('The endnote text.')
     expect(text).not.toContain('[^')
     expect(text).not.toContain('ipfootnote')
+  })
+})
+
+describe('plainBodyToMarkdown blockquotes', () => {
+  it('preserves blockquote and link structure from feed HTML', () => {
+    const md = plainBodyToMarkdown(
+      '<p>Intro.</p><blockquote><p>Quoted <a href="/x">words</a>.</p></blockquote><p>Reply.</p>',
+      'https://example.com/post'
+    )
+    expect(md).toContain('> Quoted [words](https://example.com/x).')
   })
 })

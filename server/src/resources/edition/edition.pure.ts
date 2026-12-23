@@ -365,8 +365,12 @@ export function parseFeedXml(xml: string): ParsedFeed {
       tagText(block, ['pubDate', 'published', 'updated', 'dc:date'])
     )
     const summary = tagText(block, ['description', 'summary']) ?? ''
+    const encoded = tagRaw(block, ['content:encoded', 'content'])
+    // Full-article feeds carry the body in content:encoded; some
+    // feeds put a shorter teaser there than in description, so
+    // keep whichever carries more text.
     const content =
-      tagRaw(block, ['content:encoded', 'content']) ?? summary
+      encoded && encoded.length >= summary.length ? encoded : summary
     items.push({
       title: cleanHeadline(itemTitle),
       url,

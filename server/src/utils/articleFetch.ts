@@ -858,9 +858,9 @@ function htmlToMarkdown(
   return withDefinitions.replace(/\uE000(\d+)\uE001/g, '[^$1]')
 }
 
-function plainBodyToMarkdown(body: string): string {
+export function plainBodyToMarkdown(body: string, baseUrl = 'about:blank'): string {
   if (/<(p|div|br|h[1-6]|ul|ol|blockquote)[\s>]/i.test(body)) {
-    return htmlToMarkdown(body, 'about:blank')
+    return htmlToMarkdown(body, baseUrl)
   }
   return cleanTickerWidgets(
     body
@@ -946,7 +946,10 @@ export function extractFromHtml(html: string, pageUrl: string): ExtractedArticle
 
   if (readability?.content && readabilityText.length >= 200) {
     markdown = htmlToMarkdown(readability.content, pageUrl, footnoteFallback)
-    status = 'ok'
+    // 200 chars is a teaser, not an article. Below 250 words the
+    // extraction is partial so backfill/paywall jobs retry it
+    // instead of treating a summary as the full text.
+    status = countWords(markdownToPlainText(markdown).text) >= 250 ? 'ok' : 'partial'
   }
 
   // JSON-LD articleBody wins when Readability found little or nothing —
@@ -956,7 +959,7 @@ export function extractFromHtml(html: string, pageUrl: string): ExtractedArticle
     const ldMarkdown = plainBodyToMarkdown(ldBody)
     if (countWords(ldMarkdown) > countWords(markdown)) {
       markdown = ldMarkdown
-      status = 'ok'
+      status = countWords(markdownToPlainText(markdown).text) >= 250 ? 'ok' : 'partial'
     }
   }
 

@@ -74,6 +74,7 @@ import {
   countWords,
   fetchArticle,
   markdownToPlainText,
+  plainBodyToMarkdown,
 } from '../../utils/articleFetch.js'
 import {
   normalizePublicationName,
@@ -164,7 +165,9 @@ async function extractItem(item: {
   summary: string
   content: string
 }): Promise<{ markdown: string; wordCount: number; summaryOnly: boolean }> {
-  const feedText = item.content || item.summary
+  // Feed full text is HTML (content:encoded): convert, preserving
+  // blockquotes/links, instead of storing it as plain markdown.
+  const feedText = plainBodyToMarkdown(item.content || item.summary, item.url)
   const feedWords = countWords(markdownToPlainText(feedText).text)
   // A feed that already carries the full text needs no fetch.
   if (feedWords >= 250) {
@@ -175,7 +178,7 @@ async function extractItem(item: {
     return {
       markdown: extracted.markdown,
       wordCount: extracted.wordCount,
-      summaryOnly: extracted.status === 'partial' && extracted.wordCount < 250,
+      summaryOnly: extracted.wordCount < 250,
     }
   }
   return {
@@ -397,9 +400,10 @@ export async function ingestIntake(items: IntakeItem[]) {
       // Fuller supplied text wins; stored full text is never
       // downgraded by a thinner re-post.
       if (entry.fullText) {
-        const words = countWords(markdownToPlainText(entry.fullText).text)
+        const fullText = plainBodyToMarkdown(entry.fullText, entry.url)
+        const words = countWords(markdownToPlainText(fullText).text)
         if (words > (known.wordCount ?? 0)) {
-          updates.markdown = entry.fullText
+          updates.markdown = fullText
           updates.wordCount = words
           updates.summaryOnly = false
         }
@@ -431,7 +435,7 @@ export async function ingestIntake(items: IntakeItem[]) {
     }
     // Full text stored whenever provided; without it, extract
     // like a feed item (failure keeps the summary, marked so).
-    let markdown = entry.fullText ?? ''
+    let markdown = entry.fullText ? plainBodyToMarkdown(entry.fullText, entry.url) : ''
     let wordCount = markdown
       ? countWords(markdownToPlainText(markdown).text)
       : 0
