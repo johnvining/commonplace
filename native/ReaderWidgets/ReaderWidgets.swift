@@ -2,9 +2,9 @@ import CommonplaceKit
 import SwiftUI
 import WidgetKit
 
-/// Next to read: the head of the unread queue, in the Show
-/// Pile widget's style (wordmark header, serif titles, one
-/// quiet detail line). Timeline refresh fetches the queue from
+/// Next to read: the head of the unread queue, in the shared
+/// widget style (13 semibold header, sans rows, one quiet
+/// detail line). Timeline refresh fetches the queue from
 /// the server with the app's session, like Show Pile fetches
 /// works; the app-written snapshot is the first paint and the
 /// offline fallback. Tapping a row opens that article in the
@@ -102,16 +102,15 @@ struct ReaderQueueWidgetView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text("C").font(.custom("Georgia", size: 15).weight(.bold))
                 Text("Read later")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .font(WidgetDS.ui(WidgetDS.FontSize.md, weight: .semibold))
+                    .foregroundStyle(WidgetDS.ink)
                     .lineLimit(1)
                 Spacer(minLength: 8)
                 if entry.loaded {
                     Text("\(entry.total)")
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(.secondary)
+                        .font(WidgetDS.ui(WidgetDS.FontSize.xs, weight: .medium))
+                        .foregroundStyle(WidgetDS.muted)
                         .monospacedDigit()
                 }
             }
@@ -119,20 +118,22 @@ struct ReaderQueueWidgetView: View {
                 Text(entry.loaded
                      ? "Nothing to read. Save a URL in Read Later."
                      : "Open Read Later to load your queue.")
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(WidgetDS.ui(WidgetDS.FontSize.xs)).foregroundStyle(WidgetDS.muted)
             } else {
                 VStack(alignment: .leading, spacing: 7) {
                     ForEach(entry.items.prefix(rowLimit)) { item in
                         Link(destination: URL(string: "commonplacereader://article/\(item.id)")!) {
                             VStack(alignment: .leading, spacing: 1) {
+                                // Article titles in a list are UI
+                                // (sans); serif is the article body.
                                 Text(item.title)
-                                    .font(.system(family == .systemLarge || family == .systemExtraLarge ? .callout : .footnote, design: .serif))
-                                    .foregroundStyle(.primary)
+                                    .font(WidgetDS.ui(WidgetDS.FontSize.md))
+                                    .foregroundStyle(WidgetDS.ink)
                                     .lineLimit(1)
                                 if let detail = item.detail, !detail.isEmpty {
                                     Text(detail)
-                                        .font(.caption2.weight(.medium))
-                                        .foregroundStyle(.secondary)
+                                        .font(WidgetDS.ui(WidgetDS.FontSize.xs, weight: .medium))
+                                        .foregroundStyle(WidgetDS.muted)
                                         .lineLimit(1)
                                 }
                             }
@@ -143,15 +144,15 @@ struct ReaderQueueWidgetView: View {
                 }
                 if entry.total > rowLimit {
                     Text("+ \(entry.total - rowLimit) more")
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(.secondary)
+                        .font(WidgetDS.ui(WidgetDS.FontSize.xs, weight: .medium))
+                        .foregroundStyle(WidgetDS.muted)
                 }
             }
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(4)
-        .containerBackground(for: .widget) { Color(.systemBackground) }
+        .containerBackground(WidgetDS.widgetBackground, for: .widget)
         .widgetURL(URL(string: "commonplacereader://queue"))
     }
 }

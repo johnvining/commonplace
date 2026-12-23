@@ -188,24 +188,26 @@ private func refreshTimerSnapshotFromServer() {
     }
 }
 
-/// One header rhythm for every home-screen widget: wordmark,
-/// context title, optional count/status at the trailing edge.
+/// One header rhythm for every home-screen widget in the set:
+/// the context title at 13 semibold ink, an optional count or
+/// status at the trailing edge in 11 medium muted tabular.
+/// (The old Georgia "C" wordmark matched nothing else in the
+/// design system — serif is long-form reading only.)
 private struct WidgetHeader: View {
     let title: String
     var trailing: String? = nil
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text("C").font(.custom("Georgia", size: 15).weight(.bold))
             Text(title)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.secondary)
+                .font(WidgetDS.ui(WidgetDS.FontSize.md, weight: .semibold))
+                .foregroundStyle(WidgetDS.ink)
                 .lineLimit(1)
             Spacer(minLength: 8)
             if let trailing {
                 Text(trailing)
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(.secondary)
+                    .font(WidgetDS.ui(WidgetDS.FontSize.xs, weight: .medium))
+                    .foregroundStyle(WidgetDS.muted)
                     .monospacedDigit()
             }
         }
@@ -228,25 +230,28 @@ struct TimerWidgetView: View {
                 Spacer(minLength: 0)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(snap.runningKind == "reading" ? "READING" : "WRITING")
-                        .font(.system(size: 9, weight: .semibold)).tracking(0.7).foregroundStyle(.secondary)
+                        .font(WidgetDS.ui(WidgetDS.FontSize.xs, weight: .semibold))
+                        .tracking(0.5).foregroundStyle(WidgetDS.muted)
                     Text(snap.runningLabel ?? snap.runningKey ?? "")
-                        .font(.system(.title3, design: .serif).weight(.semibold))
+                        .font(WidgetDS.ui(WidgetDS.FontSize.lg, weight: .semibold))
+                        .foregroundStyle(WidgetDS.ink)
                         .lineLimit(2)
+                    // Elapsed is a stat value: xxl 20 semibold tabular.
                     Text(started, style: .timer)
-                        .font(.system(size: family == .systemSmall ? 24 : 30, weight: .semibold))
+                        .font(WidgetDS.ui(WidgetDS.FontSize.xxl, weight: .semibold))
+                        .foregroundStyle(WidgetDS.ink)
                         .monospacedDigit()
                         .lineLimit(1)
-                        .minimumScaleFactor(0.7)
                 }
                 Spacer(minLength: 0)
                 if family != .systemSmall {
                     HStack {
                         Text("Started by \(clientAppLabel(snap.runningStartedBy))")
-                            .font(.caption2).foregroundStyle(.secondary)
+                            .font(WidgetDS.ui(WidgetDS.FontSize.xs)).foregroundStyle(WidgetDS.muted)
                             .lineLimit(1)
                         Spacer()
                         Text(started.formatted(date: .omitted, time: .shortened))
-                            .font(.caption2.weight(.medium)).foregroundStyle(.secondary)
+                            .font(WidgetDS.ui(WidgetDS.FontSize.xs, weight: .medium)).foregroundStyle(WidgetDS.muted)
                             .monospacedDigit()
                     }
                 }
@@ -254,9 +259,10 @@ struct TimerWidgetView: View {
                 ForEach(snap.recents.prefix(4), id: \.key) { recent in
                     Button(intent: StartTimerIntent(key: recent.key, label: recent.label, kind: recent.kind)) {
                         HStack(spacing: 6) {
-                            Image(systemName: "play.circle.fill").foregroundStyle(.tint)
+                            Image(systemName: "play.circle.fill").foregroundStyle(WidgetDS.iconAccent)
                             Text(recent.label)
-                                .font(.system(.footnote, design: .serif))
+                                .font(WidgetDS.ui(WidgetDS.FontSize.sm))
+                                .foregroundStyle(WidgetDS.ink)
                                 .lineLimit(1)
                             Spacer()
                         }
@@ -265,12 +271,12 @@ struct TimerWidgetView: View {
                 }
             } else {
                 Text("Open Commonplace to load your recent timers.")
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(WidgetDS.ui(WidgetDS.FontSize.xs)).foregroundStyle(WidgetDS.muted)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(4)
-        .containerBackground(for: .widget) { Color(.systemBackground) }
+        .containerBackground(WidgetDS.widgetBackground, for: .widget)
         .widgetURL(URL(string: "commonplace://time"))
     }
 }
@@ -302,35 +308,34 @@ struct RecentTimersWidgetView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 5) {
-                Text("C").font(.custom("Georgia", size: 14).weight(.bold))
-                Text("Recent timers")
-                    .font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                Spacer()
-            }
+            WidgetHeader(title: "Recent timers")
             if let snap = entry.snapshot, !snap.recents.isEmpty {
                 ForEach(snap.recents.prefix(rowLimit), id: \.key) { recent in
                     if recent.key == snap.runningKey, let iso = snap.runningStartedAt,
                        let started = ISO8601DateFormatter().date(from: iso) {
                         HStack(spacing: 6) {
-                            Image(systemName: "timer").foregroundStyle(.tint)
+                            Image(systemName: "timer").foregroundStyle(WidgetDS.iconAccent)
                             Text(recent.label)
-                                .font(.system(.footnote, design: .serif).weight(.semibold))
+                                .font(WidgetDS.ui(WidgetDS.FontSize.sm, weight: .semibold))
+                                .foregroundStyle(WidgetDS.ink)
                                 .lineLimit(1)
                             Spacer()
                             Text(started, style: .timer)
-                                .font(.caption.weight(.semibold)).monospacedDigit()
+                                .font(WidgetDS.ui(WidgetDS.FontSize.xs, weight: .semibold))
+                                .foregroundStyle(WidgetDS.ink)
+                                .monospacedDigit()
                         }
                     } else {
                         Button(intent: StartTimerIntent(key: recent.key, label: recent.label, kind: recent.kind)) {
                             HStack(spacing: 6) {
-                                Image(systemName: "play.circle.fill").foregroundStyle(.tint)
+                                Image(systemName: "play.circle.fill").foregroundStyle(WidgetDS.iconAccent)
                                 Text(recent.label)
-                                    .font(.system(.footnote, design: .serif))
+                                    .font(WidgetDS.ui(WidgetDS.FontSize.sm))
+                                    .foregroundStyle(WidgetDS.ink)
                                     .lineLimit(1)
                                 Spacer()
                                 Text(recent.kind == "reading" ? "Reading" : "Writing")
-                                    .font(.caption2).foregroundStyle(.secondary)
+                                    .font(WidgetDS.ui(WidgetDS.FontSize.xs)).foregroundStyle(WidgetDS.muted)
                             }
                         }
                         .buttonStyle(.plain)
@@ -338,13 +343,13 @@ struct RecentTimersWidgetView: View {
                 }
             } else {
                 Text("Open Commonplace to load your recent timers.")
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(WidgetDS.ui(WidgetDS.FontSize.xs)).foregroundStyle(WidgetDS.muted)
             }
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(4)
-        .containerBackground(for: .widget) { Color(.systemBackground) }
+        .containerBackground(WidgetDS.widgetBackground, for: .widget)
         .widgetURL(URL(string: "commonplace://time"))
     }
 }
@@ -453,15 +458,16 @@ struct NotesWidgetView: View {
                 homeBody
             }
         }
-        .containerBackground(for: .widget) { Color(.systemBackground) }
+        .containerBackground(WidgetDS.widgetBackground, for: .widget)
     }
 
     private var accessoryBody: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(reviewCount > 0 ? "\(reviewCount) to review" : "Commonplace")
-                .font(.headline)
+                .font(WidgetDS.ui(WidgetDS.FontSize.md, weight: .semibold))
+                .monospacedDigit()
             Text(entry.featured?.title ?? entry.snapshot?.recentNotes.first?.title ?? "Open to load your notes")
-                .font(.caption)
+                .font(WidgetDS.ui(WidgetDS.FontSize.xs))
                 .lineLimit(2)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -470,35 +476,32 @@ struct NotesWidgetView: View {
 
     private var homeBody: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 5) {
-                Text("C").font(.custom("Georgia", size: 14).weight(.bold))
-                Text("Commonplace").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                Spacer()
-                if reviewCount > 0 {
-                    Text("\(reviewCount) TO REVIEW")
-                        .font(.system(size: 9, weight: .semibold)).tracking(0.7).foregroundStyle(.secondary)
-                }
-            }
+            WidgetHeader(
+                title: "Notes",
+                trailing: reviewCount > 0 ? "\(reviewCount) to review" : nil)
             if let featured = entry.featured {
                 featuredBlock(featured)
             } else if let recent = entry.snapshot?.recentNotes.first {
                 noteBlock(recent, label: "LATEST")
             } else {
                 Text("Open Commonplace to load your notes.")
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(WidgetDS.ui(WidgetDS.FontSize.xs)).foregroundStyle(WidgetDS.muted)
                 Spacer()
             }
             if family != .systemSmall, let snapshot = entry.snapshot, !snapshot.recentNotes.isEmpty {
-                Divider()
+                Divider().overlay(WidgetDS.hairline)
                 ForEach(snapshot.recentNotes.prefix(family == .systemLarge ? 4 : 2), id: \.id) { note in
                     Link(destination: noteURL(note)) {
                         HStack(spacing: 6) {
                             Text(note.title)
-                                .font(.system(.footnote, design: .serif))
+                                .font(WidgetDS.ui(WidgetDS.FontSize.sm))
+                                .foregroundStyle(WidgetDS.ink)
                                 .lineLimit(1)
                             Spacer()
                             if let work = note.workName {
-                                Text(work).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                                Text(work)
+                                    .font(WidgetDS.ui(WidgetDS.FontSize.xs)).italic()
+                                    .foregroundStyle(WidgetDS.muted).lineLimit(1)
                             }
                         }
                     }
@@ -519,10 +522,11 @@ struct NotesWidgetView: View {
                     ForEach(["fast", "med", "slow"], id: \.self) { rating in
                         Button(intent: ReviewNoteIntent(noteId: note.id, rating: rating)) {
                             Text(rating == "fast" ? "Fast" : rating == "med" ? "Med" : "Slow")
-                                .font(.caption.weight(.semibold))
+                                .font(WidgetDS.ui(WidgetDS.FontSize.xs, weight: .semibold))
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.bordered)
+                        .tint(WidgetDS.accent)
                         .controlSize(.small)
                     }
                 }
@@ -534,18 +538,25 @@ struct NotesWidgetView: View {
     private func noteBlock(_ note: WidgetNote, label: String) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(label)
-                .font(.system(size: 9, weight: .semibold)).tracking(0.7).foregroundStyle(.secondary)
+                .font(WidgetDS.ui(WidgetDS.FontSize.xs, weight: .semibold))
+                .tracking(0.5).foregroundStyle(WidgetDS.muted)
+            // A note's title in a list is UI (sans); only its
+            // body is reading text, and a 3-line excerpt at
+            // detail size is metadata, not a reading surface.
             Text(note.title)
-                .font(.system(.body, design: .serif).weight(.semibold))
+                .font(WidgetDS.ui(WidgetDS.FontSize.lg, weight: .semibold))
+                .foregroundStyle(WidgetDS.ink)
                 .lineLimit(2)
             if !note.excerpt.isEmpty {
                 Text(note.excerpt)
-                    .font(.system(.footnote, design: .serif))
-                    .foregroundStyle(.secondary)
+                    .font(WidgetDS.ui(WidgetDS.FontSize.sm))
+                    .foregroundStyle(WidgetDS.muted)
                     .lineLimit(family == .systemLarge ? 5 : 3)
             }
             if let work = note.workName {
-                Text(work).font(.caption2).italic().foregroundStyle(.secondary).lineLimit(1)
+                Text(work)
+                    .font(WidgetDS.ui(WidgetDS.FontSize.xs)).italic()
+                    .foregroundStyle(WidgetDS.muted).lineLimit(1)
             }
         }
     }
@@ -578,24 +589,19 @@ struct RecentNotesWidgetView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 5) {
-                Text("C").font(.custom("Georgia", size: 14).weight(.bold))
-                Text("Recent notes")
-                    .font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                Spacer()
-            }
+            WidgetHeader(title: "Recent notes")
             if let notes = entry.snapshot?.recentNotes, !notes.isEmpty {
                 ForEach(notes.prefix(rowLimit), id: \.id) { note in
                     Link(destination: noteURL(note)) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(note.title)
-                                .font(.system(.footnote, design: .serif).weight(.semibold))
-                                .foregroundStyle(.primary)
+                                .font(WidgetDS.ui(WidgetDS.FontSize.sm, weight: .semibold))
+                                .foregroundStyle(WidgetDS.ink)
                                 .lineLimit(1)
                             if family != .systemSmall, !note.excerpt.isEmpty {
                                 Text(note.excerpt)
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
+                                    .font(WidgetDS.ui(WidgetDS.FontSize.xs))
+                                    .foregroundStyle(WidgetDS.muted)
                                     .lineLimit(1)
                             }
                         }
@@ -604,13 +610,13 @@ struct RecentNotesWidgetView: View {
                 }
             } else {
                 Text("Open Commonplace to load your recent notes.")
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(WidgetDS.ui(WidgetDS.FontSize.xs)).foregroundStyle(WidgetDS.muted)
             }
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(4)
-        .containerBackground(for: .widget) { Color(.systemBackground) }
+        .containerBackground(WidgetDS.widgetBackground, for: .widget)
         .widgetURL(URL(string: "commonplace://notes"))
     }
 }
@@ -801,21 +807,24 @@ struct ShowPileWidgetView: View {
             if let pile = entry.pile {
                 if pile.works.isEmpty {
                     Text("No works in this pile yet.")
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(WidgetDS.ui(WidgetDS.FontSize.xs)).foregroundStyle(WidgetDS.muted)
                 } else {
                     VStack(alignment: .leading, spacing: 7) {
                         ForEach(pile.works.prefix(rowLimit), id: \.id) { work in
                             Link(destination: URL(string: "commonplace://work/\(work.id)")!) {
                                 VStack(alignment: .leading, spacing: 1) {
+                                    // Work names stay italic
+                                    // (publication-name rule) but in
+                                    // the UI sans, not serif.
                                     Text(work.name)
-                                        .font(.system(family == .systemLarge ? .callout : .footnote, design: .serif))
+                                        .font(WidgetDS.ui(WidgetDS.FontSize.md))
                                         .italic()
-                                        .foregroundStyle(.primary)
+                                        .foregroundStyle(WidgetDS.ink)
                                         .lineLimit(1)
                                     if let author = work.authorLine, !author.isEmpty {
                                         Text(author)
-                                            .font(.caption2.weight(.medium))
-                                            .foregroundStyle(.secondary)
+                                            .font(WidgetDS.ui(WidgetDS.FontSize.xs, weight: .medium))
+                                            .foregroundStyle(WidgetDS.muted)
                                             .lineLimit(1)
                                     }
                                 }
@@ -826,19 +835,19 @@ struct ShowPileWidgetView: View {
                     }
                     if pile.works.count > rowLimit {
                         Text("+ \(pile.works.count - rowLimit) more")
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(.secondary)
+                            .font(WidgetDS.ui(WidgetDS.FontSize.xs, weight: .medium))
+                            .foregroundStyle(WidgetDS.muted)
                     }
                 }
             } else {
                 Text("No status pile found. Name one “status: …”, open Commonplace to refresh, then edit this widget to choose it.")
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(WidgetDS.ui(WidgetDS.FontSize.xs)).foregroundStyle(WidgetDS.muted)
             }
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(4)
-        .containerBackground(for: .widget) { Color(.systemBackground) }
+        .containerBackground(WidgetDS.widgetBackground, for: .widget)
         .widgetURL(URL(string: entry.pile.map { "commonplace://pile/\($0.id)" } ?? "commonplace://piles"))
     }
 }
@@ -869,59 +878,62 @@ struct TimerLiveActivityWidget: Widget {
             // the layout around every minute.
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("C").font(.custom("Georgia", size: 17).weight(.bold))
+                    Text("C")
+                        .font(WidgetDS.ui(WidgetDS.FontSize.xl, weight: .semibold))
+                        .foregroundStyle(WidgetDS.ink)
                     Text(context.state.kind == "reading" ? "READING" : "WRITING")
-                        .font(.system(size: 9, weight: .semibold)).tracking(0.7).foregroundStyle(.secondary)
+                        .font(WidgetDS.ui(WidgetDS.FontSize.xs, weight: .semibold))
+                        .tracking(0.5).foregroundStyle(WidgetDS.muted)
                     Spacer(minLength: 12)
                     Text(context.attributes.startedAt, style: .timer)
-                        .font(.system(size: 21, weight: .semibold)).monospacedDigit()
+                        .font(WidgetDS.ui(WidgetDS.FontSize.xxl, weight: .semibold)).monospacedDigit()
+                        .foregroundStyle(WidgetDS.ink)
                         .lineLimit(1)
                         .frame(width: 104, alignment: .trailing)
                 }
                 Text(context.state.label)
-                    .font(.system(size: 15, design: .serif).weight(.semibold))
+                    .font(WidgetDS.ui(WidgetDS.FontSize.lg, weight: .semibold))
+                    .foregroundStyle(WidgetDS.ink)
                     .lineLimit(2, reservesSpace: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Text("Started \(context.attributes.startedAt.formatted(date: .omitted, time: .shortened)) by \(clientAppLabel(context.state.startedBy))")
-                    .font(.caption2).foregroundStyle(.secondary)
+                    .font(WidgetDS.ui(WidgetDS.FontSize.xs)).foregroundStyle(WidgetDS.muted)
                     .lineLimit(1)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
-            // DS tokens (DesignSystem.swift light values; the
-            // widget target cannot import the app's DS).
-            .activityBackgroundTint(Color(red: 0.984, green: 0.984, blue: 0.980))
-            .activitySystemActionForegroundColor(Color(red: 0.106, green: 0.106, blue: 0.102))
+            .activityBackgroundTint(WidgetDS.widgetBackground)
+            .activitySystemActionForegroundColor(WidgetDS.ink)
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("C").font(.custom("Georgia", size: 15).weight(.bold))
+                        Text("C").font(WidgetDS.ui(WidgetDS.FontSize.lg, weight: .semibold))
                         Text(context.state.label)
-                            .font(.system(.footnote, design: .serif).weight(.semibold))
+                            .font(WidgetDS.ui(WidgetDS.FontSize.sm, weight: .semibold))
                             .lineLimit(2)
                     }
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     Text(context.attributes.startedAt, style: .timer)
-                        .font(.system(size: 18, weight: .semibold)).monospacedDigit()
+                        .font(WidgetDS.ui(WidgetDS.FontSize.xl, weight: .semibold)).monospacedDigit()
                         .lineLimit(1)
                         .frame(width: 84, alignment: .trailing)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     Text("\(context.state.kind == "reading" ? "Reading" : "Writing") · started \(context.attributes.startedAt.formatted(date: .omitted, time: .shortened)) by \(clientAppLabel(context.state.startedBy))")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(WidgetDS.ui(WidgetDS.FontSize.xs)).foregroundStyle(WidgetDS.muted)
                         .lineLimit(1)
                 }
             } compactLeading: {
-                Text("C").font(.custom("Georgia", size: 12).weight(.bold))
+                Text("C").font(WidgetDS.ui(WidgetDS.FontSize.sm, weight: .semibold))
             } compactTrailing: {
                 Text(context.attributes.startedAt, style: .timer)
-                    .font(.system(size: 12, weight: .semibold)).monospacedDigit()
+                    .font(WidgetDS.ui(WidgetDS.FontSize.sm, weight: .semibold)).monospacedDigit()
                     .lineLimit(1)
                     .frame(width: 52, alignment: .trailing)
             } minimal: {
-                Text("C").font(.custom("Georgia", size: 11).weight(.bold))
+                Text("C").font(WidgetDS.ui(WidgetDS.FontSize.xs, weight: .semibold))
             }
         }
     }
