@@ -89,6 +89,7 @@ const EditionReader = React.lazy(() =>
 const EditionFeeds = React.lazy(() =>
   import('./Edition').then((m) => ({ default: m.EditionFeeds }))
 )
+const Writing = React.lazy(() => import('./Writing'))
 
 class App extends React.Component<any, any> {
   // auth: see AuthGate. Starts 'checking', so the login page doesn't
@@ -204,7 +205,8 @@ class App extends React.Component<any, any> {
     // sidebarOpen is left untouched so other routes restore as-was.
     const articleReader =
       /^\/article\/[^/]+$/.test(this.props.pathname || '') ||
-      /^\/edition(\/|$)/.test(this.props.pathname || '')
+      /^\/edition(\/|$)/.test(this.props.pathname || '') ||
+      /^\/writing(\/|$)/.test(this.props.pathname || '')
     const reader =
       articleReader || /^\/pdf\/[^/]+$/.test(this.props.pathname || '')
     return (
@@ -526,6 +528,7 @@ class App extends React.Component<any, any> {
                 path="/edition/:date"
                 element={<Edition setPageTitle={this.setPageTitle.bind(this)} />}
               />
+              <Route path="/writing" element={<Writing />} />
               <Route
                 path="/pdf/:id"
                 element={<Pdf setPageTitle={this.setPageTitle.bind(this)} />}
