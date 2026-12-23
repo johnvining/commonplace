@@ -332,3 +332,52 @@
   padding: var(--space-xs) 0;
 }
 .writing .writing-pile-option { padding-left: var(--space-md); padding-right: var(--space-md); }
+
+/* Live preview editor (CodeMirror): raw markdown formatted in
+   place, Obsidian-style. */
+.writing-live { flex: 1; min-height: 0; display: flex; }
+.writing-live .cm-editor { flex: 1; min-width: 0; background: var(--surface); color: var(--ink); }
+.writing-live .cm-editor.cm-focused { outline: none; }
+.writing-live .cm-scroller {
+  font-family: var(--font-reading);
+  font-size: var(--text-title);
+  line-height: var(--leading-reading);
+  overflow-y: auto;
+}
+.writing-live .cm-content { padding: var(--space-xxl) var(--space-xxl) 40vh; caret-color: var(--accent); }
+.writing-live .cm-line { padding: 0; }
+.writing-live .cm-selectionBackground { background: var(--hover) !important; }
+.writing-live .cm-cursor { border-left-color: var(--accent); }
+.writing-live .md-h1 { font-size: var(--text-reading-title); line-height: var(--leading-title); font-weight: var(--weight-semibold); }
+.writing-live .md-h2 { font-size: var(--text-reading-heading); line-height: var(--leading-title); font-weight: var(--weight-semibold); }
+.writing-live .md-h3 { font-size: 17px; font-weight: var(--weight-semibold); }
+.writing-live .md-h4, .writing-live .md-h5, .writing-live .md-h6 { font-weight: var(--weight-semibold); }
+.writing-live .md-marker { color: var(--faint); }
+.writing-live .md-bold { font-weight: var(--weight-semibold); }
+.writing-live .md-italic { font-style: italic; }
+.writing-live .md-strike { text-decoration: line-through; color: var(--muted); }
+.writing-live .md-link { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.writing-live .md-code, .writing-live .md-codeblock {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  background: var(--hover);
+}
+.writing-live .md-fence { color: var(--faint); }
+.writing-live .md-quote {
+  color: var(--muted);
+  font-style: italic;
+  box-shadow: inset 2px 0 0 var(--hairline);
+  padding-left: var(--space-lg);
+}
+.writing-live .md-list-marker { color: var(--accent); font-weight: var(--weight-semibold); }
+.writing-live .md-checkbox { color: var(--muted); font-family: var(--font-mono); font-size: 0.92em; }
+.writing-live .md-hr { color: var(--faint); }
+.writing-live .md-todo { color: var(--warning); font-weight: var(--weight-semibold); background: var(--hover); }
+.writing-live .md-tk { color: var(--category); font-weight: var(--weight-semibold); background: var(--hover); }
+.writing-live .md-nick {
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}

@@ -12,6 +12,8 @@ import {
   WritingUrlState,
 } from './writingPure'
 import * as db from './Database'
+import LiveEditor from './writingLiveEditor'
+import { EditorView } from '@codemirror/view'
 import './writing.css'
 
 // Writing prototype (branch only, not deployed to production).
@@ -154,7 +156,7 @@ export default function Writing() {
   const [pileTypeahead, setPileTypeahead] = useState(false)
   const [pileHighlight, setPileHighlight] = useState(0)
   const [workNotes, setWorkNotes] = useState<any[]>([])
-  const editors = [useRef<HTMLTextAreaElement>(null), useRef<HTMLTextAreaElement>(null)]
+  const editors = [useRef<EditorView | null>(null), useRef<EditorView | null>(null)]
   const previews = [useRef<HTMLDivElement>(null), useRef<HTMLDivElement>(null)]
 
   const piece = pieces.find((p) => p.id === pieceId) || pieces[0]
@@ -349,11 +351,11 @@ export default function Writing() {
   // Send the active pane's selection (or current line) to a scrap
   // pile, removing it from the draft if it came from the draft.
   function sendToScrap() {
-    const ta = editors[activePane].current
+    const view = editors[activePane].current
     const file = activeFile
-    if (!ta || !file || file.kind === 'version') return
-    let start = ta.selectionStart
-    let end = ta.selectionEnd
+    if (!view || !file || file.kind === 'version') return
+    let start = view.state.selection.main.from
+    let end = view.state.selection.main.to
     if (start === end) {
       start = file.text.lastIndexOf('\n', start - 1) + 1
       const nl = file.text.indexOf('\n', end)
@@ -394,54 +396,25 @@ export default function Writing() {
     })
     // Wait until the pane actually shows this file in edit mode
     // (it may have been in preview, or showing another file), then
-    // scroll the heading into view. Measuring with a mirror div
-    // that copies the textarea's font/wrapping is exact even when
-    // long lines wrap; counting lines × line-height is not, which
-    // left clicked headings below the fold.
+    // put the caret on the heading and scroll it near the top.
     const targetText = piece.files.find((f) => f.id === fileId)?.text
     let tries = 0
     const attempt = () => {
-      const ta = editors[pane].current
-      if ((!ta || (targetText !== undefined && ta.value !== targetText)) && tries++ < 30) {
+      const view = editors[pane].current
+      if (
+        (!view || (targetText !== undefined && view.state.doc.toString() !== targetText)) &&
+        tries++ < 30
+      ) {
         requestAnimationFrame(attempt)
         return
       }
-      if (!ta) return
-      ta.focus({ preventScroll: true })
-      ta.setSelectionRange(offset, offset)
-      const cs = getComputedStyle(ta)
-      const mirror = document.createElement('div')
-      mirror.style.cssText =
-        'position:absolute;visibility:hidden;top:0;left:-9999px;white-space:pre-wrap;word-wrap:break-word;overflow-wrap:break-word;'
-      for (const prop of [
-        'fontFamily',
-        'fontSize',
-        'fontWeight',
-        'lineHeight',
-        'letterSpacing',
-        'paddingTop',
-        'paddingRight',
-        'paddingBottom',
-        'paddingLeft',
-        'borderTopWidth',
-        'borderRightWidth',
-        'borderBottomWidth',
-        'borderLeftWidth',
-        'boxSizing',
-      ] as const) {
-        mirror.style[prop] = cs[prop]
-      }
-      mirror.style.width = ta.clientWidth + 'px'
-      mirror.textContent = ta.value.slice(0, offset)
-      const marker = document.createElement('span')
-      marker.textContent = '​'
-      mirror.appendChild(marker)
-      document.body.appendChild(mirror)
-      const y = marker.offsetTop
-      mirror.remove()
-      const lineHeight = parseFloat(cs.lineHeight) || 24
-      // Heading near the top, a couple of lines of context above.
-      ta.scrollTop = Math.max(0, y - lineHeight * 2)
+      if (!view) return
+      const at = Math.min(offset, view.state.doc.length)
+      view.dispatch({
+        selection: { anchor: at },
+        effects: EditorView.scrollIntoView(at, { y: 'start', yMargin: 64 }),
+      })
+      view.focus()
     }
     requestAnimationFrame(attempt)
   }
@@ -523,9 +496,12 @@ export default function Writing() {
   // Insert `- \`n053993\` Title` at the cursor in the active draft.
   function insertNickRef(note: any) {
     const file = activeFile?.kind === 'draft' ? activeFile : draft!
-    const ta = editors[activePane].current
+    const view = editors[activePane].current
     const ref = `- \`${note.nick}\` ${note.title || note.work?.name || ''}`.trimEnd() + '\n'
-    const at = ta && paneFiles[activePane] === file.id ? ta.selectionStart : file.text.length
+    const at =
+      view && paneFiles[activePane] === file.id
+        ? view.state.selection.main.head
+        : file.text.length
     setFileText(file.id, file.text.slice(0, at) + ref + file.text.slice(at))
     setNickStatus(`${note.nick} inserted in ${file.name}`)
   }
@@ -734,16 +710,16 @@ export default function Writing() {
             }}
           />
         ) : (
-          <textarea
-            ref={editors[pane]}
-            className="writing-editor"
+          <LiveEditor
             value={file.text}
             readOnly={readOnly}
-            spellCheck
-            aria-label={file.name}
-            onChange={(e) => setFileText(file.id, e.target.value)}
-            onSelect={(e) => {
-              const nick = nickAt(file.text, e.currentTarget.selectionStart)
+            ariaLabel={file.name}
+            registerView={(view) => {
+              editors[pane].current = view
+            }}
+            onChange={(text) => setFileText(file.id, text)}
+            onCursor={(offset) => {
+              const nick = nickAt(file.text, offset)
               setCursorNick((cn) => {
                 if (cn[pane] === nick) return cn
                 const next: [string | null, string | null] = [...cn]
@@ -751,20 +727,9 @@ export default function Writing() {
                 return next
               })
             }}
-            onClick={(e) => {
-              if (e.metaKey || e.ctrlKey) {
-                const nick = nickAt(file.text, e.currentTarget.selectionStart)
-                if (nick) openNick(nick, pane)
-              }
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Tab') {
-                e.preventDefault()
-                const ta = e.currentTarget
-                const { selectionStart: s, selectionEnd: en } = ta
-                setFileText(file.id, file.text.slice(0, s) + '  ' + file.text.slice(en))
-                requestAnimationFrame(() => ta.setSelectionRange(s + 2, s + 2))
-              }
+            onModClick={(offset) => {
+              const nick = nickAt(file.text, offset)
+              if (nick) openNick(nick, pane)
             }}
           />
         )}
