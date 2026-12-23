@@ -71,3 +71,13 @@ describe('writing URL state', () => {
     })
   })
 })
+
+import { normalizeBulletPaste } from '../writingPure'
+describe('normalizeBulletPaste', () => {
+  it('normalizes pasted bullets into current list', () => {
+    expect(normalizeBulletPaste('- one\n- two', '- ')).toBe('one\n- two')
+    expect(normalizeBulletPaste('• one\n  • nested', '  - x')).toBe('one\n    - nested')
+    expect(normalizeBulletPaste('plain', '- ')).toBeNull()
+    expect(normalizeBulletPaste('- one', 'plain')).toBeNull()
+  })
+})

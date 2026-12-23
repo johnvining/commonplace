@@ -10,6 +10,7 @@ import {
   keymap,
 } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
+import { normalizeBulletPaste } from './writingPure'
 
 // Hybrid live-preview editor, Obsidian-style: there is no
 // separate Preview or Edit mode. Markdown renders in place —
@@ -445,6 +446,21 @@ export default function LiveEditor(props: LiveEditorProps) {
               propsRef.current.onCursor(update.state.selection.main.head)
           }),
           EditorView.domEventHandlers({
+            paste: (event, v) => {
+              const text = event.clipboardData?.getData('text/plain')
+              if (!text) return false
+              const sel = v.state.selection.main
+              const line = v.state.doc.lineAt(sel.from)
+              const normalized = normalizeBulletPaste(text, line.text)
+              if (normalized == null) return false
+              event.preventDefault()
+              v.dispatch({
+                changes: { from: sel.from, to: sel.to, insert: normalized },
+                selection: { anchor: sel.from + normalized.length },
+                scrollIntoView: true,
+              })
+              return true
+            },
             // Nick pills are inline links: a plain click opens
             // the record (the caller pushes it on the material
             // pane's stack). Cmd/Ctrl+click keeps the real nick

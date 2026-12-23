@@ -167,3 +167,29 @@ export function parseWritingUrl(search: string): Partial<WritingUrlState> {
   if (pane === '0' || pane === '1') out.activePane = Number(pane) as 0 | 1
   return out
 }
+
+// Pasting bulleted items into a bulleted list: normalize the
+// pasted bullets to the current list instead of duplicating
+// markers ("- - item", "- • item"). Returns null when the paste
+// needs no normalization (not a bullet line, or no bullets in
+// the pasted text). Relative indentation is preserved.
+export function normalizeBulletPaste(pasted: string, currentLine: string): string | null {
+  const cur = currentLine.match(/^(\s*)[-*+•]\s+/)
+  if (!cur) return null
+  const lines = pasted.replace(/\r\n?/g, '\n').split('\n')
+  const bullet = /^(\s*)(?:[-*+•]|\d+[.)])\s+(.*)$/
+  if (!lines.some((l) => bullet.test(l))) return null
+  const baseIndent = Math.min(
+    ...lines.filter((l) => bullet.test(l)).map((l) => l.match(bullet)![1].length)
+  )
+  const out = lines.map((l, i) => {
+    const m = l.match(bullet)
+    if (!m) return l
+    const rel = ' '.repeat(Math.max(0, m[1].length - baseIndent))
+    // First item lands on the current bullet line, which already
+    // has its marker: emit text only, no duplicate bullet.
+    if (i === 0) return m[2]
+    return `${cur[1]}${rel}- ${m[2]}`
+  })
+  return out.join('\n')
+}
