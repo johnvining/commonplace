@@ -20,6 +20,15 @@
   },
   {
    "apps": [
+    "commonplace-web"
+   ],
+   "chord": "ctrl+shift+o",
+   "concept": "appnav.toggle",
+   "scope": "global",
+   "note": "Ctrl+O is the app quick bar"
+  },
+  {
+   "apps": [
     "commonplace",
     "todo"
    ],

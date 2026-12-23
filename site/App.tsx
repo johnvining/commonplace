@@ -93,7 +93,9 @@ const EditionFeeds = React.lazy(() =>
 class App extends React.Component<any, any> {
   // auth: see AuthGate. Starts 'checking', so the login page doesn't
   // flash up for a signed-in user while the server is asked.
-  state: any = { barOpen: false, viewMode: 1, auth: 'checking', sidebarOpen: false }
+  // barMode: null (closed), 'app' (this app's quick bar,
+  // Ctrl+O), or 'apps' (quick app navigation, Ctrl+Shift+O).
+  state: any = { barMode: null, viewMode: 1, auth: 'checking', sidebarOpen: false }
   redirectTo: string | null = null
   // Focused element before the quick bar opened, restored on close.
   barReturnFocus: HTMLElement | null = null
@@ -114,26 +116,27 @@ class App extends React.Component<any, any> {
   }
 
   beforeSearchNavigate() {
-    this.setState({ barOpen: false })
+    this.setState({ barMode: null })
   }
 
-  openBar() {
-    if (!this.state.barOpen) {
+  openBar(mode: string = 'app') {
+    if (!this.state.barMode) {
       this.barReturnFocus = document.activeElement as HTMLElement | null
     }
-    this.setState({ barOpen: true })
+    this.setState({ barMode: mode })
   }
 
   closeBar() {
-    this.setState({ barOpen: false }, () => {
+    this.setState({ barMode: null }, () => {
       this.barReturnFocus?.focus?.()
       this.barReturnFocus = null
     })
   }
 
-  toggleBar() {
-    if (this.state.barOpen) this.closeBar()
-    else this.openBar()
+  // Same chord again closes; the other chord switches mode.
+  toggleBar(mode: string = 'app') {
+    if (this.state.barMode === mode) this.closeBar()
+    else this.openBar(mode)
   }
 
   setView(view: any) {
@@ -279,7 +282,7 @@ class App extends React.Component<any, any> {
           </div>
         </div>
         )}
-        {this.state.barOpen ? (
+        {this.state.barMode ? (
           <div
             className="search-overlay"
             onClick={() => this.closeBar()}
@@ -289,6 +292,8 @@ class App extends React.Component<any, any> {
               onClick={(event: any) => event.stopPropagation()}
             >
               <SearchBar
+                key={this.state.barMode}
+                mode={this.state.barMode}
                 beforeNavigate={this.beforeSearchNavigate.bind(this)}
                 setView={this.setView.bind(this)}
                 onClose={() => this.closeBar()}
@@ -493,7 +498,7 @@ class App extends React.Component<any, any> {
                 path="/time"
                 element={<Time setPageTitle={this.setPageTitle.bind(this)} />}
               />
-              {/* Property URL for the timer surface (Ctrl+O quick bar) */}
+              {/* Property URL for the timer surface (Ctrl+Shift+O app navigation) */}
               <Route
                 path="/timer"
                 element={<Time setPageTitle={this.setPageTitle.bind(this)} />}
@@ -568,8 +573,8 @@ function AppWithKeyboard() {
 
       const appState = appRef.current.state || {}
 
-      // Close search bar with Escape
-      if (appState.barOpen && event.keyCode === constants.keyCodes.esc) {
+      // Close the bar (either mode) with Escape
+      if (appState.barMode && event.keyCode === constants.keyCodes.esc) {
         appRef.current.closeBar()
         return true
       }
@@ -596,12 +601,19 @@ function AppWithKeyboard() {
         return true
       }
 
-      // 1.1 Quick bar toggle (Ctrl+O, never Cmd+O). While another
-      // modal is open it does not stack the bar on top of it;
-      // with the bar itself open it closes it.
-      if (shortcuts.global.toggleSearchBar(event)) {
+      // 1.1 Ctrl+O toggles this app's quick bar; Ctrl+Shift+O
+      // toggles quick app navigation (never Cmd+O). While
+      // another modal is open neither stacks the bar on top of
+      // it; with the bar open, the same chord closes it and the
+      // other chord switches mode.
+      const barMode = shortcuts.global.toggleSearchBar(event)
+        ? 'app'
+        : shortcuts.global.toggleAppNav(event)
+          ? 'apps'
+          : null
+      if (barMode) {
         if (
-          !appState.barOpen &&
+          !appState.barMode &&
           (helpOpen ||
             document.querySelector(
               '[role="dialog"], .help-overlay, .lightbox-backdrop'
@@ -609,7 +621,7 @@ function AppWithKeyboard() {
         ) {
           return true
         }
-        appRef.current.toggleBar()
+        appRef.current.toggleBar(barMode)
         return true
       }
 

@@ -85,7 +85,12 @@ export function quickBarModifierForText(
   return null
 }
 
+// Two modes, one overlay: 'app' is this app's quick bar
+// (Ctrl+O: search, modifiers, nicks, commands); 'apps' is
+// quick app navigation (Ctrl+Shift+O: the nine surfaces only,
+// no search or commands).
 function SearchBar(props: any) {
+  const appNav = props.mode === 'apps'
   const [modifier, setModifier] = useState('')
   const [typedText, setTypedText] = useState('')
   const [searchError, setSearchError] = useState('')
@@ -95,13 +100,17 @@ function SearchBar(props: any) {
   const [propertyIndex, setPropertyIndex] = useState(-1)
   const navigate = useNavigate()
 
-  const properties = modifier ? [] : filterQuickBarProperties(typedText)
+  const properties = appNav ? filterQuickBarProperties(typedText) : []
   const currentProperty = currentQuickBarProperty(window.location.pathname)
   const chosenProperty = () =>
     properties[propertyIndex] ||
     properties.find(
       (property) => property.name === typedText.trim().toLowerCase()
-    )
+    ) ||
+    // Typed text with no exact match still navigates: Enter
+    // takes the first surface the filter leaves. Empty text
+    // never guesses.
+    (typedText.trim() ? properties[0] : undefined)
   const goToProperty = (background: boolean) => {
     const property = chosenProperty()
     if (!property) return false
@@ -124,7 +133,7 @@ function SearchBar(props: any) {
   // the global keyboard shield does not pass plain arrows out of
   // a text field.
   const handlePropertyKeys = (event: any) => {
-    if (modifier) return
+    if (!appNav) return
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
       movePropertySelection(event.key === 'ArrowDown' ? 1 : -1)
@@ -341,7 +350,10 @@ function SearchBar(props: any) {
       // arrow-chosen property (or its exact name) navigates;
       // anything else keeps the search/command behaviour.
       if (shortcuts.searchBar.execute(event) && !isAutocompleteOption) {
-        if (!modifier && goToProperty(false)) return true
+        if (appNav) {
+          goToProperty(false)
+          return true
+        }
         void handleExecute()
         return true
       }
@@ -355,7 +367,7 @@ function SearchBar(props: any) {
     setSearchError('')
     setPropertyIndex(-1)
     setTypedText(input.target.value)
-    if (!modifier) {
+    if (!appNav && !modifier) {
       const switched = quickBarModifierForText(input.target.value)
       if (switched) {
         setModifier(switched.modifier)
@@ -477,8 +489,8 @@ function SearchBar(props: any) {
     <button
       type="button"
       className="search-bar-close"
-      title="Close search (Esc)"
-      aria-label="Close search"
+      title={appNav ? 'Close app navigation (Esc)' : 'Close search (Esc)'}
+      aria-label={appNav ? 'Close app navigation' : 'Close search'}
       onClick={props.onClose}
     >×</button>
   ) : null
@@ -510,8 +522,8 @@ function SearchBar(props: any) {
           <input
             className="search-bar search-box"
             data-allow-shortcuts="true"
-            aria-label="Go to"
-            placeholder="Go to…"
+            aria-label={appNav ? 'Go to app' : 'Go to'}
+            placeholder={appNav ? 'Go to app…' : 'Go to…'}
             autoFocus
             onKeyDown={handlePropertyKeys}
             value={typedText}
@@ -524,7 +536,7 @@ function SearchBar(props: any) {
       {properties.length ? (
         <nav
           className="quickbar-properties"
-          aria-label="Go to"
+          aria-label="Go to app"
           onKeyDown={handlePropertyKeys}
         >
           {properties.map((property, index) => (

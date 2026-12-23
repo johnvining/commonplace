@@ -1,4 +1,4 @@
-// Ctrl+O quick bar property navigation, shared shape across the
+// Ctrl+Shift+O quick app navigation, shared shape across the
 // web properties: same list, same order, URLs built from the
 // current location at runtime (no hardcoded host). Path
 // properties live on this origin; port properties keep the

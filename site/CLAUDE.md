@@ -57,7 +57,8 @@ Most specific (highest priority) to least specific:
 | Shortcut | Action | Scope |
 |----------|--------|-------|
 | `Ctrl+/`, `?` | Toggle help overlay | GLOBAL |
-| `Ctrl+O` | Toggle search bar | GLOBAL |
+| `Ctrl+O` | Toggle search bar (app quick bar) | GLOBAL |
+| `Ctrl+Shift+O` | Toggle quick app navigation | GLOBAL |
 | `/` | Open search bar | GLOBAL |
 | `h` / `c` / `d` | Home / create note / day-night | GLOBAL |
 | `[` / `]` | Previous / next page | NOTE_LIST |

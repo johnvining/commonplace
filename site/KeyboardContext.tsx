@@ -299,7 +299,11 @@ function isHelpToggle(event: KeyboardEvent) {
 export const shortcuts = {
   // 1. Global
   global: {
+    // Ctrl+O: this app's quick bar. Ctrl+Shift+O: quick app
+    // navigation (the nine surfaces). Never Cmd+O.
     toggleSearchBar: (e: KeyboardEvent) => isKey(e, constants.keyCodes.open, { ctrl: true }),
+    toggleAppNav: (e: KeyboardEvent) =>
+      isKey(e, constants.keyCodes.open, { ctrl: true, shift: true }),
     // Ctrl+K quick search (registry search.quick, #457):
     // Ctrl only, never Cmd+K, never with Shift/Alt.
     quickSearch: (e: KeyboardEvent) =>

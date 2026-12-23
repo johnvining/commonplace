@@ -108,7 +108,10 @@ assert nothing but text happens. New field, new row in the test.
 Concept IDs are stable. `apps` says where the concept exists;
 chord is identical wherever it exists.
 
-Global: Ctrl+O quick bar toggle; `/` quick bar; `?` and Ctrl+/
+Global: Ctrl+O app quick bar toggle; Ctrl+Shift+O quick app
+navigation (the nine surfaces, private family app excluded;
+an app with no quick bar of its own falls back to app
+navigation on Ctrl+O); `/` quick bar; `?` and Ctrl+/
 help; `h` home; `c` create item; `d` theme cycle (see conflicts);
 Ctrl+Shift+1/2 full/slim rows (Commonplace adds 3/4 grid/tile);
 Escape aliases.

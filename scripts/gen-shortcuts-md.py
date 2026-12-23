@@ -22,6 +22,7 @@ SITE_COPY = ROOT / "site" / "shortcutRegistry.json"
 ACTIONS = {
     "quickbar.toggle": "Toggle the quick bar",
     "quickbar.open": "Open the quick bar",
+    "appnav.toggle": "Go to app (quick app navigation)",
     "help.toggle": "Toggle this help",
     "nav.home": "Go home",
     "item.create": "Create a note / task",

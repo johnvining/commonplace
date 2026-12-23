@@ -116,6 +116,7 @@ type Matcher = (e: KeyboardEvent) => boolean
 const MATCHERS: Record<string, Matcher> = {
   'quickbar.toggle': shortcuts.global.toggleSearchBar,
   'quickbar.open': shortcuts.global.search,
+  'appnav.toggle': shortcuts.global.toggleAppNav,
   'help.toggle|shift+/': shortcuts.global.help,
   'help.toggle|ctrl+/': shortcuts.global.toggleHelp,
   'dialog.accept': isAcceptChord,
@@ -201,6 +202,15 @@ describe('registry conformance (#457)', () => {
     }
   })
 
+  it('Ctrl+O is the app quick bar, Ctrl+Shift+O is app navigation', () => {
+    expect(shortcuts.global.toggleSearchBar(chordEvent('ctrl+o'))).toBe(true)
+    expect(shortcuts.global.toggleSearchBar(chordEvent('ctrl+shift+o'))).toBe(false)
+    expect(shortcuts.global.toggleAppNav(chordEvent('ctrl+shift+o'))).toBe(true)
+    expect(shortcuts.global.toggleAppNav(chordEvent('ctrl+o'))).toBe(false)
+    expect(shortcuts.global.toggleAppNav(chordEvent('cmd+shift+o'))).toBe(false)
+    expect(shortcuts.global.toggleSearchBar(chordEvent('cmd+o'))).toBe(false)
+  })
+
   it('Ctrl+K is quick search; Cmd+K, plain k and Shift+K are not', () => {
     expect(shortcuts.global.quickSearch(chordEvent('ctrl+k'))).toBe(true)
     expect(shortcuts.global.quickSearch(chordEvent('cmd+k'))).toBe(false)
@@ -268,11 +278,12 @@ describe('registry conformance (#457)', () => {
 })
 
 describe('input shield (#457, SHORTCUT_SYSTEM §4)', () => {
-  it('plain keys type in fields; Ctrl+O and Ctrl+K reach handlers, Cmd+K does not', () => {
+  it('plain keys type in fields; Ctrl+O, Ctrl+Shift+O and Ctrl+K reach handlers, Cmd+K does not', () => {
     const seen: string[] = []
     function Global() {
       useKeyboardShortcuts(constants.keyboardScopes.GLOBAL, (e) => {
         if (shortcuts.global.toggleSearchBar(e)) { seen.push('ctrl+o'); return true }
+        if (shortcuts.global.toggleAppNav(e)) { seen.push('ctrl+shift+o'); return true }
         if (shortcuts.global.quickSearch(e)) { seen.push('quick'); return true }
         if (shortcuts.global.newNote(e)) { seen.push('c'); return true }
         if (shortcuts.global.home(e)) { seen.push('h'); return true }
@@ -301,8 +312,9 @@ describe('input shield (#457, SHORTCUT_SYSTEM §4)', () => {
 
     const input = screen.getByTestId('input')
     fireEvent.keyDown(input, { key: 'o', keyCode: 79, ctrlKey: true })
+    fireEvent.keyDown(input, { key: 'O', keyCode: 79, ctrlKey: true, shiftKey: true })
     fireEvent.keyDown(input, { key: 'k', keyCode: 75, metaKey: true })
     fireEvent.keyDown(input, { key: 'k', keyCode: 75, ctrlKey: true })
-    expect(seen).toEqual(['ctrl+o', 'quick'])
+    expect(seen).toEqual(['ctrl+o', 'ctrl+shift+o', 'quick'])
   })
 })

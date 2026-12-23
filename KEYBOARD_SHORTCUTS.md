@@ -118,6 +118,7 @@ Cmd is left to the system and browser (native apps may use Cmd).
 |----------|--------|----------|
 | `Ctrl+O` | Toggle the quick bar | commonplace, todo |
 | `/` | Open the quick bar | commonplace, todo |
+| `Ctrl+Shift+O` | Go to app (quick app navigation) — Ctrl+O is the app quick bar | commonplace-web |
 | `?` | Toggle this help | commonplace, todo |
 | `Ctrl+/` | Toggle this help | commonplace, todo |
 | `Ctrl+A` | dialog accept | commonplace, todo |

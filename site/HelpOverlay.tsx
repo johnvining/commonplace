@@ -31,6 +31,7 @@ const webBindings = registry.bindings.filter(
 const LABELS: Record<string, string> = {
   'quickbar.toggle': 'Search',
   'quickbar.open': 'Search',
+  'appnav.toggle': 'Go to app',
   'help.toggle': 'Toggle this help',
   'dialog.accept': 'Accept dialog',
   'nav.home': 'Home',

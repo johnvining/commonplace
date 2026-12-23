@@ -62,7 +62,7 @@ describe('quick bar properties', () => {
   })
 })
 
-describe('Ctrl+O quick bar handler', () => {
+describe('Ctrl+O / Ctrl+Shift+O handlers', () => {
   const key = (init: KeyboardEventInit) =>
     new KeyboardEvent('keydown', { key: 'o', keyCode: 79, ...init } as any)
 
@@ -73,5 +73,19 @@ describe('Ctrl+O quick bar handler', () => {
       shortcuts.global.toggleSearchBar(key({ ctrlKey: true, metaKey: true }))
     ).toBe(false)
     expect(shortcuts.global.toggleSearchBar(key({}))).toBe(false)
+    expect(
+      shortcuts.global.toggleSearchBar(key({ ctrlKey: true, shiftKey: true }))
+    ).toBe(false)
+  })
+
+  it('app navigation toggles on Ctrl+Shift+O only, never Cmd+Shift+O', () => {
+    expect(
+      shortcuts.global.toggleAppNav(key({ ctrlKey: true, shiftKey: true }))
+    ).toBe(true)
+    expect(shortcuts.global.toggleAppNav(key({ ctrlKey: true }))).toBe(false)
+    expect(
+      shortcuts.global.toggleAppNav(key({ metaKey: true, shiftKey: true }))
+    ).toBe(false)
+    expect(shortcuts.global.toggleAppNav(key({ shiftKey: true }))).toBe(false)
   })
 })

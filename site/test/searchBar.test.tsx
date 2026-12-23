@@ -1,5 +1,9 @@
-import { describe, it, expect } from 'vitest'
-import {
+import React from 'react'
+import { describe, it, expect, afterEach } from 'vitest'
+import { render, screen, cleanup, fireEvent } from '@testing-library/react'
+import { MemoryRouter } from 'react-router'
+import { KeyboardProvider } from '../KeyboardContext'
+import SearchBar, {
   entityDestinationForModifier,
   quickBarExactMatch,
   quickBarModifierForText,
@@ -76,5 +80,46 @@ describe('quickBarModifierForText', () => {
         typedText: '',
       })
     }
+  })
+})
+
+afterEach(cleanup)
+
+function renderBar(mode: string) {
+  return render(
+    <MemoryRouter>
+      <KeyboardProvider>
+        <SearchBar mode={mode} beforeNavigate={() => {}} setView={() => {}} onClose={() => {}} />
+      </KeyboardProvider>
+    </MemoryRouter>
+  )
+}
+
+describe('SearchBar modes (Ctrl+O app bar, Ctrl+Shift+O app navigation)', () => {
+  it('app mode shows no surface list, even for a surface name', () => {
+    renderBar('app')
+    const input = screen.getByPlaceholderText('Go to…')
+    fireEvent.change(input, { target: { value: 'nutrition' } })
+    expect(screen.queryByRole('link', { name: 'nutrition' })).toBeNull()
+    expect(screen.queryByRole('navigation')).toBeNull()
+  })
+
+  it('apps mode lists the nine surfaces and filters by typing', () => {
+    renderBar('apps')
+    expect(screen.getAllByRole('link')).toHaveLength(9)
+    expect(screen.getByRole('link', { name: 'edition' })).toBeTruthy()
+    const input = screen.getByPlaceholderText('Go to app…')
+    fireEvent.change(input, { target: { value: 'nut' } })
+    expect(screen.getAllByRole('link').map((a) => a.textContent)).toEqual([
+      'nutrition',
+    ])
+  })
+
+  it('apps mode never switches into an entity modifier', () => {
+    renderBar('apps')
+    const input = screen.getByPlaceholderText('Go to app…') as HTMLInputElement
+    fireEvent.change(input, { target: { value: 'note' } })
+    expect(input.value).toBe('note')
+    expect(screen.queryByText('note', { selector: '.current-modifier' })).toBeNull()
   })
 })
