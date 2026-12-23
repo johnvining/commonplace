@@ -148,6 +148,11 @@ export default function Writing() {
   const [pileNotes, setPileNotes] = useState<any[]>([])
   const [pileStatus, setPileStatus] = useState('')
   const [expandedWork, setExpandedWork] = useState<string | null>(null)
+  // Typeahead for piece association: all piles, fetched once on
+  // first focus, filtered as you type. Piece: piles rank first.
+  const [pileOptions, setPileOptions] = useState<any[] | null>(null)
+  const [pileTypeahead, setPileTypeahead] = useState(false)
+  const [pileHighlight, setPileHighlight] = useState(0)
   const [workNotes, setWorkNotes] = useState<any[]>([])
   const editors = [useRef<HTMLTextAreaElement>(null), useRef<HTMLTextAreaElement>(null)]
   const previews = [useRef<HTMLDivElement>(null), useRef<HTMLDivElement>(null)]
@@ -443,17 +448,51 @@ export default function Writing() {
 
   // Browsing panel: works and notes linked to this piece through
   // its Commonplace pile (`Piece: <title>` by default).
-  async function loadPile() {
-    setPileStatus(`loading ${pileName}…`)
+  async function fetchPileOptions() {
+    if (pileOptions) return pileOptions
     try {
       const piles = (await db.getAllPiles())?.data?.data || []
+      setPileOptions(piles)
+      return piles
+    } catch {
+      return []
+    }
+  }
+
+  const pileMatches = (() => {
+    if (!pileOptions) return []
+    const q = pileName.trim().toLowerCase()
+    const rank = (name: string) => {
+      const n = name.toLowerCase()
+      if (n === q) return 0
+      if (n.startsWith('piece:') && n.slice(7).startsWith(q)) return 1
+      if (n.startsWith(q)) return 2
+      if (n.startsWith('piece:')) return 3
+      return 4
+    }
+    return pileOptions
+      .filter((x: any) => !q || x.name?.toLowerCase().includes(q.replace(/^piece:\s*/, '')))
+      .sort((a: any, b: any) => rank(a.name) - rank(b.name) || a.name.localeCompare(b.name))
+      .slice(0, 12)
+  })()
+
+  function choosePile(name: string) {
+    updatePiece((p) => ({ ...p, pileName: name }))
+    setPileTypeahead(false)
+    loadPile(name)
+  }
+
+  async function loadPile(name: string = pileName) {
+    setPileStatus(`loading ${name}…`)
+    try {
+      const piles = await fetchPileOptions()
       const pile = piles.find(
-        (x: any) => x.name?.toLowerCase() === pileName.toLowerCase()
+        (x: any) => x.name?.toLowerCase() === name.toLowerCase()
       )
       if (!pile) {
         setPileWorks([])
         setPileNotes([])
-        setPileStatus(`No pile named “${pileName}”`)
+        setPileStatus(`No pile named “${name}”`)
         return
       }
       const [works, notes] = await Promise.all([
@@ -850,17 +889,65 @@ export default function Writing() {
 
           <div className="writing-side-head writing-side-head-gap">
             <span>Linked pile</span>
-            <button type="button" onClick={loadPile}>
+            <button type="button" onClick={() => loadPile()}>
               Refresh
             </button>
           </div>
-          <input
-            className="writing-pile-name"
-            aria-label="Linked pile name"
-            value={pileName}
-            onChange={(e) => updatePiece((p) => ({ ...p, pileName: e.target.value }))}
-            onBlur={loadPile}
-          />
+          <div className="writing-pile-typeahead">
+            <input
+              className="writing-pile-name"
+              aria-label="Linked pile name"
+              role="combobox"
+              aria-expanded={pileTypeahead}
+              aria-controls="writing-pile-options"
+              placeholder="Type to find a pile"
+              value={pileName}
+              onFocus={() => { setPileTypeahead(true); setPileHighlight(0); fetchPileOptions() }}
+              onChange={(e) => {
+                updatePiece((p) => ({ ...p, pileName: e.target.value }))
+                setPileTypeahead(true)
+                setPileHighlight(0)
+              }}
+              onBlur={() => setTimeout(() => setPileTypeahead(false), 150)}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                  e.preventDefault()
+                  setPileTypeahead(true)
+                  setPileHighlight((h) =>
+                    Math.max(0, Math.min(pileMatches.length - 1, h + (e.key === 'ArrowDown' ? 1 : -1)))
+                  )
+                } else if (e.key === 'Enter') {
+                  e.preventDefault()
+                  const m = pileTypeahead ? pileMatches[pileHighlight] : null
+                  if (m) choosePile(m.name)
+                  else { setPileTypeahead(false); loadPile() }
+                } else if (e.key === 'Escape') {
+                  setPileTypeahead(false)
+                }
+              }}
+            />
+            {pileTypeahead && pileMatches.length ? (
+              <div className="writing-pile-options" id="writing-pile-options" role="listbox">
+                {pileMatches.map((x: any, i: number) => (
+                  <button
+                    key={x._id}
+                    type="button"
+                    role="option"
+                    aria-selected={i === pileHighlight}
+                    className={
+                      'writing-row writing-pile-option' +
+                      (i === pileHighlight ? ' writing-row-selected' : '')
+                    }
+                    onMouseEnter={() => setPileHighlight(i)}
+                    onMouseDown={(e) => { e.preventDefault(); choosePile(x.name) }}
+                  >
+                    <span className="writing-browse-title">{x.name}</span>
+                    {x.nick ? <span className="writing-row-meta">{x.nick}</span> : null}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
           {pileStatus ? <p className="writing-empty">{pileStatus}</p> : null}
           {pileWorks.map((w: any) => (
             <React.Fragment key={w._id}>

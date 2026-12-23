@@ -315,3 +315,20 @@
   border: none;
   color: var(--muted);
 }
+
+.writing-pile-typeahead { position: relative; }
+.writing-pile-options {
+  position: absolute;
+  z-index: 20;
+  left: var(--main-pad);
+  right: var(--main-pad);
+  top: calc(var(--button-height) + var(--space-sm));
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-input);
+  box-shadow: var(--shadow, 0 8px 24px rgba(0,0,0,.18));
+  max-height: 320px;
+  overflow-y: auto;
+  padding: var(--space-xs) 0;
+}
+.writing .writing-pile-option { padding-left: var(--space-md); padding-right: var(--space-md); }
