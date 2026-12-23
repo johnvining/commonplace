@@ -311,9 +311,6 @@ export const reqFillStory = async (req: Request) => {
   const item = await getItemOr404(req.params.id)
   const markdown = String(req.body?.markdown || '').trim()
   const words = markdown.split(/\s+/).filter(Boolean).length
-  if (words < 200 || words < (item.wordCount || 0) + 100) {
-    throw httpError(400, 'Fill text too short to replace summary')
-  }
   await EditionItem.updateOne(
     { _id: item._id },
     { markdown, wordCount: words, summaryOnly: false }
