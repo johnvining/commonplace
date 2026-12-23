@@ -188,7 +188,22 @@ function buildDecorations(view: EditorView): DecorationSet {
           const def = footnoteByLabel.get(label)
           builder.add(line.from, line.from, lineDeco('md-footnote-def'))
           if (lineRevealed) {
-            add(0, footnoteDef[1].length, 'md-marker')
+            // Revealed raw marker stays clickable back to the
+            // reference: jumping to a definition lands the
+            // cursor in this line, so this is the form the
+            // back-click actually hits.
+            builder.add(
+              line.from,
+              line.from + footnoteDef[1].length,
+              Decoration.mark({
+                class: 'md-marker md-footnote-raw',
+                attributes: {
+                  'data-footnote': label,
+                  'data-footnote-kind': 'definition',
+                  title: 'Back to reference',
+                },
+              })
+            )
           } else {
             builder.add(
               line.from,
@@ -522,6 +537,16 @@ export default function LiveEditor(props: LiveEditorProps) {
 
   useEffect(() => {
     if (!host.current) return
+    // A footnote widget unrevealed at mousedown reveals its raw
+    // form as the cursor lands, so the click event's target is
+    // the line, not the widget. Remember the mousedown hit and
+    // honor it on click if the pointer stayed put.
+    let pendingFootnote: {
+      label: string
+      kind: 'ref' | 'definition'
+      x: number
+      y: number
+    } | null = null
     const view = new EditorView({
       parent: host.current,
       state: EditorState.create({
@@ -568,15 +593,44 @@ export default function LiveEditor(props: LiveEditorProps) {
             // pane's stack). Cmd/Ctrl+click keeps the real nick
             // page in a background tab. Arrow the cursor into a
             // pill to reveal and edit its raw form.
+            mousedown: (event) => {
+              const fn = (event.target as HTMLElement).closest?.(
+                '.md-footnote-ref, .md-footnote-raw, .md-footnote-def-marker'
+              ) as HTMLElement | null
+              pendingFootnote = fn?.dataset.footnote
+                ? {
+                    label: fn.dataset.footnote,
+                    kind:
+                      fn.dataset.footnoteKind === 'definition'
+                        ? 'definition'
+                        : 'ref',
+                    x: event.clientX,
+                    y: event.clientY,
+                  }
+                : null
+              return false
+            },
             click: (event, v) => {
               const fn = (event.target as HTMLElement).closest?.(
                 '.md-footnote-ref, .md-footnote-raw, .md-footnote-def-marker'
               ) as HTMLElement | null
-              if (fn?.dataset.footnote && v.state.selection.main.empty) {
-                propsRef.current.onFootnoteClick(
-                  fn.dataset.footnote,
-                  fn.dataset.footnoteKind === 'definition' ? 'definition' : 'ref'
-                )
+              const pending = pendingFootnote
+              pendingFootnote = null
+              const hit =
+                fn?.dataset.footnote
+                  ? {
+                      label: fn.dataset.footnote,
+                      kind:
+                        fn.dataset.footnoteKind === 'definition'
+                          ? ('definition' as const)
+                          : ('ref' as const),
+                    }
+                  : pending &&
+                      Math.hypot(event.clientX - pending.x, event.clientY - pending.y) < 5
+                    ? pending
+                    : null
+              if (hit && v.state.selection.main.empty) {
+                propsRef.current.onFootnoteClick(hit.label, hit.kind)
                 return true
               }
               const el = (event.target as HTMLElement).closest?.(
