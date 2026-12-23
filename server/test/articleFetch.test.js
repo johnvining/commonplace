@@ -53,7 +53,7 @@ ${para(1)}${para(2)}${para(3)}
 ${para(4)}${para(5)}
 <p>See <a href="/related">the related piece</a> for more.</p>
 <p><img src="/images/desk.png" alt="A tidy desk"></p>
-${para(6)}${para(1)}${para(2)}${para(3)}
+${para(6)}
 </article>
 <aside>ASIDEJUNK Most read this week</aside>
 <footer>FOOTERJUNK Copyright and privacy links</footer>
@@ -115,7 +115,7 @@ describe('extractFromHtml', () => {
   })
 
   it('falls back to JSON-LD articleBody when the body is a stub', () => {
-    const body = Array.from({ length: 12 }, (_, i) =>
+    const body = Array.from({ length: 6 }, (_, i) =>
       `Jsonld paragraph ${i + 1} holds the real text of this piece, ` +
       `shipped in structured data because the visible page is rendered ` +
       `by scripts and shows only a loading spinner to a plain fetch.`
@@ -162,7 +162,7 @@ describe('footnote extraction', () => {
 <h1>Footnoted Piece</h1>
 ${para(1)}${para(2)}
 ${inner}
-${para(3)}${para(4)}${para(5)}${para(6)}${para(1)}${para(2)}${para(3)}
+${para(3)}${para(4)}${para(5)}${para(6)}
 </article>
 </body></html>`
 

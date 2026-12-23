@@ -20,6 +20,7 @@ import {
   isBetterExtraction,
   markdownToPlainText,
   normalizeUrl,
+  plainBodyToMarkdown,
   type ExtractedArticle,
 } from '../../utils/articleFetch.js'
 import ArticleSaveToken from './saveToken.model.js'
@@ -325,7 +326,7 @@ async function extractFromBody(
     return extractFromHtml(body.html, normalized)
   }
   if (typeof body.text === 'string' && body.text.trim()) {
-    const markdown = cleanTickerWidgets(body.text.trim())
+    const markdown = plainBodyToMarkdown(body.text.trim(), normalized)
     return {
       title: typeof body.title === 'string' ? body.title.trim() || null : null,
       // Supplied-text saves (edition Read/Read Later) may carry

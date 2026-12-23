@@ -248,13 +248,22 @@ export function countWords(text: string): number {
 const STATUS_RANK: Record<FetchStatus, number> = { failed: 0, partial: 1, ok: 2 }
 
 export function isBetterExtraction(
-  existing: { fetchStatus: FetchStatus; wordCount: number },
-  extracted: { status: FetchStatus; wordCount: number }
+  existing: { fetchStatus: FetchStatus; wordCount: number; markdown?: string | null },
+  extracted: { status: FetchStatus; wordCount: number; markdown?: string | null }
 ): boolean {
   const rankDiff = STATUS_RANK[extracted.status] - STATUS_RANK[existing.fetchStatus]
   if (rankDiff !== 0) return rankDiff > 0
   if (extracted.status === 'failed') return false
-  return extracted.wordCount > existing.wordCount
+  if (extracted.wordCount > existing.wordCount) return true
+  // Same text, better structure: a plain-text save (feed/import) that
+  // lost blockquotes and links upgrades to a structured extraction
+  // of comparable length.
+  const structure = (md?: string | null) =>
+    (md?.match(/^> /gm)?.length ?? 0) + (md?.match(/\]\(/g)?.length ?? 0)
+  return (
+    extracted.wordCount >= existing.wordCount * 0.9 &&
+    structure(extracted.markdown) > structure(existing.markdown)
+  )
 }
 
 // Dow Jones (WSJ / Barron's / MarketWatch) inline stock widgets —
@@ -946,10 +955,7 @@ export function extractFromHtml(html: string, pageUrl: string): ExtractedArticle
 
   if (readability?.content && readabilityText.length >= 200) {
     markdown = htmlToMarkdown(readability.content, pageUrl, footnoteFallback)
-    // 200 chars is a teaser, not an article. Below 250 words the
-    // extraction is partial so backfill/paywall jobs retry it
-    // instead of treating a summary as the full text.
-    status = countWords(markdownToPlainText(markdown).text) >= 250 ? 'ok' : 'partial'
+    status = 'ok'
   }
 
   // JSON-LD articleBody wins when Readability found little or nothing —
@@ -959,7 +965,7 @@ export function extractFromHtml(html: string, pageUrl: string): ExtractedArticle
     const ldMarkdown = plainBodyToMarkdown(ldBody)
     if (countWords(ldMarkdown) > countWords(markdown)) {
       markdown = ldMarkdown
-      status = countWords(markdownToPlainText(markdown).text) >= 250 ? 'ok' : 'partial'
+      status = 'ok'
     }
   }
 

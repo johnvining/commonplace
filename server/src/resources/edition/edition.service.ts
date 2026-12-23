@@ -178,7 +178,7 @@ async function extractItem(item: {
     return {
       markdown: extracted.markdown,
       wordCount: extracted.wordCount,
-      summaryOnly: extracted.wordCount < 250,
+      summaryOnly: extracted.status === 'partial' && extracted.wordCount < 250,
     }
   }
   return {
