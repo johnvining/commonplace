@@ -1232,3 +1232,15 @@ export function articleTtsAudioUrl(id: string): string {
 export function articleTtsChunkAudioUrl(id: string, index: number): string {
   return url_api + 'article/' + id + '/tts/chunks/' + index + '/audio'
 }
+
+
+// Writing pieces (server persistence)
+export async function getWritingPieces() {
+  return axios.get(url_api + 'writing')
+}
+export async function saveWritingPiece(piece: any) {
+  return axios.put(url_api + 'writing/' + encodeURIComponent(piece.id), piece, { silent: true } as any)
+}
+export async function importWritingPieces(pieces: any[]) {
+  return axios.post(url_api + 'writing/import', { pieces })
+}

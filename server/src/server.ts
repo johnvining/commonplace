@@ -26,6 +26,7 @@ import editionRouter from './resources/edition/edition.router'
 import looseEndsRouter from './resources/looseEnds/looseEnds.router'
 import { scheduleEdition } from './resources/edition/edition.service.js'
 import pdfRouter from './resources/pdf/pdf.router'
+import writingRouter from './resources/writing/writing.router'
 import { reqPublicSaveArticle } from './resources/article/article.controllers.js'
 import { articleSaveRateLimiter } from './utils/rateLimits.js'
 import { reqAuthenticate } from './resources/user/user.controllers.js'
@@ -132,6 +133,7 @@ app.use('/api/article', articleRouter)
 app.use('/api/edition', editionRouter)
 app.use('/api/loose-ends', looseEndsRouter)
 app.use('/api/pdf', pdfRouter)
+app.use('/api/writing', writingRouter)
 
 export const start = async () => {
   try {

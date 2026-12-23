@@ -18,7 +18,7 @@ import TopBarTimer from './TopBarTimer'
 import './writing.css'
 
 // Writing surface, promoted to production (Dec 23, 2026):
-// built and used daily; storage still browser-local for now.
+// built and used daily; server persistence in Commonplace DB.
 //
 // Model: a piece has one editable draft, any number of frozen
 // versions (snapshots of a draft), and multiple scrap pages.
@@ -28,8 +28,9 @@ import './writing.css'
 // file in both panes or different files. Draft and scrap piles are
 // editable; versions are read-only until restored.
 //
-// Storage is localStorage for the prototype, so trying it touches
-// no production data. Export downloads the piece as markdown files
+// Storage is the Commonplace server (pieces/status/files), with
+// localStorage as an offline cache and migration source. Export
+// downloads the piece as markdown files
 // bundled in one .md with file separators.
 
 type FileKind = 'draft' | 'version' | 'scrap'
@@ -43,6 +44,7 @@ interface WritingFile {
 interface Piece {
   id: string
   title: string
+  status?: string
   draftVersion: number
   // Commonplace pile linking this piece to its works/notes.
   // Empty means the default `Piece: <title>`.
@@ -97,6 +99,7 @@ function seed(): Piece[] {
     {
       id: uid(),
       title: 'Untitled piece',
+      status: 'drafting',
       draftVersion: 1,
       updatedAt: now(),
       files: [
@@ -122,6 +125,7 @@ function load(): Piece[] {
         // One editable draft at a time: any extra drafts from
         // the prototype become frozen versions.
         return parsed.map((piece: Piece) => {
+          piece = { status: 'drafting', ...piece }
           let seenDraft = false
           return {
             ...piece,
@@ -218,6 +222,8 @@ export default function Writing() {
   const [paneFiles, setPaneFiles] = useState<[string, string]>(initialUrl.paneFiles)
   const [activePane, setActivePane] = useState<0 | 1>(initialUrl.activePane)
   const [savedAt, setSavedAt] = useState('')
+  const [serverLoaded, setServerLoaded] = useState(false)
+  const savedJson = useRef<Record<string, string>>({})
   const [nickStatus, setNickStatus] = useState('')
   // Nick under the editor cursor, per pane: offered as an
   // "Open n053993" button in the pane head.
@@ -244,6 +250,8 @@ export default function Writing() {
   const pileLoadSeq = useRef(0)
   const [workNotes, setWorkNotes] = useState<any[]>([])
   const editors = [useRef<EditorView | null>(null), useRef<EditorView | null>(null)]
+  const piecesRef = useRef<Piece[]>([])
+  piecesRef.current = pieces
 
   const piece = pieces.find((p) => p.id === pieceId) || pieces[0]
   const drafts = piece?.files.filter((f) => f.kind === 'draft') || []
@@ -251,10 +259,68 @@ export default function Writing() {
   const versions = piece?.files.filter((f) => f.kind === 'version') || []
   const scraps = piece?.files.filter((f) => f.kind === 'scrap') || []
 
+  // Server is truth; localStorage is cache + migration source.
+  // On load: fetch server pieces, merge with local by id keeping
+  // the newer updatedAt, import the merged set, then autosave.
+  useEffect(() => {
+    let cancelled = false
+    ;(async () => {
+      try {
+        const server: Piece[] = (await db.getWritingPieces())?.data?.data || []
+        if (cancelled) return
+        const local = piecesRef.current
+        const byId = new Map<string, Piece>()
+        for (const p of server) byId.set(p.id, { status: 'drafting', ...p })
+        for (const p of local) {
+          // Drop an untouched seed when the server already has pieces.
+          if (server.length && !server.some((x) => x.id === p.id) &&
+              p.files.some((f) => f.text.includes('TODO: find the opening image'))) continue
+          const cur = byId.get(p.id)
+          if (!cur || new Date(p.updatedAt) > new Date(cur.updatedAt)) byId.set(p.id, p)
+        }
+        let merged = [...byId.values()].sort(
+          (a, b) => +new Date(b.updatedAt) - +new Date(a.updatedAt)
+        )
+        // Import anything the server does not have (or has older).
+        const toImport = merged.filter((p) => {
+          const srv = server.find((x) => x.id === p.id)
+          return !srv || new Date(p.updatedAt) > new Date(srv.updatedAt)
+        })
+        if (toImport.length) {
+          const res: Piece[] = (await db.importWritingPieces(toImport))?.data?.data || []
+          if (res.length) merged = res
+        }
+        if (cancelled) return
+        savedJson.current = Object.fromEntries(merged.map((p) => [p.id, JSON.stringify(p)]))
+        setPieces(merged)
+        setServerLoaded(true)
+        setSavedAt(new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))
+      } catch {
+        if (!cancelled) { setServerLoaded(true); setNickStatus('server unavailable — saving in this browser') }
+      }
+    })()
+    return () => { cancelled = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   useEffect(() => {
     localStorage.setItem(KEY, JSON.stringify(pieces))
-    setSavedAt(new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))
-  }, [pieces])
+    if (!serverLoaded) return
+    const dirty = pieces.filter((p) => savedJson.current[p.id] !== JSON.stringify(p))
+    if (!dirty.length) return
+    const t = setTimeout(async () => {
+      for (const p of dirty) {
+        try {
+          await db.saveWritingPiece(p)
+          savedJson.current[p.id] = JSON.stringify(p)
+          setSavedAt(new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))
+        } catch {
+          setNickStatus('save failed — kept in this browser, will retry')
+        }
+      }
+    }, 800)
+    return () => clearTimeout(t)
+  }, [pieces, serverLoaded])
 
   useEffect(() => {
     document.title = 'writing — commonplace'
@@ -273,8 +339,6 @@ export default function Writing() {
   }, [pieceId, paneFiles, activePane])
 
   // Back/forward or a pasted link: re-apply the URL state.
-  const piecesRef = useRef(pieces)
-  piecesRef.current = pieces
   useEffect(() => {
     const onPop = () => {
       const s = resolveUrlState(piecesRef.current, window.location.search)
@@ -296,6 +360,10 @@ export default function Writing() {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
         e.preventDefault()
         localStorage.setItem(KEY, JSON.stringify(pieces))
+        pieces.forEach((p) => {
+          if (savedJson.current[p.id] !== JSON.stringify(p))
+            db.saveWritingPiece(p).then(() => { savedJson.current[p.id] = JSON.stringify(p) }).catch(() => {})
+        })
         setSavedAt(new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))
         setNickStatus('saved')
       }
@@ -355,6 +423,7 @@ export default function Writing() {
     const p: Piece = {
       id: uid(),
       title: 'Untitled piece',
+      status: 'drafting',
       draftVersion: 1,
       updatedAt: now(),
       files: [
@@ -1057,7 +1126,7 @@ export default function Writing() {
           </span>
           {pane === 0 ? (
             <span>
-              saved {savedAt} · this browser{nickStatus ? ` · ${nickStatus}` : ''}
+              saved {savedAt} · server{nickStatus ? ` · ${nickStatus}` : ''}
             </span>
           ) : null}
         </footer>
@@ -1078,6 +1147,16 @@ export default function Writing() {
         {pileLinked === false ? (
           <span className="writing-unlinked" title="No linked Commonplace pile">unlinked</span>
         ) : null}
+        <select
+          className="writing-status"
+          aria-label="Piece status"
+          value={piece.status || 'drafting'}
+          onChange={(e) => updatePiece((p) => ({ ...p, status: e.target.value }))}
+        >
+          {['idea', 'drafting', 'revising', 'done', 'published'].map((st) => (
+            <option key={st} value={st}>{st}</option>
+          ))}
+        </select>
         <span className="writing-top-timer">
           <TopBarTimer />
         </span>
@@ -1112,7 +1191,7 @@ export default function Writing() {
               }}
             >
               {p.title}
-              <span className="writing-row-meta">v{p.draftVersion}</span>
+              <span className="writing-row-meta">{p.status || 'drafting'} · v{p.draftVersion}</span>
             </button>
           ))}
 
