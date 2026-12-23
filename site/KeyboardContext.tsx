@@ -300,7 +300,7 @@ export const shortcuts = {
   // 1. Global
   global: {
     // Ctrl+O: this app's quick bar. Ctrl+Shift+O: quick app
-    // navigation (the ten surfaces). Never Cmd+O.
+    // navigation (the eleven surfaces). Never Cmd+O.
     toggleSearchBar: (e: KeyboardEvent) => isKey(e, constants.keyCodes.open, { ctrl: true }),
     toggleAppNav: (e: KeyboardEvent) =>
       isKey(e, constants.keyCodes.open, { ctrl: true, shift: true }),

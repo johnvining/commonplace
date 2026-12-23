@@ -10,6 +10,7 @@ export interface QuickBarProperty {
 }
 
 export const QUICK_BAR_PROPERTIES: QuickBarProperty[] = [
+  { name: 'home', port: 8449, path: '/home' },
   { name: 'commonplace', path: '/' },
   { name: 'read later', path: '/articles' },
   { name: 'timer', path: '/timer' },
@@ -27,7 +28,9 @@ export function quickBarPropertyUrl(
   loc: { protocol: string; hostname: string }
 ): string {
   const origin = `${loc.protocol}//${loc.hostname}`
-  return property.port ? `${origin}:${property.port}/` : `${origin}${property.path}`
+  return property.port
+    ? `${origin}:${property.port}${property.path || '/'}`
+    : `${origin}${property.path}`
 }
 
 // Which of this repo's surfaces the current path is, for the
