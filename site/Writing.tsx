@@ -438,8 +438,8 @@ export default function Writing() {
   }
 
   // Only one editable draft at a time. New draft freezes the
-  // current draft as a version and starts the new editable
-  // draft from that same text.
+  // current draft AND every scrap page as versions, and starts
+  // the new editable draft/scrap pages from that same text.
   function newDraft() {
     const source = draft!
     const frozen: WritingFile = {
@@ -456,16 +456,36 @@ export default function Writing() {
       text: source.text,
       createdAt: now(),
     }
+    const frozenScraps: WritingFile[] = scraps.map((f) => ({
+      id: uid(),
+      kind: 'version',
+      name: `${f.name} v${piece.draftVersion} — ${new Date().toLocaleDateString()}`,
+      text: f.text,
+      createdAt: now(),
+    }))
+    const nextScraps: WritingFile[] = scraps.map((f) => ({
+      id: uid(),
+      kind: 'scrap',
+      name: f.name,
+      text: f.text,
+      createdAt: now(),
+    }))
     updatePiece((p) => ({
       ...p,
       draftVersion: p.draftVersion + 1,
-      files: [...p.files.filter((f) => f.kind !== 'draft'), frozen, next],
+      files: [
+        ...p.files.filter((f) => f.kind === 'version'),
+        frozen,
+        ...frozenScraps,
+        next,
+        ...nextScraps,
+      ],
     }))
     clearStack(0)
     setRightCollapsed(false)
     setPaneFiles((pf) => [next.id, frozen.id])
     setActivePane(0)
-    setNickStatus(`froze v${piece.draftVersion}; new draft started from it`)
+    setNickStatus(`froze v${piece.draftVersion} draft and scrap; new draft started from it`)
   }
 
   function renameFile(file: WritingFile) {
@@ -1162,7 +1182,7 @@ export default function Writing() {
         </span>
         <span className="writing-top-actions">
           <IconButton icon="scrap" label="To scrap — move selection (or line) to a scrap page" onClick={sendToScrap} />
-          <IconButton icon="draft" label="New draft — freeze current as a version, start new editable draft from it" onClick={newDraft} />
+          <IconButton icon="draft" label="New draft — freeze draft and scrap pages as versions, start new editable copies" onClick={newDraft} />
           <IconButton icon="scrapPage" label="New scrap page" onClick={newScrapPile} />
           <IconButton icon="export" label="Export .md" onClick={exportPiece} />
           <IconButton
