@@ -1334,6 +1334,7 @@ struct ArticleReaderView: View {
             barShell {
                 HStack(spacing: 8) {
                     Text("Highlight failed.").font(RDS.ui(13)).foregroundStyle(RDS.ink)
+                        .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                     Button("Retry") { Task { await createHighlight(failedAnchor, retry: true) } }
                         .buttonStyle(ReaderButtonStyle())
                     Button("Dismiss") {
@@ -1348,8 +1349,13 @@ struct ArticleReaderView: View {
         } else if let active {
             barShell {
                 HStack(spacing: 8) {
+                    // The buttons beside it refuse to shrink
+                    // (fixedSize in ReaderButtonStyle), so without
+                    // this the label takes the squeeze and wraps
+                    // into vertical fragments (#569).
                     Text("Highlighted")
                         .font(RDS.ui(13, weight: .semibold)).foregroundStyle(RDS.ink)
+                        .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                     Button(highlightBarAction(isNew: active.isNew) == .undo ? "Undo" : "Delete") {
                         Task { await deleteActiveHighlight() }
                     }
