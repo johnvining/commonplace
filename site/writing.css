@@ -560,6 +560,30 @@
   transform: translateX(-50%);
   display: flex;
   align-items: center;
+  max-width: 40%;
+}
+/* Timer in Writing header: same spacing as the main top bar
+   (styles there are scoped to .top-bar, so restate them). */
+.writing-top-timer .topbar-timer {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-md);
+  color: inherit;
+  text-decoration: none;
+  white-space: nowrap;
+  min-width: 0;
+}
+.writing-top-timer .topbar-timer-kind {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.writing-top-timer .topbar-timer-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.writing-top-timer .topbar-timer-elapsed {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
 }
 .writing-pane-foot {
   display: flex;
