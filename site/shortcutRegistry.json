@@ -766,32 +766,32 @@
    ],
    "chord": "i",
    "concept": "inspector.toggle",
-   "note": "inspector; Cmd+Shift+I OmniFocus chord too (2026-12-13: no capital-letter shortcuts in todo)",
+   "note": "inspector; Ctrl+Shift+I chord too (2026-12-13: no capital-letter shortcuts in todo)",
    "scope": "global"
   },
   {
    "apps": [
     "todo"
    ],
-   "chord": "cmd+shift+i",
+   "chord": "ctrl+shift+i",
    "concept": "inspector.toggle",
-   "note": "OmniFocus inspector chord (2026-12-13: no capital-letter shortcuts in todo)",
+   "note": "inspector chord (2026-12-13: no capital-letter shortcuts in todo)",
    "scope": "global"
   },
   {
    "apps": [
     "todo"
    ],
-   "chord": "cmd+delete",
+   "chord": "ctrl+delete",
    "concept": "item.delete",
-   "note": "OmniFocus delete; # plain (2026-12-13: no capital-letter shortcuts in todo)",
+   "note": "delete; # plain (2026-12-13: no capital-letter shortcuts in todo)",
    "scope": "selected"
   },
   {
    "apps": [
     "todo"
    ],
-   "chord": "cmd+shift+d",
+   "chord": "ctrl+shift+d",
    "concept": "item.defer",
    "note": "defer +1 day (2026-12-13: no capital-letter shortcuts in todo)",
    "scope": "selected"
@@ -800,7 +800,7 @@
    "apps": [
     "todo"
    ],
-   "chord": "cmd+alt+d",
+   "chord": "ctrl+alt+d",
    "concept": "item.deadline",
    "note": "deadline overlay (2026-12-13: no capital-letter shortcuts in todo)",
    "scope": "selected"
@@ -809,7 +809,7 @@
    "apps": [
     "todo"
    ],
-   "chord": "cmd+right",
+   "chord": "ctrl+right",
    "concept": "group.expand",
    "note": "expand groups (2026-12-13: no capital-letter shortcuts in todo)",
    "scope": "list"
@@ -818,7 +818,7 @@
    "apps": [
     "todo"
    ],
-   "chord": "cmd+left",
+   "chord": "ctrl+left",
    "concept": "group.collapse",
    "note": "collapse groups (2026-12-13: no capital-letter shortcuts in todo)",
    "scope": "list"
@@ -827,9 +827,9 @@
    "apps": [
     "todo"
    ],
-   "chord": "cmd+shift+k",
+   "chord": "ctrl+shift+k",
    "concept": "cleanup",
-   "note": "Clean Up; OmniFocus Cmd+K is search here by ruling (2026-12-13: no capital-letter shortcuts in todo)",
+   "note": "Clean Up; Ctrl+K is search here by ruling (2026-12-13: no capital-letter shortcuts in todo)",
    "scope": "global"
   },
   {
