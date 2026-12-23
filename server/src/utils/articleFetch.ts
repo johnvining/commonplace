@@ -79,12 +79,23 @@ const TRACKING_PARAMS = new Set([
   'fbclid', 'gclid', 'dclid', 'gbraid', 'wbraid', 'msclkid', 'mc_cid',
   'mc_eid', 'igshid', 'ref_src', 'ref_url', '_ga', 'yclid', 'twclid',
   'li_fat_id', 's_cid', 'vero_id', 'oly_anon_id', 'oly_enc_id',
+  // Dow Jones / WSJ-style referral tag (mod=article_inline etc.) and
+  // other pure referral/analytics tags. Identifying params (id,
+  // abstract_id, page, ...) are deliberately not in this list.
+  'mod', 'spm', 'scm', '_hsenc', '_hsmi', 'mkt_tok', 'rb_clickid',
+  's_kwcid', 'ef_id', 'gclsrc', 'gad_source', 'sr_share', 'cmpid',
+  'icid', 'ncid',
 ])
+const TRACKING_PREFIXES = ['utm_', 'pk_', 'matomo_', 'piwik_', 'hsa_']
+const isTrackingParam = (key: string) => {
+  const k = key.toLowerCase()
+  return TRACKING_PARAMS.has(k) || TRACKING_PREFIXES.some((p) => k.startsWith(p))
+}
 
-// Canonical form for dedupe: lowercase host, no www, no default port, no
-// fragment, tracking params gone, remaining params sorted, no trailing
-// slash (except root). Returns null for anything that is not an
-// http(s) URL.
+// Canonical form for dedupe: https scheme, lowercase host, no www, no
+// default port, no fragment, tracking params gone, remaining params
+// sorted, no trailing slash (except root). Returns null for anything
+// that is not an http(s) URL.
 export function normalizeUrl(raw: string | null | undefined): string | null {
   if (!raw?.trim()) return null
   let url: URL
@@ -94,23 +105,42 @@ export function normalizeUrl(raw: string | null | undefined): string | null {
     return null
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
+  if (url.port === '80' || url.port === '443') url.port = ''
+  url.protocol = 'https:'
   url.hostname = url.hostname.toLowerCase().replace(/^www\./, '')
-  if (
-    (url.protocol === 'http:' && url.port === '80') ||
-    (url.protocol === 'https:' && url.port === '443')
-  ) {
-    url.port = ''
-  }
   url.hash = ''
   url.username = ''
   url.password = ''
   const params = [...url.searchParams.entries()]
-    .filter(([k]) => !k.toLowerCase().startsWith('utm_') && !TRACKING_PARAMS.has(k.toLowerCase()))
+    .filter(([k]) => !isTrackingParam(k))
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
   url.search = ''
   for (const [k, v] of params) url.searchParams.append(k, v)
   if (url.pathname.length > 1) url.pathname = url.pathname.replace(/\/+$/, '')
   return url.toString()
+}
+
+// The stored article (if any) that a save of `targets` (the saved URL
+// and/or its extracted canonical URL) refers to: a candidate matches
+// when its stored url or canonicalUrl normalizes to any target. This
+// is what lets a bookmarklet save upgrade an existing partial/failed
+// article instead of duplicating it, including legacy rows stored
+// before a tracking param was stripped. Pure; the controller supplies
+// candidates narrowed by host+path.
+export function matchArticleByUrl<
+  T extends { url?: string | null; canonicalUrl?: string | null },
+>(candidates: T[], targets: Array<string | null | undefined>): T | null {
+  const wanted = new Set(
+    targets.map((t) => normalizeUrl(t)).filter((t): t is string => Boolean(t))
+  )
+  if (!wanted.size) return null
+  for (const candidate of candidates) {
+    for (const stored of [candidate.url, candidate.canonicalUrl]) {
+      const normalized = normalizeUrl(stored)
+      if (normalized && wanted.has(normalized)) return candidate
+    }
+  }
+  return null
 }
 
 function ipv4ToInt(ip: string): number | null {

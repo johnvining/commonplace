@@ -113,6 +113,11 @@ describe('canonicalUrl', () => {
       canonicalUrl('https://www.Example.com/a/?utm_source=x&b=1#top')
     ).toBe('https://example.com/a?b=1')
   })
+  it('strips mod and normalizes scheme, keeps identifying params', () => {
+    expect(canonicalUrl('http://www.example.com/a?mod=hp&abstract_id=7')).toBe(
+      'https://example.com/a?abstract_id=7'
+    )
+  })
   it('rejects non-http', () => {
     expect(canonicalUrl('ftp://example.com/x')).toBeNull()
     expect(canonicalUrl('not a url')).toBeNull()

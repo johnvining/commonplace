@@ -16,6 +16,13 @@ describe('buildSaveBookmarklet', () => {
     expect(href).toContain('readerPath')
   })
 
+  it('says plainly whether it upgraded, kept, or created', () => {
+    expect(href).toContain('Upgraded existing article: ')
+    expect(href).toContain('Already saved, kept existing text: ')
+    expect(href).toContain('Saved new article: ')
+    expect(href).toContain('outcome')
+  })
+
   it('strips scripts and page chrome but keeps meta', () => {
     for (const tag of [
       'script', 'style', 'link', 'iframe', 'noscript', 'svg',

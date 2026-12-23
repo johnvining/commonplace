@@ -1145,7 +1145,19 @@ function Article(props: any) {
               : partial
                 ? 'Only part of this article could be fetched.'
                 : 'No article text yet.'}{' '}
-            Paste the text below, or refetch.
+            Open the original in your signed-in browser, then save it
+            again with the Save to Commonplace bookmarklet to upgrade
+            this article in place. Or paste the text below, or refetch.
+          </p>
+          <p>
+            <a
+              className="button compact"
+              href={article.url}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Open original
+            </a>
           </p>
           <input
             type="text"

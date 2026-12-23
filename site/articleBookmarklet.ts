@@ -41,7 +41,7 @@ export function buildSaveBookmarklet(origin: string, token: string): string {
     'fetch(ORIGIN+"/api/article/save",{method:"POST",headers:{"Content-Type":"application/json","X-Commonplace-Save-Token":TOKEN},body:JSON.stringify({url:location.href,html:html})})',
     '.then(function(r){return r.json().catch(function(){return{ok:false,message:"HTTP "+r.status}}).then(function(d){return{status:r.status,data:d}});})',
     '.then(function(res){var d=res.data;',
-    'if(d&&d.ok){show((d.existed?"Already saved: ":"Saved: ")+(d.title||"article"),d.readerPath);}',
+    'if(d&&d.ok){show((d.outcome==="upgraded"?"Upgraded existing article: ":d.existed?"Already saved, kept existing text: ":"Saved new article: ")+(d.title||"article"),d.readerPath);}',
     'else{show("Save failed: "+((d&&d.message)||("HTTP "+res.status)));}})',
     '.catch(function(e){show("Save failed: "+e.message);});',
     '})();',

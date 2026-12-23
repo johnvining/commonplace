@@ -185,9 +185,14 @@ export function stripHtml(s: string): string {
 }
 
 const TRACKING = new Set([
-  'fbclid', 'gclid', 'dclid', 'mc_cid', 'mc_eid', 'igshid', 'ref_src',
-  'ref_url', '_ga', 'yclid', 'twclid', 'li_fat_id',
+  'fbclid', 'gclid', 'dclid', 'gbraid', 'wbraid', 'msclkid', 'mc_cid',
+  'mc_eid', 'igshid', 'ref_src', 'ref_url', '_ga', 'yclid', 'twclid',
+  'li_fat_id', 's_cid', 'vero_id', 'oly_anon_id', 'oly_enc_id',
+  'mod', 'spm', 'scm', '_hsenc', '_hsmi', 'mkt_tok', 'rb_clickid',
+  's_kwcid', 'ef_id', 'gclsrc', 'gad_source', 'sr_share', 'cmpid',
+  'icid', 'ncid',
 ])
+const TRACKING_PREFIXES = ['utm_', 'pk_', 'matomo_', 'piwik_', 'hsa_']
 
 /** Canonical form for dedupe. Mirrors normalizeUrl in articleFetch. */
 export function canonicalUrl(raw: string | null | undefined): string | null {
@@ -199,20 +204,17 @@ export function canonicalUrl(raw: string | null | undefined): string | null {
     return null
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
+  if (url.port === '80' || url.port === '443') url.port = ''
+  url.protocol = 'https:'
   url.hostname = url.hostname.toLowerCase().replace(/^www\./, '')
-  if (
-    (url.protocol === 'http:' && url.port === '80') ||
-    (url.protocol === 'https:' && url.port === '443')
-  ) {
-    url.port = ''
-  }
   url.hash = ''
   url.username = ''
   url.password = ''
   const params = [...url.searchParams.entries()]
     .filter(
       ([k]) =>
-        !k.toLowerCase().startsWith('utm_') && !TRACKING.has(k.toLowerCase())
+        !TRACKING.has(k.toLowerCase()) &&
+        !TRACKING_PREFIXES.some((p) => k.toLowerCase().startsWith(p))
     )
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
   url.search = ''

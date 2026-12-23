@@ -10,6 +10,7 @@ import {
   fetchArticle,
   isPrivateIp,
   markdownToPlainText,
+  matchArticleByUrl,
   normalizeUrl,
   plainBodyToMarkdown,
 } from '../src/utils/articleFetch.js'
@@ -332,8 +333,20 @@ describe('normalizeUrl', () => {
     expect(
       normalizeUrl('https://www.Example.com:443/post/?utm_source=x&utm_medium=y&b=2&a=1#frag')
     ).toBe('https://example.com/post?a=1&b=2')
-    expect(normalizeUrl('http://example.com:80/a?fbclid=zzz')).toBe('http://example.com/a')
+    expect(normalizeUrl('http://example.com:80/a?fbclid=zzz')).toBe('https://example.com/a')
     expect(normalizeUrl('https://example.com/')).toBe('https://example.com/')
+  })
+
+  it('strips mod and similar referral tags, keeps identifying params', () => {
+    expect(
+      normalizeUrl('https://www.wsj.com/articles/story?mod=article_inline&utm_source=x')
+    ).toBe('https://wsj.com/articles/story')
+    expect(normalizeUrl('http://example.com/paper?abstract_id=123&mod=hp')).toBe(
+      'https://example.com/paper?abstract_id=123'
+    )
+    expect(normalizeUrl('https://example.com/paper?abstract_id=456')).not.toBe(
+      normalizeUrl('https://example.com/paper?abstract_id=123')
+    )
   })
 
   it('rejects non-http and garbage', () => {
@@ -341,6 +354,46 @@ describe('normalizeUrl', () => {
     expect(normalizeUrl('example.com/no-scheme')).toBeNull()
     expect(normalizeUrl('')).toBeNull()
     expect(normalizeUrl(null)).toBeNull()
+  })
+})
+
+describe('matchArticleByUrl', () => {
+  const existing = {
+    url: 'http://www.example.com/story/?mod=article_inline',
+    canonicalUrl: null,
+    fetchStatus: 'partial',
+    highlights: [{ text: 'kept' }],
+    state: 'archived',
+  }
+
+  it('tracking params, www, scheme, and trailing slash resolve to one article', () => {
+    for (const target of [
+      'https://example.com/story',
+      'https://www.example.com/story/?utm_source=feed',
+      'http://example.com/story?mod=hp',
+    ]) {
+      expect(matchArticleByUrl([existing], [target])).toBe(existing)
+    }
+    // The match is the stored record itself, so an in-place upgrade
+    // preserves its highlights and state.
+    const matched = matchArticleByUrl([existing], ['https://example.com/story'])
+    expect(matched.highlights).toEqual([{ text: 'kept' }])
+    expect(matched.state).toBe('archived')
+  })
+
+  it('matches by canonical URL', () => {
+    const byCanonical = { url: 'https://example.com/amp/story', canonicalUrl: 'https://example.com/story?mod=x' }
+    expect(matchArticleByUrl([byCanonical], ['https://example.com/story'])).toBe(byCanonical)
+  })
+
+  it('a different identifying query param stays separate', () => {
+    const paper = { url: 'https://example.com/paper?abstract_id=123', canonicalUrl: null }
+    expect(
+      matchArticleByUrl([paper], ['https://example.com/paper?abstract_id=456&mod=hp'])
+    ).toBeNull()
+    expect(
+      matchArticleByUrl([paper], ['https://example.com/paper?abstract_id=123&utm_source=x'])
+    ).toBe(paper)
   })
 })
 

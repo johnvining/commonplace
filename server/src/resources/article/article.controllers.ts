@@ -19,6 +19,7 @@ import {
   fetchArticle,
   isBetterExtraction,
   markdownToPlainText,
+  matchArticleByUrl,
   normalizeUrl,
   plainBodyToMarkdown,
   type ExtractedArticle,
@@ -362,18 +363,52 @@ interface SaveResult {
   article: Record<string, unknown>
   existed: boolean
   // True when supplied content extracted worse than what was stored,
-  // so the stored body was kept (the save still resurrects the queue
-  // entry).
+  // so the stored body was kept.
   keptExisting: boolean
+  // True when this save replaced the stored extraction in place.
+  upgraded: boolean
+  outcome: 'created' | 'upgraded' | 'already-saved'
+}
+
+const escapeRegExp = (text: string) =>
+  text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+// Find the article a save refers to by normalized URL or canonical
+// URL. Exact match first; then candidates narrowed by host+path, so
+// legacy rows stored with a tracking param, www host, http scheme, or
+// trailing slash still match instead of duplicating.
+async function findExistingArticle(targets: Array<string | null | undefined>) {
+  const wanted = [...new Set(targets.map((t) => normalizeUrl(t)).filter(Boolean))] as string[]
+  if (!wanted.length) return null
+  const exact = await Article.findOne({
+    $or: wanted.flatMap((url) => [{ url }, { canonicalUrl: url }]),
+  }).lean()
+  if (exact) return exact
+  const patterns = wanted.map((target) => {
+    const { hostname, pathname } = new URL(target)
+    const host = escapeRegExp(hostname)
+    const path = escapeRegExp(pathname.replace(/\/+$/, ''))
+    return new RegExp(
+      `^https?://(www\\.)?${host}(:\\d+)?${path}/?(\\?|#|$)`,
+      'i'
+    )
+  })
+  const candidates = await Article.find({
+    $or: patterns.flatMap((re) => [{ url: re }, { canonicalUrl: re }]),
+  }).lean()
+  return matchArticleByUrl(candidates, wanted)
 }
 
 // Shared save for the authenticated POST /article and the bookmarklet
-// POST /article/save. Re-saving a known URL resurrects it: back to
-// the queue pile, savedAt bumped. If the re-save carries html/text
-// (e.g. the bookmarklet retrying a failed WSJ shell from a logged-in
-// page) and it extracts better than the stored body, the article and
-// its Work are upgraded in place; a worse extraction never clobbers a
-// good body. A fetch failure still saves a shell (fetchStatus
+// POST /article/save. Matching is by normalized URL or canonical URL
+// (tracking params, www, scheme, and trailing slash do not make a
+// new article). A bare re-save of a known URL resurrects it: back to
+// the queue pile, savedAt bumped. A re-save carrying html/text (the
+// bookmarklet retrying a partial/failed shell from a logged-in page)
+// upgrades the article and its Work in place when it extracts better,
+// preserving queue state, saved date, highlights, progress, work, and
+// piles unless the caller explicitly passes state/savedAt; a worse
+// extraction never clobbers a good body. A fetch failure still saves a shell (fetchStatus
 // 'failed') so the link is not lost; a non-public URL is a 400 and
 // saves nothing.
 // Import options (authenticated POST /article only; the bookmarklet
@@ -414,23 +449,30 @@ export async function saveArticle(body: Record<string, unknown>): Promise<SaveRe
   if (!normalized) throw httpError(400, 'Give an http(s) url to save')
   const opts = importOptions(body)
 
-  const existing = await Article.findOne({
-    $or: [{ url: normalized }, { canonicalUrl: normalized }],
-  }).lean()
-  if (existing) {
+  const handleExisting = async (
+    existing: NonNullable<Awaited<ReturnType<typeof findExistingArticle>>>,
+    preExtracted: ExtractedArticle | null
+  ): Promise<SaveResult> => {
     if (opts.workId && String(existing.work) !== opts.workId) {
       throw httpError(409, 'That url already has an article on a different work')
     }
     let keptExisting = false
+    let upgraded = false
     if (hasSuppliedContent(body)) {
-      const extracted = await extractFromBody(body, normalized)
+      const extracted = preExtracted ?? (await extractFromBody(body, normalized))
       const title =
         extracted.title ??
         (typeof body.title === 'string' ? body.title.trim() || null : null)
       if (isBetterExtraction(existing, extracted)) {
+        upgraded = true
+        // articleFields touches extraction fields only: highlights,
+        // progress, position, savedAt, work, and piles stay as stored.
         await Article.updateOne(
           { _id: existing._id },
-          articleFields({ ...extracted, title: title ?? existing.title ?? null }, existing.url)
+          articleFields(
+            { ...extracted, title: title ?? existing.title ?? null },
+            normalizeUrl(existing.url) ?? existing.url
+          )
         )
         const workUpdates: Record<string, unknown> = {}
         if (title) workUpdates.name = title
@@ -446,16 +488,35 @@ export async function saveArticle(body: Record<string, unknown>): Promise<SaveRe
         await applyDatedYear(existing.work, datedYear(extracted, opts.publishedAt, normalized))
       } else {
         keptExisting = true
+        // Clean a legacy unnormalized dedupe key even when the body
+        // is kept, so the next save matches exactly.
+        const cleanUrl = normalizeUrl(existing.url)
+        const cleanCanonical = normalizeUrl(existing.canonicalUrl)
+        const clean: Record<string, unknown> = {}
+        if (cleanUrl && cleanUrl !== existing.url) clean.url = cleanUrl
+        if (cleanCanonical && cleanCanonical !== existing.canonicalUrl) {
+          clean.canonicalUrl = cleanCanonical
+        }
+        if (Object.keys(clean).length) {
+          await Article.updateOne({ _id: existing._id }, clean)
+        }
       }
     }
     if (!hasSuppliedContent(body) || keptExisting) {
       await applyDatedYear(existing.work, datedYear(null, opts.publishedAt, normalized))
     }
-    if (opts.state !== 'none') await moveWorkToState(existing.work, opts.state)
+    // Supplied-content saves (bookmarklet) preserve queue state and
+    // saved date; explicit state/savedAt (edition, import) and bare
+    // re-saves keep the resurrect behavior.
+    const preserveState = hasSuppliedContent(body) && body.state === undefined
+    const preserveSavedAt = hasSuppliedContent(body) && body.savedAt === undefined
+    if (!preserveState && opts.state !== 'none') {
+      await moveWorkToState(existing.work, opts.state)
+    }
     const updated = await Article.findByIdAndUpdate(
       existing._id,
       {
-        savedAt: opts.savedAt,
+        ...(preserveSavedAt ? {} : { savedAt: opts.savedAt }),
         ...(opts.publishedAt ? { publishedAt: opts.publishedAt } : {}),
       },
       { new: true }
@@ -463,10 +524,32 @@ export async function saveArticle(body: Record<string, unknown>): Promise<SaveRe
     const article = await serialize(updated as LeanArticle, await queuePiles(false), {
       full: true,
     })
-    return { article, existed: true, keptExisting }
+    return {
+      article,
+      existed: true,
+      keptExisting,
+      upgraded,
+      outcome: upgraded ? 'upgraded' : 'already-saved',
+    }
   }
 
-  const extracted = await extractFromBody(body, normalized)
+  let existing = await findExistingArticle([normalized])
+  let preExtracted: ExtractedArticle | null = null
+  if (!existing && hasSuppliedContent(body)) {
+    // The page's canonical URL may name an existing article even
+    // when the saved URL itself does not match it.
+    preExtracted = await extractFromBody(body, normalized)
+    if (preExtracted.canonicalUrl) {
+      existing = await findExistingArticle([preExtracted.canonicalUrl])
+    }
+  }
+  if (existing) return handleExisting(existing, preExtracted)
+
+  const extracted = preExtracted ?? (await extractFromBody(body, normalized))
+  if (extracted.canonicalUrl) {
+    const byCanonical = await findExistingArticle([extracted.canonicalUrl])
+    if (byCanonical) return handleExisting(byCanonical, extracted)
+  }
   const hostname = new URL(normalized).hostname
   const title =
     extracted.title ??
@@ -525,7 +608,7 @@ export async function saveArticle(body: Record<string, unknown>): Promise<SaveRe
   const serialized = await serialize(article.toObject() as LeanArticle, piles, {
     full: true,
   })
-  return { article: serialized, existed: false, keptExisting: false }
+  return { article: serialized, existed: false, keptExisting: false, upgraded: false, outcome: 'created' }
 }
 
 // POST /article {url} | {url, html} | {url, text, title?}
@@ -541,14 +624,14 @@ export const reqCreateArticle = async (req: Request, res: Response) => {
     'savedAt', 'publishedAt',
     'progress',
   ])
-  const { article, existed, keptExisting } = await saveArticle(body)
+  const { article, existed, keptExisting, upgraded, outcome } = await saveArticle(body)
   scheduleTtsBufferCheck('article-save')
   if (existed) {
     // 200, not the router's 201: nothing was created.
-    res.status(200).json({ data: { ...article, existed, keptExisting } })
+    res.status(200).json({ data: { ...article, existed, keptExisting, upgraded, outcome } })
     return
   }
-  return { ...article, existed, keptExisting }
+  return { ...article, existed, keptExisting, upgraded, outcome }
 }
 
 // --- Bookmarklet save token (scoped: save only, see utils/saveToken) ---
@@ -596,7 +679,7 @@ export const reqPublicSaveArticle = async (req: Request, res: Response) => {
       return
     }
     const body = pickAllowed(req.body, ['url', 'html', 'text', 'title'])
-    const { article, existed, keptExisting } = await saveArticle(body)
+    const { article, existed, keptExisting, upgraded, outcome } = await saveArticle(body)
     scheduleTtsBufferCheck('article-save')
     await ArticleSaveToken.updateOne(
       { _id: doc!._id },
@@ -608,6 +691,8 @@ export const reqPublicSaveArticle = async (req: Request, res: Response) => {
       state: article.state ?? 'unread',
       existed,
       keptExisting,
+      upgraded,
+      outcome,
       articleId: String(article._id),
       readerPath: `/article/${article._id}`,
     })

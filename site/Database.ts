@@ -670,6 +670,8 @@ export interface Article {
   publishedAt?: string | null
   // Set on the save response when the URL was already in the queue.
   existed?: boolean
+  upgraded?: boolean
+  outcome?: 'created' | 'upgraded' | 'already-saved'
   // Listening render summary (full contract: getArticleTts).
   tts?: {
     status: ArticleTtsStatus | string
@@ -694,10 +696,10 @@ export interface Article {
 // `existed`. Unwrap all three shapes the same way.
 export function articleFromResponse(data: any): Article | null {
   if (!data || typeof data !== 'object') return null
-  if (data.article) return { ...data.article, existed: data.existed }
+  if (data.article) return { ...data.article, existed: data.existed, upgraded: data.upgraded, outcome: data.outcome }
   if (data.data && typeof data.data === 'object' && !Array.isArray(data.data)) {
     const inner = articleFromResponse(data.data)
-    if (inner) return { ...inner, existed: inner.existed ?? data.existed }
+    if (inner) return { ...inner, existed: inner.existed ?? data.existed, upgraded: inner.upgraded ?? data.upgraded, outcome: inner.outcome ?? data.outcome }
   }
   return data._id ? data : null
 }

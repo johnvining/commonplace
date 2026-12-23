@@ -522,7 +522,7 @@ function Articles(props: any) {
         } else {
           showToast({
             kind: 'success',
-            message: article?.existed ? 'Already in your queue.' : 'Saved to read later.',
+            message: article?.outcome === 'upgraded' ? 'Upgraded the existing article.' : article?.existed ? 'Already in your queue.' : 'Saved to read later.',
           })
         }
         if (tab !== 'unread') setTab('unread')
