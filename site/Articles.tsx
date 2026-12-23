@@ -897,7 +897,7 @@ function Articles(props: any) {
                     </span>
                   </button>
                   <Link
-                    to={`/article/${article._id}`}
+                    to={`/article/${article._id}`} state={{ returnTo: '/articles' }}
                     className="articles-listen-row-open"
                     aria-label="Open article"
                   >
@@ -916,7 +916,7 @@ function Articles(props: any) {
                 className="articles-row"
               >
                 <div className="articles-row-main">
-                  <Link to={`/article/${article._id}`} className="articles-row-title">
+                  <Link to={`/article/${article._id}`} state={{ returnTo: '/articles' }} className="articles-row-title">
                     {article.title || article.url}
                   </Link>
                   <div className="articles-row-meta">
@@ -927,7 +927,7 @@ function Articles(props: any) {
                   {failed ? (
                     <div className="articles-row-error">
                       Fetch failed{article.fetchError ? `: ${article.fetchError}` : ''}.{' '}
-                      <Link to={`/article/${article._id}`}>Open to paste the text</Link> or
+                      <Link to={`/article/${article._id}`} state={{ returnTo: '/articles' }}>Open to paste the text</Link> or
                       refetch.
                     </div>
                   ) : article.fetchStatus === 'partial' ? (

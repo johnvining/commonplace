@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router'
+import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import * as db from './Database'
 import type { Article as ArticleRecord, ArticleHighlight } from './Database'
 import { renderMarkdown } from './safeMarkdown'
@@ -29,6 +29,7 @@ import PilesPillList from './PilesPillList'
 import { showToast } from './Toast'
 import { SendToLooseEndsButton } from './SendToLooseEnds'
 import { isEditingFocus, sameData, useSilentPoll } from './silentRefresh'
+import { articleReturnLabel, articleReturnTo } from './articleReturn'
 
 type PendingSelection = SelectionAnchor
 
@@ -197,6 +198,11 @@ function scrollProgress(): number {
 function Article(props: any) {
   const { id = '' } = useParams()
   const navigate = useNavigate()
+  const location = useLocation()
+  // Origin-aware return: edition-opened reader goes back to the
+  // edition (scroll/selection restored there), list-opened back
+  // to the list. Archive uses the same target as Back.
+  const returnTo = articleReturnTo(location.state)
   const [article, setArticle] = useState<ArticleRecord | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
@@ -922,7 +928,7 @@ function Article(props: any) {
       })
       if (archived) {
         flushPositionBeforeNavigate()
-        navigate('/articles')
+        navigate(returnTo)
       }
       else setArticle(prev => (prev ? { ...prev, state: 'unread' } : prev))
     } catch {
@@ -989,7 +995,7 @@ function Article(props: any) {
           <button className="button compact" onClick={load}>
             Retry
           </button>{' '}
-          <Link to="/articles">Back to read later</Link>
+          <Link to={returnTo}>{articleReturnLabel(returnTo)}</Link>
         </p>
       </div>
     )
@@ -1028,7 +1034,7 @@ function Article(props: any) {
   return (
     <div className="article">
       <p className="article-back">
-        <Link to="/articles">Read later</Link>
+        <Link to={returnTo}>{articleReturnLabel(returnTo)}</Link>
       </p>
       <h1 className="article-title">{article.title || article.url}</h1>
       {authors.length || article.byline || metaRest ? (
