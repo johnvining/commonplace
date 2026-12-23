@@ -452,15 +452,7 @@ export default function Writing() {
               </button>
             ))
           )}
-        </aside>
-
-        <main className="writing-panes">
-          {renderPane(0)}
-          {renderPane(1)}
-        </main>
-
-        <aside className="writing-side writing-side-right">
-          <div className="writing-side-head">
+          <div className="writing-side-head writing-side-head-gap">
             <span>Open TODO / TK</span>
             <span className="writing-side-note">{markers.length}</span>
           </div>
@@ -503,6 +495,11 @@ export default function Writing() {
             </button>
           ))}
         </aside>
+
+        <main className="writing-panes">
+          {renderPane(0)}
+          {renderPane(1)}
+        </main>
       </div>
     </div>
   )

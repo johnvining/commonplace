@@ -13,10 +13,9 @@ editable; versions are read-only until restored to the draft
   editing the same text as the next draft version.
 - **To scrap** moves the selection (or current line) from the
   active pane to the first scrap pile.
-- Left sidebar: pieces, then the heading outline of the active
-  pane's file. Click a heading to jump to it.
-- Right sidebar: open TODO / TK markers in the main draft, then
-  the piece's files. Click a marker to jump to it.
+- Left sidebar: pieces, the heading outline of the active
+  pane's file, open TODO / TK markers in the main draft, then
+  the piece's files. Click a heading or marker to jump to it.
 - Each pane has a markdown Preview toggle.
 - **Export .md** downloads every file of the piece in one
   markdown file with file separators.

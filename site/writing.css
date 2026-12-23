@@ -92,9 +92,6 @@
 .writing-side-left {
   border-right: 1px solid var(--hairline);
 }
-.writing-side-right {
-  border-left: 1px solid var(--hairline);
-}
 .writing-side-head {
   display: flex;
   align-items: center;
