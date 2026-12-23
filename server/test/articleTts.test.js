@@ -21,6 +21,8 @@ import {
   TTS_VOICES_FEMALE,
   TTS_VOICES_MALE,
   elevenLabsRequestBody,
+  ttsProviderErrorMessage,
+  ttsRetryDelayMs,
   imageDescriptionRanges,
   spokenTextWithImageDescriptions,
   TTS_ALIGNMENT_VERSION,
@@ -645,6 +647,33 @@ describe('ElevenLabs normalization mode', () => {
   })
 })
 
+
+describe('provider rate limits', () => {
+  it('retries 429 with backoff, honoring Retry-After', () => {
+    expect(ttsRetryDelayMs(429, null, 0)).toBe(2000)
+    expect(ttsRetryDelayMs(429, null, 1)).toBe(5000)
+    expect(ttsRetryDelayMs(429, null, 2)).toBe(15000)
+    expect(ttsRetryDelayMs(429, '30', 0)).toBe(30000)
+    expect(ttsRetryDelayMs(429, '9999', 0)).toBe(120000)
+    const now = Date.parse('2026-12-23T12:00:00Z')
+    expect(
+      ttsRetryDelayMs(429, 'Wed, 23 Dec 2026 12:00:45 GMT', 0, now)
+    ).toBe(45000)
+  })
+
+  it('gives up after the last attempt and never retries other statuses', () => {
+    expect(ttsRetryDelayMs(429, null, 3)).toBeNull()
+    expect(ttsRetryDelayMs(500, null, 0)).toBeNull()
+    expect(ttsRetryDelayMs(401, '30', 0)).toBeNull()
+  })
+
+  it('client error text is plain, never provider JSON', () => {
+    expect(ttsProviderErrorMessage(429)).toBe(
+      'Audio is rate limited right now. Try again in a few minutes.'
+    )
+    expect(ttsProviderErrorMessage(500)).not.toMatch(/[{}]/)
+  })
+})
 
 describe('random gender-matched voice', () => {
   it('infers gender from author first names, unknown otherwise', () => {

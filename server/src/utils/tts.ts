@@ -1066,7 +1066,64 @@ export function elevenLabsRequestBody(
   return body
 }
 
+// Provider rate limits (issue #571): requests are serialized
+// process-wide so a manual Listen/Prepare plus auto-prepare cannot
+// burst the provider, a 429 is retried with backoff honoring
+// Retry-After, and the error that reaches the UI is always a plain
+// sentence — the raw provider body goes to the server log only.
+export const TTS_MAX_ATTEMPTS = 4
+const TTS_RETRY_BASE_MS = [2_000, 5_000, 15_000]
+const TTS_RETRY_AFTER_CAP_MS = 120_000
+
+// Delay before the next attempt, or null when not retryable.
+// attempt is the 0-based index of the attempt that just failed.
+export function ttsRetryDelayMs(
+  status: number,
+  retryAfter: string | null,
+  attempt: number,
+  now: number = Date.now()
+): number | null {
+  if (status !== 429 || attempt >= TTS_MAX_ATTEMPTS - 1) return null
+  if (retryAfter) {
+    const seconds = Number(retryAfter)
+    if (Number.isFinite(seconds) && seconds >= 0) {
+      return Math.min(seconds * 1000, TTS_RETRY_AFTER_CAP_MS)
+    }
+    const at = Date.parse(retryAfter)
+    if (!Number.isNaN(at)) {
+      return Math.min(Math.max(at - now, 0), TTS_RETRY_AFTER_CAP_MS)
+    }
+  }
+  return TTS_RETRY_BASE_MS[Math.min(attempt, TTS_RETRY_BASE_MS.length - 1)]
+}
+
+// The only provider-error text clients ever see.
+export function ttsProviderErrorMessage(status: number): string {
+  return status === 429
+    ? 'Audio is rate limited right now. Try again in a few minutes.'
+    : `Audio provider returned an error (HTTP ${status}). Try again.`
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+// One live provider request at a time, across all articles.
+let liveQueue: Promise<unknown> = Promise.resolve()
+function serializeLive<T>(fn: () => Promise<T>): Promise<T> {
+  const run = liveQueue.then(fn, fn)
+  liveQueue = run.catch(() => {})
+  return run
+}
+
 async function liveChunk(
+  text: string,
+  prevText: string,
+  nextText: string,
+  config: TtsConfig
+): Promise<ChunkResult> {
+  return serializeLive(() => liveChunkAttempt(text, prevText, nextText, config))
+}
+
+async function liveChunkAttempt(
   text: string,
   prevText: string,
   nextText: string,
@@ -1077,22 +1134,35 @@ async function liveChunk(
     `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(config.voiceId)}` +
     `/with-timestamps?output_format=${encodeURIComponent(config.outputFormat)}`
   let response: Response
-  try {
-    response = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'xi-api-key': config.apiKey as string,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(300_000),
-    })
-  } catch (e) {
-    throw new Error(`ElevenLabs request failed: ${(e as Error).message}`)
-  }
-  if (!response.ok) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'xi-api-key': config.apiKey as string,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(300_000),
+      })
+    } catch (e) {
+      console.error('[tts] provider request failed', e)
+      throw new Error('Audio provider could not be reached. Try again.')
+    }
+    if (response.ok) break
     const detail = (await response.text().catch(() => '')).slice(0, 500)
-    throw new Error(`ElevenLabs HTTP ${response.status}: ${detail}`)
+    console.error(
+      `[tts] provider HTTP ${response.status} (attempt ${attempt + 1}/${TTS_MAX_ATTEMPTS}): ${detail}`
+    )
+    const delay = ttsRetryDelayMs(
+      response.status,
+      response.headers.get('retry-after'),
+      attempt
+    )
+    if (delay === null) {
+      throw new Error(ttsProviderErrorMessage(response.status))
+    }
+    await sleep(delay)
   }
   const payload = (await response.json()) as {
     audio_base64?: string

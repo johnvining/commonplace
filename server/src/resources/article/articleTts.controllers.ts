@@ -381,7 +381,11 @@ async function runRender(
     ).catch(() => {})
   } catch (e) {
     // Failed mid-render: chunkList already published stays, so the
-    // rendered prefix remains playable and a retry reuses it.
+    // rendered prefix remains playable and a retry reuses it. The
+    // stored error is the plain client message (provider detail is
+    // logged in utils/tts.ts); 'failed' is retryable — the next
+    // Listen/Prepare POST re-kicks the render and reuses chunks.
+    console.error(`[tts] render failed for article ${articleId}`, e)
     await Article.updateOne(
       { _id: articleId },
       {
