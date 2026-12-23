@@ -67,10 +67,9 @@ export function wordCount(markdown: string): number {
 }
 
 // Commonplace nicks inline in a draft: n/w/i/p/a + six digits,
-// optionally colon-prefixed (`:n053993`). In preview they link to
-// the nick page; a plain click instead shows the record in the
-// scrap pane. Code fences and inline code are left alone, as are
-// nicks already inside a markdown link.
+// optionally colon-prefixed (`:n053993`), backticked or bare.
+// In the hybrid editor they render as pills; a plain click
+// pushes the record on the material pane's stack.
 
 export const NICK_RE = /:?\b([nwipa]\d{6})\b/g
 
@@ -109,9 +108,7 @@ export function nickAt(markdown: string, offset: number): string | null {
   return null
 }
 
-// Rewrite bare nicks as markdown links to /<nick>. The preview
-// click handler intercepts plain clicks; Cmd/Ctrl+click keeps the
-// real href and opens the nick page in a background tab.
+// Rewrite bare nicks as markdown links to /<nick>.
 export function linkifyNicks(markdown: string): string {
   let inFence = false
   return markdown
@@ -136,10 +133,10 @@ export function linkifyNicks(markdown: string): string {
     .join('\n')
 }
 
-// URL state: the active piece, both panes' files, the active
-// pane, and preview toggles live in the query string, so a
-// refresh (or a copied link) stays on the same work:
-//   /writing?piece=<id>&left=<fileId>&right=<fileId>&pane=0&pv=00
+// URL state: the active piece, both panes' files, and the
+// active pane live in the query string, so a refresh (or a
+// copied link) stays on the same work:
+//   /writing?piece=<id>&left=<fileId>&right=<fileId>&pane=0
 // File ids are scoped to the piece (every piece's first draft is
 // id "draft"), so piece is always present alongside them.
 
@@ -147,7 +144,6 @@ export interface WritingUrlState {
   pieceId: string
   paneFiles: [string, string]
   activePane: 0 | 1
-  preview: [boolean, boolean]
 }
 
 export function encodeWritingUrl(state: WritingUrlState): string {
@@ -156,7 +152,6 @@ export function encodeWritingUrl(state: WritingUrlState): string {
   q.set('left', state.paneFiles[0])
   q.set('right', state.paneFiles[1])
   q.set('pane', String(state.activePane))
-  q.set('pv', state.preview.map((p) => (p ? '1' : '0')).join(''))
   return q.toString()
 }
 
@@ -170,7 +165,5 @@ export function parseWritingUrl(search: string): Partial<WritingUrlState> {
   if (left || right) out.paneFiles = [left || '', right || '']
   const pane = q.get('pane')
   if (pane === '0' || pane === '1') out.activePane = Number(pane) as 0 | 1
-  const pv = q.get('pv')
-  if (pv && /^[01]{2}$/.test(pv)) out.preview = [pv[0] === '1', pv[1] === '1']
   return out
 }

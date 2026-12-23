@@ -212,44 +212,6 @@
   gap: var(--space-sm);
 }
 
-.writing-editor {
-  flex: 1;
-  min-height: 0;
-  border: none;
-  resize: none;
-  background: var(--surface);
-  color: var(--ink);
-  font-family: var(--font-reading);
-  font-size: var(--text-title); /* 15px: smaller than reading body */
-  line-height: var(--leading-reading);
-  padding: var(--space-xxl) var(--space-xxl) 40vh;
-}
-.writing-editor:focus {
-  outline: none;
-}
-.writing-editor[readonly] {
-  background: var(--background);
-  color: var(--muted);
-}
-
-.writing-preview {
-  flex: 1;
-  overflow-y: auto;
-  background: var(--surface);
-  font-family: var(--font-reading);
-  font-size: var(--text-title); /* 15px: smaller than reading body */
-  line-height: var(--leading-reading);
-  padding: var(--space-xxl);
-}
-.writing-preview h1 { font-size: var(--text-reading-title); line-height: var(--leading-title); }
-.writing-preview h2 { font-size: var(--text-reading-heading); }
-.writing-preview blockquote {
-  margin-left: 0;
-  padding-left: var(--space-xl);
-  border-left: 2px solid var(--hairline);
-  color: var(--muted);
-}
-
 @media (max-width: 1024px) {
   .writing-side { width: 200px; }
 }
@@ -259,22 +221,6 @@
   .writing-panes { flex-direction: column; }
   .writing-pane { min-height: 60vh; }
   .writing-saved { display: none; }
-}
-
-/* Inline Commonplace nicks link in preview; plain click pushes
-   the record on that pane's stack. */
-.writing-preview a[href^='/n'],
-.writing-preview a[href^='/w'],
-.writing-preview a[href^='/i'],
-.writing-preview a[href^='/p'],
-.writing-preview a[href^='/a'] {
-  color: var(--accent);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-.writing .writing-nick-open {
-  color: var(--accent);
-  border-color: var(--accent);
 }
 
 .writing-pile-name {
@@ -333,8 +279,8 @@
 }
 .writing .writing-pile-option { padding-left: var(--space-md); padding-right: var(--space-md); }
 
-/* Live preview editor (CodeMirror): raw markdown formatted in
-   place, Obsidian-style. */
+/* Hybrid editor (CodeMirror): markdown renders in place,
+   syntax markers hidden until the cursor is in them. */
 .writing-live { flex: 1; min-height: 0; display: flex; }
 .writing-live .cm-editor { flex: 1; min-width: 0; background: var(--surface); color: var(--ink); }
 .writing-live .cm-editor.cm-focused { outline: none; }
@@ -369,19 +315,90 @@
   box-shadow: inset 2px 0 0 var(--hairline);
   padding-left: var(--space-lg);
 }
-.writing-live .md-list-marker { color: var(--accent); font-weight: var(--weight-semibold); }
+.writing-live .md-list-marker { color: var(--muted); }
 .writing-live .md-checkbox { color: var(--muted); font-family: var(--font-mono); font-size: 0.92em; }
 .writing-live .md-hr { color: var(--faint); }
+.writing-live .md-hr-widget {
+  display: inline-block;
+  width: 100%;
+  vertical-align: middle;
+  border-top: 1px solid var(--hairline);
+}
+.writing-live .md-image { max-width: 100%; border-radius: var(--radius-input); }
+.writing-live .md-table { font-family: var(--font-mono); font-size: 0.92em; }
+.writing-live .md-fence-label {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--faint);
+  text-transform: uppercase;
+  letter-spacing: var(--tracking-label);
+}
+/* Lists: bullet dots in a fixed slot, hanging indent so wrapped
+   lines align under the text, faint indent guides per level. */
+.writing-live .md-bullet,
+.writing-live .md-list-number,
+.writing-live .md-checkbox-widget {
+  display: inline-block;
+  width: 1.4em;
+  color: var(--muted);
+}
+.writing-live .md-bullet { text-align: center; font-size: 0.8em; }
+.writing-live .md-checkbox-widget { width: 1.4em; }
+.writing-live .md-bullet-empty { display: inline-block; width: 0; }
+.writing-live .md-checkbox-done { color: var(--accent); }
+.writing-live .md-done { color: var(--muted); text-decoration: line-through; }
+.writing-live .md-list { background-repeat: no-repeat; }
+.writing-live .md-depth-1 {
+  padding-left: 2.8em; text-indent: -1.4em;
+  background-image: linear-gradient(var(--hairline), var(--hairline));
+  background-size: 1px 100%; background-position: 0.7em 0;
+}
+.writing-live .md-depth-2 {
+  padding-left: 4.2em; text-indent: -1.4em;
+  background-image: linear-gradient(var(--hairline), var(--hairline)), linear-gradient(var(--hairline), var(--hairline));
+  background-size: 1px 100%; background-position: 0.7em 0, 2.1em 0;
+}
+.writing-live .md-depth-3 {
+  padding-left: 5.6em; text-indent: -1.4em;
+  background-image: linear-gradient(var(--hairline), var(--hairline)), linear-gradient(var(--hairline), var(--hairline)), linear-gradient(var(--hairline), var(--hairline));
+  background-size: 1px 100%; background-position: 0.7em 0, 2.1em 0, 3.5em 0;
+}
+.writing-live .md-depth-4 {
+  padding-left: 7em; text-indent: -1.4em;
+  background-image: linear-gradient(var(--hairline), var(--hairline)), linear-gradient(var(--hairline), var(--hairline)), linear-gradient(var(--hairline), var(--hairline)), linear-gradient(var(--hairline), var(--hairline));
+  background-size: 1px 100%; background-position: 0.7em 0, 2.1em 0, 3.5em 0, 4.9em 0;
+}
+.writing-live .md-depth-5 {
+  padding-left: 8.4em; text-indent: -1.4em;
+  background-image: linear-gradient(var(--hairline), var(--hairline)), linear-gradient(var(--hairline), var(--hairline)), linear-gradient(var(--hairline), var(--hairline)), linear-gradient(var(--hairline), var(--hairline)), linear-gradient(var(--hairline), var(--hairline));
+  background-size: 1px 100%; background-position: 0.7em 0, 2.1em 0, 3.5em 0, 4.9em 0, 6.3em 0;
+}
+.writing-live .md-depth-6 {
+  padding-left: 9.8em; text-indent: -1.4em;
+  background-image: linear-gradient(var(--hairline), var(--hairline)), linear-gradient(var(--hairline), var(--hairline)), linear-gradient(var(--hairline), var(--hairline)), linear-gradient(var(--hairline), var(--hairline)), linear-gradient(var(--hairline), var(--hairline)), linear-gradient(var(--hairline), var(--hairline));
+  background-size: 1px 100%; background-position: 0.7em 0, 2.1em 0, 3.5em 0, 4.9em 0, 6.3em 0, 7.7em 0;
+}
+.writing-live .md-depth-0 { padding-left: 1.4em; text-indent: -1.4em; }
+.writing-live .md-list-raw { padding-left: 0; text-indent: 0; background-image: none; }
 .writing-live .md-todo { color: var(--warning); font-weight: var(--weight-semibold); background: var(--hover); }
 .writing-live .md-tk { color: var(--category); font-weight: var(--weight-semibold); background: var(--hover); }
+/* Nick pills, Obsidian-style: light grey rounded, mono
+   blue-grey text, no backticks until the cursor clicks in. */
+.writing-live .md-nick-pill,
 .writing-live .md-nick {
-  color: var(--accent);
-  cursor: pointer;
+  display: inline-block;
+  background: var(--hover);
+  color: #5b7a99;
   font-family: var(--font-mono);
-  font-size: 0.92em;
-  text-decoration: underline;
-  text-underline-offset: 2px;
+  font-size: 0.85em;
+  line-height: 1.35;
+  padding: 0 0.45em;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
 }
+.writing-live .md-nick-pill:hover,
+.writing-live .md-nick:hover { background: var(--hairline); }
 
 /* Pane stack: an opened record sits above the pane's file,
    with Back to whatever is below it. No file is modified. */
@@ -421,4 +438,77 @@
   font-size: var(--text-xs);
   letter-spacing: var(--tracking-label-wide);
   text-transform: uppercase;
+}
+
+/* Material hidden: the draft takes a nice reading width,
+   centered in the space, rail stays at the edge. */
+.writing-panes:has(> .writing-material-rail) .writing-pane {
+  max-width: 72ch;
+  margin: 0 auto;
+  width: 100%;
+}
+
+/* Opened record in the material pane, displayed like
+   Commonplace itself. */
+.writing-stack-note {
+  flex: 1;
+  overflow-y: auto;
+  background: var(--surface);
+  padding: var(--space-xxl);
+  font-size: var(--text-title);
+  line-height: var(--leading-reading);
+}
+.writing-stack-note .title {
+  font-family: var(--font-reading);
+  font-weight: var(--weight-semibold);
+  margin-bottom: var(--space-sm);
+}
+.writing-stack-note .citation { margin-bottom: var(--space-lg); }
+.writing-stack-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-md);
+  margin-bottom: var(--space-lg);
+}
+.writing-stack-images img {
+  max-width: 100%;
+  max-height: 420px;
+  border-radius: var(--radius-input);
+  display: block;
+}
+.writing-stack-note .note-text,
+.writing-stack-note .note-take {
+  font-family: var(--font-reading);
+  font-size: var(--text-title);
+  line-height: var(--leading-reading);
+  padding: 0;
+  margin-bottom: var(--space-lg);
+}
+.writing-stack-note .note-take {
+  font-style: italic;
+  color: var(--muted);
+  border-left: 2px solid var(--hairline);
+  padding-left: var(--space-lg);
+  border-radius: 0;
+}
+.writing-stack-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+}
+.writing-stack-note a[href^='/n'],
+.writing-stack-note a[href^='/w'],
+.writing-stack-note a[href^='/i'],
+.writing-stack-note a[href^='/p'],
+.writing-stack-note a[href^='/a'] {
+  display: inline-block;
+  background: var(--hover);
+  color: #5b7a99;
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  line-height: 1.35;
+  padding: 0 0.45em;
+  border-radius: 999px;
+  text-decoration: none;
+  white-space: nowrap;
 }

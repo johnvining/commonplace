@@ -6,34 +6,89 @@ import {
   EditorView,
   ViewPlugin,
   ViewUpdate,
+  WidgetType,
   keymap,
 } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 
-// Obsidian-style live preview: raw markdown stays visible and
-// editable, but is formatted in place — headings larger and
-// bold, bold/italic/links/code styled, blockquotes and lists
-// marked, TODO/TK and Commonplace nicks highlighted. Built on
-// CodeMirror decorations, so caret, selection, wrapping, and
-// undo stay exact (a textarea overlay cannot do larger
-// headings without misaligning the caret).
+// Hybrid live-preview editor, Obsidian-style: there is no
+// separate Preview or Edit mode. Markdown renders in place —
+// headings sized, emphasis applied, links as link text, list
+// markers as bullet dots with indent guides, Commonplace nicks
+// as pills — and the syntax markers (`#`, `**`, backticks, link
+// URLs) stay hidden until the cursor moves into that token or
+// line, when the raw markdown reveals itself for editing.
+// CodeMirror decorations/widgets keep caret, selection,
+// wrapping, and undo exact.
 
 const lineDeco = (cls: string) => Decoration.line({ class: cls })
 const markDeco = (cls: string) => Decoration.mark({ class: cls })
-const nickDeco = (nick: string) =>
+const hideDeco = Decoration.replace({})
+const nickMarkDeco = (nick: string) =>
   Decoration.mark({
     class: 'md-nick',
     attributes: { 'data-nick': nick, title: `Open ${nick}` },
   })
 
+class SpanWidget extends WidgetType {
+  constructor(
+    private cls: string,
+    private text: string,
+    private nick?: string
+  ) {
+    super()
+  }
+  eq(other: SpanWidget) {
+    return other.cls === this.cls && other.text === this.text && other.nick === this.nick
+  }
+  toDOM() {
+    const el = document.createElement('span')
+    el.className = this.cls
+    el.textContent = this.text
+    if (this.nick) {
+      el.dataset.nick = this.nick
+      el.title = `Open ${this.nick}`
+    }
+    return el
+  }
+  ignoreEvent() {
+    return false
+  }
+}
+
+class ImageWidget extends WidgetType {
+  constructor(
+    private src: string,
+    private alt: string
+  ) {
+    super()
+  }
+  eq(other: ImageWidget) {
+    return other.src === this.src && other.alt === this.alt
+  }
+  toDOM() {
+    const el = document.createElement('img')
+    el.className = 'md-image'
+    el.src = this.src
+    el.alt = this.alt
+    return el
+  }
+}
+
 const INLINE =
-  /(`[^`]+`)|\[([^\]]*)\]\(([^)]*)\)|(\*\*[^*]+\*\*|__[^_]+__)|(\*[^*\n]+\*|_[^_\n]+_)|(~~[^~]+~~)|\b(TODO|TK)\b|:?\b([nwipa]\d{6})\b/g
+  /!\[([^\]]*)\]\(([^)\s]+)\)|(`[^`]+`)|\[([^\]]*)\]\(([^)]*)\)|(\*\*[^*]+\*\*|__[^_]+__)|(\*[^*\n]+\*|_[^_\n]+_)|(~~[^~]+~~)|\b(TODO|TK)\b|:?\b([nwipa]\d{6})\b/g
 
 function buildDecorations(view: EditorView): DecorationSet {
   const builder = new RangeSetBuilder<Decoration>()
   const doc = view.state.doc
+  const sel = view.state.selection.main
+  const focused = view.hasFocus
+  // Syntax reveals only where the cursor/selection actually is,
+  // and only while this editor has focus.
+  const revealed = (from: number, to: number) =>
+    focused && sel.from <= to && sel.to >= from
+
   for (const { from, to } of view.visibleRanges) {
-    // Fence state at the start of the visible range.
     let inFence = false
     const startLine = doc.lineAt(from).number
     for (let n = 1; n < startLine; n++) {
@@ -43,15 +98,56 @@ function buildDecorations(view: EditorView): DecorationSet {
     while (pos <= to) {
       const line = doc.lineAt(pos)
       const text = line.text
+      const lineRevealed = revealed(line.from, line.to)
       const add = (start: number, end: number, cls: string) => {
         if (end > start) builder.add(line.from + start, line.from + end, markDeco(cls))
       }
-      const addNick = (start: number, end: number, nick: string) => {
-        if (end > start) builder.add(line.from + start, line.from + end, nickDeco(nick))
+      const hide = (start: number, end: number) => {
+        if (end > start) builder.add(line.from + start, line.from + end, hideDeco)
       }
+      // A syntax marker: hidden in hybrid view, faint when the
+      // cursor is in its token/line and it reveals.
+      const marker = (start: number, end: number, show: boolean) => {
+        if (show) add(start, end, 'md-marker')
+        else hide(start, end)
+      }
+      const addNick = (start: number, end: number, nick: string) => {
+        if (end <= start) return
+        if (revealed(line.from + start, line.from + end)) {
+          // Cursor in: raw form shows, backticks/colon faint,
+          // the nick itself keeps the pill styling.
+          const raw = text.slice(start, end)
+          const nickAt = raw.indexOf(nick)
+          marker(start, start + nickAt, true)
+          builder.add(
+            line.from + start + nickAt,
+            line.from + start + nickAt + nick.length,
+            nickMarkDeco(nick)
+          )
+          marker(start + nickAt + nick.length, end, true)
+        } else {
+          // Cursor out: a pill, no backticks, like Obsidian.
+          builder.add(
+            line.from + start,
+            line.from + end,
+            Decoration.replace({ widget: new SpanWidget('md-nick-pill', nick, nick) })
+          )
+        }
+      }
+
       if (/^\s*(```|~~~)/.test(text)) {
         builder.add(line.from, line.from, lineDeco('md-fence'))
-        add(0, text.length, 'md-marker')
+        if (lineRevealed) add(0, text.length, 'md-marker')
+        else {
+          const lang = text.replace(/^\s*(```|~~~)/, '').trim()
+          builder.add(
+            line.from,
+            line.to,
+            Decoration.replace({
+              widget: new SpanWidget('md-fence-label', lang),
+            })
+          )
+        }
         inFence = !inFence
       } else if (inFence) {
         builder.add(line.from, line.from, lineDeco('md-codeblock'))
@@ -61,48 +157,113 @@ function buildDecorations(view: EditorView): DecorationSet {
         const list = text.match(/^(\s*)([-*+]|\d+[.)])(\s+)(\[[ xX]\]\s+)?/)
         if (heading) {
           builder.add(line.from, line.from, lineDeco(`md-h${heading[1].length}`))
-          add(0, heading[1].length + heading[2].length, 'md-marker')
+          marker(0, heading[1].length + heading[2].length, lineRevealed)
         } else if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(text)) {
           builder.add(line.from, line.from, lineDeco('md-hr'))
-          add(0, text.length, 'md-marker')
+          if (lineRevealed) add(0, text.length, 'md-marker')
+          else
+            builder.add(
+              line.from,
+              line.to,
+              Decoration.replace({ widget: new SpanWidget('md-hr-widget', '') })
+            )
         } else if (quote) {
           builder.add(line.from, line.from, lineDeco('md-quote'))
-          add(0, quote[1].length, 'md-marker')
+          marker(0, quote[1].length, lineRevealed)
         } else if (list) {
-          builder.add(line.from, line.from, lineDeco('md-list'))
-          add(list[1].length, list[1].length + list[2].length, 'md-list-marker')
-          if (list[4]) {
-            const at = list[1].length + list[2].length + list[3].length
-            add(at, at + list[4].trimEnd().length, 'md-checkbox')
+          const indent = list[1].replace(/\t/g, '  ').length
+          const depth = Math.min(6, Math.floor(indent / 2))
+          const ordered = /\d/.test(list[2])
+          builder.add(
+            line.from,
+            line.from,
+            lineDeco(
+              `md-list md-depth-${depth}` + (lineRevealed ? ' md-list-raw' : '')
+            )
+          )
+          if (lineRevealed) {
+            add(list[1].length, list[1].length + list[2].length, 'md-list-marker')
+            if (list[4]) {
+              const at = list[1].length + list[2].length + list[3].length
+              add(at, at + list[4].trimEnd().length, 'md-checkbox')
+            }
+          } else {
+            // Bullet dot (or the number) in a fixed-width slot,
+            // indent spaces collapsed into the guide gutter.
+            if (indent) hide(0, list[1].length)
+            builder.add(
+              line.from + list[1].length,
+              line.from + list[1].length + list[2].length + list[3].length,
+              Decoration.replace({
+                widget: new SpanWidget(
+                  list[4]
+                    ? 'md-bullet-empty'
+                    : ordered
+                      ? 'md-list-number'
+                      : 'md-bullet',
+                  list[4] ? '' : ordered ? list[2] : '•'
+                ),
+              })
+            )
+            if (list[4]) {
+              const at = list[1].length + list[2].length + list[3].length
+              const checked = /[xX]/.test(list[4])
+              builder.add(
+                line.from + at,
+                line.from + at + list[4].length,
+                Decoration.replace({
+                  widget: new SpanWidget(
+                    'md-checkbox-widget' + (checked ? ' md-checkbox-done' : ''),
+                    checked ? '☑' : '☐'
+                  ),
+                })
+              )
+              if (checked) add(at + list[4].length, text.length, 'md-done')
+            }
           }
+        } else if (/^\s*\|.*\|\s*$/.test(text)) {
+          builder.add(line.from, line.from, lineDeco('md-table'))
         }
-        // Inline formatting. Code and links consume their span;
-        // TODO/TK and nicks highlight wherever they appear.
+        // Inline formatting. Code, images, and links consume
+        // their span; TODO/TK and nicks highlight wherever
+        // they appear.
         INLINE.lastIndex = 0
         let m: RegExpExecArray | null
         while ((m = INLINE.exec(text))) {
-          const [whole, code, linkText, , bold, italic, strike, marker, nick] = m
+          const [whole, imgAlt, imgSrc, code, linkText, , bold, italic, strike, markerWord, nick] = m
           const at = m.index
+          const tokenRevealed = revealed(line.from + at, line.from + at + whole.length)
           const codeNick = code?.match(/^`:?([nwipa]\d{6})`$/)
-          if (codeNick) addNick(at, at + whole.length, codeNick[1])
-          else if (code) add(at, at + whole.length, 'md-code')
-          else if (linkText !== undefined) {
-            add(at, at + 1, 'md-marker')
+          if (imgSrc !== undefined) {
+            if (tokenRevealed) add(at, at + whole.length, 'md-marker')
+            else
+              builder.add(
+                line.from + at,
+                line.from + at + whole.length,
+                Decoration.replace({ widget: new ImageWidget(imgSrc, imgAlt || '') })
+              )
+          } else if (codeNick) addNick(at, at + whole.length, codeNick[1])
+          else if (code) {
+            marker(at, at + 1, tokenRevealed)
+            add(at + 1, at + whole.length - 1, 'md-code')
+            marker(at + whole.length - 1, at + whole.length, tokenRevealed)
+          } else if (linkText !== undefined) {
+            marker(at, at + 1, tokenRevealed)
             add(at + 1, at + 1 + linkText.length, 'md-link')
-            add(at + 1 + linkText.length, at + whole.length, 'md-marker')
+            marker(at + 1 + linkText.length, at + whole.length, tokenRevealed)
           } else if (bold) {
-            add(at, at + 2, 'md-marker')
+            marker(at, at + 2, tokenRevealed)
             add(at + 2, at + whole.length - 2, 'md-bold')
-            add(at + whole.length - 2, at + whole.length, 'md-marker')
+            marker(at + whole.length - 2, at + whole.length, tokenRevealed)
           } else if (italic) {
-            add(at, at + 1, 'md-marker')
+            marker(at, at + 1, tokenRevealed)
             add(at + 1, at + whole.length - 1, 'md-italic')
-            add(at + whole.length - 1, at + whole.length, 'md-marker')
+            marker(at + whole.length - 1, at + whole.length, tokenRevealed)
           } else if (strike) {
-            add(at, at + 2, 'md-marker')
+            marker(at, at + 2, tokenRevealed)
             add(at + 2, at + whole.length - 2, 'md-strike')
-            add(at + whole.length - 2, at + whole.length, 'md-marker')
-          } else if (marker) add(at, at + whole.length, `md-${marker.toLowerCase()}`)
+            marker(at + whole.length - 2, at + whole.length, tokenRevealed)
+          } else if (markerWord) add(at, at + whole.length, `md-${markerWord.toLowerCase()}`)
           else if (nick) addNick(at, at + whole.length, nick)
         }
       }
@@ -120,7 +281,12 @@ const livePreview = ViewPlugin.fromClass(
       this.decorations = buildDecorations(view)
     }
     update(update: ViewUpdate) {
-      if (update.docChanged || update.viewportChanged)
+      if (
+        update.docChanged ||
+        update.viewportChanged ||
+        update.selectionSet ||
+        update.focusChanged
+      )
         this.decorations = buildDecorations(update.view)
     }
   },
@@ -133,7 +299,7 @@ export interface LiveEditorProps {
   ariaLabel: string
   onChange: (text: string) => void
   onCursor: (offset: number) => void
-  onNickClick: (offset: number) => void
+  onNickClick: (nick: string) => void
   registerView: (view: EditorView | null) => void
 }
 
@@ -172,15 +338,22 @@ export default function LiveEditor(props: LiveEditorProps) {
               propsRef.current.onCursor(update.state.selection.main.head)
           }),
           EditorView.domEventHandlers({
-            // Nicks are inline links in the editor too: a plain
-            // click on one opens it (the caller pushes it on
-            // this pane's stack). A drag-selection across a
-            // nick does not count as a click on it.
+            // Nick pills are inline links: a plain click opens
+            // the record (the caller pushes it on the material
+            // pane's stack). Cmd/Ctrl+click keeps the real nick
+            // page in a background tab. Arrow the cursor into a
+            // pill to reveal and edit its raw form.
             click: (event, v) => {
-              const el = (event.target as HTMLElement).closest?.('.md-nick')
-              if (el && v.state.selection.main.empty) {
-                const offset = v.posAtCoords({ x: event.clientX, y: event.clientY })
-                if (offset !== null) propsRef.current.onNickClick(offset)
+              const el = (event.target as HTMLElement).closest?.(
+                '.md-nick-pill, .md-nick'
+              ) as HTMLElement | null
+              const nick = el?.dataset.nick
+              if (nick && v.state.selection.main.empty) {
+                if (event.metaKey || event.ctrlKey) {
+                  window.open(`/${nick}`, '_blank')
+                } else {
+                  propsRef.current.onNickClick(nick)
+                }
                 return true
               }
               return false

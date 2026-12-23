@@ -1,18 +1,18 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { marked } from 'marked'
-import DOMPurify from 'dompurify'
 import {
   encodeWritingUrl,
-  linkifyNicks,
   nickAt,
   parseHeadings,
   parseMarkers,
   parseWritingUrl,
-  wordCount,
   WritingUrlState,
 } from './writingPure'
 import * as db from './Database'
 import LiveEditor from './writingLiveEditor'
+import { renderMarkdown } from './safeMarkdown'
+import { linkifyNicks } from './writingPure'
+import WorkCitationSpan from './WorkCitationSpan'
+import YearUrlComboSpan from './YearUrlComboSpan'
 import { EditorView } from '@codemirror/view'
 import './writing.css'
 
@@ -58,6 +58,10 @@ interface StackItem {
   title: string
   meta: string
   body: string
+  // Raw Commonplace record, for display like Commonplace
+  // itself: images, take, citation, ideas/piles/people.
+  note?: any
+  record?: any
 }
 
 const KEY = 'writing-prototype-v1'
@@ -141,14 +145,13 @@ function resolveUrlState(pieces: Piece[], search: string): WritingUrlState {
       valid(url.paneFiles?.[1], scrap?.id || draft?.id || 'draft', 1),
     ],
     activePane: url.activePane ?? 0,
-    preview: url.preview ?? [false, false],
   }
 }
 
 export default function Writing() {
   const [pieces, setPieces] = useState<Piece[]>(load)
-  // Refresh stays on the same work: piece, panes, active pane,
-  // and preview toggles are read from the URL on load and kept
+  // Refresh stays on the same work: piece, panes, and active
+  // pane are read from the URL on load and kept
   // in sync (replaceState, so no history spam) on every change.
   const [initialUrl] = useState<WritingUrlState>(() =>
     resolveUrlState(pieces, window.location.search)
@@ -157,7 +160,6 @@ export default function Writing() {
   // Two panes, each pointing at a file id of the current piece.
   const [paneFiles, setPaneFiles] = useState<[string, string]>(initialUrl.paneFiles)
   const [activePane, setActivePane] = useState<0 | 1>(initialUrl.activePane)
-  const [preview, setPreview] = useState<[boolean, boolean]>(initialUrl.preview)
   const [savedAt, setSavedAt] = useState('')
   const [nickStatus, setNickStatus] = useState('')
   // Nick under the editor cursor, per pane: offered as an
@@ -180,7 +182,6 @@ export default function Writing() {
   const [pileHighlight, setPileHighlight] = useState(0)
   const [workNotes, setWorkNotes] = useState<any[]>([])
   const editors = [useRef<EditorView | null>(null), useRef<EditorView | null>(null)]
-  const previews = [useRef<HTMLDivElement>(null), useRef<HTMLDivElement>(null)]
 
   const piece = pieces.find((p) => p.id === pieceId) || pieces[0]
   const drafts = piece?.files.filter((f) => f.kind === 'draft') || []
@@ -199,7 +200,7 @@ export default function Writing() {
 
   useEffect(() => {
     if (!pieceId) return
-    const search = '?' + encodeWritingUrl({ pieceId, paneFiles, activePane, preview })
+    const search = '?' + encodeWritingUrl({ pieceId, paneFiles, activePane })
     if (window.location.search !== search) {
       window.history.replaceState(
         null,
@@ -207,7 +208,7 @@ export default function Writing() {
         window.location.pathname + search + window.location.hash
       )
     }
-  }, [pieceId, paneFiles, activePane, preview])
+  }, [pieceId, paneFiles, activePane])
 
   // Back/forward or a pasted link: re-apply the URL state.
   const piecesRef = useRef(pieces)
@@ -218,7 +219,6 @@ export default function Writing() {
       setPieceId(s.pieceId)
       setPaneFiles(s.paneFiles)
       setActivePane(s.activePane)
-      setPreview(s.preview)
     }
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
@@ -422,13 +422,8 @@ export default function Writing() {
       })
     }
     setActivePane(pane as 0 | 1)
-    setPreview((pv) => {
-      const next: [boolean, boolean] = [...pv]
-      next[pane] = false
-      return next
-    })
-    // Wait until the pane actually shows this file in edit mode
-    // (it may have been in preview, or showing another file), then
+    // Wait until the pane actually shows this file (it may have
+    // been showing another file), then
     // put the caret on the heading and scroll it near the top.
     const targetText = piece.files.find((f) => f.id === fileId)?.text
     let tries = 0
@@ -539,8 +534,8 @@ export default function Writing() {
     setNickStatus(`${note.nick} inserted in ${file.name}`)
   }
 
-  // A nick inline links in preview; clicking it (or
-  // clicking it in the editor, or the pane-head button
+  // A nick is a pill in the hybrid editor; clicking it (or
+  // the pane-head button
   // when the cursor is on it, or a note in the browsing panel)
   // fetches the record and pushes it as a new stack item on the
   // pane it was opened from. No file is modified. Back in the
@@ -557,8 +552,10 @@ export default function Writing() {
       let title = nick
       let meta = ''
       let body = ''
+      let note: any
+      let record: any
       if (nick[0] === 'n') {
-        const note = (await db.getNoteByNick(nick))?.data?.data?.[0]
+        note = (await db.getNoteByNick(nick))?.data?.data?.[0]
         if (!note) throw new Error('not found')
         title = note.title || note.work?.name || nick
         const authors = (note.authors || note.work?.authors || [])
@@ -573,7 +570,7 @@ export default function Writing() {
         const id = nickData?.[type]
         if (!id || nickData?.retired) throw new Error('not found')
         const raw = (await db.getInfo(type, id))?.data?.data
-        const record = Array.isArray(raw) ? raw[0] : raw
+        record = Array.isArray(raw) ? raw[0] : raw
         if (!record) throw new Error('not found')
         title = record.name || record.title || nick
         body = record.text || record.description || ''
@@ -581,7 +578,7 @@ export default function Writing() {
       setPaneStacks((st) => {
         const next: [StackItem[], StackItem[]] = [[...st[0]], [...st[1]]]
         if (next[fromPane][next[fromPane].length - 1]?.nick !== nick)
-          next[fromPane] = [...next[fromPane], { nick, title, meta, body }]
+          next[fromPane] = [...next[fromPane], { nick, title, meta, body, note, record }]
         return next
       })
       setNickStatus('')
@@ -636,6 +633,87 @@ export default function Writing() {
     )
   }
 
+
+  // An opened record displayed like Commonplace itself: title,
+  // citation, images, text, take (italic), ideas/piles/people
+  // pills. Nick links in text/take push onto the stack.
+  function renderStackItem(top: StackItem, pane: 0 | 1) {
+    const note = top.note
+    const record = top.record || note
+    const images: string[] =
+      note?.imageUrls || record?.imageUrls ||
+      (record?.images || []).filter((x: any) => typeof x === 'string')
+    const md = (text: string) => ({
+      __html: renderMarkdown(linkifyNicks(text || '')),
+    })
+    const pills = (items: any[] | undefined, cls: string) =>
+      (items || []).map((x: any, i: number) => (
+        <span key={cls + (x._id || i)} className={cls + ' label'}>
+          {x.name || x}
+        </span>
+      ))
+    return (
+      <div
+        className="writing-stack-note note-full"
+        onClick={(e) => {
+          const a = (e.target as HTMLElement).closest('a')
+          const m = a?.getAttribute('href')?.match(/^\/([nwipa]\d{6})$/)
+          if (m && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+            e.preventDefault()
+            openNick(m[1], pane)
+          }
+        }}
+      >
+        <div className="note-full title">{top.title}</div>
+        {note ? (
+          <div className="citation">
+            <WorkCitationSpan
+              authors={note.authors?.length ? note.authors : note.work?.authors}
+              workTitle={note.work?.name}
+              workID={note.work?._id}
+              spaceAfter={false}
+            />
+            <YearUrlComboSpan
+              year={note.year ?? note.work?.year}
+              url={note.url ?? note.work?.url}
+            />
+            {note.page ? <>, {note.page}</> : null}
+          </div>
+        ) : top.meta ? (
+          <div className="citation">{top.meta}</div>
+        ) : null}
+        {images?.length ? (
+          <div className="writing-stack-images">
+            {images.map((src, i) => (
+              <a key={i} href={src} target="_blank" rel="noreferrer">
+                <img src={src} loading="lazy" alt="" />
+              </a>
+            ))}
+          </div>
+        ) : null}
+        {note?.text || top.body ? (
+          <div
+            className="note-full note-text markdown"
+            dangerouslySetInnerHTML={md(note?.text || top.body)}
+          />
+        ) : null}
+        {note?.take ? (
+          <div
+            className="note-full note-take markdown"
+            dangerouslySetInnerHTML={md(note.take)}
+          />
+        ) : null}
+        {record?.piles?.length || record?.ideas?.length || record?.people?.length ? (
+          <div className="writing-stack-pills">
+            {pills(record.piles, 'pile')}
+            {pills(record.ideas, 'idea')}
+            {pills(record.people, 'person')}
+          </div>
+        ) : null}
+      </div>
+    )
+  }
+
   function renderPane(pane: 0 | 1) {
     const file = piece.files.find((f) => f.id === paneFiles[pane]) || draft!
     const readOnly = file.kind === 'version'
@@ -679,17 +757,16 @@ export default function Writing() {
           >
             {fileOptions(pane)}
           </select>
-          <span className="writing-pane-meta">
-            {readOnly ? 'read-only · ' : ''}
-            {wordCount(file.text)} words
-          </span>
+          {readOnly && !top ? (
+            <span className="writing-pane-meta">read-only</span>
+          ) : null}
           <span className="writing-pane-actions">
             {top ? (
               <a className="writing-stack-open" href={`/${top.nick}`}>
                 Open in Commonplace
               </a>
             ) : null}
-            {!top && cursorNick[pane] && !preview[pane] ? (
+            {!top && cursorNick[pane] ? (
               <button
                 type="button"
                 className="writing-nick-open"
@@ -708,90 +785,29 @@ export default function Writing() {
                 Rename
               </button>
             ) : null}
-            {!top ? (
-              <button
-                type="button"
-                onClick={() =>
-                  setPreview((pv) => {
-                    const next: [boolean, boolean] = [...pv]
-                    next[pane] = !next[pane]
-                    return next
-                  })
-                }
-              >
-                {preview[pane] ? 'Edit' : 'Preview'}
-              </button>
-            ) : null}
           </span>
         </header>
-        {top ? (
-          <div
-            className="writing-preview writing-stack-body"
-            onClick={(e) => {
-              const a = (e.target as HTMLElement).closest('a')
-              const m = a?.getAttribute('href')?.match(/^\/([nwipa]\d{6})$/)
-              if (m && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
-                e.preventDefault()
-                openNick(m[1], pane)
-              }
-            }}
-            dangerouslySetInnerHTML={{
-              __html: DOMPurify.sanitize(
-                marked.parse(
-                  linkifyNicks(
-                    [
-                      `# ${top.title}`,
-                      top.meta ? `*${top.meta}*` : '',
-                      top.body.trim(),
-                    ]
-                      .filter(Boolean)
-                      .join('\n\n')
-                  )
-                ) as string
-              ),
-            }}
-          />
-        ) : preview[pane] ? (
-          <div
-            ref={previews[pane]}
-            className="writing-preview"
-            onClick={(e) => {
-              const a = (e.target as HTMLElement).closest('a')
-              const m = a?.getAttribute('href')?.match(/^\/([nwipa]\d{6})$/)
-              // Plain click pushes it on this pane's stack; modified
-              // click keeps the real link (background tab).
-              if (m && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
-                e.preventDefault()
-                openNick(m[1], pane)
-              }
-            }}
-            dangerouslySetInnerHTML={{
-              __html: DOMPurify.sanitize(marked.parse(linkifyNicks(file.text)) as string),
-            }}
-          />
-        ) : (
-          <LiveEditor
-            value={file.text}
-            readOnly={readOnly}
-            ariaLabel={file.name}
-            registerView={(view) => {
-              editors[pane].current = view
-            }}
-            onChange={(text) => setFileText(file.id, text)}
-            onCursor={(offset) => {
-              const nick = nickAt(file.text, offset)
-              setCursorNick((cn) => {
-                if (cn[pane] === nick) return cn
-                const next: [string | null, string | null] = [...cn]
-                next[pane] = nick
-                return next
-              })
-            }}
-            onNickClick={(offset) => {
-              const nick = nickAt(file.text, offset)
-              if (nick) openNick(nick, pane)
-            }}
-          />
+        {top ? renderStackItem(top, pane) : (
+        <LiveEditor
+          key={file.id}
+          value={file.text}
+          readOnly={readOnly}
+          ariaLabel={file.name}
+          registerView={(view) => {
+            editors[pane].current = view
+          }}
+          onChange={(text) => setFileText(file.id, text)}
+          onCursor={(offset) => {
+            const nick = nickAt(file.text, offset)
+            setCursorNick((cn) => {
+              if (cn[pane] === nick) return cn
+              const next: [string | null, string | null] = [...cn]
+              next[pane] = nick
+              return next
+            })
+          }}
+          onNickClick={(nick) => openNick(nick, pane)}
+        />
         )}
       </section>
     )

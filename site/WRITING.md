@@ -23,24 +23,28 @@ snapshots the current draft first).
   default, editable). Expand a work for its notes; click a note
   to open it in the active pane, `+` inserts a
   `- \`n053993\` Title` reference into the active draft.
+- No Preview/Edit toggle: always a hybrid view. Markdown
+  renders in place (headings, emphasis, link text, bullet dots
+  with indent guides, images) and syntax markers stay hidden
+  until the cursor moves into that token or line.
 - Commonplace nicks inline (`n053993`, `:n053993`, backticked
-  too) link in Preview. A plain click fetches the record and
-  pushes it as a new stack item on the right (material) pane,
-  wherever it was clicked; no file is modified. Back in the
-  pane head pops the stack, down to the pane's file. Cmd/Ctrl+click keeps the real
-  link. In the editor nicks are inline links too: click one to
-  open it on that pane's stack, or put the cursor on it and use
-  the pane-head "Open n053993" button.
+  too) render as pills — light grey, rounded, mono blue-grey,
+  backticks hidden until the cursor clicks in. A plain click
+  fetches the record and pushes it as a new stack item on the
+  right (material) pane, wherever it was clicked; no file is
+  modified. Back in the pane head pops the stack, down to the
+  pane's file. Cmd/Ctrl+click opens the real nick page in a
+  background tab. Cursor on a nick also offers the pane-head
+  "Open n053993" button.
 - **Cmd+S** (Ctrl+S too) saves explicitly. This is a deliberate
   exception to the design-system rule that Cmd stays with the
   system/browser — in a writing surface Cmd+S saves the piece,
   never the browser's save-page dialog. Autosave also runs on
   every change.
-- Each pane has a markdown Preview toggle.
-- The URL carries the active piece, both panes' files, the
-  active pane, and preview toggles
-  (`?piece=…&left=…&right=…&pane=0&pv=00`), so refreshing or
-  reopening a copied link stays on the same work.
+- The URL carries the active piece, both panes' files, and
+  the active pane (`?piece=…&left=…&right=…&pane=0`), so
+  refreshing or reopening a copied link stays on the same work.
+- Material hidden: the draft centers at a reading width.
 - **Export .md** downloads every file of the piece in one
   markdown file with file separators.
 
