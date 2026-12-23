@@ -1,5 +1,5 @@
 import type { Request, Response } from 'express'
-import WritingPiece from './writing.model.js'
+import WritingPiece, { WritingConfig } from './writing.model.js'
 
 export const WRITING_STATUSES = ['idea', 'drafting', 'revising', 'done', 'published']
 const KINDS = new Set(['draft', 'version', 'scrap'])
@@ -94,4 +94,54 @@ export const reqImportPieces = async (req: Request) => {
     ).exec()
   }
   return reqListPieces()
+}
+
+// Disliked phrases: subtly highlighted in the editor. Seeded
+// on first read; after that the stored list is truth, even
+// when the writer empties it.
+export const DEFAULT_DISLIKED_PHRASES = ['quite', 'seems', 'on the one hand']
+
+export function parseDislikedPhrases(input: any): string[] {
+  if (!Array.isArray(input)) return []
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const item of input) {
+    if (typeof item !== 'string') continue
+    const phrase = item.trim().replace(/\s+/g, ' ').slice(0, 100)
+    if (!phrase || seen.has(phrase.toLowerCase())) continue
+    seen.add(phrase.toLowerCase())
+    out.push(phrase)
+    if (out.length >= 200) break
+  }
+  return out
+}
+
+export const reqGetConfig = async () => {
+  const config = await WritingConfig.findOneAndUpdate(
+    { key: 'writing' },
+    {
+      $setOnInsert: {
+        dislikedPhrases: DEFAULT_DISLIKED_PHRASES,
+        updatedAt: new Date(),
+      },
+    },
+    { upsert: true, new: true }
+  ).lean().exec()
+  return { dislikedPhrases: parseDislikedPhrases(config.dislikedPhrases) }
+}
+
+export const reqSaveConfig = async (req: Request, res: Response) => {
+  if (!Array.isArray(req.body?.dislikedPhrases))
+    return res.status(400).json({ message: 'Need dislikedPhrases list' })
+  const config = await WritingConfig.findOneAndUpdate(
+    { key: 'writing' },
+    {
+      $set: {
+        dislikedPhrases: parseDislikedPhrases(req.body.dislikedPhrases),
+        updatedAt: new Date(),
+      },
+    },
+    { upsert: true, new: true }
+  ).lean().exec()
+  return { dislikedPhrases: parseDislikedPhrases(config.dislikedPhrases) }
 }

@@ -355,3 +355,61 @@ export function insertFootnote(
   const { text, textOffset } = addFootnoteDefinition(withRef, label)
   return { text, label, refOffset: clamped, textOffset }
 }
+
+// Disliked phrases: subtly highlighted in the editor so they
+// can be caught while writing. The list is configurable and
+// persisted on the server; these are the seed defaults.
+export const DEFAULT_DISLIKED_PHRASES = ['quite', 'seems', 'on the one hand']
+
+export interface DislikedMatch {
+  from: number
+  to: number
+  phrase: string
+}
+
+// Trim, collapse whitespace, drop empties and case-insensitive
+// duplicates, cap the list. Order is the user's order.
+export function normalizeDislikedPhrases(input: unknown): string[] {
+  if (!Array.isArray(input)) return []
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const item of input) {
+    if (typeof item !== 'string') continue
+    const phrase = item.trim().replace(/\s+/g, ' ').slice(0, 100)
+    if (!phrase || seen.has(phrase.toLowerCase())) continue
+    seen.add(phrase.toLowerCase())
+    out.push(phrase)
+    if (out.length >= 200) break
+  }
+  return out
+}
+
+const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+// Case-insensitive, word-boundary matches. Internal whitespace
+// in a phrase matches any whitespace run. Longest phrase wins
+// where matches overlap ("on the one hand" over "one").
+export function findDislikedPhrases(
+  text: string,
+  phrases: string[]
+): DislikedMatch[] {
+  const list = normalizeDislikedPhrases(phrases).sort(
+    (a, b) => b.length - a.length
+  )
+  const matches: DislikedMatch[] = []
+  for (const phrase of list) {
+    const pattern = phrase.split(' ').map(escapeRegExp).join('\\s+')
+    const re = new RegExp(
+      `(?<![A-Za-z0-9])${pattern}(?![A-Za-z0-9])`,
+      'gi'
+    )
+    let m: RegExpExecArray | null
+    while ((m = re.exec(text))) {
+      const from = m.index
+      const to = from + m[0].length
+      if (!matches.some((x) => from < x.to && to > x.from))
+        matches.push({ from, to, phrase })
+    }
+  }
+  return matches.sort((a, b) => a.from - b.from)
+}

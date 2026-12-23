@@ -86,3 +86,12 @@ stubbed). Build: `npm run build`.
   consolidated icons. Word count and saved info are in the pane
   footer. Cmd+B/I/K wrap bold/italic/link; Enter continues a
   list or quote (empty item exits); Tab/Shift-Tab indent/outdent.
+
+- **Disliked phrases** are subtly highlighted in both panes
+  (faint wash, dotted underline; not in code, link URLs, or
+  nick pills). The list is configured in the sidebar —
+  add/remove there, counts shown for the active file — and
+  persisted on the server (`writingconfigs`, `GET/PUT
+  /api/writing/config`), seeded with "quite", "seems", and
+  "on the one hand". Matching is case-insensitive on word
+  boundaries.

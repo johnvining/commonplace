@@ -165,6 +165,47 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Disliked-phrase configuration in the sidebar. */
+.writing-phrase-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-md);
+  min-height: 28px;
+  padding: var(--space-xs) var(--main-pad);
+  font-size: var(--text-md);
+}
+.writing-phrase-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: color-mix(in srgb, var(--warning) 13%, transparent);
+  text-decoration: underline dotted color-mix(in srgb, var(--warning) 65%, transparent);
+  text-underline-offset: 3px;
+  border-radius: 2px;
+}
+.writing-phrase-remove {
+  margin-left: auto;
+  border: none;
+  background: none;
+  color: var(--faint);
+  cursor: pointer;
+  padding: 0 var(--space-xs);
+  font-size: var(--text-md);
+  line-height: 1;
+}
+.writing-phrase-row .writing-row-meta + .writing-phrase-remove {
+  margin-left: 0;
+}
+.writing-phrase-remove:hover { color: var(--text); }
+.writing-phrase-add {
+  display: flex;
+  gap: var(--space-sm);
+  padding: var(--space-sm) var(--main-pad) 0;
+}
+.writing-phrase-add input {
+  flex: 1;
+  min-width: 0;
+}
 
 .writing-panes {
   display: flex;
@@ -389,6 +430,14 @@
 .writing-live .md-list-raw { padding-left: 0; text-indent: 0; background-image: none; }
 .writing-live .md-todo { color: var(--warning); font-weight: var(--weight-semibold); background: var(--hover); }
 .writing-live .md-tk { color: var(--category); font-weight: var(--weight-semibold); background: var(--hover); }
+/* Disliked phrases: subtle enough to write past, visible on
+   a reread. Faint wash, dotted underline, no color change. */
+.writing-live .md-disliked {
+  background: color-mix(in srgb, var(--warning) 13%, transparent);
+  text-decoration: underline dotted color-mix(in srgb, var(--warning) 65%, transparent);
+  text-underline-offset: 3px;
+  border-radius: 2px;
+}
 /* Nick pills, Obsidian-style: light grey rounded, mono
    blue-grey text, no backticks until the cursor clicks in. */
 .writing-live .md-nick-pill,

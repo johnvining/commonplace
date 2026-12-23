@@ -1,9 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   addFootnoteDefinition,
+  DEFAULT_DISLIKED_PHRASES,
   encodeWritingUrl,
+  findDislikedPhrases,
   insertFootnote,
   nickAt,
+  normalizeDislikedPhrases,
   parseFootnotes,
   parseHeadings,
   parseMarkers,
@@ -293,6 +296,34 @@ export default function Writing() {
     return v >= 12 && v <= 22 ? v : 15
   })
   useEffect(() => { localStorage.setItem('writing-font-size', String(fontSize)) }, [fontSize])
+  // Disliked phrases, subtly highlighted in both panes. The
+  // list lives on the server (seeded quite/seems/on the one
+  // hand); the seed shows until the server answers.
+  const [dislikedPhrases, setDislikedPhrases] = useState<string[]>(
+    DEFAULT_DISLIKED_PHRASES
+  )
+  const [phraseInput, setPhraseInput] = useState('')
+  useEffect(() => {
+    let cancelled = false
+    db.getWritingConfig()
+      .then((res: any) => {
+        const list = res?.data?.data?.dislikedPhrases
+        if (!cancelled && Array.isArray(list))
+          setDislikedPhrases(normalizeDislikedPhrases(list))
+      })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [])
+  const saveDislikedPhrases = (next: string[]) => {
+    const list = normalizeDislikedPhrases(next)
+    setDislikedPhrases(list)
+    db.saveWritingConfig(list)
+      .then((res: any) => {
+        const saved = res?.data?.data?.dislikedPhrases
+        if (Array.isArray(saved)) setDislikedPhrases(normalizeDislikedPhrases(saved))
+      })
+      .catch(() => setNickStatus('phrase list save failed — will retry on next change'))
+  }
   const [pileWorks, setPileWorks] = useState<any[]>([])
   const [pileNotes, setPileNotes] = useState<any[]>([])
   const [pileStatus, setPileStatus] = useState('')
@@ -1223,6 +1254,7 @@ export default function Writing() {
           key={file.id}
           value={file.text}
           readOnly={readOnly}
+          dislikedPhrases={dislikedPhrases}
           ariaLabel={file.name}
           registerView={(view) => {
             editors[pane].current = view
@@ -1425,6 +1457,64 @@ export default function Writing() {
               <span className="writing-row-meta">{f.kind}</span>
             </button>
           ))}
+
+          <div className="writing-side-head writing-side-head-gap">
+            <span>Disliked phrases</span>
+            <span className="writing-side-note">
+              {activeFile
+                ? findDislikedPhrases(activeFile.text, dislikedPhrases).length || ''
+                : ''}
+            </span>
+          </div>
+          {dislikedPhrases.length === 0 ? (
+            <p className="writing-empty">None. Add one below.</p>
+          ) : (
+            dislikedPhrases.map((phrase) => {
+              const count = activeFile
+                ? findDislikedPhrases(activeFile.text, [phrase]).length
+                : 0
+              return (
+                <div key={phrase} className="writing-phrase-row">
+                  <span className="writing-phrase-text">{phrase}</span>
+                  {count ? (
+                    <span className="writing-row-meta">{count}</span>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="writing-phrase-remove"
+                    title={`Stop highlighting “${phrase}”`}
+                    aria-label={`Remove ${phrase}`}
+                    onClick={() =>
+                      saveDislikedPhrases(
+                        dislikedPhrases.filter((x) => x !== phrase)
+                      )
+                    }
+                  >
+                    ×
+                  </button>
+                </div>
+              )
+            })
+          )}
+          <form
+            className="writing-phrase-add"
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (!phraseInput.trim()) return
+              saveDislikedPhrases([...dislikedPhrases, phraseInput])
+              setPhraseInput('')
+            }}
+          >
+            <input
+              value={phraseInput}
+              onChange={(e) => setPhraseInput(e.target.value)}
+              placeholder="Add a phrase"
+              aria-label="Add a disliked phrase"
+            />
+            <button type="submit" disabled={!phraseInput.trim()}>
+              Add
+            </button>
+          </form>
 
         </aside>
 

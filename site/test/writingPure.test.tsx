@@ -125,3 +125,42 @@ describe('writing footnotes', () => {
     expect(r.textOffset).toBe(r.text.length)
   })
 })
+
+import {
+  DEFAULT_DISLIKED_PHRASES,
+  findDislikedPhrases,
+  normalizeDislikedPhrases,
+} from '../writingPure'
+
+describe('disliked phrases', () => {
+  it('seeds quite, seems, on the one hand', () => {
+    expect(DEFAULT_DISLIKED_PHRASES).toEqual([
+      'quite',
+      'seems',
+      'on the one hand',
+    ])
+  })
+  it('matches case-insensitively on word boundaries', () => {
+    const text = 'Quite so. It seems, on the one hand, quite-seeming.'
+    const hits = findDislikedPhrases(text, DEFAULT_DISLIKED_PHRASES)
+    expect(hits.map((h) => text.slice(h.from, h.to))).toEqual([
+      'Quite',
+      'seems',
+      'on the one hand',
+      'quite',
+    ])
+    // Not inside other words.
+    expect(findDislikedPhrases('seemingly acquitted', ['seems', 'quite'])).toEqual([])
+  })
+  it('longest phrase wins overlaps; whitespace is flexible', () => {
+    const text = 'on  the\none hand'
+    const hits = findDislikedPhrases(text, ['one', 'on the one hand'])
+    expect(hits).toEqual([{ from: 0, to: text.length, phrase: 'on the one hand' }])
+  })
+  it('normalizes the configured list', () => {
+    expect(
+      normalizeDislikedPhrases([' Quite ', 'quite', '', 'on   the one hand', 3])
+    ).toEqual(['Quite', 'on the one hand'])
+    expect(normalizeDislikedPhrases('nope')).toEqual([])
+  })
+})

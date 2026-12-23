@@ -1,5 +1,10 @@
 import React, { useEffect, useRef } from 'react'
-import { Compartment, EditorState, RangeSetBuilder } from '@codemirror/state'
+import {
+  Compartment,
+  EditorState,
+  RangeSetBuilder,
+  StateEffect,
+} from '@codemirror/state'
 import {
   Decoration,
   DecorationSet,
@@ -10,7 +15,12 @@ import {
   keymap,
 } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
-import { insertFootnote, normalizeBulletPaste, parseFootnotes } from './writingPure'
+import {
+  findDislikedPhrases,
+  insertFootnote,
+  normalizeBulletPaste,
+  parseFootnotes,
+} from './writingPure'
 
 // Hybrid live-preview editor, Obsidian-style: there is no
 // separate Preview or Edit mode. Markdown renders in place —
@@ -92,8 +102,17 @@ class ImageWidget extends WidgetType {
 const INLINE =
   /!\[([^\]]*)\]\(([^)\s]+)\)|(`[^`]+`)|\[\^([^\]\s]+)\](?!:)|\[([^\]]*)\]\(([^)]*)\)|(\*\*[^*]+\*\*|__[^_]+__)|(\*[^*\n]+\*|_[^_\n]+_)|(~~[^~]+~~)|\b(TODO|TK)\b|:?\b([nwipa]\d{6})\b/g
 
-function buildDecorations(view: EditorView): DecorationSet {
-  const builder = new RangeSetBuilder<Decoration>()
+function buildDecorations(
+  view: EditorView,
+  dislikedPhrases: string[]
+): DecorationSet {
+  // Collected, then sorted: disliked-phrase marks overlap the
+  // markdown marks, so additions are not in document order.
+  const collected: { from: number; to: number; deco: Decoration }[] = []
+  const builder = {
+    add: (from: number, to: number, deco: Decoration) =>
+      collected.push({ from, to, deco }),
+  }
   const doc = view.state.doc
   const sel = view.state.selection.main
   const focused = view.hasFocus
@@ -294,10 +313,17 @@ function buildDecorations(view: EditorView): DecorationSet {
         // their span; TODO/TK and nicks highlight wherever
         // they appear.
         INLINE.lastIndex = 0
+        // Spans disliked-phrase highlighting must not touch:
+        // code, images, footnote refs, link URLs, nicks.
+        const consumed: [number, number][] = []
         let m: RegExpExecArray | null
         while ((m = INLINE.exec(text))) {
           const [whole, imgAlt, imgSrc, code, footnoteLabel, linkText, , bold, italic, strike, markerWord, nick] = m
           const at = m.index
+          if (imgSrc !== undefined || footnoteLabel !== undefined || code || nick)
+            consumed.push([at, at + whole.length])
+          else if (linkText !== undefined)
+            consumed.push([at + 1 + linkText.length, at + whole.length])
           const tokenRevealed = revealed(line.from + at, line.from + at + whole.length)
           const codeNick = code?.match(/^`:?([nwipa]\d{6})`$/)
           if (imgSrc !== undefined) {
@@ -367,32 +393,59 @@ function buildDecorations(view: EditorView): DecorationSet {
           } else if (markerWord) add(at, at + whole.length, `md-${markerWord.toLowerCase()}`)
           else if (nick) addNick(at, at + whole.length, nick)
         }
+        // Disliked phrases: a subtle wash + dotted underline,
+        // wherever they appear in prose (not code/URLs/nicks).
+        for (const hit of findDislikedPhrases(text, dislikedPhrases)) {
+          if (consumed.some(([a, b]) => hit.from < b && hit.to > a)) continue
+          builder.add(
+            line.from + hit.from,
+            line.from + hit.to,
+            Decoration.mark({
+              class: 'md-disliked',
+              attributes: { title: `Disliked phrase: ${hit.phrase}` },
+            })
+          )
+        }
       }
       if (line.to >= to) break
       pos = line.to + 1
     }
   }
-  return builder.finish()
+  collected.sort(
+    (a, b) =>
+      a.from - b.from || a.deco.startSide - b.deco.startSide || b.to - a.to
+  )
+  const rangeBuilder = new RangeSetBuilder<Decoration>()
+  for (const r of collected) rangeBuilder.add(r.from, r.to, r.deco)
+  return rangeBuilder.finish()
 }
 
-const livePreview = ViewPlugin.fromClass(
-  class {
-    decorations: DecorationSet
-    constructor(view: EditorView) {
-      this.decorations = buildDecorations(view)
-    }
-    update(update: ViewUpdate) {
-      if (
-        update.docChanged ||
-        update.viewportChanged ||
-        update.selectionSet ||
-        update.focusChanged
-      )
-        this.decorations = buildDecorations(update.view)
-    }
-  },
-  { decorations: (v) => v.decorations }
-)
+// Dispatched when the disliked-phrase list changes, to rebuild
+// decorations without touching the document.
+const phrasesChanged = StateEffect.define<void>()
+
+const livePreview = (getPhrases: () => string[]) =>
+  ViewPlugin.fromClass(
+    class {
+      decorations: DecorationSet
+      constructor(view: EditorView) {
+        this.decorations = buildDecorations(view, getPhrases())
+      }
+      update(update: ViewUpdate) {
+        if (
+          update.docChanged ||
+          update.viewportChanged ||
+          update.selectionSet ||
+          update.focusChanged ||
+          update.transactions.some((tr) =>
+            tr.effects.some((e) => e.is(phrasesChanged))
+          )
+        )
+          this.decorations = buildDecorations(update.view, getPhrases())
+      }
+    },
+    { decorations: (v) => v.decorations }
+  )
 
 // Markdown editing affordances: Enter continues a list (or
 // quote), Enter on an empty item exits it, Tab/Shift-Tab
@@ -520,6 +573,7 @@ function insertFootnoteAtCursor(view: EditorView): boolean {
 export interface LiveEditorProps {
   value: string
   readOnly: boolean
+  dislikedPhrases?: string[]
   ariaLabel: string
   onChange: (text: string) => void
   onCursor: (offset: number) => void
@@ -566,7 +620,7 @@ export default function LiveEditor(props: LiveEditorProps) {
           ]),
           EditorView.lineWrapping,
           editable.current.of(EditorView.editable.of(!propsRef.current.readOnly)),
-          livePreview,
+          livePreview(() => propsRef.current.dislikedPhrases || []),
           EditorView.updateListener.of((update) => {
             if (update.docChanged) propsRef.current.onChange(update.state.doc.toString())
             if (update.selectionSet || update.docChanged)
@@ -688,6 +742,10 @@ export default function LiveEditor(props: LiveEditorProps) {
       effects: editable.current.reconfigure(EditorView.editable.of(!props.readOnly)),
     })
   }, [props.readOnly])
+
+  useEffect(() => {
+    viewRef.current?.dispatch({ effects: phrasesChanged.of() })
+  }, [props.dislikedPhrases])
 
   return <div ref={host} className="writing-live" />
 }

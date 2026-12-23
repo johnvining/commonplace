@@ -1244,3 +1244,9 @@ export async function saveWritingPiece(piece: any) {
 export async function importWritingPieces(pieces: any[]) {
   return axios.post(url_api + 'writing/import', { pieces })
 }
+export async function getWritingConfig() {
+  return axios.get(url_api + 'writing/config')
+}
+export async function saveWritingConfig(dislikedPhrases: string[]) {
+  return axios.put(url_api + 'writing/config', { dislikedPhrases }, { silent: true } as any)
+}

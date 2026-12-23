@@ -46,3 +46,24 @@ const pieceSchema = new Schema<WritingPieceDoc>({
 pieceSchema.index({ updatedAt: -1 })
 
 export default mongoose.model<WritingPieceDoc>('writingpiece', pieceSchema)
+
+// Writing config: one singleton document (disliked phrases and
+// future editor preferences), persisted server-side so it
+// follows the writer across browsers.
+export interface WritingConfigDoc {
+  _id: Types.ObjectId
+  key: string
+  dislikedPhrases: string[]
+  updatedAt: Date
+}
+
+const configSchema = new Schema<WritingConfigDoc>({
+  key: { type: String, required: true, unique: true, index: true },
+  dislikedPhrases: { type: [String], default: [] },
+  updatedAt: { type: Date, default: () => new Date() },
+})
+
+export const WritingConfig = mongoose.model<WritingConfigDoc>(
+  'writingconfig',
+  configSchema
+)
