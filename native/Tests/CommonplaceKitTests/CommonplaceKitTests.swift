@@ -1331,6 +1331,95 @@ final class MarkdownBlockTests: XCTestCase {
     }
 }
 
+// MARK: - Stored HTML in article markdown (#569)
+
+final class ArticleHTMLCleaningTests: XCTestCase {
+    private func blocks(_ markdown: String) -> [MarkdownBlock] {
+        markdownBlocks(articleMarkdownCleaningHTML(markdown))
+    }
+
+    func testParagraphTagsBecomeParagraphBreaks() {
+        XCTAssertEqual(blocks("<p>First para.</p><p>Second para.</p>"), [
+            .paragraph("First para."),
+            .paragraph("Second para."),
+        ])
+        // The issue's inline form: the break must survive, not just
+        // lose the tags.
+        XCTAssertEqual(articleMarkdownCleaningHTML("one</p><p>two"), "one\n\ntwo")
+    }
+
+    func testMarkupBearingArticleTextRendersClean() {
+        let stored = "<p>Body text runs on<sup>1</sup> until it stops.</p>"
+            + "<p>Next thought, with a <a href=\"https://example.com\">link</a> "
+            + "and <em>emphasis</em>.</p>"
+        let cleaned = articleMarkdownCleaningHTML(stored)
+        XCTAssertFalse(cleaned.contains("<p>"), cleaned)
+        XCTAssertFalse(cleaned.contains("<sup>"), cleaned)
+        XCTAssertEqual(markdownBlocks(cleaned), [
+            .paragraph("Body text runs on\u{00B9} until it stops."),
+            .paragraph("Next thought, with a [link](https://example.com) and *emphasis*."),
+        ])
+    }
+
+    func testSupAndSubBecomeScriptCharacters() {
+        XCTAssertEqual(articleMarkdownCleaningHTML("marker<sup>12</sup> end"),
+                       "marker\u{00B9}\u{00B2} end")
+        XCTAssertEqual(articleMarkdownCleaningHTML("H<sub>2</sub>O"), "H\u{2082}O")
+        // No raised form for these letters: the text stays, tags go.
+        XCTAssertEqual(articleMarkdownCleaningHTML("x<sup>abc</sup>y"), "xabcy")
+    }
+
+    func testBreaksRulesListsAndHeadings() {
+        XCTAssertEqual(blocks("a<br>b"), [.paragraph("a\nb")])
+        XCTAssertEqual(blocks("a<hr>b"), [.paragraph("a"), .thematicBreak, .paragraph("b")])
+        XCTAssertEqual(blocks("<ul><li>one</li><li>two</li></ul>"), [.bulletList(["one", "two"])])
+        XCTAssertEqual(blocks("<h2>Head</h2><p>body</p>"), [
+            .heading(level: 2, text: "Head"),
+            .paragraph("body"),
+        ])
+    }
+
+    func testInlineTagsBecomeMarkdown() {
+        XCTAssertEqual(
+            articleMarkdownCleaningHTML(
+                "<strong>bold</strong> <em>em</em> <a href=\"https://example.com\">link</a>"),
+            "**bold** *em* [link](https://example.com)")
+        XCTAssertEqual(
+            articleMarkdownCleaningHTML("<img src=\"https://e.com/a.png\" alt=\"A\">"),
+            "![A](https://e.com/a.png)")
+    }
+
+    func testUnknownTagsDropButTextStaysAndScriptVanishes() {
+        XCTAssertEqual(
+            articleMarkdownCleaningHTML("<span class=\"x\">keep me</span> <mark>too</mark>"),
+            "keep me too")
+        XCTAssertEqual(articleMarkdownCleaningHTML("<script>evil()</script>Keep"), "Keep")
+    }
+
+    func testCodeFencesAndSpansStayVerbatim() {
+        XCTAssertEqual(blocks("```\n<p>x</p>\n```\n\n<p>y</p>"), [
+            .code("<p>x</p>"),
+            .paragraph("y"),
+        ])
+        XCTAssertEqual(blocks("use `<p>` here <p>next</p>"), [
+            .paragraph("use `<p>` here"),
+            .paragraph("next"),
+        ])
+    }
+
+    func testProseAnglesAndPlainMarkdownUntouched() {
+        let prose = "a < b and c > d, heart <3"
+        XCTAssertEqual(articleMarkdownCleaningHTML(prose), prose)
+        let plain = "# Title\n\nSome *markdown* &amp; entities.\n"
+        XCTAssertEqual(articleMarkdownCleaningHTML(plain), plain)
+        // Entities are the inline parser's job, not the cleaner's.
+        let rendered = markdownInline(
+            articleMarkdownCleaningHTML("fish &amp; chips <p>next</p>"),
+            linksFocusable: true, rewriteNicks: false)
+        XCTAssertTrue(String(rendered.characters).contains("fish & chips"))
+    }
+}
+
 final class NoteStatusTextTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
     private func daysAgo(_ d: Double) -> Date { now.addingTimeInterval(-d * 86_400) }

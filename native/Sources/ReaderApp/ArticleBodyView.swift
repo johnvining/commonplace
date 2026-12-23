@@ -57,8 +57,11 @@ func buildArticleBody(markdown: String, highlights: [ArticleHighlight],
     let bodySize: CGFloat = narrow ? 17 : 18
     // Footnotes: references become superscript footnote links in
     // the body, definitions render as a smaller-type section at
-    // the end (web safeMarkdown parity, #520/#521).
-    let footnotes = splitFootnotes(markdown)
+    // the end (web safeMarkdown parity, #520/#521). Stored HTML
+    // in the markdown becomes the markdown it means first, so
+    // paragraph breaks and <sup> markers render instead of
+    // showing as literal tags (#569).
+    let footnotes = splitFootnotes(articleMarkdownCleaningHTML(markdown))
     let blocks = markdownBlocks(footnotes.body)
     let result = NSMutableAttributedString()
 
