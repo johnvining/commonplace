@@ -147,9 +147,8 @@
   flex: none;
 }
 .writing-outline-row {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .writing-marker-kind {
   flex: none;
