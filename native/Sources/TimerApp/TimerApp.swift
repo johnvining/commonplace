@@ -114,11 +114,32 @@ final class TimerState: ObservableObject {
     @Published var username: String {
         didSet { UserDefaults.standard.set(username, forKey: "username") }
     }
-    @Published var isSignedIn = false
+    @Published var isSignedIn = false { didSet { refreshMenuBarText() } }
     @Published var authChecking = true
     @Published var error: String?
 
-    @Published var running: RunningTimerState?
+    @Published var running: RunningTimerState? { didSet { refreshMenuBarText() } }
+    /// Menu-bar label text, kept current here so the
+    /// MenuBarExtra label text, kept current here (see #566).
+    @Published private(set) var menuBarText = "Timer"
+    private var menuTicker: Timer?
+
+    private func refreshMenuBarText() {
+        if isSignedIn, let at = startedAt {
+            menuBarText = formatElapsed(Date().timeIntervalSince(at) * 1000)
+            if menuTicker == nil {
+                menuTicker = Timer.scheduledTimer(
+                    withTimeInterval: 1, repeats: true
+                ) { [weak self] _ in
+                    Task { @MainActor in self?.refreshMenuBarText() }
+                }
+            }
+        } else {
+            menuTicker?.invalidate()
+            menuTicker = nil
+            menuBarText = "Timer"
+        }
+    }
     @Published var todayTotalMinutes = 0
     @Published var todayReadingMinutes = 0
     @Published var weekTotalMinutes = 0
@@ -479,22 +500,21 @@ struct TimerApp: App {
 }
 
 #if os(macOS)
+
+/// Status-item label: a bare Label over store-kept text,
+/// observing through the environment (see #566: reading the
+/// App @StateObject in the scene label closure binds a
+/// phantom instance and renders icon-only).
 private struct TimerMenuLabel: View {
     @EnvironmentObject var state: TimerState
-    @State private var now = Date()
-    private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
-        Group {
-            if state.isSignedIn, let at = state.startedAt {
-                Label(formatElapsed(now.timeIntervalSince(at) * 1000),
-                      systemImage: "timer")
-            } else {
-                Image(systemName: "timer")
-            }
-        }
-        .onReceive(ticker) { tick in
-            if state.isRunning { now = tick }
+        // Explicit stack: a SwiftUI Label resolves icon-only
+        // in the menu-bar host (#566).
+        HStack(spacing: 4) {
+            Image(systemName: "timer")
+            Text(state.menuBarText)
+                .monospacedDigit()
         }
     }
 }
