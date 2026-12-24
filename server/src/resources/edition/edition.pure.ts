@@ -748,8 +748,8 @@ const SECTION_KEYWORDS: Record<string, string[]> = {
   Business: ['market', 'markets', 'stocks', 'stock', 'earnings', 'merger', 'bank', 'inflation', 'interest rates', 'home sales', 'bitcoin', 'private equity', 'revenue', 'investors', 'tariff', 'tariffs', 'economy', 'economic', 'growth', 'forecasts', 'growth forecast', 'growth forecasts', 'inflation forecast', 'inflation forecasts', 'insurance', 'savings accounts', 'job market', 'unemployment'],
   Politics: ['election', 'senate', 'congress', 'president', 'trump', 'governor', 'legislature', 'campaign', 'vote', 'voters', 'policy', 'court', 'judge', 'supreme court', 'democrat', 'democrats', 'republican', 'republicans', 'federal agent', 'federal', 'charges', 'charged', 'prosecutors', 'grand jury', 'immigration', 'immigrant', 'immigrants', 'visa', 'sue', 'sues', 'lawsuit', 'administration', 'medicaid', 'childcare subsidies', 'epstein', 'police', 'mayor', 'alders', 'second amendment', 'fourth amendment'],
   World: ['war', 'iran', 'gaza', 'israel', 'ukraine', 'russia', 'minister', 'border', 'treaty', 'summit', 'ceasefire', 'refugees', 'diplomat', 'prime minister', 'united nations', 'u.n.'],
-  Local: ['madison', 'wisconsin', 'dane county'],
-  'Arts and Culture': ['film', 'book', 'music', 'novel', 'theatre', 'theater', 'museum', 'album', 'poet', 'poetry', 'singer', 'actor', 'actress', 'artist', 'obituary', 'dies at', 'falsetto', 'jazz', 'movie', 'box office', 'beer', 'architecture', 'volleyball', 'ncaa', 'heisman', 'athlete', 'athletes', 'league', 'coach', 'tournament', 'championship', 'touchdown', 'playoffs', 'packers'],
+  Local: ['madison', 'wisconsin', 'dane county', 'packers'],
+  'Arts and Culture': ['film', 'book', 'music', 'novel', 'theatre', 'theater', 'museum', 'album', 'poet', 'poetry', 'singer', 'actor', 'actress', 'artist', 'obituary', 'dies at', 'falsetto', 'jazz', 'movie', 'box office', 'beer', 'architecture', 'volleyball', 'ncaa', 'heisman', 'athlete', 'athletes', 'league', 'coach', 'tournament', 'championship', 'touchdown', 'playoffs'],
   Essays: ['essay', 'meditation', 'notes on', 'in praise', 'history of', 'literature', 'philosophy'],
   // Weird is never keyword-assigned; it is filled by weirdness
   // score in layoutEdition. Empty list keeps the record complete.
@@ -830,6 +830,23 @@ export function isSection(v: unknown): v is string {
   return typeof v === 'string' && (SECTIONS as readonly string[]).includes(v)
 }
 
+// Packers (2026-12-23): Local, and only when super important.
+// A Packers story is one whose headline (or AI topic) is about
+// the team — a summary mention alone does not make a story a
+// Packers story, so an important Wisconsin story that mentions
+// them in passing is neither refiled nor gated. Word boundary
+// keeps meatpackers out. The AI prompt calibrates importance
+// for Packers (routine <= 25, super-important 80+); the layout
+// gate below enforces the threshold whatever score arrived.
+export const PACKERS_IMPORTANCE_THRESHOLD = 80
+
+export function isPackersStory(
+  item: { title: string },
+  topic?: string | null
+): boolean {
+  return /\bpackers\b/i.test(item.title) || /\bpackers\b/i.test(topic ?? '')
+}
+
 /** Deterministic section by topic only. Local is Madison/
  *  Wisconsin subject matter regardless of outlet. An intake
  *  sectionHint is the sender's explicit prior. No signal at
@@ -838,6 +855,7 @@ export function assignSection(
   item: StoryItem,
   _learned: Record<string, string> = {}
 ): string {
+  if (isPackersStory(item)) return 'Local'
   const hint = migrateSection(item.sectionHint)
   if (hint && hint !== 'Weird') return hint
   const haystack = ` ${item.title} ${item.summary} `.toLowerCase()
@@ -1094,7 +1112,7 @@ export function chunk<T>(list: T[], size = AI_CHUNK_SIZE): T[][] {
 const EPHEMERAL_SPORTS =
   /\b(score|scores|beat|beats|defeat|defeats|win over|loss to|recap|box score|standings|injury report|trade rumor)\b/i
 const LASTING_SPORTS =
-  /\b(championship|title|record|retire|retirement|hall of fame|dynasty|olympic)\b/i
+  /\b(championship|super bowl|title|record|retire|retirement|hall of fame|dynasty|olympic)\b/i
 
 export function fallbackLongTermImportance(story: {
   item: StoryItem
@@ -1115,6 +1133,16 @@ export function fallbackLongTermImportance(story: {
     if (EPHEMERAL_SPORTS.test(text) && !LASTING_SPORTS.test(text)) score -= 30
     else if (LASTING_SPORTS.test(text)) score += 15
     else score -= 10
+  }
+  // Packers fallback (no AI score): routine team news caps well
+  // under the layout gate; a lasting milestone (championship,
+  // Super Bowl, record, retirement) clears it, so the gate does
+  // not depend on AI being up.
+  if (isPackersStory(item)) {
+    const text = `${item.title} ${item.summary}`
+    score = LASTING_SPORTS.test(text)
+      ? Math.max(score, PACKERS_IMPORTANCE_THRESHOLD + 2)
+      : Math.min(score, 25)
   }
   return Math.round(Math.max(0, Math.min(100, score)))
 }
@@ -1260,11 +1288,14 @@ const LOCAL_SIGNAL =
  *  subject matter only. An AI Local with no local signal (the
  *  outlet decided) falls back to topic keywords; a local signal
  *  the AI filed elsewhere becomes Local, except Arts and
- *  Culture, where sports/culture stays. */
+ *  Culture, where sports/culture stays. Packers stories are
+ *  the exception to that exception: always Local. */
 export function sectionForStory(
   aiSection: string | null | undefined,
   item: StoryItem
 ): string {
+  // Packers are Local, never Arts and Culture sports.
+  if (isPackersStory(item)) return 'Local'
   const ai = migrateSection(aiSection)
   const signal = LOCAL_SIGNAL.test(
     `${item.title} ${(item.summary ?? '').slice(0, 200)}`
@@ -1566,8 +1597,21 @@ export function layoutEdition(
   // per-section cap below never sees them.
   const stillToRead = selectStillToRead(stories)
   const stillIds = new Set(stillToRead.map((s) => s.id))
+  // Packers gate: only super-important Packers stories print
+  // (long-term importance at the threshold, calibrated in the
+  // AI prompt). The rest demote to also-in-feeds — checkable,
+  // never front page, section, or Weird. Must-read is exempt:
+  // the guarantee outranks the gate.
+  const packersGated = stories.filter(
+    (s) =>
+      !stillIds.has(s.id) &&
+      !s.mustRead &&
+      isPackersStory(s.item, s.topic) &&
+      (s.longTermImportance ?? 0) < PACKERS_IMPORTANCE_THRESHOLD
+  )
+  const gatedIds = new Set(packersGated.map((s) => s.id))
   const rankedAll = stories
-    .filter((s) => !stillIds.has(s.id))
+    .filter((s) => !stillIds.has(s.id) && !gatedIds.has(s.id))
     .sort((a, b) => b.score - a.score)
   // Weird: top weirdness across all sources, regardless of the
   // per-section cap, deduped against the front page (a story is
@@ -1608,7 +1652,7 @@ export function layoutEdition(
   const perSection = new Map<string, number>()
   const perFeed = new Map<string, number>()
   const inEdition: Story[] = []
-  const alsoInFeeds: Story[] = [...weirdOverflow]
+  const alsoInFeeds: Story[] = [...packersGated, ...weirdOverflow]
   for (const s of ranked) {
     const kept = perSection.get(s.section) ?? 0
     const feedKept = perFeed.get(s.item.feedId) ?? 0

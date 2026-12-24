@@ -33,7 +33,9 @@ import {
   isHandled,
   isPublishDay,
   itemWindowVerdict,
+  isPackersStory,
   layoutEdition,
+  PACKERS_IMPORTANCE_THRESHOLD,
   mustReadCarryoverEligible,
   storyMustRead,
   implicitAffinityDelta,
@@ -267,6 +269,78 @@ describe('assignSection', () => {
       assignSection(item({ title: 'Senate passes election bill', summary: 'voters' }))
     ).toBe('Politics')
     expect(SECTIONS).toContain(assignSection(item({ title: 'zzz qqq' })))
+  })
+})
+
+describe('Packers: Local, only when super important', () => {
+  const story = (id, title, over = {}) => ({
+    id,
+    item: item({ id, feedId: id, title }),
+    alsoCovered: [],
+    clusterSize: 1,
+    section: 'Local',
+    mustRead: false,
+    handled: false,
+    memberIds: [id],
+    score: 10,
+    breakdown: {},
+    reasons: [],
+    ...over,
+  })
+  it('files Packers in Local, whatever AI or keywords say', () => {
+    const recap = item({ title: 'Packers beat the Bears 28-7', summary: 'touchdown league coach' })
+    expect(assignSection(recap)).toBe('Local')
+    expect(sectionForStory('Arts and Culture', recap)).toBe('Local')
+    expect(isPackersStory(item({ title: 'Meatpackers are missing out' }))).toBe(false)
+    // A summary mention alone is not a Packers story.
+    expect(isPackersStory(item({ title: 'Wisconsin budget passes', summary: 'Packers fans watched' }))).toBe(false)
+  })
+  it('routine Packers demote to also-in-feeds; super-important print in Local', () => {
+    const routine = story('routine', 'Packers prepare for Bears game', {
+      score: 99,
+      longTermImportance: 55,
+      weirdness: 90,
+    })
+    const big = story('big', 'Packers win the Super Bowl', {
+      score: 5,
+      longTermImportance: PACKERS_IMPORTANCE_THRESHOLD,
+    })
+    const other = story('other', 'Madison council backs housing', {
+      score: 6,
+      longTermImportance: 60,
+    })
+    const layout = layoutEdition([routine, big, other], {})
+    expect(layout.alsoInFeeds.map((x) => x.id)).toEqual(['routine'])
+    const placed = [
+      layout.frontLead,
+      ...layout.frontSecondary,
+      ...layout.frontBriefs,
+      ...layout.sections.flatMap((sec) => [sec.lead, ...sec.stories]),
+    ].filter(Boolean)
+    expect(placed.map((x) => x.id).sort()).toEqual(['big', 'other'])
+    expect(placed.find((x) => x.id === 'big').section).toBe('Local')
+  })
+  it('must-read Packers are exempt from the gate', () => {
+    const layout = layoutEdition(
+      [story('must', 'Packers notebook', { mustRead: true, longTermImportance: 10 })],
+      {}
+    )
+    expect(layout.stillToRead.map((x) => x.id)).toEqual(['must'])
+    expect(layout.alsoInFeeds).toHaveLength(0)
+  })
+  it('fallback importance caps routine Packers and clears milestones', () => {
+    const routine = fallbackLongTermImportance({
+      item: item({ title: 'Packers beat the Bears', summary: 'recap', wordCount: 4000, sourceWeight: 2 }),
+      clusterSize: 4,
+      section: 'Local',
+    })
+    expect(routine).toBeLessThanOrEqual(25)
+    const big = fallbackLongTermImportance({
+      item: item({ title: 'Packers win the Super Bowl', summary: '', wordCount: 300 }),
+      clusterSize: 1,
+      section: 'Local',
+    })
+    expect(big).toBeGreaterThanOrEqual(PACKERS_IMPORTANCE_THRESHOLD)
   })
 })
 
