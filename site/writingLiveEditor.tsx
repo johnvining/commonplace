@@ -126,8 +126,8 @@ class HeadingMarkerWidget extends WidgetType {
     el.title = this.title
     el.setAttribute('aria-label', `Show heading: ${this.title}`)
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
-    svg.setAttribute('width', '14')
-    svg.setAttribute('height', '14')
+    svg.setAttribute('width', '16')
+    svg.setAttribute('height', '16')
     svg.setAttribute('viewBox', '0 0 16 16')
     svg.setAttribute('fill', 'none')
     svg.setAttribute('stroke', 'currentColor')
