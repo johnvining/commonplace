@@ -35,7 +35,11 @@ struct EditionView: View {
     @State private var looseEnds: [String: LooseEndsSendMachine] = [:]
     /// Marked-read stories show by default; the choice persists
     /// across visits and editions (web localStorage key).
-    @AppStorage("edition-show-read") private var showDismissed = true
+    // Dismissed (marked-read) stories are hidden by default
+    // (web, 2026-12-23). New storage key: the old one was
+    // written true on every visit under the shown-by-default
+    // rule, so honouring it would keep dismissed visible.
+    @AppStorage("edition-show-read-v2") private var showDismissed = false
 
     private var display: EditionDisplay? {
         payload.map { editionDisplay($0, showDismissed: showDismissed) }

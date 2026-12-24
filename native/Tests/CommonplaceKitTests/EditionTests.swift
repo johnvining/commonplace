@@ -119,6 +119,25 @@ final class EditionTests: XCTestCase {
         XCTAssertEqual(shown.sections.first?.stories.first?._id, "gone")
     }
 
+    func testHiddenDismissedCoverOverflowAndSundayLongRead() {
+        var payload = EditionPayload(edition: EditionMeta(date: "2026-12-22", number: 1))
+        var orphan = story("front-gone", section: "Absent", score: 5)
+        orphan.dismissedAt = Date(timeIntervalSince1970: 0)
+        payload.frontBriefs = [orphan]
+        var sunday = story("sunday-gone")
+        sunday.dismissedAt = Date(timeIntervalSince1970: 0)
+        payload.sundayLongRead = sunday
+        payload.sections = [EditionSectionPayload(
+            section: "World", lead: story("w1", section: "World"), stories: [])]
+        let hidden = editionDisplay(payload, showDismissed: false)
+        XCTAssertFalse(hidden.alsoStories.contains { $0._id == "front-gone" })
+        XCTAssertNil(hidden.sundayLongRead)
+        XCTAssertEqual(hidden.dismissedCount, 2)
+        let shown = editionDisplay(payload, showDismissed: true)
+        XCTAssertTrue(shown.alsoStories.contains { $0._id == "front-gone" })
+        XCTAssertEqual(shown.sundayLongRead?._id, "sunday-gone")
+    }
+
     func testStillToReadAndSelectionRepair() {
         var payload = EditionPayload(edition: EditionMeta(date: "2026-12-22", number: 1))
         var handled = story("done")
