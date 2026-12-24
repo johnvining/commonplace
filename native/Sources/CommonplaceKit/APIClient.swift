@@ -1668,6 +1668,38 @@ public final class APIClient: Sendable {
     public func editionResetFeedback() async throws -> EditionFeedbackResetResult {
         try await post("edition/feedback/reset", body: EmptyBody())
     }
+
+    // MARK: - Writing (`/api/writing`)
+
+    /// All pieces, newest first (server sorts by updatedAt desc).
+    public func writingPieces() async throws -> [WritingPiece] {
+        try await get("writing")
+    }
+
+    /// Whole-piece autosave upsert. A stale save (older
+    /// updatedAt than stored) answers the stored piece instead
+    /// of overwriting newer work.
+    public func saveWritingPiece(_ piece: WritingPiece) async throws -> WritingPiece {
+        try await put("writing/\(piece.id)", body: piece)
+    }
+
+    private struct WritingImportBody: Encodable {
+        var pieces: [WritingPiece]
+    }
+
+    /// One-time migration of local pieces the server lacks (or
+    /// has older). Answers the full merged list.
+    public func importWritingPieces(_ pieces: [WritingPiece]) async throws -> [WritingPiece] {
+        try await post("writing/import", body: WritingImportBody(pieces: pieces))
+    }
+
+    public func writingConfig() async throws -> WritingConfig {
+        try await get("writing/config")
+    }
+
+    public func saveWritingConfig(_ config: WritingConfig) async throws -> WritingConfig {
+        try await put("writing/config", body: config)
+    }
 }
 
 /// Feed create/update body (server `feedFields`). Nil fields

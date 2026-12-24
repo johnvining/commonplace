@@ -1,0 +1,638 @@
+import Foundation
+
+// MARK: - Writing pieces (web Writing surface, site/WRITING.md)
+//
+// One editable draft, frozen versions, multiple scrap pages —
+// all markdown, whole-piece upsert to the server
+// (`writingpieces` collection). Value-type model + pure
+// transforms ported from site/Writing.tsx so the Mac app and
+// the web agree on the semantics (freeze names, restore
+// snapshots, scrap separators). Dates ride the wire as ISO8601
+// strings exactly like the web payload (`toPiece`); the shared
+// API encoder would emit reference-date numbers, so encoding
+// here is explicit.
+
+public enum WritingFileKind: String, Codable, Sendable {
+    case draft, version, scrap
+}
+
+public struct WritingFile: Equatable, Identifiable, Sendable {
+    public var id: String
+    public var kind: WritingFileKind
+    public var name: String
+    public var text: String
+    public var createdAt: Date
+
+    public init(id: String, kind: WritingFileKind, name: String,
+                text: String, createdAt: Date) {
+        self.id = id
+        self.kind = kind
+        self.name = name
+        self.text = text
+        self.createdAt = createdAt
+    }
+}
+
+public struct WritingPiece: Equatable, Identifiable, Sendable {
+    /// Client id (the server's `clientId`, `id` on the wire).
+    public var id: String
+    public var title: String
+    /// idea | drafting | revising | done | published (server enum).
+    public var status: String
+    /// Commonplace pile for this piece; nil/empty = `Piece: <title>`.
+    public var pileName: String?
+    public var draftVersion: Int
+    public var files: [WritingFile]
+    public var updatedAt: Date
+
+    public init(id: String, title: String, status: String = "drafting",
+                pileName: String? = nil, draftVersion: Int = 1,
+                files: [WritingFile], updatedAt: Date) {
+        self.id = id
+        self.title = title
+        self.status = status
+        self.pileName = pileName
+        self.draftVersion = draftVersion
+        self.files = files
+        self.updatedAt = updatedAt
+    }
+
+    public static let statuses = ["idea", "drafting", "revising", "done", "published"]
+
+    public var draft: WritingFile? { files.first { $0.kind == .draft } }
+    public var versions: [WritingFile] { files.filter { $0.kind == .version } }
+    public var scraps: [WritingFile] { files.filter { $0.kind == .scrap } }
+    public func file(_ id: String) -> WritingFile? { files.first { $0.id == id } }
+
+    /// The pile this piece browses material from (web default).
+    public var effectivePileName: String {
+        let trimmed = (pileName ?? "").trimmingCharacters(in: .whitespaces)
+        return trimmed.isEmpty ? "Piece: \(title)" : trimmed
+    }
+
+    /// A fresh piece: one Main draft and one Scrap page (web newPiece).
+    public static func newPiece(now: Date = Date(),
+                                makeID: () -> String = { UUID().uuidString }) -> WritingPiece {
+        WritingPiece(
+            id: makeID(), title: "Untitled piece", draftVersion: 1,
+            files: [
+                WritingFile(id: "draft", kind: .draft, name: "Main draft",
+                            text: "# Untitled piece\n\n", createdAt: now),
+                WritingFile(id: makeID(), kind: .scrap, name: "Scrap page",
+                            text: "", createdAt: now),
+            ], updatedAt: now)
+    }
+
+    /// Web date stamp used in frozen version names
+    /// (`toLocaleDateString()` in the writer's locale).
+    static func freezeDateStamp(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.dateStyle = .short
+        f.timeStyle = .none
+        return f.string(from: date)
+    }
+
+    /// New draft (web newDraft): freeze the current draft AND
+    /// every scrap page as versions; the new editable draft and
+    /// scrap pages start from that same text. Returns the new
+    /// piece and the frozen draft's id (the web shows it in the
+    /// material pane). Nil when there is no draft.
+    public func freezingDraft(now: Date = Date(),
+                              makeID: () -> String = { UUID().uuidString })
+        -> (piece: WritingPiece, frozenDraftID: String)? {
+        guard let source = draft else { return nil }
+        let stamp = Self.freezeDateStamp(now)
+        let frozen = WritingFile(
+            id: makeID(), kind: .version,
+            name: "\(source.name) v\(draftVersion) — \(stamp)",
+            text: source.text, createdAt: now)
+        let next = WritingFile(
+            id: makeID(), kind: .draft, name: "Main draft",
+            text: source.text, createdAt: now)
+        let frozenScraps = scraps.map {
+            WritingFile(id: makeID(), kind: .version,
+                        name: "\($0.name) v\(draftVersion) — \(stamp)",
+                        text: $0.text, createdAt: now)
+        }
+        let nextScraps = scraps.map {
+            WritingFile(id: makeID(), kind: .scrap, name: $0.name,
+                        text: $0.text, createdAt: now)
+        }
+        var copy = self
+        copy.draftVersion += 1
+        copy.files = versions + [frozen] + frozenScraps + [next] + nextScraps
+        copy.updatedAt = now
+        return (copy, frozen.id)
+    }
+
+    /// Restore a version into the draft (web restoreVersion):
+    /// snapshot the current draft as a version first, then the
+    /// draft takes the version's text. Draft version bumps.
+    public func restoring(versionID: String, now: Date = Date(),
+                          makeID: () -> String = { UUID().uuidString }) -> WritingPiece? {
+        guard let version = file(versionID), version.kind == .version,
+              let current = draft else { return nil }
+        let snapshot = WritingFile(
+            id: makeID(), kind: .version,
+            name: "v\(draftVersion) — before restore",
+            text: current.text, createdAt: now)
+        var copy = self
+        copy.draftVersion += 1
+        copy.files = files.map {
+            $0.id == current.id
+                ? WritingFile(id: $0.id, kind: $0.kind, name: $0.name,
+                              text: version.text, createdAt: $0.createdAt)
+                : $0
+        } + [snapshot]
+        copy.updatedAt = now
+        return copy
+    }
+
+    /// Append a new scrap page (web newScrapPile).
+    public func addingScrap(named name: String, now: Date = Date(),
+                            makeID: () -> String = { UUID().uuidString })
+        -> (piece: WritingPiece, scrapID: String) {
+        let file = WritingFile(id: makeID(), kind: .scrap, name: name,
+                               text: "", createdAt: now)
+        var copy = self
+        copy.files.append(file)
+        copy.updatedAt = now
+        return (copy, file.id)
+    }
+
+    /// Move `chunk` into `targetID` scrap (web sendToScrap's
+    /// piece transform): appended after a `---` separator when
+    /// the scrap has text; removed from the source when the
+    /// source is the draft (blank runs collapse). Scrap-to-
+    /// scrap copies without removing, exactly like the web.
+    public func sendingToScrap(chunk: String, from sourceID: String,
+                              sourceTextAfterRemoval: String?,
+                              to targetID: String, now: Date = Date()) -> WritingPiece? {
+        guard let target = file(targetID), target.kind == .scrap,
+              targetID != sourceID, !chunk.isEmpty else { return nil }
+        var copy = self
+        copy.files = files.map { f in
+            if f.id == targetID {
+                let base = f.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                return WritingFile(id: f.id, kind: f.kind, name: f.name,
+                                   text: (base.isEmpty ? "" : base + "\n\n---\n\n") + chunk + "\n",
+                                   createdAt: f.createdAt)
+            }
+            if f.id == sourceID, f.kind == .draft, let after = sourceTextAfterRemoval {
+                return WritingFile(id: f.id, kind: f.kind, name: f.name,
+                                   text: after, createdAt: f.createdAt)
+            }
+            return f
+        }
+        copy.updatedAt = now
+        return copy
+    }
+
+    /// The .md export body (web exportPiece): every file with a
+    /// `<!-- file: name (kind) -->` separator.
+    public var exportMarkdown: String {
+        files.map { "<!-- file: \($0.name) (\($0.kind.rawValue)) -->\n\n\($0.text)" }
+            .joined(separator: "\n\n")
+    }
+
+    /// Export file name (web): title slug + .md.
+    public var exportFileName: String {
+        let slug = title.replacingOccurrences(
+            of: "[^\\w-]+", with: "-", options: .regularExpression).lowercased()
+        return (slug.isEmpty ? "piece" : slug) + ".md"
+    }
+}
+
+// MARK: - Wire coding (ISO8601 strings, web payload shape)
+
+private func writingISODate(_ string: String) -> Date? {
+    let withFractional = ISO8601DateFormatter()
+    withFractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    if let d = withFractional.date(from: string) { return d }
+    let plain = ISO8601DateFormatter()
+    plain.formatOptions = [.withInternetDateTime]
+    return plain.date(from: string)
+}
+
+private func writingISOString(_ date: Date) -> String {
+    let f = ISO8601DateFormatter()
+    f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    return f.string(from: date)
+}
+
+extension WritingFile: Codable {
+    private enum CodingKeys: String, CodingKey { case id, kind, name, text, createdAt }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        kind = WritingFileKind(rawValue: try c.decode(String.self, forKey: .kind)) ?? .scrap
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? "Untitled"
+        text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
+        let raw = try c.decodeIfPresent(String.self, forKey: .createdAt) ?? ""
+        createdAt = writingISODate(raw) ?? Date(timeIntervalSince1970: 0)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(kind.rawValue, forKey: .kind)
+        try c.encode(name, forKey: .name)
+        try c.encode(text, forKey: .text)
+        try c.encode(writingISOString(createdAt), forKey: .createdAt)
+    }
+}
+
+extension WritingPiece: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case id, title, status, pileName, draftVersion, files, updatedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? "Untitled piece"
+        status = try c.decodeIfPresent(String.self, forKey: .status) ?? "drafting"
+        pileName = try c.decodeIfPresent(String.self, forKey: .pileName)
+        draftVersion = try c.decodeIfPresent(Int.self, forKey: .draftVersion) ?? 1
+        files = try c.decodeIfPresent([WritingFile].self, forKey: .files) ?? []
+        let raw = try c.decodeIfPresent(String.self, forKey: .updatedAt) ?? ""
+        updatedAt = writingISODate(raw) ?? Date(timeIntervalSince1970: 0)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(title, forKey: .title)
+        try c.encode(status, forKey: .status)
+        try c.encodeIfPresent(pileName, forKey: .pileName)
+        try c.encode(draftVersion, forKey: .draftVersion)
+        try c.encode(files, forKey: .files)
+        try c.encode(writingISOString(updatedAt), forKey: .updatedAt)
+    }
+}
+
+/// Server-persisted writing config (`/api/writing/config`).
+public struct WritingConfig: Codable, Equatable, Sendable {
+    public var dislikedPhrases: [String]
+    public init(dislikedPhrases: [String]) { self.dislikedPhrases = dislikedPhrases }
+}
+
+// MARK: - Pure text analysis (port of site/writingPure.ts)
+//
+// Offsets are UTF-16 code units throughout, so they index
+// NSString / NSTextView ranges directly, exactly as JS string
+// offsets index the web editor's document.
+
+public enum WritingText {
+
+    public struct Heading: Equatable, Sendable {
+        public var level: Int
+        public var text: String
+        public var offset: Int
+        public var line: Int
+    }
+
+    public struct Marker: Equatable, Sendable {
+        public var kind: String // "TODO" | "TK"
+        public var text: String
+        public var offset: Int
+        public var line: Int
+    }
+
+    private static func lines(_ markdown: String) -> [(text: String, offset: Int)] {
+        var out: [(String, Int)] = []
+        var offset = 0
+        for part in markdown.components(separatedBy: "\n") {
+            out.append((part, offset))
+            offset += (part as NSString).length + 1
+        }
+        return out
+    }
+
+    private static func regex(_ pattern: String) -> NSRegularExpression {
+        try! NSRegularExpression(pattern: pattern)
+    }
+
+    public static func parseHeadings(_ markdown: String) -> [Heading] {
+        var out: [Heading] = []
+        var inFence = false
+        let fence = regex(#"^\s*(```|~~~)"#)
+        let heading = regex(#"^(#{1,6})\s+(.+?)\s*#*\s*$"#)
+        for (i, line) in lines(markdown).enumerated() {
+            let ns = line.text as NSString
+            let range = NSRange(location: 0, length: ns.length)
+            if fence.firstMatch(in: line.text, range: range) != nil { inFence.toggle() }
+            if !inFence, let m = heading.firstMatch(in: line.text, range: range) {
+                out.append(Heading(
+                    level: ns.substring(with: m.range(at: 1)).count,
+                    text: ns.substring(with: m.range(at: 2)),
+                    offset: line.offset, line: i + 1))
+            }
+        }
+        return out
+    }
+
+    public static func parseMarkers(_ markdown: String) -> [Marker] {
+        var out: [Marker] = []
+        var inFence = false
+        let fence = regex(#"^\s*(```|~~~)"#)
+        let doneBox = regex(#"^\s*[-*]\s*\[[xX]\]"#)
+        let struck = regex(#"~~[^~]*(TODO|TK)[^~]*~~"#)
+        let marker = regex(#"\b(TODO|TK)\b[:\s—-]*(.*)$"#)
+        for (i, line) in lines(markdown).enumerated() {
+            let ns = line.text as NSString
+            let range = NSRange(location: 0, length: ns.length)
+            if fence.firstMatch(in: line.text, range: range) != nil { inFence.toggle() }
+            if inFence { continue }
+            let done = doneBox.firstMatch(in: line.text, range: range) != nil
+                || struck.firstMatch(in: line.text, range: range) != nil
+            if done { continue }
+            for m in marker.matches(in: line.text, range: range) {
+                let rest = ns.substring(with: m.range(at: 2))
+                    .trimmingCharacters(in: .whitespaces)
+                out.append(Marker(
+                    kind: ns.substring(with: m.range(at: 1)),
+                    text: rest.isEmpty ? line.text.trimmingCharacters(in: .whitespaces) : rest,
+                    offset: line.offset + m.range.location, line: i + 1))
+            }
+        }
+        return out
+    }
+
+    public static func wordCount(_ markdown: String) -> Int {
+        let cleaned = markdown.replacingOccurrences(
+            of: "[#>*_`-]", with: " ", options: .regularExpression)
+        return cleaned.split(whereSeparator: { $0.isWhitespace }).count
+    }
+
+    // MARK: Footnotes
+
+    public struct FootnoteRef: Equatable, Sendable {
+        public var label: String
+        public var offset: Int
+        public var line: Int
+        public var number: Int
+    }
+
+    public struct FootnoteDefinition: Equatable, Sendable {
+        public var label: String
+        public var text: String
+        public var offset: Int
+        public var textOffset: Int
+        public var endOffset: Int
+        public var line: Int
+        public var number: Int
+        public var orphan: Bool
+        public var duplicate: Bool
+    }
+
+    public struct Footnotes: Equatable, Sendable {
+        public var refs: [FootnoteRef]
+        public var definitions: [FootnoteDefinition]
+        public var missing: [(label: String, number: Int, offset: Int)]
+
+        public static func == (a: Footnotes, b: Footnotes) -> Bool {
+            a.refs == b.refs && a.definitions == b.definitions
+                && a.missing.count == b.missing.count
+                && zip(a.missing, b.missing).allSatisfy {
+                    $0.label == $1.label && $0.number == $1.number && $0.offset == $1.offset
+                }
+        }
+    }
+
+    public static func parseFootnotes(_ markdown: String) -> Footnotes {
+        let allLines = lines(markdown)
+        let defRE = regex(#"^[ \t]{0,3}\[\^([^\]\s]+)\]:[ \t]?"#)
+        // Web uses a lookbehind for "not backslash-escaped";
+        // ICU rejects that lookbehind spelling, so capture the
+        // optional backslash and skip escaped matches below.
+        let refRE = regex(#"(\\?)\[\^([^\]\s]+)\](?!:)"#)
+        let fenceRE = regex(#"^\s*(```|~~~)"#)
+        let codeSpan = regex(#"`[^`\n]*`"#)
+        var refs: [FootnoteRef] = []
+        var definitions: [FootnoteDefinition] = []
+        var seenDefLabels = Set<String>()
+        var inFence = false
+        var i = 0
+        while i < allLines.count {
+            let raw = allLines[i].text
+            let ns = raw as NSString
+            let range = NSRange(location: 0, length: ns.length)
+            if fenceRE.firstMatch(in: raw, range: range) != nil {
+                inFence.toggle()
+                i += 1
+                continue
+            }
+            if inFence { i += 1; continue }
+            if let def = defRE.firstMatch(in: raw, range: range) {
+                var parts = [ns.substring(from: def.range.length)]
+                var end = i
+                while end + 1 < allLines.count {
+                    let next = allLines[end + 1].text
+                    if next.hasPrefix("    ") || next.hasPrefix("\t") {
+                        parts.append(String(next.dropFirst(next.hasPrefix("\t") ? 1 : 4)))
+                        end += 1
+                    } else if next.trimmingCharacters(in: .whitespaces).isEmpty,
+                              end + 2 < allLines.count,
+                              allLines[end + 2].text.hasPrefix("    ")
+                                || allLines[end + 2].text.hasPrefix("\t") {
+                        parts.append("")
+                        end += 1
+                    } else { break }
+                }
+                let label = ns.substring(with: def.range(at: 1))
+                definitions.append(FootnoteDefinition(
+                    label: label,
+                    text: parts.joined(separator: "\n")
+                        .trimmingCharacters(in: .whitespacesAndNewlines),
+                    offset: allLines[i].offset,
+                    textOffset: allLines[i].offset + def.range.length,
+                    endOffset: allLines[end].offset + (allLines[end].text as NSString).length,
+                    line: i + 1, number: 0, orphan: false,
+                    duplicate: seenDefLabels.contains(label)))
+                seenDefLabels.insert(label)
+                i = end + 1
+                continue
+            }
+            // References, skipping inline code spans (blanked, offsets kept).
+            var scrubbed = raw
+            for m in codeSpan.matches(in: raw, range: range).reversed() {
+                let blank = String(repeating: " ", count: m.range.length)
+                scrubbed = (scrubbed as NSString)
+                    .replacingCharacters(in: m.range, with: blank)
+            }
+            let scrubNS = scrubbed as NSString
+            for m in refRE.matches(
+                in: scrubbed, range: NSRange(location: 0, length: scrubNS.length)) {
+                if scrubNS.substring(with: m.range(at: 1)) == "\\" { continue }
+                refs.append(FootnoteRef(
+                    label: scrubNS.substring(with: m.range(at: 2)),
+                    offset: allLines[i].offset + m.range.location,
+                    line: i + 1, number: 0))
+            }
+            i += 1
+        }
+        var numbers: [String: Int] = [:]
+        func numberFor(_ label: String) -> Int {
+            if let n = numbers[label] { return n }
+            let n = numbers.count + 1
+            numbers[label] = n
+            return n
+        }
+        for idx in refs.indices { refs[idx].number = numberFor(refs[idx].label) }
+        let referenced = Set(refs.map(\.label))
+        for idx in definitions.indices {
+            definitions[idx].orphan = !referenced.contains(definitions[idx].label)
+            definitions[idx].number = numberFor(definitions[idx].label)
+        }
+        let defined = Set(definitions.map(\.label))
+        var missing: [(label: String, number: Int, offset: Int)] = []
+        for ref in refs where !defined.contains(ref.label)
+            && !missing.contains(where: { $0.label == ref.label }) {
+            missing.append((ref.label, ref.number, ref.offset))
+        }
+        return Footnotes(refs: refs, definitions: definitions, missing: missing)
+    }
+
+    /// Append a definition at the end; returns new text and the
+    /// UTF-16 offset where its text starts (web parity).
+    public static func addFootnoteDefinition(
+        _ markdown: String, label: String
+    ) -> (text: String, textOffset: Int) {
+        let sep = markdown.isEmpty || markdown.hasSuffix("\n\n") ? ""
+            : markdown.hasSuffix("\n") ? "\n" : "\n\n"
+        let text = markdown + sep + "[^\(label)]: "
+        return (text, (text as NSString).length)
+    }
+
+    /// Insert a footnote at a UTF-16 offset; label is one past
+    /// the largest numeric label in use (existing labels stable).
+    public static func insertFootnote(
+        _ markdown: String, at offset: Int
+    ) -> (text: String, label: String, refOffset: Int, textOffset: Int) {
+        let parsed = parseFootnotes(markdown)
+        let used = Set(parsed.refs.map(\.label) + parsed.definitions.map(\.label))
+        var n = 1
+        for label in used {
+            if let num = Int(label), num >= n { n = num + 1 }
+        }
+        while used.contains(String(n)) { n += 1 }
+        let label = String(n)
+        let ns = markdown as NSString
+        let clamped = max(0, min(offset, ns.length))
+        let withRef = ns.replacingCharacters(
+            in: NSRange(location: clamped, length: 0), with: "[^\(label)]")
+        let added = addFootnoteDefinition(withRef, label: label)
+        return (added.text, label, clamped, added.textOffset)
+    }
+
+    // MARK: Disliked phrases + repeated words
+
+    public static let defaultDislikedPhrases = [
+        "quite", "quiet", "quietly", "seems", "on the one hand", "hone",
+        "pivot", "proactive", "icon", "iconic", "issues", "awesome",
+        "aura", "arguably", "reach out", "went viral",
+        "take it to the next level", "the fact that",
+    ]
+
+    /// Trim, collapse whitespace, drop empties and
+    /// case-insensitive duplicates, cap at 200 (web/server rule).
+    public static func normalizeDislikedPhrases(_ input: [String]) -> [String] {
+        var seen = Set<String>()
+        var out: [String] = []
+        for item in input {
+            var phrase = item.trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            if phrase.count > 100 { phrase = String(phrase.prefix(100)) }
+            if phrase.isEmpty || seen.contains(phrase.lowercased()) { continue }
+            seen.insert(phrase.lowercased())
+            out.append(phrase)
+            if out.count >= 200 { break }
+        }
+        return out
+    }
+
+    public struct TextMatch: Equatable, Sendable {
+        public var from: Int
+        public var to: Int
+        public var phrase: String
+    }
+
+    /// Case-insensitive word-boundary matches; longest phrase
+    /// wins overlaps (web findDislikedPhrases).
+    public static func findDislikedPhrases(_ text: String, phrases: [String]) -> [TextMatch] {
+        let list = normalizeDislikedPhrases(phrases)
+            .sorted { $0.count > $1.count }
+        let ns = text as NSString
+        let full = NSRange(location: 0, length: ns.length)
+        var matches: [TextMatch] = []
+        for phrase in list {
+            let pattern = phrase.split(separator: " ")
+                .map { NSRegularExpression.escapedPattern(for: String($0)) }
+                .joined(separator: "\\s+")
+            let re = try! NSRegularExpression(
+                pattern: "(?<![A-Za-z0-9])\(pattern)(?![A-Za-z0-9])",
+                options: [.caseInsensitive])
+            for m in re.matches(in: text, range: full) {
+                let from = m.range.location
+                let to = from + m.range.length
+                if !matches.contains(where: { from < $0.to && to > $0.from }) {
+                    matches.append(TextMatch(from: from, to: to, phrase: phrase))
+                }
+            }
+        }
+        return matches.sorted { $0.from < $1.from }
+    }
+
+    private static let commonWords: Set<String> = Set((
+        "about above across actually after again against along already also although " +
+        "always among another anyone anything around because become becomes before " +
+        "being below between beyond both cannot change changed changes children company " +
+        "computer computers consider country could course different does doing done " +
+        "down during each either enough even every example except family first from " +
+        "further general getting given goes going gone good government great having " +
+        "here history however important into itself just kept kind know known later " +
+        "least leave less like likely little long made make many matter might more " +
+        "most much must national never next often once only other others ought over " +
+        "part people perhaps place rather really right same second seems should " +
+        "since small social software some something still such sure system take taken " +
+        "than that their them then there these they thing things think third this " +
+        "those though three through thus together too toward towards under until " +
+        "upon used using very want wanted wants way ways well were what when where " +
+        "which while whole whose will with within without word words work working " +
+        "world would writing written year years young your yours"
+    ).split(separator: " ").map(String.init))
+
+    public struct RepeatedWord: Equatable, Sendable {
+        public var from: Int
+        public var to: Int
+        public var word: String
+        public var count: Int
+    }
+
+    /// Distinctive words (7+ letters, not common, seen
+    /// lowercase at least once) used more than once — web
+    /// findRepeatedWords, deliberately insensitive.
+    public static func findRepeatedWords(_ text: String) -> [RepeatedWord] {
+        let re = regex(#"[A-Za-z][A-Za-z'’\-]*[A-Za-z]|[A-Za-z]"#)
+        let ns = text as NSString
+        var counts: [String: Int] = [:]
+        var seenLowercase = Set<String>()
+        var occurrences: [(from: Int, to: Int, word: String)] = []
+        for m in re.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            var raw = ns.substring(with: m.range)
+            if raw.lowercased().hasSuffix("'s") || raw.lowercased().hasSuffix("’s") {
+                raw = String(raw.dropLast(2))
+            }
+            let word = raw.lowercased()
+            if word.count < 7 || commonWords.contains(word) { continue }
+            if raw == word { seenLowercase.insert(word) }
+            counts[word, default: 0] += 1
+            occurrences.append((m.range.location, m.range.location + (raw as NSString).length, word))
+        }
+        return occurrences
+            .filter { (counts[$0.word] ?? 0) > 1 && seenLowercase.contains($0.word) }
+            .map { RepeatedWord(from: $0.from, to: $0.to, word: $0.word, count: counts[$0.word]!) }
+    }
+}

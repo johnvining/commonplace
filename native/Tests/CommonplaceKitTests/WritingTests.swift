@@ -1,0 +1,200 @@
+import XCTest
+@testable import CommonplaceKit
+
+/// Writing model + pure-text parity with site/writingPure.ts
+/// (its vitest cases, ported) and the server piece transforms.
+final class WritingTests: XCTestCase {
+
+    private func slice(_ s: String, _ from: Int, _ to: Int) -> String {
+        (s as NSString).substring(with: NSRange(location: from, length: to - from))
+    }
+
+    func testHeadingsSkipFencesWithOffsets() {
+        let md = "# Title\n\n## One\n\n```\n## not a heading\n```\n\n### Deep\n"
+        let h = WritingText.parseHeadings(md)
+        XCTAssertEqual(h.map { [$0.level, $0.text] as [AnyHashable] },
+                       [[1, "Title"], [2, "One"], [3, "Deep"]])
+        XCTAssertEqual(slice(md, h[1].offset, h[1].offset + 6), "## One")
+    }
+
+    func testMarkersFindOpenOnly() {
+        let md = [
+            "TODO: check this",
+            "TK — verify the date",
+            "- [ ] TODO: open box",
+            "- [x] TODO: done box",
+            "~~TK struck~~",
+        ].joined(separator: "\n")
+        let m = WritingText.parseMarkers(md)
+        XCTAssertEqual(m.map(\.kind), ["TODO", "TK", "TODO"])
+        XCTAssertEqual(m.first?.text, "check this")
+    }
+
+    func testFootnotesNumberingMissingOrphan() {
+        let md = [
+            "A claim.[^b] Another.[^1] Again.[^b] Missing.[^x]",
+            "",
+            "[^1]: First defined.",
+            "[^b]: Bee note,",
+            "    continued here.",
+            "[^orphan]: Never referenced.",
+            "",
+            "```",
+            "[^code] not a footnote",
+            "```",
+            "Inline `[^code]` neither.",
+        ].joined(separator: "\n")
+        let f = WritingText.parseFootnotes(md)
+        XCTAssertEqual(f.refs.map { [$0.label, $0.number] as [AnyHashable] },
+                       [["b", 1], ["1", 2], ["b", 1], ["x", 3]])
+        let byLabel = Dictionary(uniqueKeysWithValues: f.definitions.map { ($0.label, $0) })
+        XCTAssertEqual(byLabel["b"]?.number, 1)
+        XCTAssertEqual(byLabel["b"]?.text, "Bee note,\ncontinued here.")
+        XCTAssertEqual(byLabel["orphan"]?.orphan, true)
+        XCTAssertEqual(byLabel["orphan"]?.number, 4)
+        XCTAssertEqual(f.missing.count, 1)
+        XCTAssertEqual(f.missing.first?.label, "x")
+        XCTAssertEqual(f.missing.first?.number, 3)
+        let one = try! XCTUnwrap(byLabel["1"])
+        XCTAssertEqual(slice(md, one.textOffset, one.textOffset + 5), "First")
+    }
+
+    func testInsertFootnoteKeepsLabels() {
+        let r = WritingText.insertFootnote("Hello world.\n\n[^7]: Seven.\n", at: 5)
+        XCTAssertEqual(r.label, "8")
+        XCTAssertTrue(r.text.contains("Hello[^8] world."))
+        XCTAssertTrue(r.text.hasSuffix("[^8]: "))
+        XCTAssertEqual(r.textOffset, (r.text as NSString).length)
+        let empty = WritingText.insertFootnote("", at: 0)
+        XCTAssertEqual(empty.text, "[^1]\n\n[^1]: ")
+        let added = WritingText.addFootnoteDefinition("Text.[^x]", label: "x")
+        XCTAssertEqual(added.text, "Text.[^x]\n\n[^x]: ")
+    }
+
+    func testDislikedPhrases() {
+        XCTAssertEqual(WritingText.defaultDislikedPhrases.first, "quite")
+        let text = "Quite so. It seems, on the one hand, quite-seeming."
+        let hits = WritingText.findDislikedPhrases(text, phrases: WritingText.defaultDislikedPhrases)
+        XCTAssertEqual(hits.map { slice(text, $0.from, $0.to) },
+                       ["Quite", "seems", "on the one hand", "quite"])
+        XCTAssertEqual(WritingText.findDislikedPhrases("seemingly acquitted",
+                                                        phrases: ["seems", "quite"]), [])
+        let flex = "on  the\none hand"
+        XCTAssertEqual(WritingText.findDislikedPhrases(flex, phrases: ["one", "on the one hand"]),
+                       [WritingText.TextMatch(from: 0, to: (flex as NSString).length,
+                                              phrase: "on the one hand")])
+        XCTAssertEqual(WritingText.normalizeDislikedPhrases(
+            [" Quite ", "quite", "", "on   the one hand"]),
+            ["Quite", "on the one hand"])
+    }
+
+    func testRepeatedWords() {
+        let text = "Legions marched. The legions returned, and other legions waited."
+        let hits = WritingText.findRepeatedWords(text)
+        XCTAssertEqual(hits.map { slice(text, $0.from, $0.to) },
+                       ["Legions", "legions", "legions"])
+        XCTAssertEqual(hits.first?.count, 3)
+        XCTAssertEqual(WritingText.findRepeatedWords(
+            "McPhee wrote that it would change things, and McPhee was right about the things it changed."), [])
+        XCTAssertEqual(WritingText.findRepeatedWords("The legions marched home."), [])
+    }
+
+    // MARK: Piece transforms
+
+    private func makePiece() -> WritingPiece {
+        var n = 0
+        return WritingPiece.newPiece(
+            now: Date(timeIntervalSince1970: 1_700_000_000),
+            makeID: { n += 1; return "id\(n)" })
+    }
+
+    func testNewPieceShape() {
+        let p = makePiece()
+        XCTAssertEqual(p.title, "Untitled piece")
+        XCTAssertEqual(p.draft?.name, "Main draft")
+        XCTAssertEqual(p.draft?.text, "# Untitled piece\n\n")
+        XCTAssertEqual(p.scraps.count, 1)
+        XCTAssertEqual(p.effectivePileName, "Piece: Untitled piece")
+    }
+
+    func testFreezeDraftFreezesScrapsToo() {
+        var p = makePiece()
+        p.files[0].text = "draft body"
+        p.files[1].text = "scrap body"
+        var n = 100
+        let frozen = p.freezingDraft(
+            now: Date(timeIntervalSince1970: 1_700_100_000),
+            makeID: { n += 1; return "f\(n)" })
+        let next = try! XCTUnwrap(frozen)
+        XCTAssertEqual(next.piece.draftVersion, 2)
+        XCTAssertEqual(next.piece.draft?.text, "draft body")
+        XCTAssertEqual(next.piece.scraps.map(\.text), ["scrap body"])
+        XCTAssertEqual(next.piece.versions.count, 2)
+        XCTAssertTrue(next.piece.versions.contains { $0.id == next.frozenDraftID && $0.text == "draft body" })
+        XCTAssertTrue(next.piece.versions.contains { $0.name.hasPrefix("Scrap page v1") })
+        // Exactly one editable draft after freezing.
+        XCTAssertEqual(next.piece.files.filter { $0.kind == .draft }.count, 1)
+    }
+
+    func testRestoreSnapshotsFirst() {
+        var p = makePiece()
+        p.files[0].text = "current"
+        p.files.append(WritingFile(id: "v1", kind: .version, name: "Old",
+                                   text: "old text",
+                                   createdAt: Date(timeIntervalSince1970: 1_600_000_000)))
+        let restored = try! XCTUnwrap(p.restoring(
+            versionID: "v1", now: Date(timeIntervalSince1970: 1_700_200_000),
+            makeID: { "snap1" }))
+        XCTAssertEqual(restored.draft?.text, "old text")
+        XCTAssertEqual(restored.draftVersion, 2)
+        XCTAssertTrue(restored.versions.contains {
+            $0.id == "snap1" && $0.text == "current" && $0.name.contains("before restore")
+        })
+    }
+
+    func testSendToScrap() {
+        var p = makePiece()
+        p.files[0].text = "keep\nmove me\nstay"
+        let draft = try! XCTUnwrap(p.draft)
+        let scrap = try! XCTUnwrap(p.scraps.first)
+        let after = "keep\nstay"
+        let next = try! XCTUnwrap(p.sendingToScrap(
+            chunk: "move me", from: draft.id,
+            sourceTextAfterRemoval: after, to: scrap.id))
+        XCTAssertEqual(next.draft?.text, after)
+        XCTAssertEqual(next.scraps.first?.text, "move me\n")
+        // Second send separates with ---.
+        let next2 = try! XCTUnwrap(next.sendingToScrap(
+            chunk: "second", from: draft.id,
+            sourceTextAfterRemoval: "keep", to: scrap.id))
+        XCTAssertEqual(next2.scraps.first?.text, "move me\n\n---\n\nsecond\n")
+    }
+
+    func testExportMarkdown() {
+        let p = makePiece()
+        XCTAssertTrue(p.exportMarkdown.contains("<!-- file: Main draft (draft) -->"))
+        XCTAssertEqual(p.exportFileName, "untitled-piece.md")
+    }
+
+    func testPieceCodableRoundTripISO() throws {
+        let p = makePiece()
+        let data = try JSONEncoder().encode(p)
+        let json = String(decoding: data, as: UTF8.self)
+        // Dates must ride as ISO strings, not reference-date numbers.
+        XCTAssertTrue(json.contains("\"updatedAt\":\"2023-"), json)
+        let decoded = try APIClient.sharedDecoder.decode(WritingPiece.self, from: data)
+        XCTAssertEqual(decoded, p)
+        // Server payload shape (toPiece): pileName may be absent.
+        let server = """
+        {"id":"abc","title":"T","status":"revising","draftVersion":3,
+         "files":[{"id":"draft","kind":"draft","name":"Main draft","text":"hi",
+                    "createdAt":"2026-12-23T10:00:00.000Z"}],
+         "updatedAt":"2026-12-23T12:00:00.000Z"}
+        """
+        let fromServer = try APIClient.sharedDecoder.decode(
+            WritingPiece.self, from: Data(server.utf8))
+        XCTAssertEqual(fromServer.status, "revising")
+        XCTAssertEqual(fromServer.draft?.text, "hi")
+        XCTAssertNil(fromServer.pileName)
+    }
+}
