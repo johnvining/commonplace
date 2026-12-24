@@ -193,19 +193,26 @@ const ICONS: Record<string, string> = {
   plus: 'M8 3v10M3 8h10',
   refresh: 'M13 8a5 5 0 1 1-1.5-3.6M13 3v3h-3',
   footnote: 'M5 3v10M3 3h4M8 13h5M10.5 10.5V13',
+  heading: 'M2.5 3v10M8.5 3v10M2.5 8h6M11.5 5h2M11.5 8h2M11.5 11h2',
 }
 function IconButton(props: {
   icon: string
   label: string
   onClick: () => void
   className?: string
+  pressed?: boolean
 }) {
   return (
     <button
       type="button"
-      className={'writing-icon-btn' + (props.className ? ' ' + props.className : '')}
+      className={
+        'writing-icon-btn' +
+        (props.pressed ? ' writing-icon-btn-on' : '') +
+        (props.className ? ' ' + props.className : '')
+      }
       title={props.label}
       aria-label={props.label}
+      aria-pressed={props.pressed}
       onClick={props.onClick}
     >
       <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -300,6 +307,15 @@ export default function Writing() {
     return v >= 12 && v <= 22 ? v : 15
   })
   useEffect(() => { localStorage.setItem('writing-font-size', String(fontSize)) }, [fontSize])
+  // Hide headers: heading lines collapse to a small icon
+  // marker in both panes; click a marker to reveal/edit that
+  // heading. Display only — markdown is unchanged. Persisted.
+  const [hideHeaders, setHideHeaders] = useState<boolean>(
+    () => localStorage.getItem('writing-hide-headers') === '1'
+  )
+  useEffect(() => {
+    localStorage.setItem('writing-hide-headers', hideHeaders ? '1' : '0')
+  }, [hideHeaders])
   // Disliked phrases, subtly highlighted in both panes. The
   // list lives on the server (seeded quite/quiet/quietly/seems/on the one
   // hand); the seed shows until the server answers.
@@ -1322,6 +1338,7 @@ export default function Writing() {
           readOnly={readOnly}
           dislikedPhrases={dislikedPhrases}
           wordWarnings={file.kind === 'draft'}
+          hideHeaders={hideHeaders}
           ariaLabel={file.name}
           registerView={(view) => {
             editors[pane].current = view
@@ -1387,6 +1404,12 @@ export default function Writing() {
           <IconButton icon="draft" label="New draft — freeze draft and scrap pages as versions, start new editable copies" onClick={newDraft} />
           <IconButton icon="scrapPage" label="New scrap page" onClick={newScrapPile} />
           <IconButton icon="export" label="Export .md" onClick={exportPiece} />
+          <IconButton
+            icon="heading"
+            label={hideHeaders ? 'Show headers' : 'Hide headers'}
+            pressed={hideHeaders}
+            onClick={() => setHideHeaders((h) => !h)}
+          />
           <IconButton
             icon={rightCollapsed ? 'hide' : 'show'}
             label={rightCollapsed ? 'Show material' : 'Hide material'}

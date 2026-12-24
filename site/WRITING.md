@@ -47,6 +47,12 @@ snapshots the current draft first).
   the active pane (`?piece=…&left=…&right=…&pane=0`), so
   refreshing or reopening a copied link stays on the same work.
 - Material hidden: the draft centers at a reading width.
+- **Hide headers** (top-bar heading icon, persisted): heading
+  lines in both panes collapse to a small inline icon marker
+  showing the level, tooltip is the heading text. Click a
+  marker — or arrow/outline-jump into the line — to reveal and
+  edit that heading; it hides again when the cursor leaves.
+  Display only, markdown unchanged.
 - **Export .md** downloads every file of the piece in one
   markdown file with file separators.
 

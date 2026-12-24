@@ -100,6 +100,54 @@ class ImageWidget extends WidgetType {
   }
 }
 
+// A hidden heading (hide-headers toggle): the whole heading
+// line collapses to this small inline icon marker. Clicking it
+// puts the cursor in the line, which reveals the raw heading
+// for editing; the markdown itself is never touched.
+class HeadingMarkerWidget extends WidgetType {
+  constructor(
+    private level: number,
+    private title: string,
+    private offset: number
+  ) {
+    super()
+  }
+  eq(other: HeadingMarkerWidget) {
+    return (
+      other.level === this.level &&
+      other.title === this.title &&
+      other.offset === this.offset
+    )
+  }
+  toDOM() {
+    const el = document.createElement('span')
+    el.className = 'md-heading-marker'
+    el.dataset.headingOffset = String(this.offset)
+    el.title = this.title
+    el.setAttribute('aria-label', `Show heading: ${this.title}`)
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    svg.setAttribute('width', '14')
+    svg.setAttribute('height', '14')
+    svg.setAttribute('viewBox', '0 0 16 16')
+    svg.setAttribute('fill', 'none')
+    svg.setAttribute('stroke', 'currentColor')
+    svg.setAttribute('stroke-width', '1.4')
+    svg.setAttribute('stroke-linecap', 'round')
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+    path.setAttribute('d', 'M2.5 3v10M8.5 3v10M2.5 8h6M11.5 5h2M11.5 8h2M11.5 11h2')
+    svg.appendChild(path)
+    el.appendChild(svg)
+    const level = document.createElement('span')
+    level.className = 'md-heading-marker-level'
+    level.textContent = String(this.level)
+    el.appendChild(level)
+    return el
+  }
+  ignoreEvent() {
+    return false
+  }
+}
+
 const INLINE =
   /!\[([^\]]*)\]\(([^)\s]+)\)|(`[^`]+`)|\[\^([^\]\s]+)\](?!:)|\[([^\]]*)\]\(([^)]*)\)|(\*\*[^*]+\*\*|__[^_]+__)|(\*[^*\n]+\*|_[^_\n]+_)|(~~[^~]+~~)|\b(TODO|TK)\b|:?\b([nwipa]\d{6})\b/g
 
@@ -108,7 +156,8 @@ function buildDecorations(
   dislikedPhrases: string[],
   // Word warnings (disliked phrases, repeated words) are for
   // the draft only — scraps and frozen versions stay clean.
-  wordWarnings = true
+  wordWarnings = true,
+  hideHeaders = false
 ): DecorationSet {
   // Collected, then sorted: disliked-phrase marks overlap the
   // markdown marks, so additions are not in document order.
@@ -246,8 +295,26 @@ function buildDecorations(
         } else if (inFootnoteDef) {
           builder.add(line.from, line.from, lineDeco('md-footnote-def md-footnote-cont'))
         } else if (heading) {
-          builder.add(line.from, line.from, lineDeco(`md-h${heading[1].length}`))
-          marker(0, heading[1].length + heading[2].length, lineRevealed)
+          if (hideHeaders && !lineRevealed) {
+            // Hidden: collapse the line to the icon marker.
+            // Cursor in the line (click, arrows, outline jump)
+            // reveals the raw heading below for editing.
+            builder.add(line.from, line.from, lineDeco('md-heading-hidden'))
+            builder.add(
+              line.from,
+              line.to,
+              Decoration.replace({
+                widget: new HeadingMarkerWidget(
+                  heading[1].length,
+                  heading[3].trim() || `Heading ${heading[1].length}`,
+                  line.from + heading[1].length + heading[2].length
+                ),
+              })
+            )
+          } else {
+            builder.add(line.from, line.from, lineDeco(`md-h${heading[1].length}`))
+            marker(0, heading[1].length + heading[2].length, lineRevealed)
+          }
         } else if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(text)) {
           builder.add(line.from, line.from, lineDeco('md-hr'))
           if (lineRevealed) add(0, text.length, 'md-marker')
@@ -314,6 +381,7 @@ function buildDecorations(
         } else if (/^\s*\|.*\|\s*$/.test(text)) {
           builder.add(line.from, line.from, lineDeco('md-table'))
         }
+        const hiddenHeading = !!(heading && hideHeaders && !lineRevealed)
         // Inline formatting. Code, images, and links consume
         // their span; TODO/TK and nicks highlight wherever
         // they appear.
@@ -322,7 +390,7 @@ function buildDecorations(
         // code, images, footnote refs, link URLs, nicks.
         const consumed: [number, number][] = []
         let m: RegExpExecArray | null
-        while ((m = INLINE.exec(text))) {
+        while (!hiddenHeading && (m = INLINE.exec(text))) {
           const [whole, imgAlt, imgSrc, code, footnoteLabel, linkText, , bold, italic, strike, markerWord, nick] = m
           const at = m.index
           if (imgSrc !== undefined || footnoteLabel !== undefined || code || nick)
@@ -400,9 +468,10 @@ function buildDecorations(
         }
         // Disliked phrases: a subtle wash + dotted underline,
         // wherever they appear in prose (not code/URLs/nicks).
-        const disliked = wordWarnings
-          ? findDislikedPhrases(text, dislikedPhrases)
-          : []
+        const disliked =
+          wordWarnings && !hiddenHeading
+            ? findDislikedPhrases(text, dislikedPhrases)
+            : []
         for (const hit of disliked) {
           if (consumed.some(([a, b]) => hit.from < b && hit.to > a)) continue
           builder.add(
@@ -416,7 +485,7 @@ function buildDecorations(
         }
         // Repeated unusual words: dotted underline only, at
         // every occurrence. Disliked phrases win overlaps.
-        for (const hit of repeatedWords) {
+        for (const hit of hiddenHeading ? [] : repeatedWords) {
           if (hit.from < line.from || hit.to > line.to) continue
           const from = hit.from - line.from
           const to = hit.to - line.from
@@ -451,13 +520,14 @@ const phrasesChanged = StateEffect.define<void>()
 
 const livePreview = (
   getPhrases: () => string[],
-  getWordWarnings: () => boolean
+  getWordWarnings: () => boolean,
+  getHideHeaders: () => boolean
 ) =>
   ViewPlugin.fromClass(
     class {
       decorations: DecorationSet
       constructor(view: EditorView) {
-        this.decorations = buildDecorations(view, getPhrases(), getWordWarnings())
+        this.decorations = buildDecorations(view, getPhrases(), getWordWarnings(), getHideHeaders())
       }
       update(update: ViewUpdate) {
         if (
@@ -472,7 +542,8 @@ const livePreview = (
           this.decorations = buildDecorations(
             update.view,
             getPhrases(),
-            getWordWarnings()
+            getWordWarnings(),
+            getHideHeaders()
           )
       }
     },
@@ -608,6 +679,8 @@ export interface LiveEditorProps {
   dislikedPhrases?: string[]
   // Draft only: scraps/versions get no word warnings.
   wordWarnings?: boolean
+  // Collapse heading lines to small icon markers; click to reveal.
+  hideHeaders?: boolean
   ariaLabel: string
   onChange: (text: string) => void
   onCursor: (offset: number) => void
@@ -639,6 +712,7 @@ export default function LiveEditor(props: LiveEditorProps) {
       y: number
     } | null = null
     let pendingNick: { nick: string; x: number; y: number } | null = null
+    let pendingHeading: { offset: number; x: number; y: number } | null = null
     const view = new EditorView({
       parent: host.current,
       state: EditorState.create({
@@ -660,7 +734,8 @@ export default function LiveEditor(props: LiveEditorProps) {
           editable.current.of(EditorView.editable.of(!propsRef.current.readOnly)),
           livePreview(
             () => propsRef.current.dislikedPhrases || [],
-            () => propsRef.current.wordWarnings !== false
+            () => propsRef.current.wordWarnings !== false,
+            () => !!propsRef.current.hideHeaders
           ),
           EditorView.updateListener.of((update) => {
             if (update.docChanged) propsRef.current.onChange(update.state.doc.toString())
@@ -709,13 +784,26 @@ export default function LiveEditor(props: LiveEditorProps) {
               pendingNick = el?.dataset.nick
                 ? { nick: el.dataset.nick, x: event.clientX, y: event.clientY }
                 : null
+              const hm = (event.target as HTMLElement).closest?.(
+                '.md-heading-marker'
+              ) as HTMLElement | null
+              pendingHeading =
+                hm?.dataset.headingOffset != null
+                  ? {
+                      offset: Number(hm.dataset.headingOffset),
+                      x: event.clientX,
+                      y: event.clientY,
+                    }
+                  : null
               return false
             },
             mouseup: (event, v) => {
               const pending = pendingFootnote
               const nickPending = pendingNick
+              const headingPending = pendingHeading
               pendingFootnote = null
               pendingNick = null
+              pendingHeading = null
               const stayed = (pt: { x: number; y: number } | null) =>
                 !!pt &&
                 Math.hypot(event.clientX - pt.x, event.clientY - pt.y) < 5
@@ -724,6 +812,20 @@ export default function LiveEditor(props: LiveEditorProps) {
               const hit = pending && stayed(pending) ? pending : null
               if (hit && v.state.selection.main.empty) {
                 propsRef.current.onFootnoteClick(hit.label, hit.kind)
+                return true
+              }
+              // Hidden-heading marker: land the cursor in the
+              // heading line so it reveals for editing.
+              if (
+                headingPending &&
+                stayed(headingPending) &&
+                v.state.selection.main.empty
+              ) {
+                v.dispatch({
+                  selection: { anchor: headingPending.offset },
+                  scrollIntoView: true,
+                })
+                v.focus()
                 return true
               }
               const nick =
@@ -782,7 +884,7 @@ export default function LiveEditor(props: LiveEditorProps) {
 
   useEffect(() => {
     viewRef.current?.dispatch({ effects: phrasesChanged.of() })
-  }, [props.dislikedPhrases, props.wordWarnings])
+  }, [props.dislikedPhrases, props.wordWarnings, props.hideHeaders])
 
   return <div ref={host} className="writing-live" />
 }

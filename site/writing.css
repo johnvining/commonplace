@@ -346,6 +346,30 @@
 .writing-live .md-h4 { font-size: 17px; line-height: var(--leading-title); font-weight: var(--weight-semibold); }
 .writing-live .md-h5, .writing-live .md-h6 { font-size: 16px; font-weight: var(--weight-semibold); }
 .writing-live .md-marker { color: var(--faint); }
+/* Hide-headers: a heading line collapses to a small inline
+   icon marker; clicking it reveals the heading for editing. */
+.writing-live .cm-line.md-heading-hidden { line-height: 1.35; }
+.writing-live .md-heading-marker {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  vertical-align: middle;
+  color: var(--faint);
+  background: var(--hover);
+  border-radius: var(--radius-button);
+  padding: 1px 5px;
+  cursor: pointer;
+  text-indent: 0;
+  user-select: none;
+}
+.writing-live .md-heading-marker:hover { color: var(--ink); }
+.writing-live .md-heading-marker svg { display: block; }
+.writing-live .md-heading-marker-level {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1;
+}
+.writing .writing-icon-btn-on { color: var(--ink); background: var(--hover); }
 .writing-live .md-bold { font-weight: var(--weight-semibold); }
 .writing-live .md-italic { font-style: italic; }
 .writing-live .md-strike { text-decoration: line-through; color: var(--muted); }
