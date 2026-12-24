@@ -116,6 +116,22 @@ final class TimerState: ObservableObject {
     @Published var serverURLString: String {
         didSet { UserDefaults.standard.set(serverURLString, forKey: "serverURL") }
     }
+    @Published var portOverrideString: String {
+        didSet { UserDefaults.standard.set(portOverrideString, forKey: "serverPortOverride") }
+    }
+
+    /// The standard server form, composed by the one Kit rule.
+    var serverConfig: ServerURLConfig {
+        ServerURLConfig(base: serverURLString, portOverride: portOverrideString)
+    }
+
+    var serverIdentity: String {
+        serverURLString.trimmingCharacters(in: .whitespacesAndNewlines)
+            + "\n" + portOverrideString.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The session's durable store.
+    let sessionKeychain = SessionKeychain(service: "com.commonplacejv.timer")
     @Published var username: String {
         didSet { UserDefaults.standard.set(username, forKey: "username") }
     }
@@ -158,14 +174,14 @@ final class TimerState: ObservableObject {
     /// Until then the app stays on the sign-in/setup screen and
     /// makes no request — nothing falls back to a placeholder
     /// or localhost address (Kit ServerConfig rule).
-    var hasServer: Bool { hasValidServerURL(serverURLString) }
+    var hasServer: Bool { serverConfig.resolved != nil }
 
     private var cachedClient: (url: URL, client: APIClient)?
     var client: APIClient {
         // Callers gate on `hasServer`; the example.invalid base
         // is inert defense-in-depth so an ungated path can never
         // reach a real host with a half-typed address.
-        let url = validServerURL(from: serverURLString)
+        let url = serverConfig.resolved?.apiURL
             ?? URL(string: "https://example.invalid/api")!
         if let cachedClient, cachedClient.url == url { return cachedClient.client }
         let made = APIClient(baseURL: url)
@@ -189,6 +205,8 @@ final class TimerState: ObservableObject {
         // placeholder text, never as a saved value).
         serverURLString = UserDefaults.standard.string(forKey: "serverURL")
             ?? ""
+        portOverrideString = UserDefaults.standard.string(forKey: "serverPortOverride")
+            ?? ""
         username = UserDefaults.standard.string(forKey: "username")
             ?? "commonplace"
     }
@@ -205,12 +223,15 @@ final class TimerState: ObservableObject {
             return
         }
         authChecking = true
+        client.installSessionCookie(sessionKeychain.load())
         do {
             try await client.validateSession()
+            sessionKeychain.save(client.sessionCookieValue())
             isSignedIn = true
             error = nil
         } catch let apiError as APIError {
             if case .unauthorized = apiError {
+                sessionKeychain.delete()
                 isSignedIn = false
                 error = nil
             } else {
@@ -233,6 +254,7 @@ final class TimerState: ObservableObject {
         defer { busy = false }
         do {
             _ = try await client.login(username: username, password: password)
+            sessionKeychain.save(client.sessionCookieValue())
             isSignedIn = true
             error = nil
             await refreshAll()
@@ -245,6 +267,10 @@ final class TimerState: ObservableObject {
 
     func signOut() async {
         try? await client.logout()
+        sessionKeychain.delete()
+        if let base = serverConfig.resolved?.apiURL {
+            APIClient.purgeCookies(for: base)
+        }
         isSignedIn = false
         running = nil
         recents = []
@@ -258,11 +284,14 @@ final class TimerState: ObservableObject {
 
     /// Changing the server drops the old server's cookie and
     /// session, like the other apps' server switch.
-    func applyServerChange(oldURLString: String) {
-        let old = oldURLString.trimmingCharacters(in: .whitespacesAndNewlines)
-        let submitted = serverURLString.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard old != submitted else { return }
-        if let url = URL(string: old) { APIClient.purgeCookies(for: url) }
+    func applyServerChange(oldConfig: String) {
+        guard oldConfig != serverIdentity else { return }
+        if let oldBase = oldConfig.split(separator: "\n").first,
+           let url = ServerURLConfig(base: String(oldBase)).resolved?.apiURL
+            ?? URL(string: String(oldBase)) {
+            APIClient.purgeCookies(for: url)
+        }
+        sessionKeychain.delete()
         isSignedIn = false
         running = nil
         error = nil
@@ -609,6 +638,8 @@ struct TimerLoginView: View {
     @EnvironmentObject var state: TimerState
     @State private var password = ""
     @State private var serverAtFocus = ""
+    @State private var testResult: String?
+    @State private var testing = false
     @FocusState private var passwordFocused: Bool
     @FocusState private var serverFocused: Bool
 
@@ -619,7 +650,7 @@ struct TimerLoginView: View {
                     .font(TDS.ui(20, weight: .semibold))
                     .foregroundStyle(TDS.ink)
                 field("Server URL") {
-                    TextField("https://example.invalid", text: $state.serverURLString)
+                    TextField(ServerURLConfig.placeholder, text: $state.serverURLString)
                         .font(TDS.mono(13))
                         .autocorrectionDisabled()
                         .focused($serverFocused)
@@ -627,10 +658,26 @@ struct TimerLoginView: View {
                         .textInputAutocapitalization(.never)
                         .keyboardType(.URL)
                         #endif
-                        .onChange(of: state.serverURLString) { old, _ in
-                            if serverAtFocus.isEmpty { serverAtFocus = old }
-                        }
-                        .onSubmit { state.applyServerChange(oldURLString: serverAtFocus) }
+                        .onSubmit { state.applyServerChange(oldConfig: serverAtFocus) }
+                }
+                field("Port override (optional)") {
+                    TextField("Port", text: $state.portOverrideString)
+                        .font(TDS.mono(13))
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.numberPad)
+                        #endif
+                }
+                switch state.serverConfig.resolve() {
+                case .success(let resolved):
+                    Text("Port \(resolved.effectivePort) · \(resolved.apiURL.absoluteString)")
+                        .font(TDS.mono(12)).foregroundStyle(TDS.muted)
+                case .failure(let problem) where state.serverConfig.isConfigured:
+                    Text(problem.message)
+                        .font(TDS.ui(12)).foregroundStyle(TDS.danger)
+                case .failure:
+                    EmptyView()
                 }
                 field("Username") {
                     TextField("Username", text: $state.username)
@@ -646,17 +693,39 @@ struct TimerLoginView: View {
                         .onSubmit { signIn() }
                 }
                 if !state.hasServer {
-                    Text("First time here? Set your server above (include /api), then sign in.")
+                    Text("First time here? Set your server above, then sign in.")
                         .font(TDS.ui(12)).foregroundStyle(TDS.muted)
                 }
                 if let error = state.error {
                     Text(error).font(TDS.ui(12)).foregroundStyle(TDS.danger)
                 }
-                HStack {
+                HStack(spacing: 6) {
                     Button(state.busy ? "Signing in…" : "Sign In") { signIn() }
                         .buttonStyle(TimerButtonStyle(primary: true))
                         .disabled(state.busy || password.isEmpty || !state.hasServer)
+                    Button(testing ? "Testing…" : "Test connection") {
+                        guard let resolved = state.serverConfig.resolved else { return }
+                        testing = true
+                        testResult = nil
+                        Task {
+                            testResult = await APIClient(baseURL: resolved.apiURL).testConnection().message
+                            testing = false
+                        }
+                    }
+                    .buttonStyle(TimerButtonStyle())
+                    .disabled(testing || !state.hasServer)
+                    Button("Reset") {
+                        // The documented default is unconfigured.
+                        state.serverURLString = ""
+                        state.portOverrideString = ""
+                        state.applyServerChange(oldConfig: serverAtFocus)
+                        serverAtFocus = state.serverIdentity
+                    }
+                    .buttonStyle(TimerButtonStyle())
                     Spacer()
+                }
+                if let testResult {
+                    Text(testResult).font(TDS.ui(12)).foregroundStyle(TDS.muted)
                 }
             }
             .padding(24)
@@ -669,7 +738,7 @@ struct TimerLoginView: View {
         }
         .background(TDS.background)
         .onAppear {
-            serverAtFocus = state.serverURLString
+            serverAtFocus = state.serverIdentity
             // First run starts in the server field; a returning
             // user with a saved server goes straight to password.
             if state.hasServer {
@@ -700,8 +769,8 @@ struct TimerLoginView: View {
     }
 
     private func signIn() {
-        state.applyServerChange(oldURLString: serverAtFocus)
-        serverAtFocus = state.serverURLString
+        state.applyServerChange(oldConfig: serverAtFocus)
+        serverAtFocus = state.serverIdentity
         Task { await state.signIn(password: password) }
     }
 }

@@ -19,17 +19,10 @@ struct LoginView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     Text("Commonplace")
                         .font(DS.ui(DS.FontSize.xxl, weight: .semibold)).foregroundStyle(DS.ink)
-                    VStack(alignment: .leading, spacing: 4) {
-                        DSLabel(text: "Server URL", variant: .topLevel)
-                        TextField("Server URL", text: Binding(get: { state.serverURLString }, set: { state.serverURLString = $0 }))
-                            .dsInput(.topLevel, focused: $focusedInput, equals: "server").font(DS.mono(13))
-                            .onTabKey { FormFocus.move($focusedInput, chain: Self.formChain, backward: $0) }
-                            .autocorrectionDisabled()
-                            .onSubmit { state.applyServerSwitch() }
-                        #if os(iOS)
-                            .textInputAutocapitalization(.never)
-                        #endif
-                    }
+                    ServerFields(
+                        base: Binding(get: { state.serverURLString }, set: { state.serverURLString = $0 }),
+                        portOverride: Binding(get: { state.portOverrideString }, set: { state.portOverrideString = $0 }),
+                        topLevel: true)
                     VStack(alignment: .leading, spacing: 4) {
                         DSLabel(text: "Username", variant: .topLevel)
                         TextField("Username", text: Binding(get: { state.username }, set: { state.username = $0 }))
@@ -56,7 +49,7 @@ struct LoginView: View {
                     }
                     HStack {
                         DSButton(title: busy ? "Signing in…" : "Sign In", submit: true) { signIn() }
-                            .disabled(busy || password.isEmpty)
+                            .disabled(busy || password.isEmpty || state.serverConfig.resolved == nil)
                         Spacer()
                     }
                 }
@@ -95,6 +88,7 @@ struct LoginView: View {
                 _ = try await state.client.login(username: state.username, password: password)
                 await MainActor.run {
                     state.isSignedIn = true
+                    state.captureSession()
                     state.authError = nil
                     busy = false
                     password = ""

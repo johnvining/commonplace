@@ -413,17 +413,11 @@ struct UnreachableView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Can't reach the Commonplace server.")
                 .font(DS.ui(13)).foregroundStyle(DS.muted)
-            VStack(alignment: .leading, spacing: 4) {
-                DSLabel(text: "Server URL", variant: .topLevel)
-                TextField("Server URL", text: Binding(get: { state.serverURLString }, set: { state.serverURLString = $0 }))
-                    .dsInput(.topLevel, focused: $serverFocused).font(DS.mono(13))
-                    .autocorrectionDisabled()
-                    .onSubmit { retry() }
-                #if os(iOS)
-                    .textInputAutocapitalization(.never)
-                #endif
-            }
-            Text("First time here? Set your server above (include /api), then Retry.")
+            ServerFields(
+                base: Binding(get: { state.serverURLString }, set: { state.serverURLString = $0 }),
+                portOverride: Binding(get: { state.portOverrideString }, set: { state.portOverrideString = $0 }),
+                topLevel: true)
+            Text("First time here? Set your server above, then Retry.")
                 .font(DS.ui(12)).foregroundStyle(DS.muted)
             HStack(spacing: 6) {
                 DSButton(title: "Retry") { retry() }

@@ -1430,7 +1430,9 @@ public struct ReaderShareSnapshot: Codable, Sendable, Equatable {
     }
 
     public func save() {
-        guard let data = try? JSONEncoder().encode(self) else { return }
+        // Never persist legacy secret copies, whoever loaded
+        // this snapshot: secrets live in the Keychain only.
+        guard let data = try? JSONEncoder().encode(scrubbed()) else { return }
         ReaderSharing.defaults?.set(data, forKey: ReaderSharing.snapshotKey)
     }
 

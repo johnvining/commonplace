@@ -38,7 +38,7 @@ struct StartTimerIntent: AppIntent {
 
     func perform() async throws -> some IntentResult {
         guard var snap = TimerWidgetSnapshot.load(),
-              let jwt = snap.jwt,
+              let jwt = WidgetSharing.sessionKeychain.load(),
               let base = snap.apiBaseURL else {
             return .result()
         }
@@ -167,7 +167,7 @@ private func applyRunningTimer(_ running: RunningTimerState?,
 
 private func refreshTimerSnapshotFromServer() {
     guard let snap = TimerWidgetSnapshot.load(),
-          let jwt = snap.jwt,
+          let jwt = WidgetSharing.sessionKeychain.load(),
           let base = snap.apiBaseURL else { return }
     Task {
         guard let answer = await fetchRunningTimer(base: base, jwt: jwt) else { return }
@@ -386,7 +386,7 @@ struct ReviewNoteIntent: AppIntent {
 
     func perform() async throws -> some IntentResult {
         guard let snap = TimerWidgetSnapshot.load(),
-              let jwt = snap.jwt,
+              let jwt = WidgetSharing.sessionKeychain.load(),
               let base = snap.apiBaseURL else {
             return .result()
         }
@@ -675,7 +675,7 @@ struct PileWidgetEntityQuery: EntityQuery {
 
     private func fetchStatusPiles() async -> [WidgetPile]? {
         guard let snap = TimerWidgetSnapshot.load(),
-              let jwt = snap.jwt,
+              let jwt = WidgetSharing.sessionKeychain.load(),
               let base = snap.apiBaseURL else { return nil }
         var req = URLRequest(url: base.appendingPathComponent("pile/autocomplete"))
         req.httpMethod = "POST"
@@ -753,7 +753,7 @@ struct PileProvider: AppIntentTimelineProvider {
 
     private func fetchWorks(pileId: String) async -> [WidgetPileWork]? {
         guard let snap = TimerWidgetSnapshot.load(),
-              let jwt = snap.jwt,
+              let jwt = WidgetSharing.sessionKeychain.load(),
               let base = snap.apiBaseURL else { return nil }
         var req = URLRequest(url: base.appendingPathComponent("pile/\(pileId)/works"))
         req.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")

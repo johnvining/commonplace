@@ -48,6 +48,12 @@ final class AppState: ObservableObject {
         get { session.serverURLString }
         set { session.serverURLString = newValue }
     }
+    var portOverrideString: String {
+        get { session.portOverrideString }
+        set { session.portOverrideString = newValue }
+    }
+    var serverConfig: ServerURLConfig { session.serverConfig }
+    var serverIdentity: String { session.serverIdentity }
     var username: String {
         get { session.username }
         set { session.username = newValue }
@@ -347,8 +353,19 @@ final class AppState: ObservableObject {
     var recentNotesCache: [Note] = []
 
     init() {
-        appliedServerURLString =
-            session.serverURLString.trimmingCharacters(in: .whitespacesAndNewlines)
+        appliedServerURLString = session.serverIdentity
+        // Migration: older builds kept the session cookie in the
+        // App Group widget snapshot. Move it to the Keychain once
+        // and scrub the snapshot copy.
+        #if os(iOS)
+        if var legacy = TimerWidgetSnapshot.load(), let jwt = legacy.jwt, !jwt.isEmpty {
+            if WidgetSharing.sessionKeychain.load() == nil {
+                WidgetSharing.sessionKeychain.save(jwt)
+            }
+            legacy.jwt = nil
+            legacy.save()
+        }
+        #endif
         // Re-emit every store's changes as our own so views
         // observing only AppState keep re-rendering.
         session.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &storeCancellables)
@@ -394,9 +411,12 @@ final class AppState: ObservableObject {
     /// Cookies for the old host are purged so its `jwt` can never
     /// ride to the new server (or linger in the widget snapshot).
     func resetServerBoundState() {
-        if let old = URL(string: appliedServerURLString) {
+        if let oldBase = appliedServerURLString.split(separator: "\n").first,
+           let old = ServerURLConfig(base: String(oldBase)).resolved?.apiURL
+            ?? URL(string: String(oldBase)) {
             APIClient.purgeCookies(for: old)
         }
+        WidgetSharing.sessionKeychain.delete()
         timerStore.resetForServerSwitch()
         counts = nil
         countsFetchedAt = nil
@@ -420,7 +440,7 @@ final class AppState: ObservableObject {
 
     /// Settings/Login submitted the URL: switch now, not after the debounce.
     func applyServerSwitch() {
-        let submitted = serverURLString.trimmingCharacters(in: .whitespacesAndNewlines)
+        let submitted = serverIdentity
         guard submitted != appliedServerURLString else { return }
         serverResetTask?.cancel()
         resetServerBoundState()
@@ -564,27 +584,34 @@ final class AppState: ObservableObject {
 
     // MARK: Widgets
 
-    /// Write the widget snapshot (server, session, recents, running
-    /// timer) into the App Group and refresh widget timelines.
-    /// The JWT is re-read on **every** publish — including being
-    /// cleared when the cookie is gone — so logout and
-    /// change-password can never leave a stale token behind.
-    /// `includeRunningTimer: false` refreshes server/session/
-    /// recents but leaves the snapshot's running-timer fields
-    /// untouched — used before the timer has been synced, so a
-    /// stale local mirror is never published as current.
+    /// Capture the live session cookie into the Keychain (the
+    /// session's durable store), clearing it when signed out so
+    /// logout/change-password never leave a stale session behind.
+    func captureSession() {
+        if isSignedIn {
+            WidgetSharing.sessionKeychain.save(client.sessionCookieValue())
+        } else {
+            WidgetSharing.sessionKeychain.delete()
+        }
+    }
+
+    /// Write the widget snapshot (server, recents, running timer)
+    /// into the App Group and refresh widget timelines. No secret
+    /// rides along — widgets read the session from the Keychain;
+    /// any legacy snapshot JWT is scrubbed by this write.
+    /// `includeRunningTimer: false` refreshes server/recents but
+    /// leaves the snapshot's running-timer fields untouched —
+    /// used before the timer has been synced, so a stale local
+    /// mirror is never published as current.
     func publishWidgetSnapshot(recents: [WidgetRecent]? = nil,
                                includeRunningTimer: Bool = true) {
+        captureSession()
         #if os(iOS)
         var snap = TimerWidgetSnapshot.load()
             ?? TimerWidgetSnapshot(serverURL: serverURLString)
         snap.serverURL = serverURLString
-        if let url = URL(string: serverURLString) {
-            snap.jwt = HTTPCookieStorage.shared.cookies(for: url)?
-                .first(where: { $0.name == "jwt" })?.value
-        } else {
-            snap.jwt = nil
-        }
+        snap.portOverride = portOverrideString.isEmpty ? nil : portOverrideString
+        snap.jwt = nil
         if let recents { snap.recents = recents }
         if includeRunningTimer {
             snap.runningKey = timerSubjectKey
@@ -626,7 +653,7 @@ final class AppState: ObservableObject {
     // MARK: Session check + warmup
 
     func validateSession() async {
-        guard hasValidServerURL(session.serverURLString) else {
+        guard session.serverConfig.resolved != nil else {
             // First run: no server entered yet, so there is
             // nothing to validate. Show the setup gate (its
             // field is the prompt) without any network attempt.
@@ -636,6 +663,7 @@ final class AppState: ObservableObject {
         }
         authChecking = true
         defer { authChecking = false }
+        client.installSessionCookie(WidgetSharing.sessionKeychain.load())
         do {
             try await client.validateSession()
             isSignedIn = true
@@ -655,6 +683,7 @@ final class AppState: ObservableObject {
             case .unreachable:
                 unreachable = true
             case .signedOut:
+                WidgetSharing.sessionKeychain.delete()
                 // The server answered (401), so it IS reachable:
                 // drop the unreachable gate and show the login form.
                 unreachable = false

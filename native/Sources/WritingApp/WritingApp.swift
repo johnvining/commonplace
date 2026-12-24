@@ -103,12 +103,26 @@ final class WritingStore: ObservableObject {
 
     @Published var serverURLString: String {
         didSet {
-            let old = validServerURL(from: oldValue)
-            let new = validServerURL(from: serverURLString)
-            if old?.host != new?.host, let old { APIClient.purgeCookies(for: old) }
+            let old = ServerURLConfig(base: oldValue, portOverride: portOverrideString).resolved?.apiURL
+            let new = serverConfig.resolved?.apiURL
+            if old?.host != new?.host, let old {
+                APIClient.purgeCookies(for: old)
+                sessionKeychain.delete()
+            }
             UserDefaults.standard.set(serverURLString, forKey: "serverURL")
         }
     }
+    @Published var portOverrideString: String {
+        didSet { UserDefaults.standard.set(portOverrideString, forKey: "serverPortOverride") }
+    }
+
+    /// The standard server form, composed by the one Kit rule.
+    var serverConfig: ServerURLConfig {
+        ServerURLConfig(base: serverURLString, portOverride: portOverrideString)
+    }
+
+    /// The session's durable store.
+    let sessionKeychain = SessionKeychain(service: "com.commonplacejv.writing")
 
     private var savedJSON: [String: String] = [:]
     private var serverLoaded = false
@@ -117,13 +131,14 @@ final class WritingStore: ObservableObject {
     private var timerTask: Task<Void, Never>?
 
     var client: APIClient? {
-        guard let base = validServerURL(from: serverURLString) else { return nil }
+        guard let base = serverConfig.resolved?.apiURL else { return nil }
         return APIClient(baseURL: base)
     }
     var hasServer: Bool { client != nil }
 
     init() {
         serverURLString = UserDefaults.standard.string(forKey: "serverURL") ?? ""
+        portOverrideString = UserDefaults.standard.string(forKey: "serverPortOverride") ?? ""
         pieces = Self.loadCache()
         if pieces.isEmpty {
             pieces = [WritingPiece.newPiece()]
@@ -224,12 +239,18 @@ extension WritingStore {
             serverLoaded = true
             return
         }
+        client.installSessionCookie(sessionKeychain.load())
         do {
             try await client.validateSession()
+            sessionKeychain.save(client.sessionCookieValue())
             isSignedIn = true
             error = nil
             await loadFromServer(client)
             await loadConfig(client)
+        } catch let apiError as APIError {
+            if case .unauthorized = apiError { sessionKeychain.delete() }
+            isSignedIn = false
+            serverLoaded = true
         } catch {
             isSignedIn = false
             serverLoaded = true
@@ -240,6 +261,7 @@ extension WritingStore {
         guard let client else { error = "Set the server URL first."; return }
         do {
             _ = try await client.login(username: username, password: password)
+            sessionKeychain.save(client.sessionCookieValue())
             isSignedIn = true
             error = nil
             statusMessage = ""
@@ -253,6 +275,10 @@ extension WritingStore {
 
     func signOut() async {
         if let client { try? await client.logout() }
+        sessionKeychain.delete()
+        if let base = serverConfig.resolved?.apiURL {
+            APIClient.purgeCookies(for: base)
+        }
         isSignedIn = false
         runningTimer = nil
     }
@@ -731,6 +757,8 @@ struct WritingLoginView: View {
     @State private var username = ""
     @State private var password = ""
     @State private var busy = false
+    @State private var testResult: String?
+    @State private var testing = false
     var onDone: () -> Void
 
     var body: some View {
@@ -741,16 +769,49 @@ struct WritingLoginView: View {
                 .font(WDS.ui(13)).foregroundStyle(WDS.muted)
                 .fixedSize(horizontal: false, vertical: true)
             field("SERVER URL") {
-                TextField("https://example.invalid", text: $store.serverURLString)
+                TextField(ServerURLConfig.placeholder, text: $store.serverURLString)
+            }
+            field("PORT OVERRIDE (OPTIONAL)") {
+                TextField("Port", text: $store.portOverrideString)
+            }
+            switch store.serverConfig.resolve() {
+            case .success(let resolved):
+                Text("Port \(resolved.effectivePort) · \(resolved.apiURL.absoluteString)")
+                    .font(WDS.mono(12)).foregroundStyle(WDS.muted)
+            case .failure(let problem) where store.serverConfig.isConfigured:
+                Text(problem.message)
+                    .font(WDS.ui(12)).foregroundStyle(WDS.danger)
+            case .failure:
+                EmptyView()
             }
             field("USERNAME") { TextField("Username", text: $username) }
             field("PASSWORD") { SecureField("Password", text: $password) }
             if let error = store.error {
                 Text(error).font(WDS.ui(12)).foregroundStyle(WDS.danger)
             }
-            HStack {
+            if let testResult {
+                Text(testResult).font(WDS.ui(12)).foregroundStyle(WDS.muted)
+            }
+            HStack(spacing: 6) {
                 Button("Cancel") { onDone() }
                     .buttonStyle(WritingButtonStyle())
+                Button(testing ? "Testing…" : "Test connection") {
+                    guard let resolved = store.serverConfig.resolved else { return }
+                    testing = true
+                    testResult = nil
+                    Task {
+                        testResult = await APIClient(baseURL: resolved.apiURL).testConnection().message
+                        testing = false
+                    }
+                }
+                .buttonStyle(WritingButtonStyle())
+                .disabled(testing || !store.hasServer)
+                Button("Reset") {
+                    // The documented default is unconfigured.
+                    store.serverURLString = ""
+                    store.portOverrideString = ""
+                }
+                .buttonStyle(WritingButtonStyle())
                 Spacer()
                 Button(busy ? "Signing In…" : "Sign In") {
                     busy = true

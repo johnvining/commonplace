@@ -31,6 +31,26 @@ final class SessionStore: ObservableObject {
             onServerURLEdited?()
         }
     }
+    /// Standard-form port override (blank = port in base URL,
+    /// else the scheme default).
+    @Published var portOverrideString: String {
+        didSet {
+            UserDefaults.standard.set(portOverrideString, forKey: "serverPortOverride")
+            guard oldValue != portOverrideString else { return }
+            onServerURLEdited?()
+        }
+    }
+
+    /// The standard server form, composed by the one Kit rule.
+    var serverConfig: ServerURLConfig {
+        ServerURLConfig(base: serverURLString, portOverride: portOverrideString)
+    }
+
+    /// Base + override as one comparable identity string.
+    var serverIdentity: String {
+        serverURLString.trimmingCharacters(in: .whitespacesAndNewlines)
+            + "\n" + portOverrideString.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
     @Published var username: String {
         didSet { UserDefaults.standard.set(username, forKey: "username") }
     }
@@ -48,12 +68,13 @@ final class SessionStore: ObservableObject {
         // rule) — the unreachable gate's editable field is the
         // first-run setup prompt. No localhost is substituted.
         serverURLString = UITestConfig.serverURLString ?? stored ?? ""
+        portOverrideString = UserDefaults.standard.string(forKey: "serverPortOverride") ?? ""
         username = UserDefaults.standard.string(forKey: "username") ?? "commonplace"
     }
 
     private var cachedClient: (url: URL, client: APIClient)?
     var client: APIClient {
-        let url = validServerURL(from: serverURLString)
+        let url = serverConfig.resolved?.apiURL
             ?? URL(string: "https://example.invalid/api")!
         if let cachedClient, cachedClient.url == url { return cachedClient.client }
         let made = APIClient(baseURL: url)
@@ -61,13 +82,8 @@ final class SessionStore: ObservableObject {
         return made
     }
 
-    /// The web app for this server (the API base minus its /api suffix).
-    var webURL: URL? {
-        var s = serverURLString
-        if s.hasSuffix("/api") { s = String(s.dropLast(4)) }
-        if s.hasSuffix("/") { s = String(s.dropLast()) }
-        return URL(string: s)
-    }
+    /// The web app for this server (base + resolved port).
+    var webURL: URL? { serverConfig.resolved?.webOrigin }
 
     func webURL(path: String) -> URL? {
         webURL?.appendingPathComponent(path)

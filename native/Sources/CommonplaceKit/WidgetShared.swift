@@ -12,9 +12,16 @@ public enum WidgetSharing {
     public static let snapshotKey = "timer_widget_snapshot_v1"
     public static let notesSnapshotKey = "notes_widget_snapshot_v1"
     public static let pilesSnapshotKey = "piles_widget_snapshot_v1"
+    /// Keychain service for the session (shared with the widget
+    /// extension via the keychain-access-groups entitlement).
+    public static let keychainService = "com.commonplacejv.app"
 
     public static var defaults: UserDefaults? {
         UserDefaults(suiteName: appGroup)
+    }
+
+    public static var sessionKeychain: SessionKeychain {
+        SessionKeychain(service: keychainService)
     }
 }
 
@@ -32,11 +39,15 @@ public struct WidgetRecent: Codable, Sendable, Hashable {
 }
 
 /// Everything the widgets need, written by the app, read by the
-/// extension. `jwt` is the session cookie for the user's own server —
-/// stored only in the App Group on their device so widget intents can
-/// call the same API the app calls.
+/// extension. No session secret rides in the snapshot: widget
+/// intents read the `jwt` from the shared Keychain
+/// (WidgetSharing.sessionKeychain). The `jwt` field below is a
+/// legacy decode-only remnant, scrubbed on the next publish.
 public struct TimerWidgetSnapshot: Codable, Sendable {
     public var serverURL: String
+    /// Standard-form port override, so the extension composes
+    /// the same API base as the app.
+    public var portOverride: String?
     public var jwt: String?
     public var recents: [WidgetRecent]
     public var runningKey: String?
@@ -46,11 +57,12 @@ public struct TimerWidgetSnapshot: Codable, Sendable {
     /// Which application started the running timer; nil = unknown.
     public var runningStartedBy: String?
 
-    public init(serverURL: String, jwt: String? = nil, recents: [WidgetRecent] = [],
+    public init(serverURL: String, portOverride: String? = nil, jwt: String? = nil, recents: [WidgetRecent] = [],
                 runningKey: String? = nil, runningLabel: String? = nil,
                 runningKind: String? = nil, runningStartedAt: String? = nil,
                 runningStartedBy: String? = nil) {
         self.serverURL = serverURL
+        self.portOverride = portOverride
         self.jwt = jwt
         self.recents = recents
         self.runningKey = runningKey
@@ -66,12 +78,18 @@ public struct TimerWidgetSnapshot: Codable, Sendable {
         return try? JSONDecoder().decode(TimerWidgetSnapshot.self, from: data)
     }
 
-    /// The API base intents should call: the stored server base
-    /// normalized by the one Kit rule (bare base gains /api).
-    public var apiBaseURL: URL? { validServerURL(from: serverURL) }
+    /// The API base intents should call: base + resolved port
+    /// + /api, composed by the one Kit rule.
+    public var apiBaseURL: URL? {
+        ServerURLConfig(base: serverURL, portOverride: portOverride ?? "").resolved?.apiURL
+    }
 
     public func save() {
-        guard let data = try? JSONEncoder().encode(self) else { return }
+        // Never persist a legacy session copy, whoever loaded
+        // this snapshot: secrets live in the Keychain only.
+        var copy = self
+        copy.jwt = nil
+        guard let data = try? JSONEncoder().encode(copy) else { return }
         WidgetSharing.defaults?.set(data, forKey: WidgetSharing.snapshotKey)
     }
 }
