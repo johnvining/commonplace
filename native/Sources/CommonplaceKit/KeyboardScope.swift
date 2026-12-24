@@ -163,7 +163,6 @@ public enum ShortcutID {
     public static let globalViewSlim = "global.view.slim"
     public static let globalViewGrid = "global.view.grid"
     public static let globalViewTile = "global.view.tile"
-    public static let nativeSections = "native.sections"
     public static let nativeNewNote = "native.newNote"
     public static let nativeStopTimer = "native.stopTimer"
     public static let nativeRefresh = "native.refresh"
@@ -337,7 +336,7 @@ public struct ShortcutBinding: Hashable, Sendable {
     public var id: String
     public var scope: KeyboardScopeID
     public var chord: KeyChord
-    /// Key as shown in Help ("Ctrl+O", "#", "⌘0 … ⌘9").
+    /// Key as shown in Help ("Ctrl+O", "#").
     public var display: String
     public var action: String
     public var help: [HelpSectionID]
@@ -418,10 +417,6 @@ public enum ShortcutTable {
               display: "Ctrl+Shift+3", action: "Grid view", help: [.global]),
         .init(id: ShortcutID.globalViewTile, scope: .global, chord: .ctrlShift("4"),
               display: "Ctrl+Shift+4", action: "Tile view", help: [.global]),
-        .init(id: ShortcutID.nativeSections, scope: .global, chord: .cmd("0"),
-              display: "⌘0 … ⌘9",
-              action: "Time, Notes, Piles, Works, Authors, Ideas, Search, Review, Starred, Notes to file",
-              help: [.global]),
         .init(id: ShortcutID.nativeNewNote, scope: .global, chord: .cmd("n"),
               display: "⌘N", action: "New note", help: [.global]),
         .init(id: ShortcutID.nativeStopTimer, scope: .global,
@@ -761,7 +756,6 @@ extension ShortcutTable {
         ShortcutID.globalViewSlim: "view.slim",
         ShortcutID.globalViewGrid: "view.grid",
         ShortcutID.globalViewTile: "view.tile",
-        ShortcutID.nativeSections: "nav.section",
         ShortcutID.nativeNewNote: "item.create",
         ShortcutID.nativeStopTimer: "timer.stop",
         ShortcutID.nativeRefresh: "nav.reload",

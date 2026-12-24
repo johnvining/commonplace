@@ -170,8 +170,8 @@ struct CommonplaceApp: App {
             // Global scope (plan §2.7): the keys no page owns.
             // Home/Create are registered by the shells (MacRootView
             // regular, ContentView compact) because they move
-            // different navigation state; ⌘0–9/⌘N/⌘⇧T stay with
-            // the command menus below.
+            // different navigation state; ⌘N/⌘⇧T stay with the
+            // command menus below. Cmd+digit is never bound.
             .keyboardShortcuts(.global, isActive: state.isSignedIn, actions: [
                 ShortcutID.globalToggleSearch: { state.quickBarOpen.toggle() },
                 ShortcutID.globalSearch: { state.quickBarOpen = true },
@@ -235,28 +235,18 @@ struct CommonplaceApp: App {
                 .keyboardShortcut("n", modifiers: .command)
             }
             CommandMenu("View") {
-                // Section shortcuts in sidebar order after Time:
-                // ⌘0 Time, ⌘1 Notes, then continuing down the sidebar.
+                // Sections in sidebar order after Time. No
+                // shortcuts: Cmd+digit is never bound by the app.
                 Button("Time") { state.router.navigate(to: .time(subject: nil)) }
-                    .keyboardShortcut("0", modifiers: .command)
                 Button("Notes") { state.router.navigate(to: .notes) }
-                    .keyboardShortcut("1", modifiers: .command)
                 Button("Piles") { state.router.navigate(to: .piles) }
-                    .keyboardShortcut("2", modifiers: .command)
                 Button("Works") { state.router.section = .works }
-                    .keyboardShortcut("3", modifiers: .command)
                 Button("Authors") { state.router.section = .authors }
-                    .keyboardShortcut("4", modifiers: .command)
                 Button("Ideas") { state.router.section = .ideas }
-                    .keyboardShortcut("5", modifiers: .command)
                 Button("Search") { state.router.navigate(to: .search) }
-                    .keyboardShortcut("6", modifiers: .command)
                 Button("Review") { state.router.navigate(to: .flip) }
-                    .keyboardShortcut("7", modifiers: .command)
                 Button("Starred") { state.router.navigate(to: .starred) }
-                    .keyboardShortcut("8", modifiers: .command)
                 Button("Notes to file") { state.router.navigate(to: .files) }
-                    .keyboardShortcut("9", modifiers: .command)
                 Button("Quick Search…") { state.quickBarOpen = true }
                     .keyboardShortcut("k", modifiers: .command)
                 // Ctrl+O toggles the quick bar like the web — owned
@@ -265,7 +255,7 @@ struct CommonplaceApp: App {
                 Button("Quick Search (Ctrl+O)") { state.quickBarOpen.toggle() }
             }
             CommandMenu("Time") {
-                // No own shortcut: ⌘0 in the View menu already goes
+                // No own shortcut: the View menu already goes
                 // to Time, and two menu items sharing one shortcut is
                 // undefined behaviour.
                 Button("Go to Time") {

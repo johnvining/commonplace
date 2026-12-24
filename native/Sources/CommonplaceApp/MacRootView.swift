@@ -312,7 +312,7 @@ struct MacRootView: View {
         .onChange(of: router.section) { _, _ in
             keyboardRouter?.requestRootFocus()
             // Bring this (main) window forward: menu shortcuts
-            // (Ctrl+O, Cmd+1…) also fire while a detached note
+            // (Ctrl+O…) also fire while a detached note
             // window has focus, and switching an invisible window
             // reads as "shortcut doesn't work".
             #if os(macOS)

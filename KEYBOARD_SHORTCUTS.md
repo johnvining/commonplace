@@ -135,7 +135,6 @@ Cmd is left to the system and browser (native apps may use Cmd).
 | `Ctrl+K` | Quick search — web: Ctrl only; Cmd+K stays system/browser | commonplace, todo |
 | `Cmd+R` | Reload current view (Mac) — mac platform reload (sidebar Refresh); registered during mac validation (#458) so no live mac binding is unregistered | commonplace-mac |
 | `Cmd+N` | Create a note / task — platform New menu chord beside plain c (#550/#551); browser-reserved on web only | commonplace-ios, commonplace-mac |
-| `⌘0 … ⌘9` | Go to a section (platform menu, Cmd+0 through Cmd+9) — platform menu sections, cmd+0 through cmd+9 (#550/#551) | commonplace-ios, commonplace-mac |
 | `⌘⇧T` | Stop the running timer (platform menu) — stop the running timer from the menu (#550/#551) | commonplace-ios, commonplace-mac |
 
 Todo-only bindings in the registry are documented in Todo's generated

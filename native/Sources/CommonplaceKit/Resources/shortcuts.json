@@ -20,6 +20,15 @@
   },
   {
    "apps": [
+    "commonplace-web"
+   ],
+   "chord": "ctrl+shift+o",
+   "concept": "appnav.toggle",
+   "scope": "global",
+   "note": "Ctrl+O is the app quick bar"
+  },
+  {
+   "apps": [
     "commonplace",
     "todo"
    ],
@@ -43,15 +52,6 @@
     "todo"
    ],
    "chord": "ctrl+a",
-   "concept": "dialog.accept",
-   "scope": "global"
-  },
-  {
-   "apps": [
-    "commonplace",
-    "todo"
-   ],
-   "chord": "cmd+a",
    "concept": "dialog.accept",
    "scope": "global"
   },
@@ -130,7 +130,7 @@
     "commonplace",
     "todo"
    ],
-   "chord": "cmd+.",
+   "chord": "ctrl+.",
    "concept": "escape",
    "note": "alias",
    "scope": "global"
@@ -143,16 +143,6 @@
    "chord": "ctrl+[",
    "concept": "escape",
    "note": "alias",
-   "scope": "global"
-  },
-  {
-   "apps": [
-    "commonplace",
-    "todo"
-   ],
-   "chord": "cmd+k",
-   "concept": "search.quick",
-   "note": "ruled 2026-12-12: search wins; todo clean-up moves off this chord",
    "scope": "global"
   },
   {
@@ -290,9 +280,9 @@
    "apps": [
     "commonplace"
    ],
-   "chord": "ctrl+l",
+   "chord": "ctrl+shift+l",
    "concept": "item.link",
-   "note": "chord TBD under plain-edit/ctrl-jump ruling; ctrl+l becomes jump-to-tag in todo",
+   "note": "ctrl+l is loose-ends capture; add-links is ctrl+shift+l",
    "scope": "selected"
   },
   {
@@ -309,7 +299,7 @@
    ],
    "chord": "ctrl+a",
    "concept": "edit.save",
-   "note": "ctrl/cmd+a accepts the dialog, including from text fields",
+   "note": "ctrl+a accepts the dialog, including from text fields; cmd+a stays native select-all",
    "scope": "edit"
   },
   {
@@ -337,7 +327,7 @@
    ],
    "chord": "ctrl+k",
    "concept": "search.quick",
-   "note": "web form of cmd+k",
+   "note": "web: Ctrl only; Cmd+K stays system/browser",
    "scope": "global"
   },
   {
@@ -385,17 +375,6 @@
    "chord": "cmd+n",
    "concept": "item.create",
    "note": "platform New menu chord beside plain c (#550/#551); browser-reserved on web only",
-   "scope": "global"
-  },
-  {
-   "apps": [
-    "commonplace-ios",
-    "commonplace-mac"
-   ],
-   "chord": "cmd+0",
-   "concept": "nav.section",
-   "display": "⌘0 … ⌘9",
-   "note": "platform menu sections, cmd+0 through cmd+9 (#550/#551)",
    "scope": "global"
   },
   {
@@ -785,32 +764,32 @@
    ],
    "chord": "i",
    "concept": "inspector.toggle",
-   "note": "inspector; Cmd+Shift+I OmniFocus chord too (2026-12-13: no capital-letter shortcuts in todo)",
+   "note": "inspector; Ctrl+Shift+I chord too (2026-12-13: no capital-letter shortcuts in todo)",
    "scope": "global"
   },
   {
    "apps": [
     "todo"
    ],
-   "chord": "cmd+shift+i",
+   "chord": "ctrl+shift+i",
    "concept": "inspector.toggle",
-   "note": "OmniFocus inspector chord (2026-12-13: no capital-letter shortcuts in todo)",
+   "note": "inspector chord (2026-12-13: no capital-letter shortcuts in todo)",
    "scope": "global"
   },
   {
    "apps": [
     "todo"
    ],
-   "chord": "cmd+delete",
+   "chord": "ctrl+delete",
    "concept": "item.delete",
-   "note": "OmniFocus delete; # plain (2026-12-13: no capital-letter shortcuts in todo)",
+   "note": "delete; # plain (2026-12-13: no capital-letter shortcuts in todo)",
    "scope": "selected"
   },
   {
    "apps": [
     "todo"
    ],
-   "chord": "cmd+shift+d",
+   "chord": "ctrl+shift+d",
    "concept": "item.defer",
    "note": "defer +1 day (2026-12-13: no capital-letter shortcuts in todo)",
    "scope": "selected"
@@ -819,7 +798,7 @@
    "apps": [
     "todo"
    ],
-   "chord": "cmd+alt+d",
+   "chord": "ctrl+alt+d",
    "concept": "item.deadline",
    "note": "deadline overlay (2026-12-13: no capital-letter shortcuts in todo)",
    "scope": "selected"
@@ -828,7 +807,7 @@
    "apps": [
     "todo"
    ],
-   "chord": "cmd+right",
+   "chord": "ctrl+right",
    "concept": "group.expand",
    "note": "expand groups (2026-12-13: no capital-letter shortcuts in todo)",
    "scope": "list"
@@ -837,7 +816,7 @@
    "apps": [
     "todo"
    ],
-   "chord": "cmd+left",
+   "chord": "ctrl+left",
    "concept": "group.collapse",
    "note": "collapse groups (2026-12-13: no capital-letter shortcuts in todo)",
    "scope": "list"
@@ -846,9 +825,9 @@
    "apps": [
     "todo"
    ],
-   "chord": "cmd+shift+k",
+   "chord": "ctrl+shift+k",
    "concept": "cleanup",
-   "note": "Clean Up; OmniFocus Cmd+K is search here by ruling (2026-12-13: no capital-letter shortcuts in todo)",
+   "note": "Clean Up; Ctrl+K is search here by ruling (2026-12-13: no capital-letter shortcuts in todo)",
    "scope": "global"
   },
   {
@@ -1082,7 +1061,8 @@
   },
   {
    "apps": [
-    "commonplace"
+    "commonplace-ios",
+    "commonplace-mac"
    ],
    "chord": "shift+x",
    "concept": "select.range",
@@ -1133,6 +1113,6 @@
    "priority": 10
   }
  ],
- "updated": "2026-12-21",
+ "updated": "2026-12-23",
  "version": 1
 }

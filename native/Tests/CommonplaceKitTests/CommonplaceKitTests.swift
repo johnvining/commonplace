@@ -916,8 +916,9 @@ final class KeyboardResolverTests: XCTestCase {
             "edition.back": ShortcutID.editionBack,
         ]
         // concepts added in #550/#551 for the platform menu chords
+        // (nav.section's Cmd+digit was removed in #579: Cmd+digit
+        // is never bound by the app).
         let byConceptPlatform: [String: String] = [
-            "nav.section": ShortcutID.nativeSections,
             "timer.stop": ShortcutID.nativeStopTimer,
         ]
         let byConceptMerged = byConcept.merging(byConceptPlatform) { a, _ in a }
@@ -979,7 +980,8 @@ final class KeyboardResolverTests: XCTestCase {
         XCTAssertEqual(registry.version, 1)
         XCTAssertGreaterThanOrEqual(registry.bindings.count, 94)
         XCTAssertTrue(registry.commonplaceConcepts.contains("dialog.accept"))
-        XCTAssertTrue(registry.commonplaceConcepts.contains("nav.section"))
+        XCTAssertFalse(registry.commonplaceConcepts.contains("nav.section"),
+                       "Cmd+digit sections were removed (#579)")
         XCTAssertTrue(registry.commonplaceConcepts.contains("timer.stop"))
 
         // Under the real registry every help row is concept-backed
@@ -989,7 +991,8 @@ final class KeyboardResolverTests: XCTestCase {
             activeScopes: Set(KeyboardScopeID.allCases), viewModeFull: true,
             registry: registry)
         let visible = Set(allHelp.flatMap { $0.rows.map(\.id) })
-        XCTAssertTrue(visible.contains(ShortcutID.nativeSections))
+        XCTAssertFalse(visible.contains("native.sections"),
+                       "no Cmd+digit row in help (#579)")
         XCTAssertTrue(visible.contains(ShortcutID.searchExecute),
                       "search-bar field keys stay listed (web exception)")
         XCTAssertTrue(visible.contains(ShortcutID.editionNext),
