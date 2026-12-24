@@ -816,20 +816,23 @@ export default function Edition({
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [help, setHelp] = useState(false)
   const [commentFor, setCommentFor] = useState<string | null>(null)
-  // Marked-read stories are shown by default (John, 2026-12-22);
-  // the section-row toggle / d key hides them. The choice
-  // persists across visits and editions.
+  // Dismissed (marked-read) stories are hidden by default
+  // (John, 2026-12-23, reversing 2026-12-22); the section-row
+  // toggle / d key shows them, e.g. to undo. New storage key:
+  // the old one was written as '1' on every visit under the
+  // shown-by-default rule, so honouring it would keep dismissed
+  // stories visible. The choice persists across visits.
   const [showDismissed, setShowDismissed] = useState<boolean>(() => {
     try {
-      return localStorage.getItem('edition-show-read') !== '0'
+      return localStorage.getItem('edition-show-read-v2') === '1'
     } catch {
-      return true
+      return false
     }
   })
   useEffect(() => {
     try {
       localStorage.setItem(
-        'edition-show-read',
+        'edition-show-read-v2',
         showDismissed ? '1' : '0'
       )
     } catch {}
@@ -883,6 +886,7 @@ export default function Edition({
     for (const s of front) {
       if (!seen.has(s._id)) {
         seen.add(s._id)
+        if (!showDismissed && s.dismissedAt) continue
         overflow.push(s)
       }
     }
@@ -1219,7 +1223,8 @@ export default function Edition({
             </Link>
           </p>
         ) : null}
-        {payload.sundayLongRead ? (
+        {payload.sundayLongRead &&
+        (showDismissed || !payload.sundayLongRead.dismissedAt) ? (
           <section className="edition-still">
             <h2>Sunday long read</h2>
             <StoryBlock
