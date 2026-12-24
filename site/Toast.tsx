@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 
 export type ToastKind = 'error' | 'success' | 'info'
 
@@ -22,16 +22,31 @@ export function showToast(detail: ToastDetail) {
 
 export function ToastHost() {
   const [items, setItems] = useState<ToastItem[]>([])
+  const timers = useRef(new Map<number, number>())
 
   useEffect(() => {
     function onToast(e: Event) {
       const detail = (e as CustomEvent<ToastDetail>).detail
-      const id = nextId++
       const ttl = detail.ttl ?? 5000
-      setItems(prev => [...prev, { ...detail, id }])
-      window.setTimeout(() => {
-        setItems(prev => prev.filter(t => t.id !== id))
-      }, ttl)
+      // Dedupe: an identical toast already showing (e.g. a 502
+      // from every background poll during a deploy) refreshes
+      // its timer instead of stacking another copy.
+      setItems(prev => {
+        const existing = prev.find(
+          t => t.kind === detail.kind && t.message === detail.message
+        )
+        const id = existing ? existing.id : nextId++
+        const old = timers.current.get(id)
+        if (old) window.clearTimeout(old)
+        timers.current.set(
+          id,
+          window.setTimeout(() => {
+            timers.current.delete(id)
+            setItems(cur => cur.filter(t => t.id !== id))
+          }, ttl)
+        )
+        return existing ? prev : [...prev, { ...detail, id }]
+      })
     }
     window.addEventListener(EVENT, onToast)
     return () => window.removeEventListener(EVENT, onToast)

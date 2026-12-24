@@ -15,6 +15,16 @@ axios.defaults.headers.common['X-Requested-With'] = 'XMLHttpRequest'
 // validateAuth flow (which routes back to /login), so suppress them here
 // to avoid a "Not authorized" toast on every page load before login.
 // Aborted requests (StrictMode, route changes) are also silent.
+// Identical error toasts are coalesced: background polls failing
+// with the same 502 during a deploy toast once, not every poll.
+const recentErrorToasts = new Map<string, number>()
+function errorToast(message: string) {
+  const now = Date.now()
+  if (now - (recentErrorToasts.get(message) || 0) < 30000) return
+  recentErrorToasts.set(message, now)
+  showToast({ kind: 'error', message })
+}
+
 axios.interceptors.response.use(
   r => r,
   error => {
@@ -30,9 +40,9 @@ axios.interceptors.response.use(
         error?.response?.data?.message ||
         error?.message ||
         `Request failed (${status})`
-      showToast({ kind: 'error', message })
+      errorToast(message)
     } else if (!status && error?.message && error?.code !== 'ERR_CANCELED') {
-      showToast({ kind: 'error', message: error.message })
+      errorToast(error.message)
     }
     return Promise.reject(error)
   },
@@ -585,7 +595,9 @@ export async function getTimeEntry(id: string) {
 // The shared running timer: server state so every client (web, iOS,
 // Mac) sees the same timer running, not per-device local copies.
 export async function getRunningTimer() {
-  return axios.get(url_api + 'time/timer')
+  // Polled every 5s in the top bar: silent, or a deploy's 502s
+  // toast on every poll.
+  return axios.get(url_api + 'time/timer', { silent: true } as any)
 }
 
 export async function setRunningTimer(
@@ -1236,16 +1248,16 @@ export function articleTtsChunkAudioUrl(id: string, index: number): string {
 
 // Writing pieces (server persistence)
 export async function getWritingPieces() {
-  return axios.get(url_api + 'writing')
+  return axios.get(url_api + 'writing', { silent: true } as any)
 }
 export async function saveWritingPiece(piece: any) {
   return axios.put(url_api + 'writing/' + encodeURIComponent(piece.id), piece, { silent: true } as any)
 }
 export async function importWritingPieces(pieces: any[]) {
-  return axios.post(url_api + 'writing/import', { pieces })
+  return axios.post(url_api + 'writing/import', { pieces }, { silent: true } as any)
 }
 export async function getWritingConfig() {
-  return axios.get(url_api + 'writing/config')
+  return axios.get(url_api + 'writing/config', { silent: true } as any)
 }
 export async function saveWritingConfig(dislikedPhrases: string[]) {
   return axios.put(url_api + 'writing/config', { dislikedPhrases }, { silent: true } as any)

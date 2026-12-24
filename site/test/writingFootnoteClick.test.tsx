@@ -51,7 +51,10 @@ describe('writing footnote clicks', () => {
     // jsdom has no layout, so CodeMirror's mousedown selection
     // is meaningless; a real click leaves an empty selection.
     view().dispatch({ selection: { anchor: TEXT.indexOf('The note') } })
-    fireEvent.click(container.querySelector('.md-footnote-raw')!, { clientX: 10, clientY: 10 })
+    // Activation is on mouseup, not click: mousedown on a widget
+    // reveals its raw form and removes the widget from the DOM,
+    // and Chrome then fires no click event at all.
+    fireEvent.mouseUp(container.querySelector('.md-footnote-raw')!, { clientX: 10, clientY: 10 })
     expect(onFootnoteClick).toHaveBeenCalledWith('1', 'definition')
   })
 
@@ -64,7 +67,29 @@ describe('writing footnote clicks', () => {
     // the line, not the widget.
     const line = marker!.closest('.cm-line') || container
     view().dispatch({ selection: { anchor: TEXT.indexOf('The note') } })
-    fireEvent.click(line, { clientX: 10, clientY: 10 })
+    fireEvent.mouseUp(line, { clientX: 10, clientY: 10 })
     expect(onFootnoteClick).toHaveBeenCalledWith('1', 'definition')
+  })
+
+  it('clicking the reference superscript jumps to the definition', () => {
+    const { container, onFootnoteClick, view } = mount()
+    const ref = container.querySelector('.md-footnote-ref')
+    expect(ref?.textContent).toBe('1')
+    fireEvent.mouseDown(ref!, { clientX: 10, clientY: 10 })
+    view().dispatch({ selection: { anchor: TEXT.indexOf('[^1]') } })
+    fireEvent.mouseUp(container.querySelector('.md-footnote-raw')!, {
+      clientX: 10,
+      clientY: 10,
+    })
+    expect(onFootnoteClick).toHaveBeenCalledWith('1', 'ref')
+  })
+
+  it('dragging from a footnote does not jump', () => {
+    const { container, onFootnoteClick, view } = mount()
+    const ref = container.querySelector('.md-footnote-ref')
+    fireEvent.mouseDown(ref!, { clientX: 10, clientY: 10 })
+    view().dispatch({ selection: { anchor: TEXT.indexOf('[^1]') } })
+    fireEvent.mouseUp(container, { clientX: 200, clientY: 10 })
+    expect(onFootnoteClick).not.toHaveBeenCalled()
   })
 })

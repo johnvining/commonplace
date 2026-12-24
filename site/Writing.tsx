@@ -281,6 +281,10 @@ export default function Writing() {
   const [savedAt, setSavedAt] = useState('')
   const [serverLoaded, setServerLoaded] = useState(false)
   const savedJson = useRef<Record<string, string>>({})
+  // Consecutive autosave failures, for retry backoff. Survives
+  // effect re-runs so typing during an outage does not reset
+  // the backoff and hammer a down server.
+  const saveFailures = useRef(0)
   const [nickStatus, setNickStatus] = useState('')
   // Nick under the editor cursor, per pane: offered as an
   // "Open n053993" button in the pane head.
@@ -396,20 +400,56 @@ export default function Writing() {
   useEffect(() => {
     localStorage.setItem(KEY, JSON.stringify(pieces))
     if (!serverLoaded) return
-    const dirty = pieces.filter((p) => savedJson.current[p.id] !== JSON.stringify(p))
-    if (!dirty.length) return
-    const t = setTimeout(async () => {
-      for (const p of dirty) {
+    const dirtyNow = () =>
+      piecesRef.current.filter(
+        (p) => savedJson.current[p.id] !== JSON.stringify(p)
+      )
+    if (!dirtyNow().length) return
+    let cancelled = false
+    let timer: number | undefined
+    // Autosave with retry: a failed save (502 during a deploy,
+    // server down) retries with backoff until it lands, instead
+    // of waiting for the next keystroke. The latest text is
+    // re-read on each attempt, so retries never resurrect a
+    // stale copy. Failures are silent (no toast per attempt);
+    // the status line says what is happening.
+    const attempt = async () => {
+      let failed = false
+      for (const p of dirtyNow()) {
         try {
           await db.saveWritingPiece(p)
           savedJson.current[p.id] = JSON.stringify(p)
-          setSavedAt(new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))
         } catch {
-          setNickStatus('save failed — kept in this browser, will retry')
+          failed = true
         }
       }
-    }, 800)
-    return () => clearTimeout(t)
+      if (cancelled) return
+      if (!failed && !dirtyNow().length) {
+        if (saveFailures.current > 0) setNickStatus('saved')
+        saveFailures.current = 0
+        setSavedAt(
+          new Date().toLocaleTimeString([], {
+            hour: 'numeric',
+            minute: '2-digit',
+          })
+        )
+        return
+      }
+      saveFailures.current += 1
+      const delay = Math.min(
+        30000,
+        2000 * 2 ** Math.min(saveFailures.current - 1, 4)
+      )
+      setNickStatus(
+        `save failed — kept in this browser, retrying in ${Math.round(delay / 1000)}s`
+      )
+      timer = window.setTimeout(attempt, delay)
+    }
+    timer = window.setTimeout(attempt, saveFailures.current ? 2000 : 800)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
   }, [pieces, serverLoaded])
 
   useEffect(() => {
@@ -450,12 +490,38 @@ export default function Writing() {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
         e.preventDefault()
         localStorage.setItem(KEY, JSON.stringify(pieces))
-        pieces.forEach((p) => {
-          if (savedJson.current[p.id] !== JSON.stringify(p))
-            db.saveWritingPiece(p).then(() => { savedJson.current[p.id] = JSON.stringify(p) }).catch(() => {})
-        })
-        setSavedAt(new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))
-        setNickStatus('saved')
+        const dirty = pieces.filter(
+          (p) => savedJson.current[p.id] !== JSON.stringify(p)
+        )
+        if (!dirty.length) {
+          setNickStatus('saved')
+          return
+        }
+        setNickStatus('saving…')
+        Promise.all(
+          dirty.map((p) =>
+            db
+              .saveWritingPiece(p)
+              .then(() => {
+                savedJson.current[p.id] = JSON.stringify(p)
+              })
+          )
+        )
+          .then(() => {
+            saveFailures.current = 0
+            setSavedAt(
+              new Date().toLocaleTimeString([], {
+                hour: 'numeric',
+                minute: '2-digit',
+              })
+            )
+            setNickStatus('saved')
+          })
+          .catch(() => {
+            // Autosave's retry loop still owns this: the piece
+            // stays dirty, so it keeps retrying with backoff.
+            setNickStatus('save failed — kept in this browser, retrying')
+          })
       }
     }
     window.addEventListener('keydown', onKey)
@@ -1255,6 +1321,7 @@ export default function Writing() {
           value={file.text}
           readOnly={readOnly}
           dislikedPhrases={dislikedPhrases}
+          wordWarnings={file.kind === 'draft'}
           ariaLabel={file.name}
           registerView={(view) => {
             editors[pane].current = view
@@ -1461,18 +1528,14 @@ export default function Writing() {
           <div className="writing-side-head writing-side-head-gap">
             <span>Disliked phrases</span>
             <span className="writing-side-note">
-              {activeFile
-                ? findDislikedPhrases(activeFile.text, dislikedPhrases).length || ''
-                : ''}
+              {findDislikedPhrases(draft.text, dislikedPhrases).length || ''}
             </span>
           </div>
           {dislikedPhrases.length === 0 ? (
             <p className="writing-empty">None. Add one below.</p>
           ) : (
             dislikedPhrases.map((phrase) => {
-              const count = activeFile
-                ? findDislikedPhrases(activeFile.text, [phrase]).length
-                : 0
+              const count = findDislikedPhrases(draft.text, [phrase]).length
               return (
                 <div key={phrase} className="writing-phrase-row">
                   <span className="writing-phrase-text">{phrase}</span>

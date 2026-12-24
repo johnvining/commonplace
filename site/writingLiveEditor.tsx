@@ -105,7 +105,10 @@ const INLINE =
 
 function buildDecorations(
   view: EditorView,
-  dislikedPhrases: string[]
+  dislikedPhrases: string[],
+  // Word warnings (disliked phrases, repeated words) are for
+  // the draft only — scraps and frozen versions stay clean.
+  wordWarnings = true
 ): DecorationSet {
   // Collected, then sorted: disliked-phrase marks overlap the
   // markdown marks, so additions are not in document order.
@@ -124,7 +127,7 @@ function buildDecorations(
   // Footnotes for the whole document: display numbers, definition
   // text for ref tooltips, and definition ranges for styling.
   const footnotes = parseFootnotes(doc.toString())
-  const repeatedWords = findRepeatedWords(doc.toString())
+  const repeatedWords = wordWarnings ? findRepeatedWords(doc.toString()) : []
   const footnoteByLabel = new Map(
     footnotes.definitions.filter((d) => !d.duplicate).map((d) => [d.label, d])
   )
@@ -397,7 +400,9 @@ function buildDecorations(
         }
         // Disliked phrases: a subtle wash + dotted underline,
         // wherever they appear in prose (not code/URLs/nicks).
-        const disliked = findDislikedPhrases(text, dislikedPhrases)
+        const disliked = wordWarnings
+          ? findDislikedPhrases(text, dislikedPhrases)
+          : []
         for (const hit of disliked) {
           if (consumed.some(([a, b]) => hit.from < b && hit.to > a)) continue
           builder.add(
@@ -444,12 +449,15 @@ function buildDecorations(
 // decorations without touching the document.
 const phrasesChanged = StateEffect.define<void>()
 
-const livePreview = (getPhrases: () => string[]) =>
+const livePreview = (
+  getPhrases: () => string[],
+  getWordWarnings: () => boolean
+) =>
   ViewPlugin.fromClass(
     class {
       decorations: DecorationSet
       constructor(view: EditorView) {
-        this.decorations = buildDecorations(view, getPhrases())
+        this.decorations = buildDecorations(view, getPhrases(), getWordWarnings())
       }
       update(update: ViewUpdate) {
         if (
@@ -461,7 +469,11 @@ const livePreview = (getPhrases: () => string[]) =>
             tr.effects.some((e) => e.is(phrasesChanged))
           )
         )
-          this.decorations = buildDecorations(update.view, getPhrases())
+          this.decorations = buildDecorations(
+            update.view,
+            getPhrases(),
+            getWordWarnings()
+          )
       }
     },
     { decorations: (v) => v.decorations }
@@ -594,6 +606,8 @@ export interface LiveEditorProps {
   value: string
   readOnly: boolean
   dislikedPhrases?: string[]
+  // Draft only: scraps/versions get no word warnings.
+  wordWarnings?: boolean
   ariaLabel: string
   onChange: (text: string) => void
   onCursor: (offset: number) => void
@@ -611,16 +625,20 @@ export default function LiveEditor(props: LiveEditorProps) {
 
   useEffect(() => {
     if (!host.current) return
-    // A footnote widget unrevealed at mousedown reveals its raw
-    // form as the cursor lands, so the click event's target is
-    // the line, not the widget. Remember the mousedown hit and
-    // honor it on click if the pointer stayed put.
+    // A footnote/nick widget unrevealed at mousedown reveals its
+    // raw form as the cursor lands, removing the widget from the
+    // DOM — and Chrome then fires no click event at all (verified
+    // in a real render; jsdom fireEvent.click hid this). So
+    // activation happens on mouseup: remember the mousedown hit
+    // and honor it if the pointer stayed put (a drag-select that
+    // starts on a footnote/nick must not jump/open).
     let pendingFootnote: {
       label: string
       kind: 'ref' | 'definition'
       x: number
       y: number
     } | null = null
+    let pendingNick: { nick: string; x: number; y: number } | null = null
     const view = new EditorView({
       parent: host.current,
       state: EditorState.create({
@@ -640,7 +658,10 @@ export default function LiveEditor(props: LiveEditorProps) {
           ]),
           EditorView.lineWrapping,
           editable.current.of(EditorView.editable.of(!propsRef.current.readOnly)),
-          livePreview(() => propsRef.current.dislikedPhrases || []),
+          livePreview(
+            () => propsRef.current.dislikedPhrases || [],
+            () => propsRef.current.wordWarnings !== false
+          ),
           EditorView.updateListener.of((update) => {
             if (update.docChanged) propsRef.current.onChange(update.state.doc.toString())
             if (update.selectionSet || update.docChanged)
@@ -682,35 +703,31 @@ export default function LiveEditor(props: LiveEditorProps) {
                     y: event.clientY,
                   }
                 : null
+              const el = (event.target as HTMLElement).closest?.(
+                '.md-nick-pill, .md-nick'
+              ) as HTMLElement | null
+              pendingNick = el?.dataset.nick
+                ? { nick: el.dataset.nick, x: event.clientX, y: event.clientY }
+                : null
               return false
             },
-            click: (event, v) => {
-              const fn = (event.target as HTMLElement).closest?.(
-                '.md-footnote-ref, .md-footnote-raw, .md-footnote-def-marker'
-              ) as HTMLElement | null
+            mouseup: (event, v) => {
               const pending = pendingFootnote
+              const nickPending = pendingNick
               pendingFootnote = null
-              const hit =
-                fn?.dataset.footnote
-                  ? {
-                      label: fn.dataset.footnote,
-                      kind:
-                        fn.dataset.footnoteKind === 'definition'
-                          ? ('definition' as const)
-                          : ('ref' as const),
-                    }
-                  : pending &&
-                      Math.hypot(event.clientX - pending.x, event.clientY - pending.y) < 5
-                    ? pending
-                    : null
+              pendingNick = null
+              const stayed = (pt: { x: number; y: number } | null) =>
+                !!pt &&
+                Math.hypot(event.clientX - pt.x, event.clientY - pt.y) < 5
+              // Only the mousedown hit counts: dragging into a
+              // footnote/nick and releasing there must not fire.
+              const hit = pending && stayed(pending) ? pending : null
               if (hit && v.state.selection.main.empty) {
                 propsRef.current.onFootnoteClick(hit.label, hit.kind)
                 return true
               }
-              const el = (event.target as HTMLElement).closest?.(
-                '.md-nick-pill, .md-nick'
-              ) as HTMLElement | null
-              const nick = el?.dataset.nick
+              const nick =
+                nickPending && stayed(nickPending) ? nickPending.nick : null
               if (nick && v.state.selection.main.empty) {
                 if (event.metaKey || event.ctrlKey) {
                   window.open(`/${nick}`, '_blank')
@@ -765,7 +782,7 @@ export default function LiveEditor(props: LiveEditorProps) {
 
   useEffect(() => {
     viewRef.current?.dispatch({ effects: phrasesChanged.of() })
-  }, [props.dislikedPhrases])
+  }, [props.dislikedPhrases, props.wordWarnings])
 
   return <div ref={host} className="writing-live" />
 }
