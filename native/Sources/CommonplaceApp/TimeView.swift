@@ -103,8 +103,7 @@ struct TimeView: View {
                 }
                 .padding(.horizontal, DS.Space.contentMargin)
                 .padding(.vertical, DS.Space.mainPad)
-                .frame(maxWidth: DS.maxContentWidth, alignment: .leading)
-                .frame(maxWidth: .infinity, alignment: .center)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .background(DS.background)
             // Pull-to-refresh (#449): re-run the day load.
@@ -345,9 +344,6 @@ struct TimeView: View {
             ForEach(Array(subjectOptions.enumerated()), id: \.offset) { idx, opt in
                 Button { pickOption(opt) } label: {
                     HStack(spacing: 0) {
-                        if idx == subjectHighlight {
-                            Rectangle().fill(DS.accent).frame(width: 2)
-                        }
                         Text(opt.display)
                             .font(DS.ui(DS.FontSize.md))
                             .foregroundStyle(opt.isUseRow ? DS.accent : DS.ink)
@@ -355,7 +351,7 @@ struct TimeView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, DS.Space.buttonPadH).padding(.vertical, 5)
                     }
-                    .background(idx == subjectHighlight ? DS.accentSoft : Color.clear)
+                    .background(idx == subjectHighlight ? DS.nativeSelection : Color.clear)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(DSButtonStyle(size: .labelOnly))

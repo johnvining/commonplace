@@ -49,8 +49,7 @@ struct LibraryTimelineView: View {
                 }
             }
             .padding(DS.Space.contentMargin)
-            .frame(maxWidth: DS.maxContentWidth, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .center)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(DS.background)
         .navigationTitle("Timeline")

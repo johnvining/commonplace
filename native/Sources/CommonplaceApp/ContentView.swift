@@ -160,20 +160,21 @@ struct ContentView: View {
     }
 }
 
-/// Overflow tab: counts, entity lists, starred pins + settings.
+/// Overflow tab: entity lists, starred pins + settings.
 struct MoreView: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var router: AppRouter
 
     var body: some View {
         List {
-            // One Library list, counts from the shared sidebar fetch.
+            // One Library list. No count numbers in navigation
+            // (v0.38): plain section names only.
             Section("Library") {
-                NavigationLink { NotesView(handlesNewNote: false) } label: { Text("Notes: \(groupedCount(state.counts?.notes ?? 0))") }
-                NavigationLink { AuthorsListView() } label: { Text("Authors: \(groupedCount(state.counts?.authors ?? 0))") }
-                NavigationLink { IdeasListView() } label: { Text("Ideas: \(groupedCount(state.counts?.ideas ?? 0))") }
-                NavigationLink { WorksListView() } label: { Text("Works: \(groupedCount(state.counts?.works ?? 0))") }
-                NavigationLink { PileListView() } label: { Text("Piles: \(groupedCount(state.counts?.piles ?? 0))") }
+                NavigationLink { NotesView(handlesNewNote: false) } label: { Text("Notes") }
+                NavigationLink { AuthorsListView() } label: { Text("Authors") }
+                NavigationLink { IdeasListView() } label: { Text("Ideas") }
+                NavigationLink { WorksListView() } label: { Text("Works") }
+                NavigationLink { PileListView() } label: { Text("Piles") }
             }
             NavigationLink(value: Route.flip) { Text("Review (Flip)") }
             NavigationLink(value: Route.timeline()) { Text("Timeline") }

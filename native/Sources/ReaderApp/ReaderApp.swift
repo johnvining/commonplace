@@ -60,6 +60,7 @@ struct ReaderApp: App {
     #endif
     @StateObject private var state = ReaderState()
     @StateObject private var playlist = ReaderPlaylistController()
+    @State private var settingsPresented = false
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
@@ -115,7 +116,32 @@ struct ReaderApp: App {
                 else { return }
                 state.pendingArticleId = id
             }
+            // Mac Settings… (Cmd+,) presents the same settings
+            // view the toolbar gear reaches signed-in, so
+            // first-run server setup is reachable pre-auth too.
+            .sheet(isPresented: $settingsPresented) {
+                NavigationStack {
+                    ReaderSettingsView()
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("Done") { settingsPresented = false }
+                            }
+                        }
+                }
+                .environmentObject(state)
+                #if os(macOS)
+                .frame(minWidth: 440, minHeight: 420)
+                #endif
+            }
         }
+        #if os(macOS)
+        .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Settings\u{2026}") { settingsPresented = true }
+                    .keyboardShortcut(",", modifiers: .command)
+            }
+        }
+        #endif
     }
 }
 

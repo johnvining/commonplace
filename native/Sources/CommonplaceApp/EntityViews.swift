@@ -1185,12 +1185,7 @@ struct WorkDetailView: View {
                 .tabularDigits()
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
-                .background(selected ? DS.accentSoft : Color.clear)
-                .overlay(alignment: .bottom) {
-                    if selected {
-                        Rectangle().fill(DS.accent).frame(height: 2)
-                    }
-                }
+                .background(selected ? DS.nativeSelection : Color.clear)
         }
         .buttonStyle(.plain)
         .dsHandCursor()

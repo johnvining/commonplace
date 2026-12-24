@@ -502,12 +502,7 @@ struct EditionView: View {
         }
         .padding(DS.Space.md)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(selectedId == story._id ? DS.hover : Color.clear)
-        .overlay(alignment: .leading) {
-            if selectedId == story._id {
-                Rectangle().fill(DS.accent).frame(width: 2)
-            }
-        }
+        .background(selectedId == story._id ? DS.nativeSelection : Color.clear)
         .opacity(story.dismissedAt != nil ? 0.55 : 1)
         .contentShape(Rectangle())
         .onTapGesture { selectedId = story._id }
@@ -812,12 +807,7 @@ private struct EditionStoryView: View {
         .padding(DS.Space.md)
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(selected ? DS.hover : Color.clear)
-        .overlay(alignment: .leading) {
-            if selected {
-                Rectangle().fill(DS.accent).frame(width: 2)
-            }
-        }
+        .background(selected ? DS.nativeSelection : Color.clear)
         .opacity(faded ? 0.55 : 1)
         .contentShape(Rectangle())
         .onTapGesture { onSelect() }

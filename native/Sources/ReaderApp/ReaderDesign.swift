@@ -70,11 +70,23 @@ enum RDS {
     static let hairlineUI = dynamicUI(light: (0.906, 0.906, 0.890), dark: (0.149, 0.153, 0.165))
     static let hoverUI = dynamicUI(light: (0.949, 0.949, 0.937), dark: (0.114, 0.122, 0.137))
 
+    /// Native selection ground (v0.38 chrome): the system's own
+    /// unemphasized selected-content color; no accent bar.
+    static var nativeSelection: Color {
+        #if os(macOS)
+        return Color(nsColor: .unemphasizedSelectedContentBackgroundColor)
+        #elseif os(iOS)
+        return Color(uiColor: .secondarySystemFill)
+        #else
+        return hover
+        #endif
+    }
+
     static let disabledOpacity: Double = 0.45
     /// One left edge on iPhone/iPad/Mac (DS.Space.contentMargin).
     static let contentMargin: CGFloat = 20
-    /// Web .articles max width 760; reader column 38em at 18px.
-    static let listMaxWidth: CGFloat = 760
+    /// Reader column 38em at 18px (reading prose only; the
+    /// queue list fills the window — v0.38 content-fill rule).
     static let readerMaxWidth: CGFloat = 684
 
     static func ui(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {

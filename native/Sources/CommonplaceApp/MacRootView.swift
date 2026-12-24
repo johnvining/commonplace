@@ -80,13 +80,9 @@ struct MacRootView: View {
                 Image(systemName: s.icon).frame(width: 16)
                 Text(s.label).lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: 4)
-                // Grey total beside countable sections, grouped.
-                if let count = sectionCount(s.id) {
-                    Text(groupedCount(count))
-                        .font(DS.ui(11))
-                        .tabularDigits()
-                        .foregroundStyle(DS.faint)
-                }
+                // No count numbers in navigation (v0.38): state is
+                // carried by selection, color, and weight. The
+                // maintenance dot below is a state dot, not a count.
                 // Dot when maintenance has open tasks.
                 if s.id == .maintenance, state.maintenancePending > 0 {
                     Circle()
@@ -100,8 +96,9 @@ struct MacRootView: View {
         }
         .buttonStyle(.plain)
         .dsHandCursor()
-        .foregroundStyle(router.section == s.id ? DS.accent : DS.ink)
-        .listRowBackground(router.section == s.id ? DS.accentSoft : Color.clear)
+        .font(DS.ui(13, weight: router.section == s.id ? .semibold : .regular))
+        .foregroundStyle(DS.ink)
+        .listRowBackground(router.section == s.id ? DS.nativeSelection : Color.clear)
         .accessibilityIdentifier("sidebar.\(s.id.rawValue)")
         .accessibilityAddTraits(router.section == s.id ? [.isSelected] : [])
     }
@@ -176,9 +173,6 @@ struct MacRootView: View {
                                 HStack(spacing: 6) {
                                     Text(idea.name ?? "").font(DS.ui(12)).lineLimit(1)
                                     Spacer()
-                                    if let n = idea.note_count {
-                                        Text(groupedCount(n)).font(DS.ui(11)).tabularDigits().foregroundStyle(DS.faint)
-                                    }
                                 }
                                 .contentShape(Rectangle())
                             }
@@ -195,9 +189,6 @@ struct MacRootView: View {
                                 HStack(spacing: 6) {
                                     PileSidebarLabel(name: pile.name ?? "")
                                     Spacer()
-                                    if let n = pile.note_count {
-                                        Text(groupedCount(n)).font(DS.ui(11)).tabularDigits().foregroundStyle(DS.faint)
-                                    }
                                 }
                                 .contentShape(Rectangle())
                             }
@@ -350,17 +341,6 @@ struct MacRootView: View {
 
     /// Starred clicks open the item itself, in this window — not a new
     /// window, and not just the section's list.
-    private func sectionCount(_ id: SectionID) -> Int? {
-        guard let c = state.counts else { return nil }
-        switch id {
-        case .notes: return c.notes
-        case .works: return c.works
-        case .authors: return c.authors
-        case .ideas: return c.ideas
-        case .piles: return c.piles
-        default: return nil
-        }
-    }
 
     private func PileSidebarLabel(name: String) -> some View {
         let parts = pileNameParts(name)

@@ -240,20 +240,12 @@ struct NoteDetailView: View {
                         // Reading card like the web note: image on top,
                         // serif title, take in italics. On its own page
                         // the web note IS the selected note, so it
-                        // carries the selected ground, accent bar,
-                        // and worn stripe here too.
+                        // carries the native selection ground and the
+                        // worn stripe here too (no accent bar, v0.38).
                         readingCard(note: note)
                         .wornBackground(openCount: note.openCount)
-                        // Bar at the row edge, like HairlineRow: the
-                        // card's own leading edge is the text edge
-                        // (row insets sit outside), so step back by
-                        // the margin instead of striking the glyphs.
-                        .overlay(alignment: .leading) {
-                            Rectangle().fill(DS.accent).frame(width: 2)
-                                .offset(x: -DS.Space.contentMargin)
-                        }
                         .listRowInsets(.readingRow)
-                        .listRowBackground(DS.hover)
+                        .listRowBackground(DS.nativeSelection)
                     }
                 }
                 .listRowSeparator(.hidden)

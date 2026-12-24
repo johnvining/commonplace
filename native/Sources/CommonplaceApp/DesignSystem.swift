@@ -53,6 +53,19 @@ enum DS {
     static var inverseForeground: Color { background }
     /// Text-selection highlight (web ::selection = --accent-soft).
     static var selection: Color { accentSoft }
+    /// Native selection ground (v0.38 chrome): the system's own
+    /// unemphasized selected-content color, so a focused/selected
+    /// row reads as platform selection — no custom accent bar or
+    /// square custom treatment anywhere selection is shown.
+    static var nativeSelection: Color {
+        #if os(macOS)
+        return Color(nsColor: .unemphasizedSelectedContentBackgroundColor)
+        #elseif os(iOS)
+        return Color(uiColor: .secondarySystemFill)
+        #else
+        return hover
+        #endif
+    }
     /// Toast grounds (web Toast.tsx inline #c44 / #363 / #446).
     static func toastColor(_ kind: ToastItem.Kind) -> Color {
         switch kind {
@@ -244,8 +257,8 @@ struct DSLabel: View {
 /// hit-testing over the background tap (they are real controls;
 /// the tap lives on the row's content shape behind them), text
 /// stays selectable, hover paints `DS.hover`, and the focused
-/// state is the hover background plus a 2pt inset accent bar at
-/// the leading edge — checked rows tint accent-soft instead.
+/// state is the native selection ground — checked rows tint
+/// accent-soft instead.
 /// Content lists are `ScrollView` + `LazyVStack` of these;
 /// the split-view sidebar is a plain `List` of Button rows
 /// (iPadOS `List(selection:)` ignores plain-row taps).
@@ -255,7 +268,7 @@ struct HairlineRow<Content: View>: View {
     var isSelected: Bool = false
     /// Checked for bulk action (compact modes): the web tints the
     /// whole checked row accent-soft. Independent of keyboard
-    /// focus (isSelected = focused), which only carries the bar.
+    /// focus (isSelected = focused), which carries the ground.
     var isChecked: Bool = false
     var selectionStyle: SelectionStyle = .standard
     var verticalPadding: CGFloat = DS.Space.sm
@@ -269,10 +282,10 @@ struct HairlineRow<Content: View>: View {
 
     private var background: Color {
         // Checked (bulk) tint is accent-soft in every mode (web
-        // semantic-selection); keyboard focus alone is only the
-        // hover ground plus the leading accent bar below.
+        // semantic-selection); keyboard focus uses the native
+        // selection ground (v0.38 — no accent bar).
         if isChecked { return DS.accentSoft }
-        if isSelected { return DS.hover }
+        if isSelected { return DS.nativeSelection }
         return hovering ? DS.hover : Color.clear
     }
 
@@ -283,16 +296,10 @@ struct HairlineRow<Content: View>: View {
             .padding(.vertical, verticalPadding)
             .background(background)
             .overlay(alignment: .leading) {
-                // Worn stripe under the focused accent bar: the
-                // 2pt accent covers its left half, so a focused
-                // well-worn row shows both (web slim rows).
-                ZStack(alignment: .leading) {
-                    if let opacity = DS.wornOpacity(openCount: wornOpenCount) {
-                        Rectangle().fill(DS.worn.opacity(opacity)).frame(width: 4)
-                    }
-                    if isSelected {
-                        Rectangle().fill(DS.accent).frame(width: 2)
-                    }
+                // The worn stripe is a data mark (web slim rows),
+                // not selection chrome; selection is the ground.
+                if let opacity = DS.wornOpacity(openCount: wornOpenCount) {
+                    Rectangle().fill(DS.worn.opacity(opacity)).frame(width: 4)
                 }
             }
             .overlay(alignment: .bottom) {

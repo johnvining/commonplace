@@ -58,12 +58,12 @@ struct ArticleListView: View {
                         playlistBanner
                     }
                 }
-                .frame(maxWidth: RDS.listMaxWidth, alignment: .leading)
-                .frame(maxWidth: .infinity, alignment: .center)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 20)
+                // The queue fills the window (v0.38): a width cap
+                // applies only to reading prose, never a list.
                 content
-                    .frame(maxWidth: RDS.listMaxWidth)
-                    .frame(maxWidth: .infinity, alignment: .center)
+                    .frame(maxWidth: .infinity)
             }
             // Fill the screen even while the first page loads, so
             // the heading stays at the top instead of centering
@@ -197,28 +197,15 @@ struct ArticleListView: View {
     // MARK: Tabs
 
     private var tabs: some View {
-        HStack(spacing: 4) {
+        // Native segmented control (v0.38 platform controls):
+        // system selection, no custom accent underline.
+        Picker("Queue", selection: $tab) {
             ForEach(Tab.allCases, id: \.self) { item in
-                Button(item.rawValue) { tab = item }
-                    .font(RDS.ui(13, weight: tab == item ? .semibold : .regular))
-                    .foregroundStyle(tab == item ? RDS.ink : RDS.muted)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .overlay(alignment: .bottom) {
-                        Rectangle()
-                            .fill(tab == item ? RDS.accent : Color.clear)
-                            .frame(height: 2)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(tab == item ? .isSelected : [])
+                Text(item.rawValue).tag(item)
             }
-            Spacer()
         }
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(RDS.hairline).frame(height: 1)
-        }
-        .padding(.top, 2)
-        .accessibilityElement(children: .contain)
+        .pickerStyle(.segmented)
+        .labelsHidden()
         .accessibilityLabel("Queue")
     }
 
@@ -280,12 +267,12 @@ struct ArticleListView: View {
         if playlistArticles.isEmpty {
             return "Prepare audio on an article to add it here"
         }
-        let count = "\(playlistArticles.count) ready article\(playlistArticles.count == 1 ? "" : "s")"
+        // No count numbers in headers (v0.38).
         if let duration = audioDurationLabel(
             seconds: listenPlaylistDurationSeconds(playlistArticles)) {
-            return "\(count) · \(duration)"
+            return "Ready to listen · \(duration)"
         }
-        return count
+        return "Ready to listen"
     }
 
     private func playFromPlaylist(_ article: Article) {
