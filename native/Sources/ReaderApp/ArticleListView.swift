@@ -532,13 +532,32 @@ struct ArticleListView: View {
             chunksTotal: full.chunksTotal)
     }
 
+    /// Visible Prepare/Retry on the row (web parity): the press
+    /// that starts a render, disabled while starting. The button
+    /// is its own hit target inside the tappable row. Only shown
+    /// when the article fetched — audioRow is already hidden
+    /// for fetch failures, like the web control.
+    private func prepareButton(_ article: Article, label: String) -> some View {
+        let starting = article._id.map { startingAudio.contains($0) } ?? false
+        return Button {
+            Task { await startAudio(article) }
+        } label: {
+            Text(starting ? "Preparing audio…" : label)
+                .font(RDS.ui(12, weight: .medium))
+                .foregroundStyle(RDS.accent)
+        }
+        .buttonStyle(.borderless)
+        .disabled(starting)
+        .accessibilityLabel(label)
+    }
+
     @ViewBuilder
     private func audioRow(_ article: Article) -> some View {
         let view = articleAudioView(audioSummary(for: article))
         HStack(spacing: 6) {
             switch view {
             case .prepare:
-                EmptyView()
+                prepareButton(article, label: "Prepare audio")
             case .preparing(let label):
                 ProgressView().controlSize(.small)
                 Text(label).font(RDS.ui(12)).foregroundStyle(RDS.muted)
@@ -562,6 +581,7 @@ struct ArticleListView: View {
                         .font(RDS.ui(12)).foregroundStyle(RDS.rowError)
                         .lineLimit(1)
                 }
+                prepareButton(article, label: "Retry audio")
             }
         }
         .padding(.top, 4)

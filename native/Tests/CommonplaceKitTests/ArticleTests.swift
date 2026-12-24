@@ -676,6 +676,28 @@ final class ArticleDecodingTests: XCTestCase {
                        "SE Gyges · Very Sane AI Newsletter · 8 min · 2 highlights · voice Liam")
     }
 
+    func testMetaLinesPreferAuthorRecordNames() throws {
+        // Linked author records beat the raw byline in both the
+        // full and queue meta lines; byline stays the fallback
+        // when no usable author name is attached (web parity).
+        let json = """
+        {"data":[{"_id":"a1","url":"https://example.com/x",
+        "byline":"raw byline","siteName":"example.com","readingMinutes":5,
+        "state":"unread",
+        "workAuthors":[{"_id":"au1","name":"Jane Doe"},{"_id":"au2","name":"John Poe"},{"_id":"au3","name":null}]}]}
+        """
+        let a = try APIClient.makeDecoder().decode(
+            APIEnvelope<[Article]>.self, from: Data(json.utf8)).data[0]
+        XCTAssertEqual(articleQueueMetaLine(a), "Jane Doe, John Poe · example.com · 5 min")
+        XCTAssertTrue(articleMetaLine(a).hasPrefix("Jane Doe, John Poe · example.com · 5 min"))
+        var fallback = a
+        fallback.workAuthors = [PopulatedRef(id: "au9", name: nil)]
+        XCTAssertEqual(articleQueueMetaLine(fallback), "raw byline · example.com · 5 min")
+        fallback.workAuthors = nil
+        fallback.byline = nil
+        XCTAssertNil(articleAuthorLine(fallback))
+    }
+
     func testFullShapeWithPopulatedWorkAndHighlight() throws {
         let json = """
         {"data":{"_id":"a1","work":{"_id":"w1","name":"T"},"url":"https://e.com",

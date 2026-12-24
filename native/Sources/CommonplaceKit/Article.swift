@@ -474,10 +474,22 @@ public func articleSavedDateString(_ article: Article) -> String {
     return articleDateString(raw)
 }
 
-/// `byline · outlet · N min · saved … · published … · K highlights · archived`
+/// Author-record names win over the raw extracted byline,
+/// same as the web meta line and the reader header; the raw
+/// byline is only a fallback when no author is attached.
+public func articleAuthorLine(_ article: Article) -> String? {
+    let names = (article.workAuthors ?? [])
+        .compactMap { $0.name }
+        .filter { !$0.isEmpty }
+    if !names.isEmpty { return names.joined(separator: ", ") }
+    if let byline = article.byline, !byline.isEmpty { return byline }
+    return nil
+}
+
+/// `authors · outlet · N min · saved … · published … · K highlights · archived`
 public func articleMetaLine(_ article: Article) -> String {
     var parts: [String] = []
-    if let byline = article.byline, !byline.isEmpty { parts.append(byline) }
+    if let authors = articleAuthorLine(article) { parts.append(authors) }
     let outlet = article.workOutlet ?? article.siteName
     if let outlet, !outlet.isEmpty { parts.append(outlet) }
     if let minutes = article.readingMinutes, minutes != 0 {
@@ -506,7 +518,7 @@ public func articleMetaLine(_ article: Article) -> String {
 /// a phone row stays to one or two short lines.
 public func articleQueueMetaLine(_ article: Article) -> String {
     var parts: [String] = []
-    if let byline = article.byline, !byline.isEmpty { parts.append(byline) }
+    if let authors = articleAuthorLine(article) { parts.append(authors) }
     let outlet = article.workOutlet ?? article.siteName
     if let outlet, !outlet.isEmpty { parts.append(outlet) }
     if let minutes = article.readingMinutes, minutes != 0 {
