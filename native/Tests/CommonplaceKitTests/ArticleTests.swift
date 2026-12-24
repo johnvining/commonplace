@@ -698,6 +698,19 @@ final class ArticleDecodingTests: XCTestCase {
         XCTAssertNil(articleAuthorLine(fallback))
     }
 
+    func testReadArticleLabelStates() {
+        XCTAssertEqual(readArticleLabel(fetchStatus: "failed", wordCount: 900),
+                       "Read article (no text yet)")
+        XCTAssertEqual(readArticleLabel(fetchStatus: "ok", wordCount: 0),
+                       "Read article (no text yet)")
+        XCTAssertEqual(readArticleLabel(fetchStatus: nil, wordCount: nil),
+                       "Read article (no text yet)")
+        XCTAssertEqual(readArticleLabel(fetchStatus: "partial", wordCount: 900),
+                       "Read article (partial text)")
+        XCTAssertEqual(readArticleLabel(fetchStatus: "ok", wordCount: 900),
+                       "Read article")
+    }
+
     func testFullShapeWithPopulatedWorkAndHighlight() throws {
         let json = """
         {"data":{"_id":"a1","work":{"_id":"w1","name":"T"},"url":"https://e.com",

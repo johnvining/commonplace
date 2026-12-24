@@ -561,6 +561,8 @@ struct WorkDetailView: View {
     @State private var pdfFilter: String? = nil
     @State private var openPdfTarget: OpenPdfTarget? = nil
     @State private var pdfs: [APIClient.PdfFileItem] = []
+    /// The work's saved article, if any (Read article action).
+    @State private var workArticle: Article?
     @State private var missing = false
     @State private var loaded = false
     @State private var error: String?
@@ -662,19 +664,6 @@ struct WorkDetailView: View {
                     }
                     .listRowSeparator(.hidden)
                 }
-                if mode == .viewing, !(w.piles ?? []).isEmpty || !(w.ideas ?? []).isEmpty {
-                    Section {
-                        FlowLayout(spacing: 4) {
-                            ForEach(w.piles ?? [], id: \.id) { p in
-                                Tag(kind: .pile, name: p.name ?? "") { router.push(.pile(id: p.id)) }
-                            }
-                            ForEach(w.ideas ?? [], id: \.id) { i in
-                                Tag(kind: .idea, name: i.name ?? "") { router.push(.idea(id: i.id)) }
-                            }
-                        }
-                    }
-                    .listRowSeparator(.hidden)
-                }
                 // Attached PDFs (#479/#480): open one in the
                 // reader; filter the notes to anchored /
                 // unanchored; chips ride the shared list.
@@ -715,6 +704,17 @@ struct WorkDetailView: View {
                             .accessibilityLabel("Open PDF \(pdf.filename ?? "")")
                         }
                         pdfFilterBar(w)
+                    }
+                    .listRowSeparator(.hidden)
+                }
+                // The Add row sits above the notes (web
+                // work-add-row), separate from the header; it
+                // stays up in every mode but the scalar edit.
+                if mode != .editing {
+                    Section {
+                        FlowLayout(spacing: DS.Space.sm) {
+                            ForEach(addWorkActions) { workActionButton($0) }
+                        }
                     }
                     .listRowSeparator(.hidden)
                 }
@@ -942,9 +942,9 @@ struct WorkDetailView: View {
 
     private var starred: Bool { state.pins.contains { $0.type == "work" && $0.id == workId } }
 
-    // Header text actions as data, so the wide two-row layout
-    // and the narrow flow fallback render exactly the same
-    // buttons from one definition (#434).
+    // Header/Add-row text actions as data, so the wide one-row
+    // layout and the narrow flow fallback render exactly the
+    // same buttons from one definition (#434).
     private struct WorkAction: Identifiable {
         let id: String
         let title: String
@@ -954,18 +954,42 @@ struct WorkDetailView: View {
         let run: () -> Void
     }
 
-    private var primaryWorkActions: [WorkAction] {
-        [
-            WorkAction(id: "edit", title: "Edit", shortcut: "Ctrl+E") { enterMode(.editing) },
-            WorkAction(id: "piles", title: "Piles", shortcut: "p") { enterMode(.editPiles) },
-            WorkAction(id: "ideas", title: "Ideas", shortcut: "Ctrl+T") { enterMode(.editIdeas) },
-            WorkAction(id: "delete", title: "Delete", shortcut: "#") { confirmingDelete = true },
-        ]
+    /// The one action row's reading cluster (web work-reading-row):
+    /// Read article when the work has saved reading text, Read PDF
+    /// when exactly one PDF is attached, then Read notes.
+    private func readingWorkActions(_ w: Work) -> [WorkAction] {
+        var actions: [WorkAction] = []
+        if let article = workArticle, let articleId = article._id {
+            actions.append(WorkAction(
+                id: "read-article",
+                title: readArticleLabel(
+                    fetchStatus: article.fetchStatus, wordCount: article.wordCount)
+            ) {
+                // Article reading lives in the Reader app; from
+                // here the web reader is the destination, like
+                // the Web button on other entity pages.
+                if let url = state.webURL(path: "article/\(articleId)") {
+                    openURL(url)
+                }
+            })
+        }
+        if pdfs.count == 1, let pdf = pdfs.first, let pdfId = pdf._id {
+            actions.append(WorkAction(
+                id: "read-pdf", title: "Read PDF", help: pdf.filename) {
+                openPdfTarget = OpenPdfTarget(
+                    pdfId: pdfId, page: nil,
+                    title: pdf.filename ?? w.name, workId: workId)
+            })
+        }
+        actions.append(WorkAction(id: "read", title: "Read notes", shortcut: "r") {
+            router.push(.read(workId: workId))
+        })
+        return actions
     }
 
-    private var secondaryWorkActions: [WorkAction] {
+    /// The separate Add row above the notes (web work-add-row).
+    private var addWorkActions: [WorkAction] {
         var actions = [
-            WorkAction(id: "read", title: "Read", shortcut: "r") { router.push(.read(workId: workId)) },
             WorkAction(id: "add-note", title: "Add Note", shortcut: "Ctrl+N") { addNoteForWork() },
         ]
         #if os(iOS)
@@ -1029,6 +1053,9 @@ struct WorkDetailView: View {
             if (w.pdfCount ?? 0) > 0 {
                 pdfs = (try? await state.client.pdfsForWork(id: workId)) ?? []
             }
+            // Silent either way (web ReadArticleLink): no article
+            // — or a failed check — simply means no Read article.
+            workArticle = (try? await state.client.articleByWork(workId)) ?? nil
             if !didRecordOpen {
                 didRecordOpen = true
                 // Best-effort and silent (plan §2.6).
@@ -1131,68 +1158,35 @@ struct WorkDetailView: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    /// Citation-style title column + the web's two button rows.
+    /// Web work-page-header: title alone, one meta line
+    /// (authors · Edited · Translated · plain year · outlet
+    /// link · nick), the always-present pills line with quiet
+    /// Piles/Ideas, and one action row — reading actions left,
+    /// quiet star/Edit/Delete right. The Add row lives above
+    /// the notes, not here.
     @ViewBuilder
     private func workHeader(_ w: Work) -> some View {
-        EntityPageHeader(nick: nick) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 0) {
-                    Text(editor.values.name).italic()
-                    YearUrlCombo(year: w.year, url: w.url)
-                }
+        VStack(alignment: .leading, spacing: 6) {
+            Text(editor.values.name).italic()
                 .font(DS.pageTitle())
                 .foregroundStyle(DS.ink)
                 .textSelection(.enabled)
-                if !editor.values.originalName.isEmpty {
-                    Text(editor.values.originalName)
-                        .font(DS.ui(DS.FontSize.byline)).italic()
-                        .foregroundStyle(DS.ink.opacity(0.7))
-                        .textSelection(.enabled)
-                }
-                if !editor.values.authors.isEmpty {
-                    AuthorLinks(authors: editor.values.authors)
-                        .font(DS.ui(DS.FontSize.byline))
-                        .foregroundStyle(DS.ink.opacity(0.8))
-                }
-                if !editor.values.editors.isEmpty {
-                    HStack(spacing: 0) {
-                        Text("Edited by ")
-                        AuthorLinks(authors: editor.values.editors)
-                    }
-                    .font(DS.ui(DS.FontSize.sm))
-                    .foregroundStyle(DS.ink.opacity(0.8))
-                }
-                if !editor.values.translators.isEmpty {
-                    HStack(spacing: 0) {
-                        Text("Translated by ")
-                        AuthorLinks(authors: editor.values.translators)
-                    }
-                    .font(DS.ui(DS.FontSize.sm))
-                    .foregroundStyle(DS.ink.opacity(0.8))
-                }
+            if !editor.values.originalName.isEmpty {
+                Text(editor.values.originalName)
+                    .font(DS.ui(DS.FontSize.byline)).italic()
+                    .foregroundStyle(DS.ink.opacity(0.7))
+                    .textSelection(.enabled)
             }
-        } actions: {
-            // Wide keeps the established two right-aligned rows;
-            // narrow falls back to one flow of whole buttons.
-            // Labels are fixed-size (DSButton), so ViewThatFits
-            // picks the flow before anything can squeeze (#434).
-            ViewThatFits(in: .horizontal) {
-                VStack(alignment: .trailing, spacing: DS.Space.xs) {
-                    HStack(spacing: DS.Space.sm) {
-                        StarButton(starred: starred, shortcut: "Ctrl+S") { toggleStar() }
-                        ForEach(primaryWorkActions) { workActionButton($0) }
-                    }
-                    HStack(spacing: DS.Space.sm) {
-                        ForEach(secondaryWorkActions) { workActionButton($0) }
-                        EntityWebButton(url: state.webURL(path: "work/\(workId)"))
-                    }
-                }
-                FlowLayout(spacing: DS.Space.sm) {
-                    StarButton(starred: starred, shortcut: "Ctrl+S") { toggleStar() }
-                    ForEach(primaryWorkActions + secondaryWorkActions) { workActionButton($0) }
-                    EntityWebButton(url: state.webURL(path: "work/\(workId)"))
-                }
+            workMetaLine(w)
+            if mode == .viewing || mode == .importing {
+                workPillsLine(w)
             }
+            workActionRow(w)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.bottom, DS.Space.lg)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(DS.hairline).frame(height: 1)
         }
         .confirmationDialog("Do you want to permanently delete '\(editor.values.name)'?",
                             isPresented: $confirmingDelete) {
@@ -1216,6 +1210,137 @@ struct WorkDetailView: View {
                 DSLabel(text: "Summary", variant: .topLevel)
             }
         }
+    }
+
+    /// One flowing meta line (web work-meta-line): items join
+    /// with " · ", author credits link to author pages, the
+    /// year is plain text, and the outlet is the link text
+    /// (or "link" without an outlet, or bare outlet text with
+    /// no URL). The nick copy control trails the line.
+    @ViewBuilder
+    private func workMetaLine(_ w: Work) -> some View {
+        let meta = workMetaAttributed(w)
+        if meta != nil || (nick?.isEmpty == false) {
+            HStack(alignment: .firstTextBaseline, spacing: 0) {
+                if let meta {
+                    Text(meta)
+                        .font(DS.ui(DS.FontSize.md))
+                        .foregroundStyle(DS.muted)
+                        .tint(DS.muted)
+                        .textSelection(.enabled)
+                        .environment(\.openURL, OpenURLAction { url in
+                            guard url.scheme == "commonplacecite" else { return .systemAction }
+                            router.push(.author(id: url.lastPathComponent))
+                            return .handled
+                        })
+                }
+                if let nick, !nick.isEmpty {
+                    if meta != nil {
+                        Text(" · ")
+                            .font(DS.ui(DS.FontSize.md))
+                            .foregroundStyle(DS.muted)
+                    }
+                    CopyNickButton(nick: nick)
+                }
+            }
+        }
+    }
+
+    private func workMetaAttributed(_ w: Work) -> AttributedString? {
+        var result = AttributedString()
+        var first = true
+        func separator() {
+            if !first { result += AttributedString(" · ") }
+            first = false
+        }
+        func credits(_ refs: [PopulatedRef], prefix: String? = nil) {
+            let named = refs.filter { $0.name?.isEmpty == false }
+            guard !named.isEmpty else { return }
+            separator()
+            if let prefix { result += AttributedString(prefix) }
+            for (index, author) in named.enumerated() {
+                if index > 0 {
+                    result += AttributedString(index == named.count - 1 ? " & " : ", ")
+                }
+                var run = AttributedString(author.name ?? "")
+                run.link = URL(string: "commonplacecite://author/\(author.id)")
+                result += run
+            }
+        }
+        credits(editor.values.authors)
+        credits(editor.values.editors, prefix: "Edited by ")
+        credits(editor.values.translators, prefix: "Translated by ")
+        if let year = w.year {
+            separator()
+            result += AttributedString(formatYear(year))
+        }
+        let outlet = w.outlet.flatMap { $0.isEmpty ? nil : $0 }
+        let validURL = w.url.flatMap { $0.isEmpty ? nil : URL(string: $0) }
+        if let validURL {
+            separator()
+            var run = AttributedString(outlet ?? "link")
+            run.link = validURL
+            run.underlineStyle = .single
+            result += run
+        } else if let outlet {
+            separator()
+            result += AttributedString(outlet)
+        }
+        return first ? nil : result
+    }
+
+    /// Always-present pills line (web work-pills-line): pile
+    /// and idea tags, then the quiet Piles/Ideas mode entries.
+    private func workPillsLine(_ w: Work) -> some View {
+        FlowLayout(spacing: 6) {
+            ForEach(w.piles ?? [], id: \.id) { p in
+                Tag(kind: .pile, name: p.name ?? "") { router.push(.pile(id: p.id)) }
+            }
+            ForEach(w.ideas ?? [], id: \.id) { i in
+                Tag(kind: .idea, name: i.name ?? "") { router.push(.idea(id: i.id)) }
+            }
+            quietWorkButton(title: "Piles", shortcut: "p") { enterMode(.editPiles) }
+            quietWorkButton(title: "Ideas", shortcut: "Ctrl+T") { enterMode(.editIdeas) }
+        }
+    }
+
+    /// Borderless muted text button (web work-quiet-action).
+    private func quietWorkButton(
+        title: String, shortcut: String?, action: @escaping () -> Void
+    ) -> some View {
+        DSButton(title: title, size: .labelOnly, shortcut: shortcut, action: action)
+            .font(DS.ui(DS.FontSize.md))
+            .foregroundStyle(DS.muted)
+    }
+
+    /// One action row (web work-action-row): reading buttons
+    /// left, quiet star/Edit/Delete right; narrow falls back
+    /// to one flow of whole buttons (#434).
+    private func workActionRow(_ w: Work) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: DS.Space.sm) {
+                HStack(spacing: DS.Space.sm) {
+                    ForEach(readingWorkActions(w)) { workActionButton($0) }
+                }
+                Spacer(minLength: DS.Space.lg)
+                HStack(spacing: 14) {
+                    quietWorkActions
+                }
+            }
+            FlowLayout(spacing: DS.Space.sm) {
+                ForEach(readingWorkActions(w)) { workActionButton($0) }
+                quietWorkActions
+            }
+        }
+        .padding(.top, DS.Space.xs)
+    }
+
+    @ViewBuilder
+    private var quietWorkActions: some View {
+        StarButton(starred: starred, variant: .quiet, shortcut: "Ctrl+S") { toggleStar() }
+        quietWorkButton(title: "Edit", shortcut: "Ctrl+E") { enterMode(.editing) }
+        quietWorkButton(title: "Delete", shortcut: "#") { confirmingDelete = true }
+        EntityWebButton(url: state.webURL(path: "work/\(workId)"))
     }
 
     /// Web field order at top-level (20px) input size:

@@ -62,7 +62,7 @@ struct CopyNickButton: View {
 /// `shortcut` only sets the help text ("Star (Ctrl+S)"); the key
 /// itself is bound by the page's keyboard scope (U4 router).
 struct StarButton: View {
-    enum Variant { case standard, compact, iconOnly, action }
+    enum Variant { case standard, compact, iconOnly, action, quiet }
     var starred: Bool
     var variant: Variant = .standard
     var showLabel: Bool? = nil
@@ -80,7 +80,7 @@ struct StarButton: View {
     }
     private var showsLabel: Bool {
         if let showLabel { return showLabel }
-        return variant == .standard || variant == .compact
+        return variant == .standard || variant == .compact || variant == .quiet
     }
     private var helpText: String {
         shortcut.map { "\(baseLabel) (\($0))" } ?? baseLabel
@@ -122,6 +122,18 @@ struct StarButton: View {
                         .font(DS.ui(15, weight: .medium))
                 }
                 .buttonStyle(DSButtonStyle(size: .icon, selected: starred))
+            case .quiet:
+                // Work header quiet cluster (web work-quiet-actions):
+                // icon + label, no chrome, muted like Edit/Delete.
+                Button(action: action) {
+                    HStack(spacing: DS.Space.xs) {
+                        Image(systemName: starred ? "star.fill" : "star")
+                        if showsLabel { Text(labelText) }
+                    }
+                    .font(DS.ui(DS.FontSize.md))
+                    .foregroundStyle(DS.muted)
+                }
+                .buttonStyle(DSButtonStyle(size: .labelOnly))
             }
         }
         .dsTabbable(tabbable)

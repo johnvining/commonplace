@@ -181,6 +181,18 @@ public func articleAudioView(_ tts: ArticleTtsSummary?) -> ArticleAudioView {
     }
 }
 
+/// "Read article" label states (web ReadArticleLink): a
+/// failed-fetch shell or a wordless article still links — the
+/// reader is where the text gets pasted or refetched — but
+/// says so; partial text is named; anything else is plain.
+public func readArticleLabel(fetchStatus: String?, wordCount: Int?) -> String {
+    if fetchStatus == "failed" || (wordCount ?? 0) == 0 {
+        return "Read article (no text yet)"
+    }
+    if fetchStatus == "partial" { return "Read article (partial text)" }
+    return "Read article"
+}
+
 /// Unread articles whose audio is ready, in queue order: the
 /// Reader listen playlist. List-payload summaries can be replaced
 /// by fresher polled summaries through `audioOverrides`.
