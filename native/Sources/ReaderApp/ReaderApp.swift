@@ -133,7 +133,7 @@ struct ReaderLoginView: View {
                     .font(RDS.ui(20, weight: .semibold))
                     .foregroundStyle(RDS.ink)
                 field("Server URL") {
-                    TextField("https://example.invalid/api", text: $state.serverURLString)
+                    TextField("https://example.invalid", text: $state.serverURLString)
                         .font(RDS.mono(13))
                         .autocorrectionDisabled()
                         .focused($serverFocused)

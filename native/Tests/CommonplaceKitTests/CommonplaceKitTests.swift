@@ -485,6 +485,27 @@ final class ServerConfigTests: XCTestCase {
             "http://127.0.0.1:3000/api")
     }
 
+    func testBareServerBaseGainsAPIPath() {
+        // The standardized entered form is the bare base, like
+        // every sibling app; the /api mount is appended here.
+        XCTAssertEqual(
+            validServerURL(from: "https://example.invalid")?.absoluteString,
+            "https://example.invalid/api")
+        XCTAssertEqual(
+            validServerURL(from: "https://example.invalid/")?.absoluteString,
+            "https://example.invalid/api")
+        XCTAssertEqual(
+            validServerURL(from: "http://127.0.0.1:3000")?.absoluteString,
+            "http://127.0.0.1:3000/api")
+        XCTAssertEqual(
+            validServerURL(from: "https://example.invalid/api/")?.absoluteString,
+            "https://example.invalid/api")
+        // A deliberate non-/api path is kept verbatim.
+        XCTAssertEqual(
+            validServerURL(from: "https://example.invalid/custom")?.absoluteString,
+            "https://example.invalid/custom")
+    }
+
     func testHasValidServerURL() {
         XCTAssertTrue(hasValidServerURL("https://example.invalid/api"))
         XCTAssertFalse(hasValidServerURL(""))

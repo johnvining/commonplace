@@ -741,7 +741,7 @@ struct WritingLoginView: View {
                 .font(WDS.ui(13)).foregroundStyle(WDS.muted)
                 .fixedSize(horizontal: false, vertical: true)
             field("SERVER URL") {
-                TextField("https://… (include /api if required)", text: $store.serverURLString)
+                TextField("https://example.invalid", text: $store.serverURLString)
             }
             field("USERNAME") { TextField("Username", text: $username) }
             field("PASSWORD") { SecureField("Password", text: $password) }

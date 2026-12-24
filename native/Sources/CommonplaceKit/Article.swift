@@ -1404,9 +1404,10 @@ public struct ReaderShareSnapshot: Codable, Sendable, Equatable {
         ReaderSharing.defaults?.set(data, forKey: ReaderSharing.snapshotKey)
     }
 
-    /// The API base the extension should call (the app's
-    /// serverURL config already ends in /api).
-    public var apiBaseURL: URL? { URL(string: serverURL) }
+    /// The API base the extension should call: the stored
+    /// server base normalized by the one Kit rule, so a bare
+    /// base gains /api here just like in the apps.
+    public var apiBaseURL: URL? { validServerURL(from: serverURL) }
 
     /// The web origin for bookmarklet building and web links:
     /// the API base minus its /api suffix.

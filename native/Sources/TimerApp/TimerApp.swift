@@ -619,7 +619,7 @@ struct TimerLoginView: View {
                     .font(TDS.ui(20, weight: .semibold))
                     .foregroundStyle(TDS.ink)
                 field("Server URL") {
-                    TextField("https://example.invalid/api", text: $state.serverURLString)
+                    TextField("https://example.invalid", text: $state.serverURLString)
                         .font(TDS.mono(13))
                         .autocorrectionDisabled()
                         .focused($serverFocused)

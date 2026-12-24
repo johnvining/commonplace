@@ -66,6 +66,10 @@ public struct TimerWidgetSnapshot: Codable, Sendable {
         return try? JSONDecoder().decode(TimerWidgetSnapshot.self, from: data)
     }
 
+    /// The API base intents should call: the stored server base
+    /// normalized by the one Kit rule (bare base gains /api).
+    public var apiBaseURL: URL? { validServerURL(from: serverURL) }
+
     public func save() {
         guard let data = try? JSONEncoder().encode(self) else { return }
         WidgetSharing.defaults?.set(data, forKey: WidgetSharing.snapshotKey)

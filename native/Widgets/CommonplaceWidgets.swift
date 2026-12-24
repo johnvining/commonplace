@@ -39,7 +39,7 @@ struct StartTimerIntent: AppIntent {
     func perform() async throws -> some IntentResult {
         guard var snap = TimerWidgetSnapshot.load(),
               let jwt = snap.jwt,
-              let base = URL(string: snap.serverURL) else {
+              let base = snap.apiBaseURL else {
             return .result()
         }
         // Invariant: local/snapshot state never authorizes a
@@ -168,7 +168,7 @@ private func applyRunningTimer(_ running: RunningTimerState?,
 private func refreshTimerSnapshotFromServer() {
     guard let snap = TimerWidgetSnapshot.load(),
           let jwt = snap.jwt,
-          let base = URL(string: snap.serverURL) else { return }
+          let base = snap.apiBaseURL else { return }
     Task {
         guard let answer = await fetchRunningTimer(base: base, jwt: jwt) else { return }
         // Re-load: the app may have published a newer snapshot
@@ -387,7 +387,7 @@ struct ReviewNoteIntent: AppIntent {
     func perform() async throws -> some IntentResult {
         guard let snap = TimerWidgetSnapshot.load(),
               let jwt = snap.jwt,
-              let base = URL(string: snap.serverURL) else {
+              let base = snap.apiBaseURL else {
             return .result()
         }
         var req = URLRequest(url: base.appendingPathComponent("note/\(noteId)/review"))
@@ -676,7 +676,7 @@ struct PileWidgetEntityQuery: EntityQuery {
     private func fetchStatusPiles() async -> [WidgetPile]? {
         guard let snap = TimerWidgetSnapshot.load(),
               let jwt = snap.jwt,
-              let base = URL(string: snap.serverURL) else { return nil }
+              let base = snap.apiBaseURL else { return nil }
         var req = URLRequest(url: base.appendingPathComponent("pile/autocomplete"))
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -754,7 +754,7 @@ struct PileProvider: AppIntentTimelineProvider {
     private func fetchWorks(pileId: String) async -> [WidgetPileWork]? {
         guard let snap = TimerWidgetSnapshot.load(),
               let jwt = snap.jwt,
-              let base = URL(string: snap.serverURL) else { return nil }
+              let base = snap.apiBaseURL else { return nil }
         var req = URLRequest(url: base.appendingPathComponent("pile/\(pileId)/works"))
         req.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
         req.setValue("jwt=\(jwt)", forHTTPHeaderField: "Cookie")
