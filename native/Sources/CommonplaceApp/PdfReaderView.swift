@@ -1,6 +1,9 @@
 import CommonplaceKit
 import PDFKit
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 /// Native PDF surface (#476/#478): PDFKit rendering with
 /// server-side highlight/ink overlays, find, outline, zoom, PDF
@@ -23,6 +26,9 @@ struct PdfReaderView: View {
     @State private var activePdfId = ""
     @State private var requestedPage: Int?? = nil
     @State private var document: PDFDocument?
+    /// Untouched downloaded bytes on disk for Original
+    /// (the in-reader document has baked annotations stripped).
+    @State private var originalFileURL: URL?
     @State private var loadError: String?
     @State private var currentPage = 1
     @State private var initialPage = 1
@@ -246,8 +252,34 @@ struct PdfReaderView: View {
         }
     }
 
+    /// The downloaded bytes, untouched, in a per-PDF temp
+    /// folder under the record's filename so Original opens
+    /// and shares with the right name. Nil on any write
+    /// failure (Original just stays unavailable).
+    private static func writeOriginalTemp(
+        data: Data, pdfId: String, filename: String
+    ) -> URL? {
+        let safeName = filename
+            .components(separatedBy: CharacterSet(charactersIn: "/:"))
+            .joined(separator: "-")
+        let name = safeName.lowercased().hasSuffix(".pdf") ? safeName : "document.pdf"
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pdf-originals", isDirectory: true)
+            .appendingPathComponent(pdfId, isDirectory: true)
+        let url = dir.appendingPathComponent(name)
+        do {
+            try FileManager.default.createDirectory(
+                at: dir, withIntermediateDirectories: true)
+            try data.write(to: url, options: .atomic)
+            return url
+        } catch {
+            return nil
+        }
+    }
+
     private func load() async {
         loadError = nil
+        originalFileURL = nil
         if activePdfId.isEmpty { activePdfId = pdfId }
         if requestedPage == nil { requestedPage = .some(page) }
         let id = activeId
@@ -270,6 +302,9 @@ struct PdfReaderView: View {
                 pdfRecord = record
                 resolvedWorkId = workId ?? record.works?.first
             }
+            originalFileURL = Self.writeOriginalTemp(
+                data: data, pdfId: id,
+                filename: pdfRecord?.filename ?? title ?? "document.pdf")
             if let saved = await highlightResult {
                 highlights = saved
                 // A Show in PDF deep link lands with its mark
@@ -1147,6 +1182,22 @@ struct PdfReaderView: View {
                 Button { Task { await createNoteOnPage() } } label: {
                     Label("Note on page", systemImage: "note.text.badge.plus")
                 }
+                // Original (web): the untouched file — opened in
+                // the default viewer on Mac, shared on iOS.
+                #if os(macOS)
+                Button {
+                    if let originalFileURL { NSWorkspace.shared.open(originalFileURL) }
+                } label: {
+                    Label("Original", systemImage: "arrow.up.forward.square")
+                }
+                .disabled(originalFileURL == nil)
+                #else
+                if let originalFileURL {
+                    ShareLink(item: originalFileURL) {
+                        Label("Original", systemImage: "square.and.arrow.up")
+                    }
+                }
+                #endif
                 if pinnedNote != nil {
                     Label("Pinned", systemImage: "pin.fill").foregroundStyle(DS.accent)
                     Button("Unpin") { pinnedNote = nil }

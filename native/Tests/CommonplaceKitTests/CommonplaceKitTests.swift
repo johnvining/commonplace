@@ -2112,6 +2112,26 @@ final class DataStoresCoreTests: XCTestCase {
         XCTAssertEqual(uploadImageParts(data: Data(), filename: "x").filename, "x.jpg")
     }
 
+    func testIsPdfFileSniffsMagicAndName() {
+        let pdf = Data("%PDF-1.7\n".utf8)
+        XCTAssertTrue(isPdfFile(data: pdf, filename: "scan.bin"))
+        XCTAssertTrue(isPdfFile(data: nil, filename: "Paper.PDF"))
+        XCTAssertTrue(isPdfFile(data: Data("junk".utf8), filename: "paper.pdf"))
+        XCTAssertFalse(isPdfFile(data: Data([0xFF, 0xD8, 0xFF]), filename: "photo.jpg"))
+        XCTAssertFalse(isPdfFile(data: nil, filename: "notes.txt"))
+        XCTAssertFalse(isPdfFile(data: Data(), filename: "x"))
+    }
+
+    func testPdfUploadResultDecodes() throws {
+        let json = """
+        {"data":{"pdf":{"_id":"p1","filename":"paper.pdf","pageCount":12},"existed":true}}
+        """
+        let result = try APIClient.makeDecoder().decode(
+            APIEnvelope<APIClient.PdfUploadResult>.self, from: Data(json.utf8)).data
+        XCTAssertTrue(result.existed)
+        XCTAssertEqual(result.pdf?._id, "p1")
+    }
+
     func testImageCacheKeyPrefersFilename() {
         XCTAssertEqual(noteImageCacheKey(filename: "abc-photo.jpg", noteId: "n1", index: 2),
                        "img:abc-photo.jpg")

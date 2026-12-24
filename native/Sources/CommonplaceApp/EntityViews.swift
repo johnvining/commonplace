@@ -600,6 +600,9 @@ struct WorkDetailView: View {
     @State private var uploading = false
     @State private var uploadDone = 0
     @State private var uploadTotal = 0
+    @State private var showPdfImporter = false
+    @State private var uploadingPdfs = false
+    @State private var pdfToRemove: APIClient.PdfFileItem?
     @Environment(\.dismiss) private var dismiss
 
     /// Every stop in the edit form, web order (U4 FormFocus,
@@ -670,38 +673,44 @@ struct WorkDetailView: View {
                 if (w.pdfCount ?? 0) > 0 {
                     Section {
                         ForEach(pdfs) { pdf in
-                            Button {
-                                if let pdfId = pdf._id {
-                                    openPdfTarget = OpenPdfTarget(
-                                        pdfId: pdfId, page: nil,
-                                        title: pdf.filename ?? w.name, workId: workId)
-                                }
-                            } label: {
-                                HStack(spacing: 8) {
-                                    Image(systemName: "doc.text")
-                                        .font(DS.ui(13)).foregroundStyle(DS.muted)
-                                        .frame(width: 16, height: 16)
-                                    Text(pdf.filename ?? "PDF")
-                                        .font(DS.ui(DS.FontSize.md))
-                                        .foregroundStyle(DS.ink)
-                                        .lineLimit(1)
-                                    Spacer()
-                                    if let pages = pdf.pageCount {
-                                        Text("\(pages) pp.")
-                                            .font(DS.ui(12)).foregroundStyle(DS.muted)
-                                            .tabularDigits()
+                            HStack(spacing: 8) {
+                                Button {
+                                    if let pdfId = pdf._id {
+                                        openPdfTarget = OpenPdfTarget(
+                                            pdfId: pdfId, page: nil,
+                                            title: pdf.filename ?? w.name, workId: workId)
                                     }
-                                    if let marks = pdf.highlightCount, marks > 0 {
-                                        Text("\(marks) highlights")
-                                            .font(DS.ui(12)).foregroundStyle(DS.muted)
-                                            .tabularDigits()
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: "doc.text")
+                                            .font(DS.ui(13)).foregroundStyle(DS.muted)
+                                            .frame(width: 16, height: 16)
+                                        Text(pdf.filename ?? "PDF")
+                                            .font(DS.ui(DS.FontSize.md))
+                                            .foregroundStyle(DS.ink)
+                                            .lineLimit(1)
                                     }
+                                    .contentShape(Rectangle())
                                 }
-                                .contentShape(Rectangle())
+                                .buttonStyle(.plain)
+                                .dsHandCursor()
+                                .accessibilityLabel("Open PDF \(pdf.filename ?? "")")
+                                Spacer()
+                                if let pages = pdf.pageCount {
+                                    Text("\(pages) pp.")
+                                        .font(DS.ui(12)).foregroundStyle(DS.muted)
+                                        .tabularDigits()
+                                }
+                                if let marks = pdf.highlightCount, marks > 0 {
+                                    Text("\(marks) highlights")
+                                        .font(DS.ui(12)).foregroundStyle(DS.muted)
+                                        .tabularDigits()
+                                }
+                                quietWorkButton(title: "Remove", shortcut: nil) {
+                                    pdfToRemove = pdf
+                                }
+                                .accessibilityLabel("Remove PDF \(pdf.filename ?? "")")
                             }
-                            .buttonStyle(.plain)
-                            .dsHandCursor()
-                            .accessibilityLabel("Open PDF \(pdf.filename ?? "")")
                         }
                         pdfFilterBar(w)
                     }
@@ -714,6 +723,9 @@ struct WorkDetailView: View {
                     Section {
                         FlowLayout(spacing: DS.Space.sm) {
                             ForEach(addWorkActions) { workActionButton($0) }
+                            Text("or drop a PDF here")
+                                .font(DS.ui(DS.FontSize.sm))
+                                .foregroundStyle(DS.muted)
                         }
                     }
                     .listRowSeparator(.hidden)
@@ -848,6 +860,28 @@ struct WorkDetailView: View {
             loadDroppedImages(providers)
             return !providers.isEmpty
         }
+        .onDrop(of: [.pdf, .fileURL], isTargeted: nil) { providers in
+            loadDroppedPdfs(providers)
+            return providers.contains {
+                $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
+                    || $0.hasItemConformingToTypeIdentifier(UTType.pdf.identifier)
+            }
+        }
+        .fileImporter(isPresented: $showPdfImporter, allowedContentTypes: [.pdf],
+                      allowsMultipleSelection: true) { result in
+            handlePdfImport(result)
+        }
+        .confirmationDialog(
+            pdfToRemove.map {
+                "Remove \($0.filename ?? "this PDF") from Commonplace? Highlight notes are kept."
+            } ?? "",
+            isPresented: Binding(
+                get: { pdfToRemove != nil },
+                set: { if !$0 { pdfToRemove = nil } })
+        ) {
+            Button("Remove", role: .destructive) { removePdf() }
+            Button("Cancel", role: .cancel) {}
+        }
         .navigationTitle(work.map { titleWithNick($0.name ?? "Work", nick: nick) } ?? "Work")
         // Pull-to-refresh (#449); never over a staged edit.
         .refreshable { if mode != .editing { await load() } }
@@ -867,11 +901,11 @@ struct WorkDetailView: View {
                 if Task.isCancelled { break }
                 let blocked = silentRefreshBlock(
                     context: SilentRefreshContext(
-                        isEditing: mode.keyboardIsEditing || uploading,
-                        isConfirming: confirmingDelete,
+                        isEditing: mode.keyboardIsEditing || uploading || uploadingPdfs,
+                        isConfirming: confirmingDelete || pdfToRemove != nil,
                         isPicking: showUploader || showScanPhotoPicker
                             || showScanImporter || showingNewNote
-                            || showingScanReady,
+                            || showingScanReady || showPdfImporter,
                         hasTextSelection: hasActiveTextSelection(),
                         lastRunAt: lastRun),
                     now: Date())
@@ -1009,6 +1043,11 @@ struct WorkDetailView: View {
             WorkAction(id: "import", title: "Import", shortcut: "i") {
                 enterMode(mode == .importing ? .viewing : .importing)
             },
+            WorkAction(
+                id: "add-pdf",
+                title: uploadingPdfs ? "Uploading…" : "Add PDF",
+                help: "Attach a PDF to this work",
+                disabled: uploadingPdfs) { showPdfImporter = true },
         ])
         return actions
     }
@@ -1540,6 +1579,111 @@ struct WorkDetailView: View {
                 }
             }
             await createNotesFromImages(files)
+        }
+    }
+
+    // MARK: PDF attach / remove (web WorkPdfsAdd / WorkPdfsList)
+
+    private func handlePdfImport(_ result: Result<[URL], Error>) {
+        guard case .success(let urls) = result, !urls.isEmpty else { return }
+        var files: [(data: Data, name: String)] = []
+        var rejected = false
+        for url in urls {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            if let data = try? Data(contentsOf: url), !data.isEmpty {
+                if isPdfFile(data: data, filename: url.lastPathComponent) {
+                    files.append((data, url.lastPathComponent))
+                } else {
+                    rejected = true
+                }
+            }
+        }
+        if rejected { state.showToast(.error, "That is not a PDF.") }
+        Task { await uploadPdfs(files) }
+    }
+
+    private func loadDroppedPdfs(_ providers: [NSItemProvider]) {
+        guard mode == .viewing, !uploadingPdfs else { return }
+        Task {
+            var files: [(data: Data, name: String)] = []
+            var sawFile = false
+            var sawImage = false
+            for provider in providers {
+                if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+                    sawImage = true
+                }
+                let item: NSSecureCoding? = await withCheckedContinuation { continuation in
+                    provider.loadItem(
+                        forTypeIdentifier: UTType.fileURL.identifier, options: nil
+                    ) { item, _ in
+                        continuation.resume(returning: item)
+                    }
+                }
+                var url = item as? URL
+                if url == nil, let data = item as? Data {
+                    url = URL(dataRepresentation: data, relativeTo: nil)
+                }
+                guard let url else { continue }
+                sawFile = true
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                if let data = try? Data(contentsOf: url), !data.isEmpty,
+                   isPdfFile(data: data, filename: url.lastPathComponent) {
+                    files.append((data, url.lastPathComponent))
+                }
+            }
+            if files.isEmpty {
+                // An image drop belongs to the image handler;
+                // only a file drop with no PDF in it is an error.
+                if sawFile && !sawImage {
+                    state.showToast(.error, "That is not a PDF.")
+                }
+                return
+            }
+            await uploadPdfs(files)
+        }
+    }
+
+    /// Sequential, one toast per file (web): the server dedupes
+    /// by hash, so already-stored bytes say so instead of
+    /// duplicating. The list, count, and note chips refresh
+    /// from the refetched work afterwards.
+    private func uploadPdfs(_ files: [(data: Data, name: String)]) async {
+        guard !files.isEmpty, !uploadingPdfs else { return }
+        uploadingPdfs = true
+        defer { uploadingPdfs = false }
+        var attached = false
+        for file in files {
+            do {
+                let result = try await state.client.uploadPdf(
+                    workId: workId, data: file.data, filename: file.name)
+                attached = true
+                state.showToast(.success, result.existed
+                    ? "That PDF was already stored; linked to this work."
+                    : "Added \(file.name).")
+            } catch {
+                state.showToast(.error, describe(error))
+            }
+        }
+        if attached {
+            pdfs = (try? await state.client.pdfsForWork(id: workId)) ?? pdfs
+            refreshWork()
+        }
+    }
+
+    private func removePdf() {
+        guard let pdf = pdfToRemove, let pdfId = pdf._id else {
+            pdfToRemove = nil
+            return
+        }
+        pdfToRemove = nil
+        Task {
+            do {
+                try await state.client.deletePdf(id: pdfId)
+                pdfs.removeAll { $0._id == pdfId }
+                refreshWork()
+            } catch { self.error = "Remove failed: \(describe(error))" }
         }
     }
 

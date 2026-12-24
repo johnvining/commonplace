@@ -47,6 +47,17 @@ public func sniffedImageMIME(for data: Data) -> String? {
     return nil
 }
 
+/// PDF test for picked/dropped files (web WorkPdfsAdd): the
+/// "%PDF-" magic in the bytes, or a `.pdf` name when bytes
+/// are not at hand. Anything else is rejected before upload.
+public func isPdfFile(data: Data?, filename: String) -> Bool {
+    if let data {
+        let head = [UInt8](data.prefix(5))
+        if head == [0x25, 0x50, 0x44, 0x46, 0x2D] { return true } // %PDF-
+    }
+    return filename.lowercased().hasSuffix(".pdf")
+}
+
 /// The Content-Type + filename an image upload should carry:
 /// MIME comes from the bytes, never assumed to be JPEG, and the
 /// filename extension is aligned to the sniffed type so the

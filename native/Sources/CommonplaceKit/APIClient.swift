@@ -574,6 +574,55 @@ public final class APIClient: Sendable {
         try await get("pdf/\(id)")
     }
 
+    public struct PdfUploadResult: Decodable, Sendable {
+        public var pdf: PdfFileItem?
+        /// Same bytes were already stored; the work was linked
+        /// to the existing record instead of duplicating it.
+        public var existed: Bool
+    }
+
+    /// Attach a PDF to a work (`POST /pdf`, multipart pdf +
+    /// workId). The server dedupes by hash, background-matches
+    /// baked highlights to existing Notes, and indexes text.
+    /// It never creates Notes, and this call never asks it to:
+    /// note-creating import stays behind the server's explicit
+    /// confirmCreateNotes gate, which no native UI sends.
+    public func uploadPdf(
+        workId: String, data: Data, filename: String
+    ) async throws -> PdfUploadResult {
+        var req = try request(path: "pdf", method: "POST")
+        let boundary = "Boundary-\(UUID().uuidString)"
+        req.setValue("multipart/form-data; boundary=\(boundary)",
+                     forHTTPHeaderField: "Content-Type")
+        var body = Data()
+        body.append("--\(boundary)\r\n".data(using: .utf8)!)
+        body.append("Content-Disposition: form-data; name=\"pdf\"; filename=\"\(filename)\"\r\n".data(using: .utf8)!)
+        body.append("Content-Type: application/pdf\r\n\r\n".data(using: .utf8)!)
+        body.append(data)
+        body.append("\r\n--\(boundary)\r\n".data(using: .utf8)!)
+        body.append("Content-Disposition: form-data; name=\"workId\"\r\n\r\n".data(using: .utf8)!)
+        body.append(workId.data(using: .utf8)!)
+        body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
+        let (respData, response): (Data, URLResponse)
+        do { (respData, response) = try await session.upload(for: req, from: body) }
+        catch { throw Self.transportError(error) }
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw mapError(status: (response as? HTTPURLResponse)?.statusCode ?? 0, body: respData)
+        }
+        do {
+            return try Self.sharedDecoder.decode(
+                APIEnvelope<PdfUploadResult>.self, from: respData).data
+        } catch {
+            throw Self.reported(.decoding(error.localizedDescription))
+        }
+    }
+
+    /// Remove a PDF from Commonplace (`DELETE /pdf/:id`).
+    /// Highlight notes are kept (server rule).
+    public func deletePdf(id: String) async throws {
+        try await deleteEmpty("pdf/\(id)")
+    }
+
     public func pdfHighlights(id: String) async throws -> [PdfHighlight] {
         try await get("pdf/\(id)/highlights")
     }
