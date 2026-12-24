@@ -110,12 +110,13 @@ public struct KeyChord: Hashable, Sendable, CustomStringConvertible {
     public static let atSign = KeyChord.shift("2")     // @
     public static let questionMark = KeyChord.shift("/") // ?
 
-    /// iPad keyboards have no Esc: Cmd+. (iPadOS) and Ctrl+[ both
-    /// count as Escape everywhere (web isEscapeAlias, #340).
+    /// iPad keyboards have no Esc: Cmd+. (iPadOS), Ctrl+[, and
+    /// Ctrl+. all count as Escape everywhere (web
+    /// isEscapeAlias, #340; Ctrl+. joined in the registry).
     public var isEscapeAlias: Bool {
         if modifiers.contains(.shift) || modifiers.contains(.option) { return false }
         if modifiers == [.command] { return key == "." }
-        if modifiers == [.control] { return key == "[" }
+        if modifiers == [.control] { return key == "[" || key == "." }
         return false
     }
 
@@ -268,6 +269,7 @@ public enum ShortcutID {
     public static let noteSelectedZoom = "noteSelected.zoom"
     public static let noteSelectedReader = "noteSelected.reader"
     public static let noteSelectedLinks = "noteSelected.links"
+    public static let noteSelectedLinksAlias = "noteSelected.linksAlias"
     public static let noteSelectedPrevImage = "noteSelected.prevImage"
     public static let noteSelectedNextImage = "noteSelected.nextImage"
     public static let noteSelectedPrevImageKey = "noteSelected.prevImageKey"
@@ -407,7 +409,7 @@ public enum ShortcutTable {
         // No native `d` theme cycle: appearance follows the OS
         // (user decision 2026-12-03), so Help must not promise it.
         .init(id: ShortcutID.globalEscape, scope: .global, chord: .escape,
-              display: "⌘. or Ctrl+[", action: "Same as Escape", help: [.global]),
+              display: "⌘. / Ctrl+[ / Ctrl+.", action: "Same as Escape", help: [.global]),
         .init(id: ShortcutID.globalViewFull, scope: .global, chord: .ctrlShift("1"),
               display: "Ctrl+Shift+1", action: "Full view", help: [.global]),
         .init(id: ShortcutID.globalViewSlim, scope: .global, chord: .ctrlShift("2"),
@@ -647,6 +649,8 @@ public enum ShortcutTable {
               display: "Ctrl+I", action: "Image beside text", help: [.noteEditing]),
         .init(id: ShortcutID.noteSelectedLinks, scope: .noteSelected, chord: .ctrl("l"),
               display: "Ctrl+L", action: "Edit links", help: [.noteEditing]),
+        .init(id: ShortcutID.noteSelectedLinksAlias, scope: .noteSelected, chord: .ctrlShift("l"),
+              display: "Ctrl+Shift+L", action: "Edit links", help: [.noteEditing]),
         .init(id: ShortcutID.noteSelectedDelete, scope: .noteSelected, chord: .hash,
               display: "#", action: "Delete note", help: [.noteEditing]),
         .init(id: ShortcutID.noteSelectedPrevImage, scope: .noteSelected, chord: .ctrl("j"),
@@ -841,6 +845,7 @@ extension ShortcutTable {
         ShortcutID.noteSelectedZoom: "image.zoom",
         ShortcutID.noteSelectedReader: "image.besideText",
         ShortcutID.noteSelectedLinks: "item.link",
+        ShortcutID.noteSelectedLinksAlias: "item.link",
         ShortcutID.noteSelectedDelete: "item.delete",
         ShortcutID.noteSelectedPrevImage: "image.prev",
         ShortcutID.noteSelectedNextImage: "image.next",

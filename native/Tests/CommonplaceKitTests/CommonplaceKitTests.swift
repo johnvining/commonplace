@@ -864,6 +864,7 @@ final class KeyboardResolverTests: XCTestCase {
             "search.quick|ctrl+k": ShortcutID.globalQuickSearchCtrl,
             "item.edit|e": ShortcutID.noteListEditKey,
             "item.edit|ctrl+e": ShortcutID.noteSelectedEdit,
+            "item.link|ctrl+shift+l": ShortcutID.noteSelectedLinksAlias,
             "edition.next|down": ShortcutID.editionNextArrow,
             "edition.prev|up": ShortcutID.editionPrevArrow,
             "edition.thumbUp|shift+=": ShortcutID.editionThumbUp,

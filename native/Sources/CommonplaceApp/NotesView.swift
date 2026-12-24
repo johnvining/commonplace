@@ -1261,6 +1261,7 @@ struct NoteListView: View {
             ShortcutID.noteSelectedMore: { expandedIds.insert(id) },
             ShortcutID.noteSelectedDelete: { confirmingSingleDelete = note },
             ShortcutID.noteSelectedLinks: { openFocused(startMode: .editLinks) },
+            ShortcutID.noteSelectedLinksAlias: { openFocused(startMode: .editLinks) },
         ]
         if !(note.images?.isEmpty ?? true) {
             actions[ShortcutID.noteSelectedReader] = { toggleReaderForFocused() }

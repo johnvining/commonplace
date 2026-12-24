@@ -724,6 +724,7 @@ struct NoteDetailView: View {
                     if let pile = note?.piles?.first { cardRoute = .pile(pile.id) }
                 },
                 ShortcutID.noteSelectedLinks: { enterMode(.editLinks) },
+                ShortcutID.noteSelectedLinksAlias: { enterMode(.editLinks) },
                 ShortcutID.noteSelectedStar: { toggleStar() },
                 ShortcutID.noteSelectedDelete: { confirming = true },
                 ShortcutID.noteSelectedCopyNick: { copyNick() },
