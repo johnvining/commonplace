@@ -205,6 +205,12 @@ describe('repeated unusual words', () => {
       'was right about the things it changed.'
     expect(findRepeatedWords(text)).toEqual([])
   })
+  it('ignores shorter and ordinary topic words', () => {
+    const text =
+      'The computer changed people, and the computer changed ' +
+      'software while people watched the software change.'
+    expect(findRepeatedWords(text)).toEqual([])
+  })
   it('single use is fine', () => {
     expect(findRepeatedWords('The legions marched home.')).toEqual([])
   })

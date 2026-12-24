@@ -417,23 +417,28 @@ export function findDislikedPhrases(
 // Repeated unusual words: a distinctive word used more than
 // once in a document ("legions" twice) is subtly highlighted
 // at every occurrence, so the echo is visible on a reread.
-// Common words and short words never count; capitalized words
-// (names, sentence starts) are left alone.
+// Deliberately insensitive: only words of seven letters or
+// more, and ordinary vocabulary (including likely topic words
+// like "computer" and "software") never counts. Capitalized
+// words (names, sentence starts) are left alone.
 const COMMON_WORDS = new Set(
   (
-    'about above across after again against along already also although always ' +
-    'among another because become before being below between beyond both cannot ' +
-    'could does doing done down during each either enough even every first from ' +
-    'further getting given goes going gone good great having here however into ' +
-    'itself just kept kind know known later least leave less like likely little ' +
-    'long made make many matter might more most much must never next often once ' +
-    'only other others ought over part perhaps rather really right same second ' +
-    'seems should since small some something still such sure take taken than that ' +
-    'their them then there these they thing things think third this those though ' +
-    'three through thus together too toward towards under until upon used using ' +
-    'very want wanted wants way ways well were what when where which while whole ' +
-    'whose will with within without word words work world would year years young ' +
-    'your yours'
+    'about above across actually after again against along already also although ' +
+    'always among another anyone anything around because become becomes before ' +
+    'being below between beyond both cannot change changed changes children company ' +
+    'computer computers consider country could course different does doing done ' +
+    'down during each either enough even every example except family first from ' +
+    'further general getting given goes going gone good government great having ' +
+    'here history however important into itself just kept kind know known later ' +
+    'least leave less like likely little long made make many matter might more ' +
+    'most much must national never next often once only other others ought over ' +
+    'part people perhaps place rather really right same second seems should ' +
+    'since small social software some something still such sure system take taken ' +
+    'than that their them then there these they thing things think third this ' +
+    'those though three through thus together too toward towards under until ' +
+    'upon used using very want wanted wants way ways well were what when where ' +
+    'which while whole whose will with within without word words work working ' +
+    'world would writing written year years young your yours'
   ).split(' ')
 )
 
@@ -453,7 +458,7 @@ export function findRepeatedWords(text: string): RepeatedWord[] {
   while ((m = re.exec(text))) {
     const raw = m[0].replace(/['’]s$/i, '')
     const word = raw.toLowerCase()
-    if (word.length < 5 || COMMON_WORDS.has(word)) continue
+    if (word.length < 7 || COMMON_WORDS.has(word)) continue
     if (raw === word) seenLowercase.add(word)
     counts.set(word, (counts.get(word) || 0) + 1)
     occurrences.push({ from: m.index, to: m.index + raw.length, word })
