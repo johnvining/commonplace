@@ -306,6 +306,87 @@ public final class APIClient: Sendable {
         let _: EmptyResponse = try await get("user/me")
     }
 
+    /// Test Connection (standard server form): any HTTP answer —
+    /// including 401 signed-out — proves reachability; only a
+    /// transport failure is unreachable. Never toasts.
+    public func testConnection() async -> ConnectionTestOutcome {
+        let attempted: String = {
+            guard let host = baseURL.host else { return baseURL.absoluteString }
+            if let port = baseURL.port { return "\(host):\(port)" }
+            return host
+        }()
+        do {
+            let req = try request(path: "user/me", method: "GET")
+            let (_, response) = try await session.data(for: req)
+            guard let http = response as? HTTPURLResponse else {
+                return .unreachable(attempted: attempted)
+            }
+            return .reachable(status: http.statusCode)
+        } catch {
+            return .unreachable(attempted: attempted)
+        }
+    }
+
+    /// The current `jwt` session cookie value for this client's
+    /// host, so the app can capture it into the Keychain.
+    public func sessionCookieValue() -> String? {
+        HTTPCookieStorage.shared.cookies(for: baseURL)?
+            .first(where: { $0.name == "jwt" })?.value
+    }
+
+    /// Reinstall a Keychain-held session cookie (launch after the
+    /// cookie store lost it). No-op for an empty value.
+    public func installSessionCookie(_ value: String?) {
+        guard let value, !value.isEmpty, let host = baseURL.host else { return }
+        if sessionCookieValue() == value { return }
+        guard let cookie = HTTPCookie(properties: [
+            .domain: host, .path: "/", .name: "jwt", .value: value,
+            .expires: Date(timeIntervalSinceNow: 7 * 24 * 60 * 60),
+        ]) else { return }
+        HTTPCookieStorage.shared.setCookie(cookie)
+    }
+
+    // MARK: - Personal API tokens (`/api/user/api-tokens`)
+
+    /// One personal API token as settings lists it. Plaintext
+    /// (`token`) comes back only on create — mint-and-copy; the
+    /// app never asks the user to paste one back in.
+    public struct PersonalAPIToken: Codable, Sendable, Equatable, Identifiable {
+        public var id: String
+        public var name: String
+        public var prefix: String
+        public var token: String?
+        public var expiresAt: Date?
+        public var lastUsedAt: Date?
+        public var revokedAt: Date?
+        public var createdAt: Date?
+
+        public init(id: String, name: String, prefix: String, token: String? = nil,
+                    expiresAt: Date? = nil, lastUsedAt: Date? = nil,
+                    revokedAt: Date? = nil, createdAt: Date? = nil) {
+            self.id = id
+            self.name = name
+            self.prefix = prefix
+            self.token = token
+            self.expiresAt = expiresAt
+            self.lastUsedAt = lastUsedAt
+            self.revokedAt = revokedAt
+            self.createdAt = createdAt
+        }
+    }
+
+    public func createPersonalAPIToken(name: String) async throws -> PersonalAPIToken {
+        try await post("user/api-tokens", body: ["name": name])
+    }
+
+    public func listPersonalAPITokens() async throws -> [PersonalAPIToken] {
+        try await get("user/api-tokens")
+    }
+
+    public func revokePersonalAPIToken(id: String) async throws -> PersonalAPIToken {
+        try await delete("user/api-tokens/\(id)")
+    }
+
     public func logout() async throws {
         let _: EmptyResponse = try await post("user/logout", body: EmptyBody())
     }

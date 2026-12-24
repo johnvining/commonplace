@@ -511,6 +511,52 @@ final class ServerConfigTests: XCTestCase {
         XCTAssertFalse(hasValidServerURL(""))
         XCTAssertFalse(hasValidServerURL("example.invalid"))
     }
+
+    func testConfigUnconfiguredAndProblems() {
+        XCTAssertEqual(ServerURLConfig(base: "").resolve(), .failure(.unconfigured))
+        XCTAssertEqual(ServerURLConfig(base: "  ").resolve(), .failure(.unconfigured))
+        XCTAssertFalse(ServerURLConfig(base: "").isConfigured)
+        XCTAssertEqual(ServerURLConfig(base: "example.invalid").resolve(),
+                       .failure(.missingScheme))
+        XCTAssertEqual(ServerURLConfig(base: "ftp://example.invalid").resolve(),
+                       .failure(.missingScheme))
+        XCTAssertEqual(ServerURLConfig(base: "https://").resolve(), .failure(.missingHost))
+        XCTAssertEqual(
+            ServerURLConfig(base: "https://example.invalid", portOverride: "abc").resolve(),
+            .failure(.invalidPortOverride))
+        XCTAssertEqual(
+            ServerURLConfig(base: "https://example.invalid", portOverride: "70000").resolve(),
+            .failure(.invalidPortOverride))
+        XCTAssertEqual(
+            ServerURLConfig(base: "https://example.invalid", portOverride: "0").resolve(),
+            .failure(.invalidPortOverride))
+    }
+
+    func testConfigPortPrecedenceAndComposition() {
+        // Scheme default.
+        var resolved = ServerURLConfig(base: "https://example.invalid").resolved
+        XCTAssertEqual(resolved?.effectivePort, 443)
+        XCTAssertEqual(resolved?.apiURL.absoluteString, "https://example.invalid/api")
+        XCTAssertEqual(resolved?.webOrigin.absoluteString, "https://example.invalid")
+        // App default port beats scheme default.
+        resolved = ServerURLConfig(base: "http://example.invalid", defaultPort: 3000).resolved
+        XCTAssertEqual(resolved?.effectivePort, 3000)
+        XCTAssertEqual(resolved?.apiURL.absoluteString, "http://example.invalid:3000/api")
+        // Port in base beats app default.
+        resolved = ServerURLConfig(base: "http://example.invalid:8080", defaultPort: 3000).resolved
+        XCTAssertEqual(resolved?.effectivePort, 8080)
+        // Override field beats everything.
+        resolved = ServerURLConfig(base: "http://example.invalid:8080",
+                                   portOverride: "9000", defaultPort: 3000).resolved
+        XCTAssertEqual(resolved?.effectivePort, 9000)
+        XCTAssertEqual(resolved?.apiURL.absoluteString, "http://example.invalid:9000/api")
+        // Trim + trailing slash; deliberate paths preserved.
+        resolved = ServerURLConfig(base: " https://example.invalid/custom/ ").resolved
+        XCTAssertEqual(resolved?.apiURL.absoluteString, "https://example.invalid/custom")
+        resolved = ServerURLConfig(base: "https://example.invalid/api").resolved
+        XCTAssertEqual(resolved?.apiURL.absoluteString, "https://example.invalid/api")
+        XCTAssertEqual(ServerURLConfig(base: "https://example.invalid").effectivePort, 443)
+    }
 }
 
 final class YearsLabelTests: XCTestCase {
