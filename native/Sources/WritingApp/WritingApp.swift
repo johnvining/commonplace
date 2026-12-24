@@ -1,0 +1,1470 @@
+import AppKit
+import CommonplaceKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+// Writing — first Mac version of the web Writing surface
+// (site/WRITING.md). One editable draft in the left pane,
+// material (versions, scrap pages) in the right, pieces /
+// outline / markers / footnotes / files in the sidebar.
+// Server is truth (whole-piece autosave upsert); a JSON cache
+// on disk is the offline copy, exactly the web's localStorage
+// role. Deferred from web parity, deliberately for v1: hybrid
+// live-markdown rendering, nick pills opening records, linked-
+// pile browsing (the pile name is editable), hide-headers.
+
+// MARK: - Tokens (vendored literals, Timer TDS pattern)
+
+enum WDS {
+    static func dynamic(light: (Double, Double, Double),
+                        dark: (Double, Double, Double)) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let c = isDark ? dark : light
+            return NSColor(srgbRed: c.0, green: c.1, blue: c.2, alpha: 1)
+        })
+    }
+
+    static let ink = dynamic(light: (0.106, 0.106, 0.102), dark: (0.894, 0.894, 0.878))
+    static let muted = dynamic(light: (0.431, 0.431, 0.420), dark: (0.639, 0.639, 0.624))
+    static let faint = dynamic(light: (0.639, 0.639, 0.624), dark: (0.431, 0.431, 0.420))
+    static let hairline = dynamic(light: (0.906, 0.906, 0.890), dark: (0.149, 0.153, 0.165))
+    static let surface = dynamic(light: (1, 1, 1), dark: (0.090, 0.094, 0.106))
+    static let accent = dynamic(light: (0.145, 0.341, 0.788), dark: (0.494, 0.643, 1.0))
+    static let accentSoft = dynamic(light: (0.933, 0.953, 0.992), dark: (0.102, 0.137, 0.220))
+    static let hover = dynamic(light: (0.949, 0.949, 0.941), dark: (0.110, 0.114, 0.125))
+    static let background = dynamic(light: (0.984, 0.984, 0.980), dark: (0.067, 0.071, 0.078))
+    static let danger = dynamic(light: (0.643, 0.165, 0.161), dark: (0.918, 0.463, 0.443))
+    static let review = dynamic(light: (0.600, 0.400, 0.000), dark: (0.900, 0.700, 0.300))
+
+    static let contentMargin: CGFloat = 20
+    static let topbarHeight: CGFloat = 44
+
+    static func ui(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        .system(size: size, weight: weight)
+    }
+    static func serif(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        .system(size: size, weight: weight, design: .serif)
+    }
+    static func mono(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        .system(size: size, weight: weight, design: .monospaced)
+    }
+}
+
+// MARK: - App
+
+@main
+struct WritingMacApp: App {
+    @StateObject private var store = WritingStore()
+
+    var body: some Scene {
+        WindowGroup("Writing") {
+            WritingRootView()
+                .environmentObject(store)
+                .frame(minWidth: 920, minHeight: 560)
+        }
+        .defaultSize(width: 1240, height: 800)
+        .windowResizability(.contentMinSize)
+        .commands {
+            CommandGroup(replacing: .newItem) {
+                Button("New Piece") { store.createPiece() }
+                    .keyboardShortcut("n", modifiers: .command)
+            }
+            CommandGroup(replacing: .saveItem) {
+                Button("Save") { Task { await store.saveNow() } }
+                    .keyboardShortcut("s", modifiers: .command)
+            }
+            CommandGroup(after: .saveItem) {
+                Button("Export .md…") { store.exportSelectedPiece() }
+                    .keyboardShortcut("e", modifiers: [.command, .shift])
+            }
+        }
+    }
+}
+
+// MARK: - Store
+
+@MainActor
+final class WritingStore: ObservableObject {
+    @Published var pieces: [WritingPiece] = []
+    @Published var selectedPieceID: String = ""
+    /// [left, right] file ids within the selected piece.
+    @Published var paneFiles: [String] = ["draft", ""]
+    @Published var activePane = 0
+    @Published var materialHidden = false
+    @Published var dislikedPhrases: [String] = WritingText.defaultDislikedPhrases
+    @Published var savedLabel = ""
+    @Published var statusMessage = ""
+    @Published var error: String?
+    @Published var isSignedIn = false
+    @Published var runningTimer: RunningTimerState?
+    /// Editor jump request: pane + UTF-16 offset + nonce.
+    @Published var jump: (pane: Int, offset: Int, nonce: Int) = (0, 0, 0)
+
+    @Published var serverURLString: String {
+        didSet {
+            let old = validServerURL(from: oldValue)
+            let new = validServerURL(from: serverURLString)
+            if old?.host != new?.host, let old { APIClient.purgeCookies(for: old) }
+            UserDefaults.standard.set(serverURLString, forKey: "serverURL")
+        }
+    }
+
+    private var savedJSON: [String: String] = [:]
+    private var serverLoaded = false
+    private var saveTask: Task<Void, Never>?
+    private var retryTask: Task<Void, Never>?
+    private var timerTask: Task<Void, Never>?
+
+    var client: APIClient? {
+        guard let base = validServerURL(from: serverURLString) else { return nil }
+        return APIClient(baseURL: base)
+    }
+    var hasServer: Bool { client != nil }
+
+    init() {
+        serverURLString = UserDefaults.standard.string(forKey: "serverURL") ?? ""
+        pieces = Self.loadCache()
+        if pieces.isEmpty {
+            pieces = [WritingPiece.newPiece()]
+        }
+        let defaults = UserDefaults.standard
+        selectedPieceID = defaults.string(forKey: "writing.pieceID") ?? ""
+        paneFiles = [defaults.string(forKey: "writing.left") ?? "draft",
+                     defaults.string(forKey: "writing.right") ?? ""]
+        activePane = defaults.integer(forKey: "writing.pane")
+        materialHidden = defaults.bool(forKey: "writing.materialHidden")
+        normalizeSelection()
+    }
+
+    var piece: WritingPiece? {
+        pieces.first { $0.id == selectedPieceID } ?? pieces.first
+    }
+
+    func file(inPane pane: Int) -> WritingFile? {
+        guard let piece else { return nil }
+        if let f = piece.file(paneFiles[pane]) { return f }
+        return pane == 0 ? piece.draft : (piece.scraps.first ?? piece.versions.first ?? piece.draft)
+    }
+
+    func normalizeSelection() {
+        guard let piece else { return }
+        if selectedPieceID != piece.id { selectedPieceID = piece.id }
+        if piece.file(paneFiles[0])?.kind != .draft {
+            paneFiles[0] = piece.draft?.id ?? "draft"
+        }
+        if piece.file(paneFiles[1]) == nil {
+            paneFiles[1] = piece.scraps.first?.id ?? piece.versions.first?.id ?? ""
+        }
+        persistWindowState()
+    }
+
+    func persistWindowState() {
+        let d = UserDefaults.standard
+        d.set(selectedPieceID, forKey: "writing.pieceID")
+        d.set(paneFiles[0], forKey: "writing.left")
+        d.set(paneFiles[1], forKey: "writing.right")
+        d.set(activePane, forKey: "writing.pane")
+        d.set(materialHidden, forKey: "writing.materialHidden")
+    }
+
+    func selectPiece(_ id: String) {
+        selectedPieceID = id
+        paneFiles = ["draft", ""]
+        normalizeSelection()
+    }
+
+    func selectFile(_ fileID: String, inPane pane: Int) {
+        paneFiles[pane] = fileID
+        activePane = pane
+        if pane == 1 { materialHidden = false }
+        persistWindowState()
+    }
+
+    // MARK: Cache (offline copy, web localStorage role)
+
+    private static var cacheURL: URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Writing", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("pieces-v1.json")
+    }
+
+    private static func loadCache() -> [WritingPiece] {
+        guard let data = try? Data(contentsOf: cacheURL),
+              let decoded = try? APIClient.sharedDecoder.decode([WritingPiece].self, from: data)
+        else { return [] }
+        return decoded
+    }
+
+    private func writeCache() {
+        if let data = try? JSONEncoder().encode(pieces) {
+            try? data.write(to: Self.cacheURL, options: .atomic)
+        }
+    }
+
+    private static func canonicalJSON(_ piece: WritingPiece) -> String {
+        guard let data = try? JSONEncoder().encode(piece) else { return "" }
+        return String(decoding: data, as: UTF8.self)
+    }
+}
+
+// MARK: - Store: session, sync, autosave
+
+extension WritingStore {
+
+    func start() async {
+        await validateAndLoad()
+        startTimerPolling()
+    }
+
+    func validateAndLoad() async {
+        guard let client else {
+            isSignedIn = false
+            serverLoaded = true
+            return
+        }
+        do {
+            try await client.validateSession()
+            isSignedIn = true
+            error = nil
+            await loadFromServer(client)
+            await loadConfig(client)
+        } catch {
+            isSignedIn = false
+            serverLoaded = true
+        }
+    }
+
+    func login(username: String, password: String) async {
+        guard let client else { error = "Set the server URL first."; return }
+        do {
+            _ = try await client.login(username: username, password: password)
+            isSignedIn = true
+            error = nil
+            statusMessage = ""
+            await loadFromServer(client)
+            await loadConfig(client)
+            scheduleSave()
+        } catch {
+            self.error = "Sign-in failed. Check the server URL, username, and password."
+        }
+    }
+
+    func signOut() async {
+        if let client { try? await client.logout() }
+        isSignedIn = false
+        runningTimer = nil
+    }
+
+    /// Web merge: server pieces + local cache, newer updatedAt
+    /// wins per id; local pieces the server lacks (or has
+    /// older) go up through the import endpoint.
+    private func loadFromServer(_ client: APIClient) async {
+        do {
+            let server = try await client.writingPieces()
+            var byID: [String: WritingPiece] = [:]
+            for p in server { byID[p.id] = p }
+            for local in pieces {
+                if let cur = byID[local.id] {
+                    if local.updatedAt > cur.updatedAt { byID[local.id] = local }
+                } else {
+                    byID[local.id] = local
+                }
+            }
+            var merged = byID.values.sorted { $0.updatedAt > $1.updatedAt }
+            let toImport = merged.filter { local in
+                guard let srv = server.first(where: { $0.id == local.id }) else { return true }
+                return local.updatedAt > srv.updatedAt
+            }
+            if !toImport.isEmpty {
+                let imported = try await client.importWritingPieces(toImport)
+                if !imported.isEmpty { merged = imported }
+            }
+            pieces = merged.isEmpty ? [WritingPiece.newPiece()] : merged
+            savedJSON = Dictionary(uniqueKeysWithValues: pieces.map {
+                ($0.id, Self.canonicalJSON($0))
+            })
+            serverLoaded = true
+            savedLabel = "Saved " + Self.timeLabel(Date())
+            writeCache()
+            normalizeSelection()
+        } catch {
+            serverLoaded = true
+            statusMessage = "Server unavailable — saved on this Mac"
+        }
+    }
+
+    private func loadConfig(_ client: APIClient) async {
+        if let config = try? await client.writingConfig() {
+            dislikedPhrases = WritingText.normalizeDislikedPhrases(config.dislikedPhrases)
+        }
+    }
+
+    func saveDislikedPhrases(_ next: [String]) {
+        dislikedPhrases = WritingText.normalizeDislikedPhrases(next)
+        guard isSignedIn, let client else { return }
+        Task {
+            if let saved = try? await client.saveWritingConfig(
+                WritingConfig(dislikedPhrases: dislikedPhrases)) {
+                dislikedPhrases = WritingText.normalizeDislikedPhrases(saved.dislikedPhrases)
+            } else {
+                statusMessage = "Phrase list save failed — will retry on next change"
+            }
+        }
+    }
+
+    static func timeLabel(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.timeStyle = .short
+        f.dateStyle = .none
+        return f.string(from: date)
+    }
+
+    private var dirtyPieces: [WritingPiece] {
+        pieces.filter { savedJSON[$0.id] != Self.canonicalJSON($0) }
+    }
+
+    func scheduleSave() {
+        writeCache()
+        guard serverLoaded else { return }
+        saveTask?.cancel()
+        saveTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(800))
+            guard !Task.isCancelled else { return }
+            await self?.saveDirty()
+        }
+    }
+
+    func saveNow() async {
+        writeCache()
+        guard isSignedIn, let client else {
+            statusMessage = hasServer ? "Saved on this Mac — sign in to sync" : "Saved on this Mac"
+            return
+        }
+        let dirty = dirtyPieces
+        if dirty.isEmpty {
+            statusMessage = "Saved " + Self.timeLabel(Date())
+            return
+        }
+        statusMessage = "Saving…"
+        var failed = false
+        for piece in dirty {
+            do {
+                _ = try await client.saveWritingPiece(piece)
+                savedJSON[piece.id] = Self.canonicalJSON(piece)
+            } catch { failed = true }
+        }
+        if failed {
+            statusMessage = "Save failed — kept on this Mac, retrying"
+            scheduleRetry()
+        } else {
+            savedLabel = "Saved " + Self.timeLabel(Date())
+            statusMessage = ""
+        }
+    }
+
+    private func saveDirty() async {
+        guard isSignedIn, let client else { return }
+        var failed = false
+        for piece in dirtyPieces {
+            do {
+                _ = try await client.saveWritingPiece(piece)
+                savedJSON[piece.id] = Self.canonicalJSON(piece)
+            } catch { failed = true }
+        }
+        if failed {
+            statusMessage = "Save failed — kept on this Mac, retrying"
+            scheduleRetry()
+        } else if dirtyPieces.isEmpty {
+            savedLabel = "Saved " + Self.timeLabel(Date())
+            statusMessage = ""
+        }
+    }
+
+    private func scheduleRetry() {
+        retryTask?.cancel()
+        retryTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled else { return }
+            await self?.saveDirty()
+        }
+    }
+
+    // MARK: Piece mutations (every change caches + schedules autosave)
+
+    func updatePiece(_ id: String, _ change: (inout WritingPiece) -> Void) {
+        guard let idx = pieces.firstIndex(where: { $0.id == id }) else { return }
+        change(&pieces[idx])
+        pieces[idx].updatedAt = Date()
+        scheduleSave()
+    }
+
+    func setFileText(_ fileID: String, text: String) {
+        guard let piece else { return }
+        updatePiece(piece.id) { p in
+            p.files = p.files.map {
+                $0.id == fileID
+                    ? WritingFile(id: $0.id, kind: $0.kind, name: $0.name,
+                                  text: text, createdAt: $0.createdAt)
+                    : $0
+            }
+        }
+    }
+
+    func createPiece() {
+        let p = WritingPiece.newPiece()
+        pieces.insert(p, at: 0)
+        selectPiece(p.id)
+        scheduleSave()
+    }
+
+    func setTitle(_ title: String) {
+        guard let piece, !title.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        updatePiece(piece.id) { $0.title = title }
+    }
+
+    func setStatus(_ status: String) {
+        guard let piece else { return }
+        updatePiece(piece.id) { $0.status = status }
+    }
+
+    func setPileName(_ name: String) {
+        guard let piece else { return }
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        updatePiece(piece.id) { $0.pileName = trimmed.isEmpty ? nil : trimmed }
+    }
+
+    func newDraft() {
+        guard let piece, let result = piece.freezingDraft() else { return }
+        replace(result.piece)
+        paneFiles = [result.piece.draft?.id ?? "draft", result.frozenDraftID]
+        activePane = 0
+        materialHidden = false
+        statusMessage = "Froze v\(piece.draftVersion); new draft started from it"
+        persistWindowState()
+    }
+
+    func restoreVersion(_ file: WritingFile) {
+        guard let piece, let restored = piece.restoring(versionID: file.id) else { return }
+        replace(restored)
+        paneFiles[0] = restored.draft?.id ?? "draft"
+        activePane = 0
+        persistWindowState()
+    }
+
+    func newScrap(named name: String) {
+        guard let piece else { return }
+        let result = piece.addingScrap(named: name)
+        replace(result.piece)
+        paneFiles[1] = result.scrapID
+        activePane = 1
+        materialHidden = false
+        persistWindowState()
+    }
+
+    func renameFile(_ file: WritingFile, to name: String) {
+        guard let piece, !name.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        updatePiece(piece.id) { p in
+            p.files = p.files.map {
+                $0.id == file.id
+                    ? WritingFile(id: $0.id, kind: $0.kind, name: name,
+                                  text: $0.text, createdAt: $0.createdAt)
+                    : $0
+            }
+        }
+    }
+
+    private func replace(_ next: WritingPiece) {
+        var copy = next
+        copy.updatedAt = Date()
+        if let idx = pieces.firstIndex(where: { $0.id == copy.id }) {
+            pieces[idx] = copy
+        }
+        scheduleSave()
+    }
+
+    func exportSelectedPiece() {
+        guard let piece else { return }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = piece.exportFileName
+        panel.allowedContentTypes = [.plainText]
+        if panel.runModal() == .OK, let url = panel.url {
+            try? piece.exportMarkdown.write(to: url, atomically: true, encoding: .utf8)
+        }
+    }
+
+    func requestJump(pane: Int, offset: Int) {
+        jump = (pane, offset, jump.nonce + 1)
+    }
+
+    /// Sidebar missing-definition row: append `[^label]: ` to
+    /// the active file and jump to it (web createDefinition).
+    func addMissingDefinition(label: String) {
+        guard let piece, let file = file(inPane: activePane) else { return }
+        let added = WritingText.addFootnoteDefinition(file.text, label: label)
+        setFileText(file.id, text: added.text)
+        requestJump(pane: activePane, offset: added.textOffset)
+        _ = piece
+    }
+
+    /// Insert a footnote at a UTF-16 offset in the given file;
+    /// returns the definition text offset to land the caret on.
+    func insertFootnote(in file: WritingFile, at offset: Int) -> Int? {
+        let result = WritingText.insertFootnote(file.text, at: offset)
+        setFileText(file.id, text: result.text)
+        return result.textOffset
+    }
+
+    /// To scrap (web sendToScrap): explicit selection, or the
+    /// paragraph at the caret when nothing is selected (draft
+    /// only then). Returns false when nothing could move.
+    @discardableResult
+    func sendToScrap(from file: WritingFile, selection: NSRange, targetID: String) -> Bool {
+        guard let piece else { return false }
+        let ns = file.text as NSString
+        var range = NSIntersectionRange(selection, NSRange(location: 0, length: ns.length))
+        if range.length == 0 {
+            guard file.kind == .draft else { return false }
+            range = Self.paragraphRange(in: file.text, at: range.location)
+        }
+        let chunk = ns.substring(with: range)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !chunk.isEmpty else { return false }
+        let trimmedRange = Self.trimmedRange(in: ns, range: range)
+        var after: String?
+        if file.kind == .draft {
+            var text = ns.replacingCharacters(in: trimmedRange, with: "")
+            text = text.replacingOccurrences(of: "\n{3,}", with: "\n\n",
+                                             options: .regularExpression)
+            if text.hasPrefix("\n\n") { text = String(text.dropFirst(2)) }
+            after = text
+        }
+        guard let next = piece.sendingToScrap(
+            chunk: chunk, from: file.id, sourceTextAfterRemoval: after, to: targetID)
+        else { return false }
+        replace(next)
+        statusMessage = "Moved to scrap"
+        return true
+    }
+
+    private static func paragraphRange(in text: String, at offset: Int) -> NSRange {
+        let ns = text as NSString
+        let paragraphs = text.components(separatedBy: "\n\n")
+        var cursor = 0
+        for p in paragraphs {
+            let len = (p as NSString).length
+            if offset <= cursor + len {
+                return NSRange(location: cursor, length: len)
+            }
+            cursor += len + 2
+        }
+        return NSRange(location: 0, length: ns.length)
+    }
+
+    private static func trimmedRange(in ns: NSString, range: NSRange) -> NSRange {
+        var loc = range.location
+        var len = range.length
+        let ws = CharacterSet.whitespacesAndNewlines
+        while len > 0, let scalar = UnicodeScalar(ns.character(at: loc)),
+              ws.contains(scalar) { loc += 1; len -= 1 }
+        while len > 0, let scalar = UnicodeScalar(ns.character(at: loc + len - 1)),
+              ws.contains(scalar) { len -= 1 }
+        return NSRange(location: loc, length: len)
+    }
+
+    // MARK: Header timer (display only; Timer app owns control)
+
+    private func startTimerPolling() {
+        timerTask?.cancel()
+        timerTask = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.refreshTimer()
+                try? await Task.sleep(for: .seconds(30))
+            }
+        }
+    }
+
+    private func refreshTimer() async {
+        guard isSignedIn, let client else { runningTimer = nil; return }
+        runningTimer = try? await client.runningTimer()
+    }
+}
+
+// MARK: - Root
+
+struct WritingRootView: View {
+    @EnvironmentObject var store: WritingStore
+    @State private var showingLogin = false
+    @State private var titleDraft: String?
+    let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+    @State private var now = Date()
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            if let error = store.error {
+                Text(error)
+                    .font(WDS.ui(12)).foregroundStyle(WDS.danger)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, WDS.contentMargin).padding(.vertical, 6)
+                    .background(WDS.surface)
+            }
+            HSplitView {
+                WritingSidebar()
+                    .frame(minWidth: 210, idealWidth: 250, maxWidth: 320)
+                WritingPane(pane: 0)
+                    .frame(minWidth: 340)
+                if !store.materialHidden {
+                    WritingPane(pane: 1)
+                        .frame(minWidth: 300)
+                }
+            }
+        }
+        .background(WDS.background)
+        .task { await store.start() }
+        .onReceive(ticker) { tick in
+            if store.runningTimer != nil { now = tick }
+        }
+        .sheet(isPresented: $showingLogin) {
+            WritingLoginView { showingLogin = false }
+                .environmentObject(store)
+        }
+    }
+
+    private var header: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text("writing")
+                .font(WDS.ui(15, weight: .semibold))
+                .foregroundStyle(WDS.ink)
+            if let piece = store.piece {
+                TextField("Piece title", text: titleBinding(piece))
+                    .textFieldStyle(.plain)
+                    .font(WDS.ui(13))
+                    .foregroundStyle(WDS.ink)
+                    .frame(maxWidth: 280)
+            }
+            Spacer()
+            timerLabel
+            Spacer()
+            if !store.statusMessage.isEmpty {
+                Text(store.statusMessage)
+                    .font(WDS.ui(12)).foregroundStyle(WDS.muted).lineLimit(1)
+            } else if !store.savedLabel.isEmpty {
+                Text(store.savedLabel)
+                    .font(WDS.ui(12)).foregroundStyle(WDS.faint).lineLimit(1)
+            }
+            Button(store.materialHidden ? "Material" : "Hide material") {
+                store.materialHidden.toggle()
+                store.persistWindowState()
+            }
+            .buttonStyle(.plain)
+            .font(WDS.ui(13)).foregroundStyle(WDS.muted)
+            if store.isSignedIn {
+                Button("Sign Out") { Task { await store.signOut() } }
+                    .buttonStyle(.plain)
+                    .font(WDS.ui(13)).foregroundStyle(WDS.muted)
+            } else {
+                Button("Sign In") { showingLogin = true }
+                    .buttonStyle(.plain)
+                    .font(WDS.ui(13, weight: .semibold)).foregroundStyle(WDS.accent)
+            }
+        }
+        .frame(height: WDS.topbarHeight)
+        .padding(.horizontal, WDS.contentMargin)
+        .frame(maxWidth: .infinity)
+        .background(WDS.background)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(WDS.hairline).frame(height: 1)
+                .padding(.horizontal, WDS.contentMargin)
+        }
+    }
+
+    private func titleBinding(_ piece: WritingPiece) -> Binding<String> {
+        Binding(
+            get: { titleDraft ?? piece.title },
+            set: { newValue in
+                titleDraft = newValue
+                if !newValue.trimmingCharacters(in: .whitespaces).isEmpty {
+                    store.setTitle(newValue)
+                }
+            })
+    }
+
+    @ViewBuilder
+    private var timerLabel: some View {
+        if let timer = store.runningTimer {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(timer.kind == "reading" ? "READING" : "WRITING")
+                    .font(WDS.ui(10, weight: .semibold)).tracking(0.6)
+                    .foregroundStyle(WDS.faint)
+                Text(timerDisplayLabel(timer))
+                    .font(WDS.ui(12)).foregroundStyle(WDS.ink)
+                    .lineLimit(1).frame(maxWidth: 220)
+                Text(elapsedLabel(timer))
+                    .font(WDS.ui(12)).foregroundStyle(WDS.muted).monospacedDigit()
+            }
+        }
+    }
+
+    private func timerDisplayLabel(_ timer: RunningTimerState) -> String {
+        if let label = timer.label, !label.isEmpty { return label }
+        return timer.key.replacingOccurrences(
+            of: "^(pile|work|title):", with: "", options: .regularExpression)
+    }
+
+    private func elapsedLabel(_ timer: RunningTimerState) -> String {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let start = f.date(from: timer.startedAt)
+            ?? ISO8601DateFormatter().date(from: timer.startedAt)
+        guard let start else { return "" }
+        let sec = max(0, Int(now.timeIntervalSince(start)))
+        let h = sec / 3600, m = (sec % 3600) / 60, s = sec % 60
+        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s)
+                     : String(format: "%d:%02d", m, s)
+    }
+}
+
+struct WritingLoginView: View {
+    @EnvironmentObject var store: WritingStore
+    @State private var username = ""
+    @State private var password = ""
+    @State private var busy = false
+    var onDone: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Writing")
+                .font(WDS.ui(20, weight: .semibold)).foregroundStyle(WDS.ink)
+            Text("Sign in to sync pieces with the server. Writing works offline either way — pieces stay on this Mac until you sign in.")
+                .font(WDS.ui(13)).foregroundStyle(WDS.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            field("SERVER URL") {
+                TextField("https://… (include /api if required)", text: $store.serverURLString)
+            }
+            field("USERNAME") { TextField("Username", text: $username) }
+            field("PASSWORD") { SecureField("Password", text: $password) }
+            if let error = store.error {
+                Text(error).font(WDS.ui(12)).foregroundStyle(WDS.danger)
+            }
+            HStack {
+                Button("Cancel") { onDone() }
+                    .buttonStyle(WritingButtonStyle())
+                Spacer()
+                Button(busy ? "Signing In…" : "Sign In") {
+                    busy = true
+                    Task {
+                        await store.login(username: username, password: password)
+                        busy = false
+                        if store.isSignedIn { onDone() }
+                    }
+                }
+                .buttonStyle(WritingButtonStyle(primary: true))
+                .disabled(busy || !store.hasServer || username.isEmpty || password.isEmpty)
+                .keyboardShortcut(.return, modifiers: .command)
+            }
+        }
+        .padding(20)
+        .frame(width: 420)
+        .background(WDS.background)
+    }
+
+    private func field<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label)
+                .font(WDS.ui(11, weight: .semibold)).tracking(11 * 0.04)
+                .foregroundStyle(WDS.muted)
+            content()
+                .textFieldStyle(.plain)
+                .font(WDS.ui(14))
+                .foregroundStyle(WDS.ink)
+                .padding(.horizontal, 10).padding(.vertical, 7)
+                .background(WDS.surface, in: RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(WDS.hairline, lineWidth: 1))
+        }
+    }
+}
+
+struct WritingButtonStyle: ButtonStyle {
+    var primary = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(WDS.ui(13, weight: primary ? .semibold : .regular))
+            .foregroundStyle(primary ? Color.white : WDS.ink)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 28)
+            .background(primary ? WDS.accent : WDS.surface,
+                        in: RoundedRectangle(cornerRadius: 6))
+            .overlay {
+                if !primary {
+                    RoundedRectangle(cornerRadius: 6).strokeBorder(WDS.hairline, lineWidth: 1)
+                }
+            }
+            .opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1) : 0.45)
+    }
+}
+
+// MARK: - Sidebar
+
+struct WritingSidebar: View {
+    @EnvironmentObject var store: WritingStore
+    @State private var renameTarget: WritingFile?
+    @State private var renameText = ""
+    @State private var newScrapName = ""
+    @State private var showingNewScrap = false
+    @State private var newPhrase = ""
+    @State private var pileDraft: String?
+
+    private var piece: WritingPiece? { store.piece }
+    private var activeFile: WritingFile? { store.file(inPane: store.activePane) }
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(store.pieces) { p in
+                    Button { store.selectPiece(p.id) } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(p.title)
+                                .font(WDS.ui(13, weight: p.id == piece?.id ? .semibold : .regular))
+                                .foregroundStyle(WDS.ink).lineLimit(1)
+                            Text("\(WritingText.wordCount(p.draft?.text ?? "")) words · v\(p.draftVersion) · \(Self.dateLabel(p.updatedAt))")
+                                .font(WDS.ui(11)).foregroundStyle(WDS.faint)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .listRowBackground(p.id == piece?.id ? WDS.accentSoft : Color.clear)
+                }
+                Button("+ New piece") { store.createPiece() }
+                    .buttonStyle(.plain)
+                    .font(WDS.ui(12)).foregroundStyle(WDS.accent)
+                if let piece {
+                    Picker("Status", selection: statusBinding(piece)) {
+                        ForEach(WritingPiece.statuses, id: \.self) { Text($0).tag($0) }
+                    }
+                    .pickerStyle(.menu)
+                    .font(WDS.ui(12))
+                }
+            } header: { sectionHeader("Pieces") }
+
+            if let file = activeFile {
+                let headings = WritingText.parseHeadings(file.text)
+                if !headings.isEmpty {
+                    Section {
+                        ForEach(Array(headings.enumerated()), id: \.offset) { _, h in
+                            sidebarRow(h.text, indent: CGFloat(h.level - 1) * 10) {
+                                store.requestJump(pane: store.activePane, offset: h.offset)
+                            }
+                        }
+                    } header: { sectionHeader("Outline") }
+                }
+                let markers = WritingText.parseMarkers(file.text)
+                if !markers.isEmpty {
+                    Section {
+                        ForEach(Array(markers.enumerated()), id: \.offset) { _, m in
+                            sidebarRow("\(m.kind) · \(m.text)", color: WDS.review) {
+                                store.requestJump(pane: store.activePane, offset: m.offset)
+                            }
+                        }
+                    } header: { sectionHeader("TODO / TK") }
+                }
+                footnoteSection(file)
+            }
+
+            if let piece {
+                Section {
+                    ForEach(piece.files) { f in
+                        HStack(spacing: 6) {
+                            Button { openFile(f) } label: {
+                                HStack(spacing: 6) {
+                                    Text(f.name).lineLimit(1)
+                                    Text(f.kind.rawValue)
+                                        .font(WDS.ui(10)).foregroundStyle(WDS.faint)
+                                    Spacer()
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            Menu {
+                                Button("Rename…") { renameTarget = f; renameText = f.name }
+                                if f.kind == .version {
+                                    Button("Restore as draft") { store.restoreVersion(f) }
+                                }
+                            } label: {
+                                Image(systemName: "ellipsis").font(WDS.ui(11))
+                            }
+                            .menuStyle(.borderlessButton)
+                            .frame(width: 22)
+                        }
+                        .font(WDS.ui(12)).foregroundStyle(WDS.ink)
+                    }
+                    HStack(spacing: 12) {
+                        Button("+ Scrap") {
+                            newScrapName = "Scrap \(piece.scraps.count + 1)"
+                            showingNewScrap = true
+                        }
+                        Button("New draft") { store.newDraft() }
+                    }
+                    .buttonStyle(.plain)
+                    .font(WDS.ui(12)).foregroundStyle(WDS.accent)
+                } header: { sectionHeader("Files") }
+
+                Section {
+                    TextField("Piece: \(piece.title)", text: pileBinding(piece))
+                        .textFieldStyle(.plain)
+                        .font(WDS.ui(12)).foregroundStyle(WDS.ink)
+                    Text("Notes in this pile are the piece's material on the web.")
+                        .font(WDS.ui(11)).foregroundStyle(WDS.faint)
+                } header: { sectionHeader("Linked pile") }
+
+                dislikedSection
+            }
+        }
+        .listStyle(.sidebar)
+        .scrollContentBackground(.hidden)
+        .background(WDS.background)
+        .alert("Rename file", isPresented: renameBinding) {
+            TextField("Name", text: $renameText)
+            Button("Cancel", role: .cancel) { renameTarget = nil }
+            Button("Rename") {
+                if let f = renameTarget { store.renameFile(f, to: renameText) }
+                renameTarget = nil
+            }
+        }
+        .alert("New scrap page", isPresented: $showingNewScrap) {
+            TextField("Name", text: $newScrapName)
+            Button("Cancel", role: .cancel) {}
+            Button("Create") {
+                let name = newScrapName.trimmingCharacters(in: .whitespaces)
+                store.newScrap(named: name.isEmpty ? "Scrap page" : name)
+            }
+        }
+    }
+
+    private var renameBinding: Binding<Bool> {
+        Binding(get: { renameTarget != nil },
+                set: { if !$0 { renameTarget = nil } })
+    }
+
+    private func statusBinding(_ piece: WritingPiece) -> Binding<String> {
+        Binding(get: { piece.status }, set: { store.setStatus($0) })
+    }
+
+    private func pileBinding(_ piece: WritingPiece) -> Binding<String> {
+        Binding(get: { pileDraft ?? (piece.pileName ?? "") },
+                set: { pileDraft = $0; store.setPileName($0) })
+    }
+
+    private func openFile(_ f: WritingFile) {
+        store.selectFile(f.id, inPane: f.kind == .draft ? 0 : 1)
+    }
+
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title.uppercased())
+            .font(WDS.ui(11, weight: .semibold)).tracking(11 * 0.04)
+            .foregroundStyle(WDS.muted)
+    }
+
+    private func sidebarRow(_ text: String, indent: CGFloat = 0,
+                            color: Color = WDS.ink,
+                            action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(text)
+                .font(WDS.ui(12)).foregroundStyle(color).lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, indent)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private static func dateLabel(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.dateStyle = .short
+        f.timeStyle = .none
+        return f.string(from: date)
+    }
+
+    @ViewBuilder
+    private func footnoteSection(_ file: WritingFile) -> some View {
+        let parsed = WritingText.parseFootnotes(file.text)
+        if !parsed.definitions.isEmpty || !parsed.missing.isEmpty {
+            Section {
+                ForEach(parsed.definitions, id: \.offset) { def in
+                    sidebarRow("\(def.number). \(def.text)\(def.orphan ? " (unreferenced)" : "")\(def.duplicate ? " (duplicate)" : "")",
+                               color: def.orphan || def.duplicate ? WDS.review : WDS.ink) {
+                        store.requestJump(pane: store.activePane, offset: def.textOffset)
+                    }
+                }
+                ForEach(parsed.missing, id: \.label) { miss in
+                    sidebarRow("\(miss.number). [^\(miss.label)] — no definition yet", color: WDS.review) {
+                        store.addMissingDefinition(label: miss.label)
+                    }
+                }
+            } header: { sectionHeader("Footnotes") }
+        }
+    }
+
+    private var dislikedSection: some View {
+        Section {
+            let counts = dislikedCounts
+            ForEach(store.dislikedPhrases, id: \.self) { phrase in
+                HStack {
+                    Text(phrase).font(WDS.ui(12)).foregroundStyle(WDS.ink)
+                    Spacer()
+                    if let n = counts[phrase.lowercased()] {
+                        Text("\(n)").font(WDS.ui(11)).foregroundStyle(WDS.faint)
+                    }
+                    Button {
+                        store.saveDislikedPhrases(
+                            store.dislikedPhrases.filter { $0 != phrase })
+                    } label: {
+                        Image(systemName: "xmark").font(WDS.ui(9, weight: .semibold))
+                    }
+                    .buttonStyle(.plain).foregroundStyle(WDS.faint)
+                    .help("Remove “\(phrase)”")
+                }
+            }
+            HStack {
+                TextField("Add phrase", text: $newPhrase)
+                    .textFieldStyle(.plain).font(WDS.ui(12))
+                    .onSubmit { addPhrase() }
+                Button("Add") { addPhrase() }
+                    .buttonStyle(.plain).font(WDS.ui(12)).foregroundStyle(WDS.accent)
+                    .disabled(newPhrase.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        } header: { sectionHeader("Disliked phrases") }
+    }
+
+    private var dislikedCounts: [String: Int] {
+        guard let file = activeFile else { return [:] }
+        var counts: [String: Int] = [:]
+        for m in WritingText.findDislikedPhrases(file.text, phrases: store.dislikedPhrases) {
+            counts[m.phrase.lowercased(), default: 0] += 1
+        }
+        return counts
+    }
+
+    private func addPhrase() {
+        let phrase = newPhrase.trimmingCharacters(in: .whitespaces)
+        guard !phrase.isEmpty else { return }
+        store.saveDislikedPhrases(store.dislikedPhrases + [phrase])
+        newPhrase = ""
+    }
+}
+
+// MARK: - Pane
+
+struct WritingPane: View {
+    @EnvironmentObject var store: WritingStore
+    var pane: Int
+    @State private var selection = NSRange(location: 0, length: 0)
+    @AppStorage("writing.fontSize") private var fontSize = 15.0
+
+    private var file: WritingFile? { store.file(inPane: pane) }
+    private var editable: Bool { file?.kind != .version }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            paneHead
+            if let file {
+                WritingEditor(
+                    text: file.text,
+                    editable: editable,
+                    fontSize: fontSize,
+                    highlights: highlights(for: file),
+                    jumpNonce: store.jump.pane == pane ? store.jump.nonce : 0,
+                    jumpOffset: store.jump.pane == pane ? store.jump.offset : 0,
+                    onTextChange: { store.setFileText(file.id, text: $0) },
+                    onSelection: { range in
+                        selection = range
+                        if store.activePane != pane {
+                            store.activePane = pane
+                            store.persistWindowState()
+                        }
+                    },
+                    onInsertFootnote: { insertFootnote(in: file) })
+                .id(file.id)
+            } else {
+                Text("No file").font(WDS.ui(13)).foregroundStyle(WDS.faint)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            paneFoot
+        }
+        .background(WDS.background)
+        .overlay(alignment: .leading) {
+            if pane == 1 { Rectangle().fill(WDS.hairline).frame(width: 1) }
+        }
+        .overlay(alignment: .top) {
+            if store.activePane == pane {
+                Rectangle().fill(WDS.accent).frame(height: 2)
+            }
+        }
+    }
+
+    private var paneHead: some View {
+        HStack(spacing: 8) {
+            Menu {
+                if pane == 0 {
+                    if let d = store.piece?.draft {
+                        Button(d.name) { store.selectFile(d.id, inPane: 0) }
+                    }
+                } else {
+                    if let versions = store.piece?.versions, !versions.isEmpty {
+                        Section("Versions") {
+                            ForEach(versions) { f in
+                                Button(f.name) { store.selectFile(f.id, inPane: 1) }
+                            }
+                        }
+                    }
+                    if let scraps = store.piece?.scraps, !scraps.isEmpty {
+                        Section("Scraps") {
+                            ForEach(scraps) { f in
+                                Button(f.name) { store.selectFile(f.id, inPane: 1) }
+                            }
+                        }
+                    }
+                }
+            } label: {
+                Text(file?.name ?? "—")
+                    .font(WDS.ui(12, weight: .semibold)).foregroundStyle(WDS.ink)
+                    .lineLimit(1)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+
+            Spacer()
+            if file?.kind == .version, let file {
+                Button("Restore") { store.restoreVersion(file) }
+                    .buttonStyle(.plain).font(WDS.ui(12)).foregroundStyle(WDS.accent)
+                    .help("Make this the draft (current draft is snapshotted first)")
+            }
+            if editable, let file {
+                Button("Footnote") { insertFootnote(in: file) }
+                    .buttonStyle(.plain).font(WDS.ui(12)).foregroundStyle(WDS.muted)
+                    .help("Insert footnote (Ctrl+Shift+F)")
+                if let piece = store.piece, !piece.scraps.isEmpty {
+                    Menu("To scrap") {
+                        ForEach(piece.scraps.filter { $0.id != file.id }) { scrap in
+                            Button(scrap.name) {
+                                store.sendToScrap(from: file, selection: selection,
+                                                  targetID: scrap.id)
+                            }
+                        }
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .font(WDS.ui(12)).foregroundStyle(WDS.muted)
+                    .help("Move selection (or paragraph) to a scrap page")
+                }
+            }
+            if pane == 0 {
+                Button("A−") { fontSize = max(12, fontSize - 1) }
+                    .buttonStyle(.plain).font(WDS.ui(12)).foregroundStyle(WDS.muted)
+                Button("A+") { fontSize = min(22, fontSize + 1) }
+                    .buttonStyle(.plain).font(WDS.ui(12)).foregroundStyle(WDS.muted)
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(minHeight: 34)
+        .background(WDS.surface)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(WDS.hairline).frame(height: 1)
+        }
+    }
+
+    @ViewBuilder
+    private var paneFoot: some View {
+        if let file {
+            let markers = WritingText.parseMarkers(file.text)
+            let notes = WritingText.parseFootnotes(file.text)
+            HStack(spacing: 12) {
+                Text("\(WritingText.wordCount(file.text)) words")
+                let todos = markers.filter { $0.kind == "TODO" }.count
+                let tks = markers.filter { $0.kind == "TK" }.count
+                if todos > 0 { Text("TODO \(todos)").foregroundStyle(WDS.review) }
+                if tks > 0 { Text("TK \(tks)").foregroundStyle(WDS.review) }
+                if !notes.definitions.isEmpty || !notes.missing.isEmpty {
+                    let warned = !notes.missing.isEmpty
+                        || notes.definitions.contains { $0.orphan || $0.duplicate }
+                    Text("Footnotes \(notes.definitions.count)\(warned ? " — check sidebar" : "")")
+                        .foregroundStyle(warned ? WDS.review : WDS.faint)
+                }
+                Spacer()
+                if !editable {
+                    Text("read-only version").foregroundStyle(WDS.faint)
+                }
+            }
+            .font(WDS.ui(11)).foregroundStyle(WDS.faint)
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .background(WDS.surface)
+            .overlay(alignment: .top) {
+                Rectangle().fill(WDS.hairline).frame(height: 1)
+            }
+        }
+    }
+
+    private func highlights(for file: WritingFile) -> [WritingHighlight] {
+        guard editable else { return [] }
+        var out = WritingText.findDislikedPhrases(file.text, phrases: store.dislikedPhrases)
+            .map { WritingHighlight(range: NSRange(location: $0.from, length: $0.to - $0.from), kind: .disliked) }
+        out += WritingText.findRepeatedWords(file.text)
+            .map { WritingHighlight(range: NSRange(location: $0.from, length: $0.to - $0.from), kind: .repeated) }
+        return out
+    }
+
+    private func insertFootnote(in file: WritingFile) {
+        guard editable else { return }
+        if let caret = store.insertFootnote(in: file, at: selection.location + selection.length) {
+            store.requestJump(pane: pane, offset: caret)
+        }
+    }
+}
+
+struct WritingHighlight: Equatable {
+    enum Kind { case disliked, repeated }
+    var range: NSRange
+    var kind: Kind
+}
+
+// MARK: - Editor (NSTextView)
+
+/// Serif markdown text view: plain-markdown editing like the
+/// web textarea mode, with Cmd+B/I/K wrapping, list Enter
+/// continuation, Tab indent, Ctrl+Shift+F footnote insert,
+/// and temporary-attribute highlights (never stored).
+struct WritingEditor: NSViewRepresentable {
+    var text: String
+    var editable: Bool
+    var fontSize: Double
+    var highlights: [WritingHighlight]
+    var jumpNonce: Int
+    var jumpOffset: Int
+    var onTextChange: (String) -> Void
+    var onSelection: (NSRange) -> Void
+    var onInsertFootnote: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = false
+        scroll.drawsBackground = false
+        let tv = WTextView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
+        tv.minSize = NSSize(width: 0, height: 0)
+        tv.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude,
+                            height: CGFloat.greatestFiniteMagnitude)
+        tv.isVerticallyResizable = true
+        tv.isHorizontallyResizable = false
+        tv.autoresizingMask = [.width]
+        tv.textContainer?.widthTracksTextView = true
+        tv.delegate = context.coordinator
+        tv.isRichText = false
+        tv.allowsUndo = true
+        tv.isAutomaticQuoteSubstitutionEnabled = false
+        tv.isAutomaticDashSubstitutionEnabled = false
+        tv.isAutomaticTextReplacementEnabled = false
+        tv.smartInsertDeleteEnabled = false
+        tv.textContainerInset = NSSize(width: 18, height: 14)
+        tv.font = Self.serifFont(fontSize)
+        tv.textColor = Self.inkColor
+        tv.insertionPointColor = Self.accentColor
+        tv.backgroundColor = Self.backgroundColor
+        tv.drawsBackground = true
+        tv.onInsertFootnote = { [weak coord = context.coordinator] in coord?.parent.onInsertFootnote() }
+        tv.string = text
+        scroll.documentView = tv
+        context.coordinator.textView = tv
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        context.coordinator.parent = self
+        guard let tv = context.coordinator.textView else { return }
+        if tv.string != text {
+            let selection = tv.selectedRange()
+            context.coordinator.applyingExternal = true
+            tv.string = text
+            let clamped = NSRange(
+                location: min(selection.location, (text as NSString).length), length: 0)
+            tv.setSelectedRange(clamped)
+            context.coordinator.applyingExternal = false
+        }
+        tv.isEditable = editable
+        if tv.font?.pointSize != CGFloat(fontSize) {
+            tv.font = Self.serifFont(fontSize)
+        }
+        applyHighlights(tv)
+        if jumpNonce != context.coordinator.lastJumpNonce, jumpNonce != 0 {
+            context.coordinator.lastJumpNonce = jumpNonce
+            let loc = min(jumpOffset, (text as NSString).length)
+            tv.setSelectedRange(NSRange(location: loc, length: 0))
+            tv.scrollRangeToVisible(NSRange(location: loc, length: 0))
+            scroll.window?.makeFirstResponder(tv)
+        }
+    }
+
+    private func applyHighlights(_ tv: NSTextView) {
+        guard let layout = tv.layoutManager else { return }
+        let full = NSRange(location: 0, length: (tv.string as NSString).length)
+        guard full.length > 0 else { return }
+        for attr in [NSAttributedString.Key.underlineStyle, .underlineColor, .backgroundColor] {
+            layout.removeTemporaryAttribute(attr, forCharacterRange: full)
+        }
+        for h in highlights where NSIntersectionRange(h.range, full).length > 0 {
+            let attrs: [NSAttributedString.Key: Any] = [
+                .underlineStyle: NSUnderlineStyle.patternDot.rawValue
+                    | NSUnderlineStyle.single.rawValue,
+                .underlineColor: h.kind == .repeated ? Self.faintColor : Self.reviewColor,
+                .backgroundColor: h.kind == .repeated ? Self.repeatedWash : Self.dislikedWash,
+            ]
+            layout.addTemporaryAttributes(attrs, forCharacterRange: h.range)
+        }
+    }
+
+    static func serifFont(_ size: Double) -> NSFont {
+        let descriptor = NSFontDescriptor.preferredFontDescriptor(forTextStyle: .body)
+            .withDesign(.serif) ?? NSFontDescriptor(fontAttributes: [:])
+        return NSFont(descriptor: descriptor, size: CGFloat(size))
+            ?? NSFont.systemFont(ofSize: CGFloat(size))
+    }
+
+    private static func dynNSColor(light: (Double, Double, Double, Double),
+                                   dark: (Double, Double, Double, Double)) -> NSColor {
+        NSColor(name: nil) { appearance in
+            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let c = isDark ? dark : light
+            return NSColor(srgbRed: c.0, green: c.1, blue: c.2, alpha: c.3)
+        }
+    }
+    static let inkColor = dynNSColor(light: (0.106, 0.106, 0.102, 1), dark: (0.894, 0.894, 0.878, 1))
+    static let accentColor = dynNSColor(light: (0.145, 0.341, 0.788, 1), dark: (0.494, 0.643, 1.0, 1))
+    static let backgroundColor = dynNSColor(light: (0.984, 0.984, 0.980, 1), dark: (0.067, 0.071, 0.078, 1))
+    static let reviewColor = dynNSColor(light: (0.600, 0.400, 0.000, 1), dark: (0.900, 0.700, 0.300, 1))
+    static let faintColor = dynNSColor(light: (0.639, 0.639, 0.624, 1), dark: (0.431, 0.431, 0.420, 1))
+    static let dislikedWash = dynNSColor(light: (0.984, 0.800, 0.580, 0.35), dark: (0.600, 0.400, 0.000, 0.25))
+    static let repeatedWash = dynNSColor(light: (0.580, 0.820, 0.690, 0.30), dark: (0.250, 0.500, 0.380, 0.25))
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var parent: WritingEditor
+        weak var textView: WTextView?
+        var applyingExternal = false
+        var lastJumpNonce = 0
+
+        init(parent: WritingEditor) { self.parent = parent }
+
+        func textDidChange(_ notification: Notification) {
+            guard !applyingExternal, let tv = textView else { return }
+            parent.onTextChange(tv.string)
+        }
+
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard let tv = textView else { return }
+            parent.onSelection(tv.selectedRange())
+        }
+    }
+}
+
+final class WTextView: NSTextView {
+    var onInsertFootnote: (() -> Void)?
+
+    override func keyDown(with event: NSEvent) {
+        let mods = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        let chars = (event.charactersIgnoringModifiers ?? "").lowercased()
+        if isEditable {
+            if mods == [.control, .shift], chars == "f" {
+                onInsertFootnote?()
+                return
+            }
+            if mods == [.command] {
+                switch chars {
+                case "b": wrapSelection("**"); return
+                case "i": wrapSelection("*"); return
+                case "k": wrapLink(); return
+                default: break
+                }
+            }
+            if event.keyCode == 36, mods.isEmpty, handleListReturn() { return }
+            if event.keyCode == 48 {
+                if mods.isEmpty { indentLines(outdent: false); return }
+                if mods == [.shift] { indentLines(outdent: true); return }
+            }
+        }
+        super.keyDown(with: event)
+    }
+
+    private func wrapSelection(_ marker: String) {
+        let range = selectedRange()
+        let selected = (string as NSString).substring(with: range)
+        insertText("\(marker)\(selected)\(marker)", replacementRange: range)
+        if range.length == 0 {
+            setSelectedRange(NSRange(location: range.location + marker.count, length: 0))
+        } else {
+            setSelectedRange(NSRange(location: range.location + marker.count, length: range.length))
+        }
+    }
+
+    private func wrapLink() {
+        let range = selectedRange()
+        let selected = (string as NSString).substring(with: range)
+        insertText("[\(selected)](url)", replacementRange: range)
+        setSelectedRange(NSRange(location: range.location + range.length + 3, length: 3))
+    }
+
+    /// Return inside a list/quote line continues it; Return on
+    /// an empty marker exits the list (web editor behavior).
+    private func handleListReturn() -> Bool {
+        let ns = string as NSString
+        let caret = selectedRange().location
+        guard selectedRange().length == 0 else { return false }
+        let lineRange = ns.lineRange(for: NSRange(location: caret, length: 0))
+        var line = ns.substring(with: lineRange)
+        if line.hasSuffix("\n") { line = String(line.dropLast()) }
+        let re = try! NSRegularExpression(pattern: #"^(\s*)([-*+]|\d+[.)]|>)\s+"#)
+        let lineNS = line as NSString
+        guard let m = re.firstMatch(in: line, range: NSRange(location: 0, length: lineNS.length))
+        else { return false }
+        let indent = lineNS.substring(with: m.range(at: 1))
+        var marker = lineNS.substring(with: m.range(at: 2))
+        let content = lineNS.substring(from: m.range.length)
+            .trimmingCharacters(in: .whitespaces)
+        if content.isEmpty {
+            // Exit the list: clear the marker from this line.
+            let replace = NSRange(location: lineRange.location, length: m.range.length)
+            insertText("", replacementRange: replace)
+            return true
+        }
+        if marker != ">", let num = Int(marker.dropLast()), marker.last == "." || marker.last == ")" {
+            marker = "\(num + 1)\(marker.last!)"
+        }
+        insertText("\n\(indent)\(marker) ", replacementRange: selectedRange())
+        return true
+    }
+
+    private func indentLines(outdent: Bool) {
+        let ns = string as NSString
+        let sel = selectedRange()
+        let linesRange = ns.lineRange(for: sel)
+        var lines = ns.substring(with: linesRange).components(separatedBy: "\n")
+        let endsWithNewline = lines.last == ""
+        if endsWithNewline { lines.removeLast() }
+        let changed = lines.map { line -> String in
+            if outdent {
+                if line.hasPrefix("  ") { return String(line.dropFirst(2)) }
+                if line.hasPrefix(" ") || line.hasPrefix("\t") { return String(line.dropFirst()) }
+                return line
+            }
+            return "  " + line
+        }
+        var replacement = changed.joined(separator: "\n")
+        if endsWithNewline { replacement += "\n" }
+        insertText(replacement, replacementRange: linesRange)
+        setSelectedRange(NSRange(location: linesRange.location,
+                                 length: (replacement as NSString).length))
+    }
+}

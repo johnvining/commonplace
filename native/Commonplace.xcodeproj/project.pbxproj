@@ -133,10 +133,13 @@
 		UT13UT13UT13UT13UT13UT13 /* UITestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = UT11UT11UT11UT11UT11UT11 /* UITestSupport.swift */; };
 		TM0000000000000000000002 /* TimerApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = TM0000000000000000000001 /* TimerApp.swift */; };
 		TM0000000000000000000003 /* TimerApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = TM0000000000000000000001 /* TimerApp.swift */; };
+		WR0000000000000000000002 /* WritingApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = WR0000000000000000000001 /* WritingApp.swift */; };
 		TM0000000000000000000020 /* CommonplaceKit in Frameworks */ = {isa = PBXBuildFile; productRef = TM0000000000000000000018 /* CommonplaceKit */; };
 		TM0000000000000000000021 /* CommonplaceKit in Frameworks */ = {isa = PBXBuildFile; productRef = TM0000000000000000000019 /* CommonplaceKit */; };
+		WR0000000000000000000011 /* CommonplaceKit in Frameworks */ = {isa = PBXBuildFile; productRef = WR0000000000000000000013 /* CommonplaceKit */; };
 		TM0000000000000000000022 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AA110003AA110003AA110003 /* Assets.xcassets */; };
 		TM0000000000000000000023 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AA110003AA110003AA110003 /* Assets.xcassets */; };
+		WR0000000000000000000012 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AA110003AA110003AA110003 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -281,11 +284,15 @@
 		UITA00000000000000000006 /* CommonplaceMacUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = CommonplaceMacUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		UT11UT11UT11UT11UT11UT11 /* UITestSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UITestSupport.swift; sourceTree = "<group>"; };
 		TM0000000000000000000001 /* TimerApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimerApp.swift; sourceTree = "<group>"; };
+		WR0000000000000000000001 /* WritingApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WritingApp.swift; sourceTree = "<group>"; };
 		TM0000000000000000000004 /* Timer-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.info; path = "Timer-Info.plist"; sourceTree = "<group>"; };
 		TM0000000000000000000005 /* TimerMac-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.info; path = "TimerMac-Info.plist"; sourceTree = "<group>"; };
+		WR0000000000000000000003 /* WritingMac-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.info; path = "WritingMac-Info.plist"; sourceTree = "<group>"; };
 		TM0000000000000000000006 /* TimerMac.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = TimerMac.entitlements; sourceTree = "<group>"; };
+		WR0000000000000000000004 /* WritingMac.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = WritingMac.entitlements; sourceTree = "<group>"; };
 		TM0000000000000000000007 /* Timer.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Timer.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		TM0000000000000000000008 /* TimerMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TimerMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		WR0000000000000000000005 /* Writing.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Writing.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -375,6 +382,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		WR0000000000000000000009 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				WR0000000000000000000011 /* CommonplaceKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -433,6 +448,9 @@
 				TM0000000000000000000004 /* Timer-Info.plist */,
 				TM0000000000000000000005 /* TimerMac-Info.plist */,
 				TM0000000000000000000006 /* TimerMac.entitlements */,
+				WR0000000000000000000006 /* Sources/WritingApp */,
+				WR0000000000000000000003 /* WritingMac-Info.plist */,
+				WR0000000000000000000004 /* WritingMac.entitlements */,
 				RD0000000000000000000024 /* ReaderShare */,
 				RW0000000000000000000005 /* ReaderWidgets */,
 				RD0000000000000000000021 /* Reader-Info.plist */,
@@ -461,6 +479,7 @@
 				DD28120430D7173700501980 /* ReaderMac.app */,
 				TM0000000000000000000007 /* Timer.app */,
 				TM0000000000000000000008 /* TimerMac.app */,
+				WR0000000000000000000005 /* Writing.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -528,6 +547,14 @@
 				TM0000000000000000000001 /* TimerApp.swift */,
 			);
 			path = Sources/TimerApp;
+			sourceTree = "<group>";
+		};
+		WR0000000000000000000006 /* Sources/WritingApp */ = {
+			isa = PBXGroup;
+			children = (
+				WR0000000000000000000001 /* WritingApp.swift */,
+			);
+			path = Sources/WritingApp;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -754,6 +781,26 @@
 			productReference = TM0000000000000000000008 /* TimerMac.app */;
 			productType = "com.apple.product-type.application";
 		};
+		WR0000000000000000000007 /* WritingMac */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = WR0000000000000000000014 /* Build configuration list for PBXNativeTarget "WritingMac" */;
+			buildPhases = (
+				WR0000000000000000000008 /* Sources */,
+				WR0000000000000000000009 /* Frameworks */,
+				WR0000000000000000000010 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = WritingMac;
+			packageProductDependencies = (
+				WR0000000000000000000013 /* CommonplaceKit */,
+			);
+			productName = Writing;
+			productReference = WR0000000000000000000005 /* Writing.app */;
+			productType = "com.apple.product-type.application";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -774,6 +821,9 @@
 						CreatedOnToolsVersion = 15.0;
 					};
 					TM0000000000000000000011 = {
+						CreatedOnToolsVersion = 15.0;
+					};
+					WR0000000000000000000007 = {
 						CreatedOnToolsVersion = 15.0;
 					};
 					RD0000000000000000000041 = {
@@ -819,6 +869,7 @@
 				DD2811E830D7173700501980 /* ReaderMac */,
 				TM0000000000000000000010 /* Timer */,
 				TM0000000000000000000011 /* TimerMac */,
+				WR0000000000000000000007 /* WritingMac */,
 			);
 		};
 /* End PBXProject section */
@@ -905,6 +956,14 @@
 			buildActionMask = 2147483647;
 			files = (
 				TM0000000000000000000023 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		WR0000000000000000000010 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				WR0000000000000000000012 /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1096,6 +1155,14 @@
 			buildActionMask = 2147483647;
 			files = (
 				TM0000000000000000000003 /* TimerApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		WR0000000000000000000008 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				WR0000000000000000000002 /* WritingApp.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1682,6 +1749,39 @@
 			};
 			name = Debug;
 		};
+		WR0000000000000000000015 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = WritingAppIcon;
+				CODE_SIGN_ENTITLEMENTS = WritingMac.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 44RDP8JPDQ;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "WritingMac-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = Writing;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.commonplacejv.writing.mac;
+				PRODUCT_NAME = Writing;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = macosx;
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
 		TM0000000000000000000029 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -1706,6 +1806,39 @@
 				MARKETING_VERSION = 1.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.commonplacejv.timer.mac;
 				PRODUCT_NAME = Timer;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = macosx;
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		WR0000000000000000000016 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = WritingAppIcon;
+				CODE_SIGN_ENTITLEMENTS = WritingMac.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 44RDP8JPDQ;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "WritingMac-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = Writing;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.commonplacejv.writing.mac;
+				PRODUCT_NAME = Writing;
 				SDKROOT = iphoneos;
 				SUPPORTED_PLATFORMS = macosx;
 				SUPPORTS_MACCATALYST = NO;
@@ -1826,6 +1959,15 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		WR0000000000000000000014 /* Build configuration list for PBXNativeTarget "WritingMac" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				WR0000000000000000000015 /* Debug */,
+				WR0000000000000000000016 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
@@ -1881,6 +2023,11 @@
 			productName = CommonplaceKit;
 		};
 		TM0000000000000000000019 /* CommonplaceKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 55049303D0BF797DB6D71B1A /* XCLocalSwiftPackageReference "." */;
+			productName = CommonplaceKit;
+		};
+		WR0000000000000000000013 /* CommonplaceKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 55049303D0BF797DB6D71B1A /* XCLocalSwiftPackageReference "." */;
 			productName = CommonplaceKit;
