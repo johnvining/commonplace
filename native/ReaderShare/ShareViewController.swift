@@ -141,7 +141,7 @@ final class ShareSaveModel: ObservableObject {
         phase = .saving
         let client = APIClient(baseURL: base)
         do {
-            if let token = snapshot.saveToken, !token.isEmpty {
+            if let token = ReaderSharing.saveTokenKeychain.load(), !token.isEmpty {
                 let result = try await client.saveArticlePublic(
                     token: token, url: pageURL, html: pageHTML)
                 guard result.ok == true else {
@@ -150,7 +150,7 @@ final class ShareSaveModel: ObservableObject {
                 }
                 let name = result.title ?? pageTitle
                 phase = .saved(result.existed == true ? "Already saved: \(name)" : "Saved: \(name)")
-            } else if let jwt = snapshot.jwt, !jwt.isEmpty {
+            } else if let jwt = ReaderSharing.sessionKeychain.load(), !jwt.isEmpty {
                 installSessionCookie(jwt: jwt, base: base)
                 let article = try await client.createArticle(url: pageURL, html: pageHTML)
                 let name = article.title ?? pageTitle

@@ -52,7 +52,7 @@ struct ReaderQueueProvider: TimelineProvider {
 
     private func refreshedEntry() async -> ReaderQueueEntry {
         guard let snapshot = ReaderShareSnapshot.load(),
-              let jwt = snapshot.jwt, !jwt.isEmpty,
+              let jwt = ReaderSharing.sessionKeychain.load(), !jwt.isEmpty,
               let base = snapshot.apiBaseURL else {
             return snapshotEntry()
         }

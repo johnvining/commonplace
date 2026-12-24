@@ -23,6 +23,11 @@ final class ReaderState: ObservableObject {
     @Published var serverURLString: String {
         didSet { UserDefaults.standard.set(serverURLString, forKey: "serverURL") }
     }
+    /// Standard-form port override (blank = port in base URL,
+    /// else the scheme default).
+    @Published var portOverrideString: String {
+        didSet { UserDefaults.standard.set(portOverrideString, forKey: "serverPortOverride") }
+    }
     @Published var username: String {
         didSet { UserDefaults.standard.set(username, forKey: "username") }
     }
@@ -31,19 +36,25 @@ final class ReaderState: ObservableObject {
     @Published var authError: String?
     @Published var unreachable = false
 
-    /// Token plaintext lives only in the App Group after the app
-    /// creates it, so the share extension can use it.
+    /// Save-token plaintext lives in the Keychain after the app
+    /// creates it, so the share extension can use it. This flag
+    /// only mirrors whether one is stored.
     @Published var storedSaveToken: String?
 
-    /// True only when a complete server URL has been entered
-    /// (Kit ServerConfig rule). First launch prompts for it on
-    /// the sign-in screen instead of failing against a
-    /// substituted placeholder/localhost address.
-    var hasServer: Bool { hasValidServerURL(serverURLString) }
+    /// The standard server form (base + port override), composed
+    /// by the one Kit rule.
+    var serverConfig: ServerURLConfig {
+        ServerURLConfig(base: serverURLString, portOverride: portOverrideString)
+    }
+
+    /// True only when the form resolves to a usable server.
+    /// First launch prompts for setup on the sign-in screen
+    /// instead of failing against a substituted placeholder.
+    var hasServer: Bool { serverConfig.resolved != nil }
 
     private var cachedClient: (url: URL, client: APIClient)?
     var client: APIClient {
-        let url = validServerURL(from: serverURLString)
+        let url = serverConfig.resolved?.apiURL
             ?? URL(string: "https://example.invalid/api")!
         if let cachedClient, cachedClient.url == url { return cachedClient.client }
         let made = APIClient(baseURL: url)
@@ -51,15 +62,13 @@ final class ReaderState: ObservableObject {
         return made
     }
 
-    /// The web app for this server (the API base minus /api).
-    var webURL: URL? {
-        URL(string: ReaderShareSnapshot(serverURL: serverURLString).webOrigin)
-    }
+    /// The web app for this server (base + resolved port).
+    var webURL: URL? { serverConfig.resolved?.webOrigin }
     func webURL(path: String) -> URL? {
         webURL?.appendingPathComponent(path)
     }
     var webOrigin: String {
-        ReaderShareSnapshot(serverURL: serverURLString).webOrigin
+        webURL?.absoluteString ?? serverURLString
     }
 
     // MARK: Toasts
@@ -94,8 +103,25 @@ final class ReaderState: ObservableObject {
     init() {
         serverURLString = UserDefaults.standard.string(forKey: "serverURL")
             ?? ""
+        portOverrideString = UserDefaults.standard.string(forKey: "serverPortOverride")
+            ?? ""
         username = UserDefaults.standard.string(forKey: "username") ?? "commonplace"
-        storedSaveToken = ReaderShareSnapshot.load()?.saveToken
+        // Migration: older builds kept the session cookie and the
+        // save token in the App Group snapshot. Move both to the
+        // Keychain once and scrub the snapshot copies.
+        if let legacy = ReaderShareSnapshot.load(),
+           legacy.jwt != nil || legacy.saveToken != nil {
+            if let jwt = legacy.jwt, !jwt.isEmpty,
+               ReaderSharing.sessionKeychain.load() == nil {
+                ReaderSharing.sessionKeychain.save(jwt)
+            }
+            if let token = legacy.saveToken, !token.isEmpty,
+               ReaderSharing.saveTokenKeychain.load() == nil {
+                ReaderSharing.saveTokenKeychain.save(token)
+            }
+            legacy.scrubbed().save()
+        }
+        storedSaveToken = ReaderSharing.saveTokenKeychain.load()
         // API failures toast here, as in the main app (401 excepted).
         APIClient.errorReporter = { [weak self] error in
             guard let message = toastMessage(for: error) else { return }
@@ -268,13 +294,19 @@ final class ReaderState: ObservableObject {
             return
         }
         authChecking = true
+        // Reinstall the Keychain session if the cookie store
+        // lost it, then capture the (possibly slid-forward)
+        // cookie back after a successful check.
+        client.installSessionCookie(ReaderSharing.sessionKeychain.load())
         do {
             try await client.validateSession()
+            ReaderSharing.sessionKeychain.save(client.sessionCookieValue())
             isSignedIn = true
             unreachable = false
             authError = nil
         } catch let error as APIError {
             if case .unauthorized = error {
+                ReaderSharing.sessionKeychain.delete()
                 isSignedIn = false
                 unreachable = false
             } else if !isSignedIn {
@@ -295,39 +327,58 @@ final class ReaderState: ObservableObject {
         pendingProgressSyncTask?.cancel()
         pendingProgressSyncTask = nil
         try? await client.logout()
+        ReaderSharing.sessionKeychain.delete()
+        if let base = serverConfig.resolved?.apiURL {
+            APIClient.purgeCookies(for: base)
+        }
         isSignedIn = false
         publishShareSnapshot()
     }
 
     /// Changing the server drops the old server's cookie and
     /// session, like the main app's server switch.
-    func applyServerChange(oldURLString: String) {
-        let old = oldURLString.trimmingCharacters(in: .whitespacesAndNewlines)
-        let submitted = serverURLString.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard old != submitted else { return }
+    /// `oldConfig` is the server identity (base + port override)
+    /// captured when the settings form appeared.
+    func applyServerChange(oldConfig: String) {
+        guard oldConfig != serverIdentity else { return }
         pendingProgressSyncTask?.cancel()
         pendingProgressSyncTask = nil
-        if let url = URL(string: old) { APIClient.purgeCookies(for: url) }
+        if let oldBase = oldConfig.split(separator: "\n").first,
+           let url = ServerURLConfig(base: String(oldBase)).resolved?.apiURL
+            ?? URL(string: String(oldBase)) {
+            APIClient.purgeCookies(for: url)
+        }
+        ReaderSharing.sessionKeychain.delete()
         isSignedIn = false
         unreachable = false
         authError = nil
         publishShareSnapshot()
     }
 
+    /// Base + override as one comparable identity string.
+    var serverIdentity: String {
+        serverURLString.trimmingCharacters(in: .whitespacesAndNewlines)
+            + "\n" + portOverrideString.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Capture the live session cookie into the Keychain (called
+    /// after sign-in).
+    func captureSession() {
+        ReaderSharing.sessionKeychain.save(client.sessionCookieValue())
+    }
+
     // MARK: Share snapshot
 
-    /// Write server, session cookie and save token to the App
-    /// Group for the share extension. The cookie is re-read every
-    /// publish, so sign-out clears it there too.
+    /// Write the server config + queue to the App Group for the
+    /// share extension and widget. No secrets ride along: the
+    /// session and save token live in the Keychain, and any
+    /// legacy copies in an older snapshot are scrubbed by this
+    /// write (the new snapshot never sets them).
     func publishShareSnapshot() {
-        var jwt: String?
-        if isSignedIn, let url = URL(string: serverURLString) {
-            jwt = HTTPCookieStorage.shared.cookies(for: url)?
-                .first(where: { $0.name == "jwt" })?.value
-        }
         let prior = ReaderShareSnapshot.load()
         ReaderShareSnapshot(
-            serverURL: serverURLString, jwt: jwt, saveToken: storedSaveToken,
+            serverURL: serverURLString,
+            portOverride: portOverrideString.isEmpty ? nil : portOverrideString,
             queueItems: queueItems ?? prior?.queueItems,
             queueCount: queueItems != nil ? queueCount : prior?.queueCount
         ).save()
@@ -388,6 +439,7 @@ final class ReaderState: ObservableObject {
 
     func storeSaveToken(_ token: String?) {
         storedSaveToken = (token?.isEmpty == false) ? token : nil
+        ReaderSharing.saveTokenKeychain.save(storedSaveToken)
         publishShareSnapshot()
     }
 }

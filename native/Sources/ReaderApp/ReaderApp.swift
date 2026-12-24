@@ -2,6 +2,8 @@ import CommonplaceKit
 import SwiftUI
 #if os(iOS)
 import UIKit
+#elseif os(macOS)
+import AppKit
 #endif
 
 #if os(iOS)
@@ -117,6 +119,63 @@ struct ReaderApp: App {
     }
 }
 
+/// The standard server fields (base URL + optional port
+/// override) with inline validation and the derived effective
+/// port, updating as the fields change. Shared by sign-in,
+/// the unreachable gate, and Settings.
+struct ReaderServerFields: View {
+    @Binding var base: String
+    @Binding var portOverride: String
+
+    private var config: ServerURLConfig {
+        ServerURLConfig(base: base, portOverride: portOverride)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            field("Server URL") {
+                TextField(ServerURLConfig.placeholder, text: $base)
+                    .font(RDS.mono(13))
+                    .autocorrectionDisabled()
+#if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    .keyboardType(.URL)
+#endif
+            }
+            field("Port override (optional)") {
+                TextField("Port", text: $portOverride)
+                    .font(RDS.mono(13))
+                    .autocorrectionDisabled()
+#if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    .keyboardType(.numberPad)
+#endif
+            }
+            switch config.resolve() {
+            case .success(let resolved):
+                Text("Port \(resolved.effectivePort) · \(resolved.apiURL.absoluteString)")
+                    .font(RDS.mono(12)).foregroundStyle(RDS.muted)
+            case .failure(let problem) where config.isConfigured:
+                Text(problem.message)
+                    .font(RDS.ui(12)).foregroundStyle(RDS.danger)
+            case .failure:
+                EmptyView()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func field<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label.uppercased())
+                .font(RDS.ui(12))
+                .tracking(12 * 0.04)
+                .foregroundStyle(RDS.muted)
+            content().readerInput()
+        }
+    }
+}
+
 /// Sign-in: server URL, username, password, as the main app.
 struct ReaderLoginView: View {
     @EnvironmentObject var state: ReaderState
@@ -124,7 +183,6 @@ struct ReaderLoginView: View {
     @State private var busy = false
     @State private var error: String?
     @FocusState private var passwordFocused: Bool
-    @FocusState private var serverFocused: Bool
 
     var body: some View {
         ScrollView {
@@ -132,16 +190,8 @@ struct ReaderLoginView: View {
                 Text("Read later")
                     .font(RDS.ui(20, weight: .semibold))
                     .foregroundStyle(RDS.ink)
-                field("Server URL") {
-                    TextField("https://example.invalid", text: $state.serverURLString)
-                        .font(RDS.mono(13))
-                        .autocorrectionDisabled()
-                        .focused($serverFocused)
-#if os(iOS)
-.textInputAutocapitalization(.never)
-                        .keyboardType(.URL)
-                    #endif
-                }
+                ReaderServerFields(base: $state.serverURLString,
+                                   portOverride: $state.portOverrideString)
                 field("Username") {
                     TextField("Username", text: $state.username)
                         .autocorrectionDisabled()
@@ -157,7 +207,7 @@ struct ReaderLoginView: View {
                         .onSubmit { signIn() }
                 }
                 if !state.hasServer {
-                    Text("First time here? Set your server above (include /api), then sign in.")
+                    Text("First time here? Set your server above, then sign in.")
                         .font(RDS.ui(12)).foregroundStyle(RDS.muted)
                 }
                 if let error {
@@ -180,7 +230,6 @@ struct ReaderLoginView: View {
         .background(RDS.background)
         .onAppear {
             if state.hasServer { passwordFocused = true }
-            else { serverFocused = true }
         }
     }
 
@@ -205,6 +254,7 @@ struct ReaderLoginView: View {
         Task {
             do {
                 _ = try await state.client.login(username: state.username, password: password)
+                state.captureSession()
                 state.isSignedIn = true
                 state.unreachable = false
                 password = ""
@@ -231,25 +281,14 @@ struct ReaderUnreachableView: View {
             VStack(alignment: .leading, spacing: 14) {
                 Text("Can't reach the Commonplace server.")
                     .font(RDS.ui(13)).foregroundStyle(RDS.muted)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("SERVER URL")
-                        .font(RDS.ui(12)).tracking(12 * 0.04).foregroundStyle(RDS.muted)
-                    TextField("Server URL", text: $state.serverURLString)
-                        .font(RDS.mono(13))
-                        .autocorrectionDisabled()
-#if os(iOS)
-.textInputAutocapitalization(.never)
-                        .keyboardType(.URL)
-                    #endif
-                        .readerInput()
-                        .onSubmit { retry() }
-                }
-                Text("First time here? Set your server above (include /api), then Retry.")
+                ReaderServerFields(base: $state.serverURLString,
+                                   portOverride: $state.portOverrideString)
+                Text("First time here? Set your server above, then Retry.")
                     .font(RDS.ui(12)).foregroundStyle(RDS.muted)
                 HStack(spacing: 6) {
                     Button("Retry") { retry() }.buttonStyle(ReaderButtonStyle())
                     Button("Go to sign-in") {
-                        state.applyServerChange(oldURLString: serverOnAppear)
+                        state.applyServerChange(oldConfig: serverOnAppear)
                         state.unreachable = false
                     }
                     .buttonStyle(ReaderButtonStyle())
@@ -264,12 +303,12 @@ struct ReaderUnreachableView: View {
             .frame(maxWidth: .infinity)
         }
         .background(RDS.background)
-        .onAppear { serverOnAppear = state.serverURLString }
+        .onAppear { serverOnAppear = state.serverIdentity }
     }
 
     private func retry() {
-        state.applyServerChange(oldURLString: serverOnAppear)
-        serverOnAppear = state.serverURLString
+        state.applyServerChange(oldConfig: serverOnAppear)
+        serverOnAppear = state.serverIdentity
         Task { await state.validateSession() }
     }
 }
@@ -280,26 +319,108 @@ struct ReaderUnreachableView: View {
 struct ReaderSettingsView: View {
     @EnvironmentObject var state: ReaderState
     @State private var serverOnAppear = ""
+    @State private var draftBase = ""
+    @State private var draftPort = ""
+    @State private var testResult: String?
+    @State private var testing = false
+    @State private var tokenName = ""
+    @State private var mintedToken: String?
+    @State private var tokens: [APIClient.PersonalAPIToken] = []
+    @State private var tokenMessage: String?
+
+    private var draftConfig: ServerURLConfig {
+        ServerURLConfig(base: draftBase, portOverride: draftPort)
+    }
 
     var body: some View {
         Form {
             Section("Server") {
-                TextField("Server URL", text: $state.serverURLString)
-                    .font(RDS.mono(13))
-                    .autocorrectionDisabled()
-#if os(iOS)
-                    .textInputAutocapitalization(.never)
-                    .keyboardType(.URL)
-                #endif
+                ReaderServerFields(base: $draftBase, portOverride: $draftPort)
                 TextField("Username", text: $state.username)
                     .autocorrectionDisabled()
 #if os(iOS)
 .textInputAutocapitalization(.never)
                 #endif
+                // The saved configuration stays in effect until a
+                // valid one is applied; invalid drafts never land.
                 Button("Apply server change") {
-                    state.applyServerChange(oldURLString: serverOnAppear)
-                    serverOnAppear = state.serverURLString
+                    state.serverURLString = draftBase
+                    state.portOverrideString = draftPort
+                    state.applyServerChange(oldConfig: serverOnAppear)
+                    serverOnAppear = state.serverIdentity
                     Task { await state.validateSession() }
+                }
+                .disabled(draftConfig.resolved == nil)
+                Button(testing ? "Testing…" : "Test connection") {
+                    guard let resolved = draftConfig.resolved else { return }
+                    testing = true
+                    testResult = nil
+                    Task {
+                        let outcome = await APIClient(baseURL: resolved.apiURL).testConnection()
+                        testResult = outcome.message
+                        testing = false
+                    }
+                }
+                .disabled(testing || draftConfig.resolved == nil)
+                if let testResult {
+                    Text(testResult).font(RDS.ui(12)).foregroundStyle(RDS.muted)
+                }
+                Button("Reset to default") {
+                    // The documented default is unconfigured: no
+                    // host is shipped in the app.
+                    draftBase = ""
+                    draftPort = ""
+                    state.serverURLString = ""
+                    state.portOverrideString = ""
+                    state.applyServerChange(oldConfig: serverOnAppear)
+                    serverOnAppear = state.serverIdentity
+                    Task { await state.validateSession() }
+                }
+            }
+            Section("API tokens") {
+                Text("For API and CLI use. A new token is shown once — copy it now. This app never asks you to paste one back in.")
+                    .font(RDS.ui(12)).foregroundStyle(RDS.muted)
+                TextField("Token name", text: $tokenName)
+                    .autocorrectionDisabled()
+                Button("Create token") {
+                    Task {
+                        do {
+                            let created = try await state.client.createPersonalAPIToken(
+                                name: tokenName.isEmpty ? "API token" : tokenName)
+                            mintedToken = created.token
+                            tokenName = ""
+                            tokenMessage = nil
+                            await loadTokens()
+                        } catch {
+                            tokenMessage = "Couldn't create the token."
+                        }
+                    }
+                }
+                .disabled(!state.isSignedIn)
+                if let mintedToken {
+                    Text(mintedToken).font(RDS.mono(12)).textSelection(.enabled)
+                    Button("Copy token") {
+                        copyToPasteboard(mintedToken)
+                        tokenMessage = "Copied."
+                    }
+                }
+                ForEach(tokens.filter { $0.revokedAt == nil }) { token in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(token.name).font(RDS.ui(13))
+                            Text(token.prefix).font(RDS.mono(11)).foregroundStyle(RDS.muted)
+                        }
+                        Spacer()
+                        Button("Revoke", role: .destructive) {
+                            Task {
+                                _ = try? await state.client.revokePersonalAPIToken(id: token.id)
+                                await loadTokens()
+                            }
+                        }
+                    }
+                }
+                if let tokenMessage {
+                    Text(tokenMessage).font(RDS.ui(12)).foregroundStyle(RDS.muted)
                 }
             }
             Section {
@@ -328,6 +449,25 @@ struct ReaderSettingsView: View {
 #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
-        .onAppear { serverOnAppear = state.serverURLString }
+        .onAppear {
+            serverOnAppear = state.serverIdentity
+            draftBase = state.serverURLString
+            draftPort = state.portOverrideString
+        }
+        .task { await loadTokens() }
+    }
+
+    private func loadTokens() async {
+        guard state.isSignedIn else { return }
+        tokens = (try? await state.client.listPersonalAPITokens()) ?? tokens
+    }
+
+    private func copyToPasteboard(_ value: String) {
+#if os(iOS)
+        UIPasteboard.general.string = value
+#elseif os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(value, forType: .string)
+#endif
     }
 }

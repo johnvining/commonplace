@@ -1355,9 +1355,20 @@ public func buildSaveBookmarklet(origin: String, token: String) -> String {
 public enum ReaderSharing {
     public static let appGroup = "group.com.commonplacejv.reader"
     public static let snapshotKey = "reader_share_snapshot_v1"
+    /// Keychain service for the session + save token (shared with
+    /// the extensions via the keychain-access-groups entitlement).
+    public static let keychainService = "com.commonplacejv.reader"
 
     public static var defaults: UserDefaults? {
         UserDefaults(suiteName: appGroup)
+    }
+
+    public static var sessionKeychain: SessionKeychain {
+        SessionKeychain(service: keychainService)
+    }
+
+    public static var saveTokenKeychain: SessionKeychain {
+        .saveToken(service: keychainService)
     }
 }
 
@@ -1377,20 +1388,39 @@ public struct ReaderQueueItem: Codable, Sendable, Equatable, Identifiable {
 
 public struct ReaderShareSnapshot: Codable, Sendable, Equatable {
     public var serverURL: String
+    /// Standard-form port override, carried so extensions compose
+    /// the same API base as the app. Optional for old snapshots.
+    public var portOverride: String?
+    /// Legacy plaintext session copy. No longer written or read —
+    /// the session lives in the Keychain (ReaderSharing.sessionKeychain).
+    /// Kept only so snapshots written by older builds still decode;
+    /// `scrubbed()` removes it on the next publish.
     public var jwt: String?
+    /// Legacy plaintext save-token copy; same treatment as `jwt`
+    /// (Keychain: ReaderSharing.saveTokenKeychain).
     public var saveToken: String?
     /// Next unread articles for the widget, written by the app
     /// after a queue load. Optional so older snapshots decode.
     public var queueItems: [ReaderQueueItem]?
     public var queueCount: Int?
 
-    public init(serverURL: String, jwt: String? = nil, saveToken: String? = nil,
+    public init(serverURL: String, portOverride: String? = nil,
+                jwt: String? = nil, saveToken: String? = nil,
                 queueItems: [ReaderQueueItem]? = nil, queueCount: Int? = nil) {
         self.serverURL = serverURL
+        self.portOverride = portOverride
         self.jwt = jwt
         self.saveToken = saveToken
         self.queueItems = queueItems
         self.queueCount = queueCount
+    }
+
+    /// This snapshot with any legacy secret copies removed.
+    public func scrubbed() -> ReaderShareSnapshot {
+        var copy = self
+        copy.jwt = nil
+        copy.saveToken = nil
+        return copy
     }
 
     public static func load() -> ReaderShareSnapshot? {
@@ -1404,14 +1434,20 @@ public struct ReaderShareSnapshot: Codable, Sendable, Equatable {
         ReaderSharing.defaults?.set(data, forKey: ReaderSharing.snapshotKey)
     }
 
-    /// The API base the extension should call: the stored
-    /// server base normalized by the one Kit rule, so a bare
-    /// base gains /api here just like in the apps.
-    public var apiBaseURL: URL? { validServerURL(from: serverURL) }
+    /// The standard-form configuration this snapshot carries.
+    public var serverConfig: ServerURLConfig {
+        ServerURLConfig(base: serverURL, portOverride: portOverride ?? "")
+    }
 
-    /// The web origin for bookmarklet building and web links:
-    /// the API base minus its /api suffix.
+    /// The API base the extension should call: base + resolved
+    /// port + /api, composed by the one Kit rule.
+    public var apiBaseURL: URL? { serverConfig.resolved?.apiURL }
+
+    /// The web origin for bookmarklet building and web links.
     public var webOrigin: String {
+        if let origin = serverConfig.resolved?.webOrigin {
+            return origin.absoluteString
+        }
         var s = serverURL
         if s.hasSuffix("/api") { s = String(s.dropLast(4)) }
         if s.hasSuffix("/") { s = String(s.dropLast()) }
