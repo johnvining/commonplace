@@ -87,7 +87,7 @@ export function quickBarModifierForText(
 
 // Two modes, one overlay: 'app' is this app's quick bar
 // (Ctrl+O: search, modifiers, nicks, commands); 'apps' is
-// quick app navigation (Ctrl+Shift+O: the eleven surfaces only,
+// quick app navigation (Ctrl+Shift+O: the twelve surfaces only,
 // no search or commands).
 function SearchBar(props: any) {
   const appNav = props.mode === 'apps'

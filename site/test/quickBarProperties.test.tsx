@@ -10,9 +10,10 @@ import { shortcuts } from '../KeyboardContext'
 const loc = { protocol: 'https:', hostname: 'example.invalid' }
 
 describe('quick bar properties', () => {
-  it('lists the eleven properties in the shared order, no shoebox', () => {
+  it('lists the twelve properties in the shared order, no shoebox', () => {
     expect(QUICK_BAR_PROPERTIES.map((p) => p.name)).toEqual([
       'home',
+      'handoff',
       'commonplace',
       'read later',
       'timer',
@@ -30,6 +31,7 @@ describe('quick bar properties', () => {
     const urls = QUICK_BAR_PROPERTIES.map((p) => quickBarPropertyUrl(p, loc))
     expect(urls).toEqual([
       'https://example.invalid:8449/home',
+      'https://example.invalid:8449/handoff',
       'https://example.invalid/',
       'https://example.invalid/articles',
       'https://example.invalid/timer',
@@ -44,7 +46,7 @@ describe('quick bar properties', () => {
   })
 
   it('filters by case-insensitive name substring', () => {
-    expect(filterQuickBarProperties('').length).toBe(11)
+    expect(filterQuickBarProperties('').length).toBe(12)
     expect(filterQuickBarProperties('NUT').map((p) => p.name)).toEqual([
       'nutrition',
     ])

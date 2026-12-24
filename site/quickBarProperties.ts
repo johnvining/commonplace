@@ -11,6 +11,7 @@ export interface QuickBarProperty {
 
 export const QUICK_BAR_PROPERTIES: QuickBarProperty[] = [
   { name: 'home', port: 8449, path: '/home' },
+  { name: 'handoff', port: 8449, path: '/handoff' },
   { name: 'commonplace', path: '/' },
   { name: 'read later', path: '/articles' },
   { name: 'timer', path: '/timer' },

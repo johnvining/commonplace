@@ -104,9 +104,9 @@ describe('SearchBar modes (Ctrl+O app bar, Ctrl+Shift+O app navigation)', () => 
     expect(screen.queryByRole('navigation')).toBeNull()
   })
 
-  it('apps mode lists the eleven surfaces and filters by typing', () => {
+  it('apps mode lists the twelve surfaces and filters by typing', () => {
     renderBar('apps')
-    expect(screen.getAllByRole('link')).toHaveLength(11)
+    expect(screen.getAllByRole('link')).toHaveLength(12)
     expect(screen.getByRole('link', { name: 'edition' })).toBeTruthy()
     const input = screen.getByPlaceholderText('Go to app…')
     fireEvent.change(input, { target: { value: 'nut' } })
