@@ -9,8 +9,7 @@ import IdeasPillList from './IdeasPillList'
 import PilesPillList from './PilesPillList'
 import check_circle from 'url:./icons/check_circle.svg'
 import cross_circle from 'url:./icons/cross_circle.svg'
-// import clipboard from 'url:./icons/clipboard.svg'
-// import clipboard_check from 'url:./icons/clipboard_check.svg'
+import clipboard from 'url:./icons/clipboard.svg'
 import document_image from 'url:./icons/document.svg'
 import left_arrow from 'url:./icons/left.svg'
 import right_arrow from 'url:./icons/right.svg'
@@ -35,6 +34,7 @@ import { togglePinned } from './pinned'
 import PinButton from './PinButton'
 import { NoteButton } from './TopLevelStandardButton'
 import PdfNoteChip from './PdfNoteChip'
+import { copyNotePng } from './notePng'
 
 // True when the key event came from a text field that isn't part of the
 // note with this id.
@@ -322,6 +322,30 @@ class Note extends React.Component<any, any> {
       label: this.getNoteLabel(),
       href: `/note/${this.props.id}`,
     })
+  }
+
+  // Copy the note as a PNG: text, author, and work only — no title,
+  // page, or stamp (see notePng.ts). Same author fallback as the
+  // citation line: the note's authors, else the work's.
+  async handleCopyPng() {
+    const result = await copyNotePng({
+      text: this.state.pendingText ?? '',
+      authors: this.state.pendingAuthors.length
+        ? this.state.pendingAuthors
+        : this.props.note?.work?.authors,
+      work: this.state.pendingWorkName,
+    })
+    if (result === 'copied') {
+      showToast({ kind: 'success', message: 'Copied PNG', ttl: 1500 })
+    } else if (result === 'downloaded') {
+      showToast({
+        kind: 'info',
+        message: 'Clipboard refused the image; downloaded note.png',
+        ttl: 3000,
+      })
+    } else {
+      showToast({ kind: 'info', message: 'Note has no text to copy', ttl: 2000 })
+    }
   }
 
   // Clicking a note (anywhere but its controls) opens it on its own page;
@@ -1414,6 +1438,12 @@ class Note extends React.Component<any, any> {
                         ? this.props.tabIndex
                         : '-1'
                     }
+                  />
+                  <NoteButton
+                    icon={clipboard}
+                    label="Copy PNG"
+                    tabbable={selected}
+                    onClick={() => this.handleCopyPng()}
                   />
                   <NoteButton
                     icon={pile_img}
