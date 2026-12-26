@@ -765,11 +765,26 @@ struct TimerView: View {
     @State private var serverHits: [RecentSubject] = []
     @State private var searchTask: Task<Void, Never>?
     @FocusState private var subjectFocused: Bool
+    @State private var appNavOpen = false
+    @Environment(\.openURL) private var openURL
     private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
         VStack(spacing: 0) {
             header
+        .overlay {
+            if appNavOpen {
+                AppNavOverlayView(current: .timer, onOpen: { app in
+                    appNavOpen = false
+                    openURL(app.url)
+                }, onClose: { appNavOpen = false })
+            }
+        }
+        .background {
+            Button("") { appNavOpen.toggle() }
+                .keyboardShortcut("o", modifiers: [.control, .shift])
+                .frame(width: 0, height: 0).opacity(0)
+        }
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if state.isRunning {

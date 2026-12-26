@@ -151,6 +151,7 @@ public struct KeyChord: Hashable, Sendable, CustomStringConvertible {
 public enum ShortcutID {
     public static let dialogAccept = "dialog.accept"
     public static let globalToggleSearch = "global.toggleSearch"
+    public static let globalAppNav = "global.appNav"
     public static let globalSearch = "global.search"
     public static let globalQuickSearch = "global.quickSearch"
     public static let globalQuickSearchCtrl = "global.quickSearchCtrl"
@@ -383,6 +384,9 @@ public enum ShortcutTable {
     static let globalBindings: [ShortcutBinding] = [
         .init(id: ShortcutID.globalToggleSearch, scope: .global, chord: .ctrl("o"),
               display: "Ctrl+O", action: "Toggle search (quick bar)", help: [.global]),
+        // Quick app navigation (#613, web appnav.toggle).
+        .init(id: ShortcutID.globalAppNav, scope: .global, chord: .ctrlShift("o"),
+              display: "Ctrl+Shift+O", action: "Quick app navigation", help: [.global]),
         .init(id: ShortcutID.globalSearch, scope: .global, chord: .plain("/"),
               display: "/", action: "Search (quick bar)", help: [.global]),
         .init(id: ShortcutID.globalQuickSearch, scope: .global, chord: .cmd("k"),
@@ -738,6 +742,7 @@ extension ShortcutTable {
     public static let registryConcepts: [String: String] = [
         ShortcutID.dialogAccept: "dialog.accept",
         ShortcutID.globalToggleSearch: "quickbar.toggle",
+        ShortcutID.globalAppNav: "appnav.toggle",
         ShortcutID.globalSearch: "quickbar.open",
         ShortcutID.globalQuickSearch: "search.quick",
         ShortcutID.globalQuickSearchCtrl: "search.quick",

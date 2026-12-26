@@ -333,6 +333,8 @@ final class AppState: ObservableObject {
 
     /// Quick-bar overlay visibility (Cmd+K).
     @Published var quickBarOpen = false
+    /// Quick app navigation overlay (#613).
+    @Published var appNavOpen = false
     /// Keyboard-shortcuts help overlay (? / Ctrl+/).
     @Published var helpOpen = false
     /// Settings sheet for the pre-auth gates (login + unreachable):
@@ -345,6 +347,7 @@ final class AppState: ObservableObject {
     /// Cmd+. / Ctrl+[ — the web's Escape substitutes.
     func escapeShortcut() {
         if helpOpen { helpOpen = false }
+        else if appNavOpen { appNavOpen = false }
         else if quickBarOpen { quickBarOpen = false }
     }
 

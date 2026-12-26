@@ -3,7 +3,20 @@ import CoreSpotlight
 import CommonplaceKit
 #if os(iOS)
 import UIKit
+#elseif os(macOS)
+import AppKit
 #endif
+
+/// Open a suite app by its URL scheme (#613). Callers check
+/// suiteAppCanOpen first, so a failure here is a race, not the
+/// not-installed path.
+func openSuiteApp(_ app: SuiteApp) {
+    #if os(iOS)
+    UIApplication.shared.open(app.url)
+    #elseif os(macOS)
+    NSWorkspace.shared.open(app.url)
+    #endif
+}
 
 #if os(iOS)
 /// Home-screen icon long-press actions arrive through the
@@ -115,6 +128,12 @@ struct CommonplaceApp: App {
                 if state.helpOpen && state.isSignedIn {
                     HelpOverlayView().environmentObject(state)
                 }
+                if state.appNavOpen && state.isSignedIn {
+                    AppNavOverlayView(current: .commonplace, onOpen: { app in
+                        state.appNavOpen = false
+                        openSuiteApp(app)
+                    }, onClose: { state.appNavOpen = false })
+                }
                 OfflineBannerView().environmentObject(state)
                 ToastHostView().environmentObject(state)
             }
@@ -174,6 +193,7 @@ struct CommonplaceApp: App {
             // command menus below. Cmd+digit is never bound.
             .keyboardShortcuts(.global, isActive: state.isSignedIn, actions: [
                 ShortcutID.globalToggleSearch: { state.quickBarOpen.toggle() },
+                ShortcutID.globalAppNav: { state.appNavOpen.toggle() },
                 ShortcutID.globalSearch: { state.quickBarOpen = true },
                 ShortcutID.globalQuickSearch: { state.quickBarOpen = true },
                 ShortcutID.globalQuickSearchCtrl: { state.quickBarOpen = true },
@@ -316,6 +336,7 @@ struct CommonplaceApp: App {
                     // forward already assumed.
                     .keyboardShortcuts(.global, isActive: state.isSignedIn, actions: [
                         ShortcutID.globalToggleSearch: { state.quickBarOpen.toggle() },
+                ShortcutID.globalAppNav: { state.appNavOpen.toggle() },
                         ShortcutID.globalSearch: { state.quickBarOpen = true },
                         ShortcutID.globalQuickSearch: { state.quickBarOpen = true },
                         ShortcutID.globalQuickSearchCtrl: { state.quickBarOpen = true },

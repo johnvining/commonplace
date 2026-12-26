@@ -613,6 +613,8 @@ extension WritingStore {
 struct WritingRootView: View {
     @EnvironmentObject var store: WritingStore
     @State private var showingLogin = false
+    @State private var appNavOpen = false
+    @Environment(\.openURL) private var openURL
     @State private var titleDraft: String?
     let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
     @State private var now = Date()
@@ -639,6 +641,19 @@ struct WritingRootView: View {
             }
         }
         .background(WDS.background)
+        .overlay {
+            if appNavOpen {
+                AppNavOverlayView(current: .writing, onOpen: { app in
+                    appNavOpen = false
+                    openURL(app.url)
+                }, onClose: { appNavOpen = false })
+            }
+        }
+        .background {
+            Button("") { appNavOpen.toggle() }
+                .keyboardShortcut("o", modifiers: [.control, .shift])
+                .frame(width: 0, height: 0).opacity(0)
+        }
         .task { await store.start() }
         .onReceive(ticker) { tick in
             if store.runningTimer != nil { now = tick }

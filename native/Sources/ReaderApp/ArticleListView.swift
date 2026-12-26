@@ -43,6 +43,7 @@ struct ArticleListView: View {
     /// the row can settle without refetching the whole queue.
     @State private var audioOverrides: [String: ArticleTtsSummary] = [:]
     @State private var startingAudio: Set<String> = []
+    @State private var appNavOpen = false
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -191,6 +192,20 @@ struct ArticleListView: View {
             if let article = confirmingDelete {
                 Text("Delete \"\(article.title ?? article.url)\" from the queue?")
             }
+        }
+        // Quick app navigation (#613): shared Kit picker.
+        .overlay {
+            if appNavOpen {
+                AppNavOverlayView(current: .reader, onOpen: { app in
+                    appNavOpen = false
+                    openURL(app.url)
+                }, onClose: { appNavOpen = false })
+            }
+        }
+        .background {
+            Button("") { appNavOpen.toggle() }
+                .keyboardShortcut("o", modifiers: [.control, .shift])
+                .frame(width: 0, height: 0).opacity(0)
         }
     }
 
