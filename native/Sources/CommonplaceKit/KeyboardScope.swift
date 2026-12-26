@@ -124,11 +124,12 @@ public struct KeyChord: Hashable, Sendable, CustomStringConvertible {
     /// before any scope sees them (web redispatchEscapeAlias).
     public var normalized: KeyChord { isEscapeAlias ? .escape : self }
 
-    /// Dialog accept (design-system keyboard rule): Ctrl+A or
-    /// Cmd+A exactly — no Shift/Option variants, and never a
-    /// plain or shifted "a", which must keep typing/selecting.
+    /// Dialog accept (design-system keyboard rule, #611):
+    /// Ctrl+A exactly — no Cmd/Shift/Option variants. Cmd+A
+    /// stays native select-all and must never accept a dialog,
+    /// especially from a text field inside it (web 6461b4dd).
     public var isDialogAccept: Bool {
-        key == "a" && (modifiers == [.control] || modifiers == [.command])
+        key == "a" && modifiers == [.control]
     }
 
     public var description: String {
@@ -149,7 +150,6 @@ public struct KeyChord: Hashable, Sendable, CustomStringConvertible {
 /// from what keys do.
 public enum ShortcutID {
     public static let dialogAccept = "dialog.accept"
-    public static let dialogAcceptCmd = "dialog.acceptCmd"
     public static let globalToggleSearch = "global.toggleSearch"
     public static let globalSearch = "global.search"
     public static let globalQuickSearch = "global.quickSearch"
@@ -372,17 +372,12 @@ public enum ShortcutTable {
         all.first { $0.id == id }
     }
 
-    /// Dialog accept, both modifier spellings, one action id.
-    /// The Cmd row doubles as the shield pass: Cmd chords only
-    /// dispatch when some binding claims the exact chord, so
-    /// Cmd+A reaches an open dialog even from a text field
-    /// inside it, and stays select-all everywhere else because
-    /// no live registration claims it outside a dialog.
+    /// Dialog accept: Ctrl+A only (#611). There is no Cmd row:
+    /// Cmd+A must fall through to native select-all, including
+    /// in text fields inside an open dialog.
     static let dialogBindings: [ShortcutBinding] = [
         .init(id: ShortcutID.dialogAccept, scope: .dialog, chord: .ctrl("a"),
-              display: "Ctrl+A / ⌘A", action: "Accept open dialog", help: [.global]),
-        .init(id: ShortcutID.dialogAcceptCmd, scope: .dialog, chord: .cmd("a"),
-              display: "⌘A", action: "Accept open dialog"),
+              display: "Ctrl+A", action: "Accept open dialog", help: [.global]),
     ]
 
     static let globalBindings: [ShortcutBinding] = [
@@ -742,7 +737,6 @@ public enum ShortcutTable {
 extension ShortcutTable {
     public static let registryConcepts: [String: String] = [
         ShortcutID.dialogAccept: "dialog.accept",
-        ShortcutID.dialogAcceptCmd: "dialog.accept",
         ShortcutID.globalToggleSearch: "quickbar.toggle",
         ShortcutID.globalSearch: "quickbar.open",
         ShortcutID.globalQuickSearch: "search.quick",
@@ -948,7 +942,7 @@ public enum KeyboardResolver {
 
 // MARK: - Dialog accept + modifier-hold policies
 
-/// Whether Ctrl+A / Cmd+A may accept the open dialog
+/// Whether Ctrl+A may accept the open dialog
 /// (design-system keyboard rule): always for ordinary accepts;
 /// for destructive confirmations only when the destructive
 /// action is the dialog's sole primary action; never when the

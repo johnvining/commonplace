@@ -768,7 +768,7 @@ private struct SaveURLSheet: View {
         }
         .presentationDetents([.medium])
         // Reader has no keyboard router; the Kit dialog-accept
-        // policy still decides (Ctrl+A / Cmd+A, exact chords).
+        // policy still decides (Ctrl+A only, exact chord).
         .onKeyPress(phases: .down) { press in
             var mods: KeyModifiers = []
             if press.modifiers.contains(.control) { mods.insert(.control) }

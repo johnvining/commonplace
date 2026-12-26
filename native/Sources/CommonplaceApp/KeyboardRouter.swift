@@ -379,7 +379,7 @@ private final class DialogAcceptBox {
     }
 }
 
-/// Ctrl+A / Cmd+A accepts the dialog this is applied to. Two
+/// Ctrl+A accepts the dialog this is applied to. Two
 /// deliveries of the one Kit policy: registration in the
 /// topmost `.dialog` scope for in-window content, and a local
 /// key handler so sheet windows (which the scene root's
@@ -438,7 +438,7 @@ extension View {
         ))
     }
 
-    /// Ctrl+A / Cmd+A accepts this dialog (Kit
+    /// Ctrl+A accepts this dialog (Kit
     /// DialogAcceptPolicy): ordinary accepts always,
     /// destructive confirms only when `isSolePrimary`.
     func dialogAccept(
