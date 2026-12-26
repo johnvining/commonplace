@@ -1,21 +1,19 @@
 import SwiftUI
 import CommonplaceKit
 
-/// Keyboard shortcuts help (? / Ctrl+/), matching the web's Help
-/// overlay: a dim backdrop and a centred card, max 600 wide.
-/// Data-driven (U4): sections and rows come from the same Kit
-/// shortcut table the router dispatches from, with live context
-/// from the router's active scopes — Global always, the rest
-/// mutually exclusive exactly as on web (HelpModel). Esc (or
-/// ⌘./Ctrl+[, ?, Ctrl+/) closing is the host's overlay layer in
-/// CommonplaceApp, above every scope; a backdrop tap closes too.
+/// Keyboard shortcuts help (? / Ctrl+/): the one big list
+/// (#597), matching the web's Help overlay — a dim backdrop and
+/// a centred card, max 600 wide. Sections and rows come from
+/// the same Kit shortcut table the router dispatches from
+/// (HelpModel.allSections, Universal first, then by page/view),
+/// never a hand-kept copy. Esc (or ⌘./Ctrl+[, ?, Ctrl+/)
+/// closing is the host's overlay layer in CommonplaceApp,
+/// above every scope; a backdrop tap closes too.
 struct HelpOverlayView: View {
     @EnvironmentObject var state: AppState
-    @EnvironmentObject var router: KeyboardRouter
-    @AppStorage("notesViewMode") private var viewMode = "full"
 
     private var sections: [HelpSection] {
-        HelpModel.sections(activeScopes: router.activeScopes, viewModeFull: viewMode == "full")
+        HelpModel.allSections()
     }
 
     var body: some View {

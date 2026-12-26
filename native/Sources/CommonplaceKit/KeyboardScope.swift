@@ -317,7 +317,7 @@ public enum HelpSectionID: String, CaseIterable, Hashable, Sendable {
 
     public var title: String {
         switch self {
-        case .global: return "Global"
+        case .global: return "Universal"
         case .searchBar: return "Search Bar"
         case .entityPage: return "Entity Page"
         case .selectingNotes: return "Selecting Notes"
@@ -986,7 +986,31 @@ public struct HelpSection: Hashable, Sendable {
 }
 
 public enum HelpModel {
-    /// Live-context sections: Global always; Search Bar when the
+    /// The one big list (#597): every help-visible binding in
+    /// one place, Universal first, then by page/view. This is
+    /// what ? opens on every surface; `sections(...)` below
+    /// remains for callers that need the live-context subset.
+    /// Rows come from the same ShortcutTable the router
+    /// dispatches from, so a binding added without a registry
+    /// entry cannot appear here — and the conformance test
+    /// requires every registered binding to appear.
+    public static func allSections(
+        bindings: [ShortcutBinding] = ShortcutTable.all,
+        registry: ShortcutRegistryFile? = ShortcutRegistryFile.bundled()
+    ) -> [HelpSection] {
+        let order: [HelpSectionID] = [
+            .global, .searchBar, .entityPage, .selectingNotes,
+            .noteListFull, .flip, .edition, .noteEditing,
+        ]
+        return order.compactMap { id in
+            let rows = bindings.filter {
+                $0.help.contains(id) && ShortcutTable.helpVisible($0, registry: registry)
+            }
+            return rows.isEmpty ? nil : HelpSection(id: id, title: id.title, rows: rows)
+        }
+    }
+
+    /// Live-context sections: Universal always; Search Bar when the
     /// search scope is live; Entity Page on entity scopes;
     /// Selecting-vs-Full mutually exclusive by view mode and both
     /// hidden while the search bar is open; Flip on the flip
