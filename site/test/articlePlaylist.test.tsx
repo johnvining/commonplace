@@ -10,6 +10,7 @@ import {
   playlistStartSeconds,
   playlistTotalSeconds,
   previousAction,
+  shouldAdoptUnifiedPosition,
 } from '../articlePlaylist'
 
 const item = (id: string, status = 'ready', duration = 600, position = 0) => ({
@@ -78,5 +79,54 @@ describe('listen playlist', () => {
       .toEqual(['a', 'b', 'c'])
     expect(mergePlaylistQueue(items, items[1], 1)).toBe(items)
     expect(mergePlaylistQueue(eligible, null, -1)).toBe(eligible)
+  })
+})
+
+describe('unified position (#609)', () => {
+  it('fresh unified seconds win over the derived tts snapshot', () => {
+    // Read ahead on another surface after the list loaded.
+    expect(playlistStartSeconds(item('a', 'ready', 600, 42), 300)).toBe(300)
+    // Unified position on the item itself also wins.
+    expect(
+      playlistStartSeconds({
+        ...item('a', 'ready', 600, 42),
+        position: { positionSeconds: 180 },
+      }),
+    ).toBe(180)
+  })
+
+  it('falls back to tts seconds when unified is unknown', () => {
+    expect(playlistStartSeconds(item('a', 'ready', 600, 42), null)).toBe(42)
+    expect(
+      playlistStartSeconds({
+        ...item('a', 'ready', 600, 42),
+        position: { positionSeconds: null },
+      }),
+    ).toBe(42)
+  })
+
+  it('finished / near-finished unified position starts over', () => {
+    expect(playlistStartSeconds(item('a', 'ready', 600, 42), 600)).toBe(0)
+    expect(playlistStartSeconds(item('a', 'ready', 600, 42), 596)).toBe(0)
+    expect(playlistStartSeconds(item('a', 'ready', 600, 42), 594)).toBe(594)
+    expect(playlistStartSeconds(item('a', 'ready', 600, 42), 0)).toBe(0)
+  })
+
+  it('adopts a differing fresh position only before playback moves on', () => {
+    expect(shouldAdoptUnifiedPosition(42, 300, 44)).toBe(true)
+    expect(shouldAdoptUnifiedPosition(42, 45, 44)).toBe(false)
+    // User already seeked / listened past the snapshot: no yank.
+    expect(shouldAdoptUnifiedPosition(42, 300, 200)).toBe(false)
+    // Finished elsewhere: fresh start-over still adopts at the end.
+    expect(shouldAdoptUnifiedPosition(596, 0, 598)).toBe(true)
+  })
+
+  it('listening fraction prefers the unified position', () => {
+    expect(
+      listeningFraction({
+        ...item('a', 'ready', 600, 150),
+        position: { positionSeconds: 300 },
+      }),
+    ).toBe(0.5)
   })
 })

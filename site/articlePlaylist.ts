@@ -4,6 +4,13 @@
 
 export interface PlaylistItem {
   _id: string
+  // Unified reading/listening position (#609), when the payload
+  // carries it; the queue list normally runs on the derived
+  // tts.positionSeconds and the player fetches this fresh on start.
+  position?: {
+    positionSeconds?: number | null
+    updatedAt?: string
+  } | null
   tts?: {
     status?: string | null
     durationSeconds?: number | null
@@ -32,14 +39,42 @@ export function playlistTotalSeconds(items: PlaylistItem[]): number {
   return items.reduce((sum, a) => sum + (a.tts?.durationSeconds ?? 0), 0)
 }
 
-// Where to start an article: its saved resume position, unless it
-// was played to (near) the end last time — then start over.
-export function playlistStartSeconds(item: PlaylistItem): number {
-  const position = item.tts?.positionSeconds ?? 0
+// Where to start an article: the unified reading/listening
+// position (#609) when known — fresh-fetched on start, or on the
+// item — else the derived tts resume seconds. Played/read to
+// (near) the end last time starts over, matching the native
+// player and the single-article web player (duration - 5).
+export function playlistStartSeconds(
+  item: PlaylistItem,
+  unifiedSeconds?: number | null,
+): number {
+  const unified =
+    unifiedSeconds != null && Number.isFinite(unifiedSeconds)
+      ? unifiedSeconds
+      : item.position?.positionSeconds
+  const position =
+    unified != null && Number.isFinite(unified)
+      ? unified
+      : (item.tts?.positionSeconds ?? 0)
   const duration = item.tts?.durationSeconds ?? null
   if (!position || position < 0) return 0
   if (duration && position >= duration - 5) return 0
   return position
+}
+
+// The playlist starts at the list snapshot immediately, then the
+// fresh unified position lands: adopt it only when it actually
+// differs and playback has not moved on (a seek, or seconds of
+// listening past the snapshot, is newer activity — never yank).
+export function shouldAdoptUnifiedPosition(
+  snapshotStart: number,
+  freshStart: number,
+  currentTime: number,
+): boolean {
+  return (
+    Math.abs(freshStart - snapshotStart) > 5 &&
+    currentTime <= snapshotStart + 5
+  )
 }
 
 // iOS parity (ReaderPlaylist.swift / Article.swift): duration label,
@@ -62,7 +97,11 @@ export function listeningFraction(
     return Math.min(1, Math.max(0, live.currentTime / live.duration))
   }
   const duration = item.tts?.durationSeconds
-  const position = item.tts?.positionSeconds
+  const unified = item.position?.positionSeconds
+  const position =
+    unified != null && Number.isFinite(unified)
+      ? unified
+      : item.tts?.positionSeconds
   if (!duration || duration <= 0 || position == null) return null
   return Math.min(1, Math.max(0, position / duration))
 }

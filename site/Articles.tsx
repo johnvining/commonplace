@@ -20,6 +20,7 @@ import {
   playlistIndex,
   playlistItems,
   playlistStartSeconds,
+  shouldAdoptUnifiedPosition,
   playlistTotalSeconds,
   previousAction,
 } from './articlePlaylist'
@@ -238,7 +239,17 @@ function Articles(props: any) {
 
   const savePlaylistPosition = useCallback(
     (id: string, seconds: number) => {
-      db.putArticleTtsPosition(id, seconds).catch(() => {})
+      // Unified position (#609), stamped with the activity time
+      // like the single-article player, so reading (web or
+      // native) resumes where playlist listening stopped and a
+      // delayed save cannot outrank newer activity elsewhere.
+      // Finished saves the duration: the canonical spot is the
+      // end, and the next start treats near-end as start-over.
+      db.putArticlePosition(id, {
+        source: 'listen',
+        updatedAt: Date.now(),
+        positionSeconds: seconds,
+      }).catch(() => {})
       setArticles(prev =>
         prev.map(a =>
           a._id === id && a.tts
@@ -273,6 +284,27 @@ function Articles(props: any) {
       }
       audio.addEventListener('loadedmetadata', seek)
       void audio.play().catch(() => {})
+      // Honor the unified position (#609): the list snapshot can
+      // predate reading/listening on another surface, so fetch
+      // the canonical spot and adopt it if it differs and
+      // playback has not moved on. Advance (next/previous/
+      // ended) goes through this same start path.
+      db.getArticlePosition(article._id)
+        .then((position) => {
+          if (!position || playingIdRef.current !== article._id) return
+          const fresh = playlistStartSeconds(
+            article,
+            position.positionSeconds,
+          )
+          if (
+            position.positionSeconds != null &&
+            shouldAdoptUnifiedPosition(startAt, fresh, audio.currentTime)
+          ) {
+            audio.currentTime = fresh
+            setCurrentTime(fresh)
+          }
+        })
+        .catch(() => {})
     },
     [savePlaylistPosition, speed],
   )
@@ -333,10 +365,11 @@ function Articles(props: any) {
     if (action === 'restart') {
       if (audio) audio.currentTime = 0
       setCurrentTime(0)
+      if (playingIdRef.current) savePlaylistPosition(playingIdRef.current, 0)
     } else if (action >= 0) {
       startPlaylistArticle(items[action], items, false)
     }
-  }, [startPlaylistArticle])
+  }, [savePlaylistPosition, startPlaylistArticle])
 
   const onPlaylistEnded = useCallback(() => {
     const items = queueRef.current
@@ -1070,10 +1103,19 @@ function Articles(props: any) {
               const audio = audioRef.current
               if (audio) audio.currentTime = seconds
               setCurrentTime(seconds)
+              if (playingIdRef.current) {
+                savePlaylistPosition(playingIdRef.current, seconds)
+              }
             }}
             onSkip={(delta) => {
               const audio = audioRef.current
-              if (audio) audio.currentTime = Math.max(0, audio.currentTime + delta)
+              if (audio) {
+                audio.currentTime = Math.max(0, audio.currentTime + delta)
+                setCurrentTime(audio.currentTime)
+                if (playingIdRef.current) {
+                  savePlaylistPosition(playingIdRef.current, audio.currentTime)
+                }
+              }
             }}
             onSpeed={(value) => {
               setSpeed(value)
