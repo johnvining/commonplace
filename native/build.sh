@@ -23,7 +23,7 @@
 #   ./build.sh reader   Read Later app + share extension (compile only)
 #   ./build.sh kit      SwiftPM package only (fast check)
 #   ./build.sh test     SwiftPM tests
-#   ./build.sh all      kit, then Mac, then iOS
+#   ./build.sh all      kit, then every shared scheme (compile only)
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -58,12 +58,71 @@ reader() {
     -destination 'generic/platform=iOS' build
 }
 
+# One compile check per remaining shared scheme, so a break in
+# any app target fails CI instead of only the Mac's Xcode Cloud.
+scheme_mac() {
+  # shellcheck disable=SC2086
+  xcodebuild $XCODE_FLAGS -scheme "$1" -configuration Debug \
+    -destination 'platform=macOS' build
+}
+
+scheme_ios() {
+  # shellcheck disable=SC2086
+  xcodebuild $XCODE_FLAGS -scheme "$1" -configuration Debug \
+    -destination 'generic/platform=iOS' build
+}
+
+# UI-test schemes need build-for-testing to compile the test
+# targets; a plain build skips them.
+scheme_mac_test() {
+  # shellcheck disable=SC2086
+  xcodebuild $XCODE_FLAGS -scheme "$1" -configuration Debug \
+    -destination 'platform=macOS' build-for-testing
+}
+
+scheme_ios_test() {
+  # shellcheck disable=SC2086
+  xcodebuild $XCODE_FLAGS -scheme "$1" -configuration Debug \
+    -destination 'generic/platform=iOS' build-for-testing
+}
+
+# Every shared scheme must be built by `all`. A new scheme that
+# is not wired in below fails here instead of silently going
+# unchecked in CI.
+check_schemes_covered() {
+  local scheme_file scheme
+  for scheme_file in Commonplace.xcodeproj/xcshareddata/xcschemes/*.xcscheme; do
+    scheme="$(basename "$scheme_file" .xcscheme)"
+    case "$scheme" in
+      Commonplace|CommonplaceMac|Reader|ReaderMac|Timer|TimerMac|WritingMac|ParityIOS|ParityMac) ;;
+      *)
+        echo "build.sh: shared scheme '$scheme' is not built by 'all'; add it" >&2
+        exit 1
+        ;;
+    esac
+  done
+}
+
+all() {
+  check_schemes_covered
+  kit
+  mac
+  ios
+  reader
+  scheme_mac ReaderMac
+  scheme_ios Timer
+  scheme_mac TimerMac
+  scheme_mac WritingMac
+  scheme_ios_test ParityIOS
+  scheme_mac_test ParityMac
+}
+
 case "${1:-mac}" in
   kit) kit ;;
   test) tests ;;
   mac) mac ;;
   ios) ios ;;
   reader) reader ;;
-  all) kit; mac; ios; reader ;;
+  all) all ;;
   *) echo "usage: $0 [mac|ios|reader|kit|test|all]" >&2; exit 2 ;;
 esac
