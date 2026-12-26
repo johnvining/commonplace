@@ -3,7 +3,7 @@
 This app follows the shared design system:
 https://github.com/johnvining/design-system
 
-Pinned version: **v0.14.0**
+Pinned version: **v0.40.0**
 
 Before any UI work, read in that repo:
 
@@ -36,16 +36,10 @@ Before any UI work, read in that repo:
   and the version pinned above. Fixing a value inside this app
   only is a bug, because the next app will need the same fix.
 
-## Native
-
-Native/Swift adoption of the design tokens is queued and is not
-part of the web/docs adoption. No Swift files change until that
-work is scheduled separately.
-
 ## Version
 
 App version: **1.1.0** (`site/package.json`). Design-system
-pin: **v0.14.0**. Versioning: major = server/client
+pin: **v0.40.0**. Versioning: major = server/client
 incompatibility (server accepts the previous major client, or
 deploy waits for TestFlight); minor = new feature, backward
 compatible; patch/build = fixes/styling, marketing version

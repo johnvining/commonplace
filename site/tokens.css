@@ -1,6 +1,7 @@
 /* Design tokens — vendored from the shared design system.
    Source: https://github.com/johnvining/design-system (tokens/tokens.css)
-   Pinned version: v0.14.0. See DESIGN.md.
+   Pinned version: v0.40.0. See DESIGN.md.
+   Appearance is the OS setting only: no data-theme override, no toggle.
    Synced verbatim to not-busy by its sync-design.sh; edit the
    design system first, then re-pin here and sync.
    Do not edit values here: change the design system first, then
@@ -77,13 +78,17 @@
   --breakpoint-desktop: 1024px;
   --breakpoint-wide: 1540px;
   --button-height: 28px;
+  --selection-circle-hit: 28px;
+  --selection-circle-size: 18px;
   --tag-height: 19px;
   --opacity-disabled: 0.45;
-  color-scheme: light;
+  --opacity-icon: 0.7;
+  --opacity-selection-circle: 0.55;
+  color-scheme: light dark;
 }
 
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) {
+  :root {
     --ink: #e4e4e0;
     --muted: #9b9b96;
     --faint: #6b6b67;
@@ -109,33 +114,6 @@
     --widget-background: #111214;
     color-scheme: dark;
   }
-}
-
-:root[data-theme='dark'] {
-  --ink: #e4e4e0;
-  --muted: #9b9b96;
-  --faint: #6b6b67;
-  --hairline: #26272a;
-  --surface: #17181b;
-  --hover: #1d1f23;
-  --accent: #7ea4ff;
-  --accent-soft: #1a2338;
-  --category: #c69ae6;
-  --category-soft: #241a2c;
-  --background: #111214;
-  --danger: #f2b8b5;
-  --danger-soft: #3a1d1b;
-  --success: #81c784;
-  --warning: #ffb74d;
-  --warning-soft: #3a2c14;
-  --review: #e8b45a;
-  --review-soft: #3a2c14;
-  --priority-medium: #e0a24a;
-  --icon-background: #000000;
-  --icon-surface: #141414;
-  --icon-accent: #5b9bd5;
-  --widget-background: #111214;
-  color-scheme: dark;
 }
 
 /* Legacy aliases: older local names, mapped onto canonical tokens.
@@ -178,11 +156,7 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) {
+  :root {
     --icon-filter: invert(1);
   }
-}
-
-:root[data-theme='dark'] {
-  --icon-filter: invert(1);
 }
