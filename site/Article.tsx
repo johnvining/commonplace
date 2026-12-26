@@ -13,6 +13,8 @@ import {
 } from './articleSelection'
 import type { SelectionAnchor } from './articleSelection'
 import ArticleListen from './ArticleListen'
+import { listenClock } from './ListenMiniPlayer'
+import type { ListenMarkAnchor } from './listenMark'
 import {
   findAnchorInText,
   headerScrolledOff,
@@ -670,6 +672,59 @@ function Article(props: any) {
     [id, flushTake],
   )
 
+  // Mark this moment (#608, iOS #482): the same note iOS
+  // creates — highlight path, ±12s spoken-word span (anchored
+  // in ArticleListen/listenMark), take recording the timestamp.
+  // Playback never pauses; no take bar opens, just the toast.
+  const markingRef = useRef(false)
+  const markMoment = useCallback(
+    async (anchor: ListenMarkAnchor | null, atSeconds: number) => {
+      if (markingRef.current) return
+      if (!anchor) {
+        showToast({ kind: 'error', message: 'No spoken words to mark yet.' })
+        return
+      }
+      markingRef.current = true
+      try {
+        const response = await db.createArticleHighlight(id, {
+          text: anchor.text,
+          prefix: anchor.prefix,
+          suffix: anchor.suffix,
+          take: `Marked at ${listenClock(atSeconds)} while listening`,
+        })
+        const { highlight, existed } = db.highlightFromResponse(response.data)
+        if (highlight && !existed) {
+          setArticle(prev =>
+            prev
+              ? {
+                  ...prev,
+                  highlights: [
+                    ...(prev.highlights || []).filter(
+                      h => h._id !== highlight._id,
+                    ),
+                    highlight,
+                  ],
+                  highlightCount:
+                    (prev.highlightCount || prev.highlights?.length || 0) + 1,
+                }
+              : prev,
+          )
+          showToast({
+            kind: 'success',
+            message: `Marked ${listenClock(atSeconds)}.`,
+          })
+        } else {
+          showToast({ kind: 'success', message: 'Already marked there.' })
+        }
+      } catch {
+        // Toasted by the Database interceptor.
+      } finally {
+        markingRef.current = false
+      }
+    },
+    [id],
+  )
+
   const settleSelection = useCallback(() => {
     if (!bodyRef.current) return
     // Typing in the bar collapses the body selection; that is not a
@@ -1098,6 +1153,7 @@ function Article(props: any) {
           <ArticleListen
             articleId={id}
             bodyRef={bodyRef}
+            onMarkMoment={(anchor, at) => void markMoment(anchor, at)}
             onPlayingChange={playing => {
               const state = progressRef.current
               state.listening = playing

@@ -77,7 +77,7 @@ export function BookIcon() {
     </svg>
   )
 }
-export function BookmarkIcon() {
+function BookmarkIcon() {
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true" className="listen-svg" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round">
       <path d="M6 3h12v18l-6-4.5L6 21z" />
@@ -134,7 +134,10 @@ export default function ListenMiniPlayer(props: {
   onSpeed: (speed: number) => void
   onPrevious?: () => void
   onNext?: () => void
+  // Mark this moment (#608): nil hides the button (playlist bar
+  // has no article body to anchor a note to).
   onMark?: () => void
+  canMark?: boolean
   canPrevious?: boolean
   canNext?: boolean
 }) {
@@ -191,7 +194,8 @@ export default function ListenMiniPlayer(props: {
           ) : null}
           {props.onMark ? (
             <button type="button" className="listen-mini-btn" onClick={props.onMark}
-              aria-label="Mark this moment">
+              disabled={!props.canMark} aria-label="Mark this moment"
+              title="Mark this moment">
               <BookmarkIcon />
             </button>
           ) : null}
