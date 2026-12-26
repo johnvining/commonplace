@@ -91,7 +91,7 @@ function mapWordsToBody(
     if (norm) tokens.push({ norm, start: match.index, end: match.index + match[0].length })
   }
   const spoken = words.map(w => normToken(w.w))
-  return mapSpokenToTokens(spoken, tokens)
+  return mapSpokenToTokens(spoken, tokens, words.map(w => w.imageDescription === true))
 }
 
 // Pure core of the mapping (exported for tests): normalized
@@ -101,6 +101,7 @@ function mapWordsToBody(
 export function mapSpokenToTokens(
   spoken: string[],
   tokens: DomToken[],
+  flagged?: boolean[],
 ): Array<{ start: number; end: number } | null> {
   const mapping: Array<{ start: number; end: number } | null> = spoken.map(() => null)
 
@@ -114,6 +115,11 @@ export function mapSpokenToTokens(
   const firstPieceOfWord: number[] = []
   spoken.forEach((word, index) => {
     firstPieceOfWord.push(spokenPieces.length)
+    // Image-description words (v2 flag, #600) never enter the
+    // piece stream: they cannot be painted, and they cannot
+    // anchor the first lock or a re-lock. Native does the same
+    // in mapTtsWordsToBody.
+    if (flagged?.[index]) return
     for (const piece of piecesOf(word)) spokenPieces.push({ word: index, norm: piece })
   })
   firstPieceOfWord.push(spokenPieces.length)

@@ -1135,6 +1135,10 @@ export interface ArticleTtsWord {
   end: number
   charStart: number
   charEnd: number
+  // TTS alignment v2 (#600): true when the word came from a
+  // vision-LLM image description, which is not in the article
+  // body. Absent on body words and on pre-v2 cached payloads.
+  imageDescription?: boolean
 }
 
 export interface ArticleTtsAlignment {

@@ -75,6 +75,32 @@ describe('mapSpokenToTokens', () => {
     expect(map[28]?.start).toBe(body.indexOf('today'))
   })
 
+  it('flagged image-description words are never painted or used as lock anchors (#600)', () => {
+    // V2 payload: the "Image: ..." words are flagged. They form a
+    // six-word run ("the river bends sharply toward the") that
+    // also appears in the body, so if they could anchor a lock
+    // the walk would latch there and paint them. Flagged words
+    // must stay unmapped and the walk must re-lock on real text.
+    const body =
+      'first paragraph words here now. second paragraph starts again today. ' +
+      'much later the river bends sharply toward the sea.'
+    const spoken = [
+      'first', 'paragraph', 'words', 'here', 'now',
+      'image', 'the', 'river', 'bends', 'sharply', 'toward', 'the',
+      'second', 'paragraph', 'starts', 'again', 'today',
+    ]
+    const flagged = spoken.map((_, i) => i >= 5 && i <= 11)
+    const map = mapSpokenToTokens(spoken, tokensOf(body), flagged)
+    expect(map.slice(5, 12).every(m => m === null)).toBe(true)
+    expect(map[12]?.start).toBe(body.indexOf('second'))
+    expect(map[16]?.start).toBe(body.indexOf('today'))
+    // Pre-v2 payload (no flag array): behavior unchanged for the
+    // same words — description handling falls back to miss/re-lock.
+    const legacy = mapSpokenToTokens(spoken, tokensOf(body))
+    expect(legacy[4]).not.toBeNull()
+    expect(legacy[16]).not.toBeNull()
+  })
+
   it('maps the video opening: curly quotes, hyphen split, repeated phrase', () => {
     const body =
       'Shijie Wang’s piece won one a Grand Prize at the ChinaTalk Essay Contest. ' +
