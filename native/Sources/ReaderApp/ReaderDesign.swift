@@ -109,11 +109,12 @@ enum RDS {
         return UIFont(name: name, size: size) ?? UIFont.systemFont(ofSize: size)
     }
 
+    /// Toast grounds: kit status tokens (#589).
     static func toastColor(_ kind: ReaderToast.Kind) -> Color {
         switch kind {
-        case .error: return Color(red: 0xCC / 255, green: 0x44 / 255, blue: 0x44 / 255)
-        case .success: return Color(red: 0x33 / 255, green: 0x66 / 255, blue: 0x33 / 255)
-        case .info: return Color(red: 0x44 / 255, green: 0x44 / 255, blue: 0x66 / 255)
+        case .error: return DS.Color.danger
+        case .success: return DS.Color.success
+        case .info: return DS.Color.accent
         }
     }
 }

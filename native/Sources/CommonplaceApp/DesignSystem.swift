@@ -51,12 +51,14 @@ enum DS {
         return hover
         #endif
     }
-    /// Toast grounds (web Toast.tsx inline #c44 / #363 / #446).
+    /// Toast grounds: kit status tokens (#589; the web's inline
+    /// #c44 / #363 / #446 literals are superseded by the kit's
+    /// danger / success / accent).
     static func toastColor(_ kind: ToastItem.Kind) -> Color {
         switch kind {
-        case .error: return Color(red: 0xCC / 255, green: 0x44 / 255, blue: 0x44 / 255)
-        case .success: return Color(red: 0x33 / 255, green: 0x66 / 255, blue: 0x33 / 255)
-        case .info: return Color(red: 0x44 / 255, green: 0x44 / 255, blue: 0x66 / 255)
+        case .error: return CommonplaceKit.DS.Color.danger
+        case .success: return CommonplaceKit.DS.Color.success
+        case .info: return CommonplaceKit.DS.Color.accent
         }
     }
 
