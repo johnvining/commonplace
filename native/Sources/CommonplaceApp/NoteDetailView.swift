@@ -1129,6 +1129,12 @@ struct NoteDetailView: View {
         copyToPasteboard(web.absoluteString)
     }
 
+    /// Copy PNG (#593): the same quote card as web — text,
+    /// author, work, nothing else — on the pasteboard as an image.
+    private func copyPng(_ note: Note) {
+        if NotePngCopy.copy(note: note) { toast = "Copied PNG" }
+    }
+
     private func copyToPasteboard(_ text: String) {
         #if os(iOS)
         UIPasteboard.general.string = text
@@ -1177,6 +1183,7 @@ struct NoteDetailView: View {
             case .view, .selected:
                 DSIconButton(systemImage: "doc.on.doc", label: "Copy text") { copyText(note) }
                 DSIconButton(systemImage: "link", label: "Copy link") { copyLink() }
+                DSIconButton(systemImage: "photo", label: "Copy PNG") { copyPng(note) }
                 DSIconButton(systemImage: "tray.full", label: "Piles", shortcut: "p") { enterMode(.editPiles) }
                 DSIconButton(systemImage: "tag", label: "Ideas", shortcut: "Ctrl+T") { enterMode(.editIdeas) }
                 DSIconButton(systemImage: "link", label: "Links", shortcut: "Ctrl+L") { enterMode(.editLinks) }
@@ -1808,4 +1815,138 @@ private struct MacMultilineField: NSViewRepresentable {
         }
     }
 }
+#endif
+
+/// Copy PNG rendering (#593): draws the Kit layout exactly as
+/// the web card — white ground, ink body in the reading face,
+/// muted attribution with the work italic — at 2x, then puts
+/// the PNG on the pasteboard. The card is light in every
+/// appearance, matching web.
+enum NotePngCopy {
+    static func copy(note: Note) -> Bool {
+        let text = [note.text, note.take, note.title]
+            .compactMap { $0 }
+            .first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? ""
+        let authors = (note.authors?.isEmpty == false ? note.authors : note.work?.authors)?
+            .compactMap { $0.name } ?? []
+        guard let layout = NotePng.layout(
+            text: text, authors: authors, work: note.work?.name, measure: measure),
+              let data = render(layout)
+        else { return false }
+        #if os(iOS)
+        UIPasteboard.general.setData(data, forPasteboardType: UTType.png.identifier)
+        #elseif os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setData(data, forType: .png)
+        #endif
+        return true
+    }
+
+    private static func font(size: Double, italic: Bool) -> PlatformFont {
+        #if os(iOS)
+        let base = UIFont(name: "Iowan Old Style", size: size)
+            ?? UIFont(descriptor: UIFontDescriptor.preferredFontDescriptor(withTextStyle: .body)
+                .withDesign(.serif) ?? UIFontDescriptor(), size: size)
+        if italic {
+            var descriptor = base.fontDescriptor
+            descriptor = descriptor.withSymbolicTraits(descriptor.symbolicTraits.union(.traitItalic))
+                ?? descriptor
+            return UIFont(descriptor: descriptor, size: size)
+        }
+        return base
+        #else
+        let base = NSFont(name: "Iowan Old Style", size: size)
+            ?? NSFont(descriptor: NSFontDescriptor.preferredFontDescriptor(forTextStyle: .body)
+                .withDesign(.serif) ?? NSFontDescriptor(fontAttributes: [:]), size: CGFloat(size))
+            ?? NSFont.systemFont(ofSize: CGFloat(size))
+        if italic {
+            return NSFontManager.shared.convert(base, toHaveTrait: .italicFontMask)
+        }
+        return base
+        #endif
+    }
+
+    private static func measure(_ text: String, _ size: Double, _ italic: Bool) -> Double {
+        let f = font(size: size, italic: italic)
+        return Double((text as NSString).size(withAttributes: [.font: f]).width)
+    }
+
+    private static func render(_ layout: NotePng.Layout) -> Data? {
+        let scale = NotePng.scale
+        let size = CGSize(width: layout.width, height: layout.height)
+        #if os(iOS)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = CGFloat(scale)
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
+        let image = renderer.image { _ in
+            draw(layout, size: size)
+        }
+        return image.pngData()
+        #elseif os(macOS)
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: Int(size.width * CGFloat(scale)),
+            pixelsHigh: Int(size.height * CGFloat(scale)),
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .calibratedRGB, bytesPerRow: 0, bitsPerPixel: 0),
+              let context = NSGraphicsContext(bitmapImageRep: rep)
+        else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        context.cgContext.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
+        draw(layout, size: size)
+        NSGraphicsContext.restoreGraphicsState()
+        return rep.representation(using: .png, properties: [:])
+        #else
+        return nil
+        #endif
+    }
+
+    /// Draw in a flipped, top-left-origin context sized `size`:
+    /// layout baselines convert to top-origin y by height flip.
+    private static func draw(_ layout: NotePng.Layout, size: CGSize) {
+        #if os(iOS)
+        UIColor.white.setFill()
+        UIRectFill(CGRect(origin: .zero, size: size))
+        #elseif os(macOS)
+        NSColor.white.setFill()
+        NSRect(origin: .zero, size: size).fill()
+        #endif
+        for line in layout.lines {
+            var x = NotePng.padding
+            for seg in line.segments {
+                let f = font(size: line.size, italic: seg.italic)
+                #if os(iOS)
+                let color: UIColor = line.muted
+                    ? UIColor(red: 0x6E / 255, green: 0x6E / 255, blue: 0x6B / 255, alpha: 1)
+                    : UIColor(red: 0x1B / 255, green: 0x1B / 255, blue: 0x1A / 255, alpha: 1)
+                let attrs: [NSAttributedString.Key: Any] = [.font: f, .foregroundColor: color]
+                #elseif os(macOS)
+                let color: NSColor = line.muted
+                    ? NSColor(red: 0x6E / 255, green: 0x6E / 255, blue: 0x6B / 255, alpha: 1)
+                    : NSColor(red: 0x1B / 255, green: 0x1B / 255, blue: 0x1A / 255, alpha: 1)
+                let attrs: [NSAttributedString.Key: Any] = [.font: f, .foregroundColor: color]
+                #endif
+                let str = seg.text as NSString
+                // Layout y is a baseline from the top. UIKit's
+                // flipped context takes the glyph top one
+                // ascender above the baseline; AppKit's unflipped
+                // context takes the bounding-box origin, so the
+                // baseline converts through the height.
+                #if os(iOS)
+                let top = CGFloat(line.y) - f.ascender
+                #elseif os(macOS)
+                let top = size.height - CGFloat(line.y) + f.descender
+                #endif
+                str.draw(at: CGPoint(x: x, y: top), withAttributes: attrs)
+                x += Double(str.size(withAttributes: attrs).width)
+            }
+        }
+    }
+}
+
+#if os(iOS)
+typealias PlatformFont = UIFont
+#else
+typealias PlatformFont = NSFont
 #endif

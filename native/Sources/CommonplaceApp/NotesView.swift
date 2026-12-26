@@ -1108,6 +1108,10 @@ struct NoteListView: View {
             copyNoteLink(note)
         }
         .disabled(noteLink(note) == nil)
+        Button("Copy PNG", systemImage: "photo") {
+            copyNotePng(note)
+        }
+        .disabled(noteCopyText(note) == nil)
         Button("Add to pile", systemImage: "tray.full") {
             addNoteToPile(note, index: index)
         }
@@ -1161,6 +1165,10 @@ struct NoteListView: View {
     private func copyNoteLink(_ note: Note) {
         guard let link = noteLink(note) else { return }
         copyToPasteboard(link.absoluteString, notice: "Copied link")
+    }
+
+    private func copyNotePng(_ note: Note) {
+        if NotePngCopy.copy(note: note) { showNotice("Copied PNG") }
     }
 
     private func addNoteToPile(_ note: Note, index: Int) {
