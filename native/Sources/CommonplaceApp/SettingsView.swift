@@ -165,6 +165,14 @@ struct SettingsView: View {
                 .labelsHidden()
             } header: { DSLabel(text: "Reading size") }
 
+            // The one big shortcut list (#598): same list ?
+            // opens with a hardware keyboard, from Settings too.
+            Section {
+                DSButton(title: "Keyboard Shortcuts") { state.helpOpen = true }
+                    .listRowInsets(.standardRow)
+                    .listRowSeparator(.hidden)
+            } header: { DSLabel(text: "Help") }
+
             // Password/account actions need a session; signed out
             // (pre-auth sheet) only Server + Reading size apply.
             if state.isSignedIn {
