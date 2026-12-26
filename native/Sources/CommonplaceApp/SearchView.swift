@@ -267,6 +267,7 @@ struct FindView: View {
                 }
             }
         }
+        .iosPullToRefresh { await loadUnified() }
         .task { await loadUnified() }
     }
 
@@ -523,6 +524,7 @@ struct FindView: View {
                 }
             }
         }
+        .iosPullToRefresh { await loadCategory() }
         .task { await loadCategory() }
     }
 
@@ -553,6 +555,19 @@ struct FindView: View {
 
 private extension UnifiedSearchItem {
     var stableId: String { "\((type ?? "?")):\(itemId ?? displayName)" }
+}
+
+extension View {
+    /// Pull-to-refresh, iOS only (#604): mac stays unchanged,
+    /// extra refresh hints hidden everywhere else.
+    @ViewBuilder
+    func iosPullToRefresh(_ action: @escaping () async -> Void) -> some View {
+        #if os(iOS)
+        refreshable(action: action)
+        #else
+        self
+        #endif
+    }
 }
 
 /// Sheet identity for opening an attached PDF. A nil page

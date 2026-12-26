@@ -50,6 +50,7 @@ struct MaintenanceView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .iosPullToRefresh { await load() }
         .navigationTitle("Maintenance")
         .keyboardShortcuts(.entityPage, actions: [
             ShortcutID.maintenanceDryRun: { dryRunNext() },
