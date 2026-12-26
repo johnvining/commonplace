@@ -6,6 +6,7 @@ import type { EditionPayload, EditionStory } from './editionApi'
 import { storyMailto } from './editionMailto'
 import { showToast } from './Toast'
 import { SendToLooseEndsButton } from './SendToLooseEnds'
+import { allShortcutSections } from './HelpOverlay'
 import './edition.css'
 import editionFavicon from 'url:./favicon-edition.svg'
 
@@ -1309,31 +1310,21 @@ export default function Edition({
             onClick={(e) => e.stopPropagation()}
           >
             <h2>Keyboard shortcuts</h2>
-            <h3>Stories</h3>
-            <table>
-              <tbody>
-                <tr><td>Next story</td><td className="key">j</td></tr>
-                <tr><td>Previous story</td><td className="key">k</td></tr>
-                <tr><td>Read in Read Later</td><td className="key">Enter</td></tr>
-                <tr><td>Email</td><td className="key">e</td></tr>
-                <tr><td>Send to Loose Ends</td><td className="key">l</td></tr>
-                <tr><td>Read later</td><td className="key">r</td></tr>
-                <tr><td>Mark read</td><td className="key">x</td></tr>
-                <tr><td>Show / hide read</td><td className="key">d</td></tr>
-                <tr><td>Other outlets covering this story</td><td className="key">o</td></tr>
-                <tr><td>More like this</td><td className="key">+</td></tr>
-                <tr><td>Less like this</td><td className="key">-</td></tr>
-                <tr><td>Jump to section (plain digit, no Cmd/Ctrl)</td><td className="key">1–8</td></tr>
-              </tbody>
-            </table>
-            <h3>General</h3>
-            <table>
-              <tbody>
-                <tr><td>Toggle this help</td><td className="key">?</td></tr>
-                <tr><td>Accept dialog</td><td className="key">Ctrl-A</td></tr>
-                <tr><td>Escape / close</td><td className="key">Escape</td></tr>
-              </tbody>
-            </table>
+            {allShortcutSections().map((section) => (
+              <div key={section.title}>
+                <h3>{section.title}</h3>
+                <table>
+                  <tbody>
+                    {section.shortcuts.map((s) => (
+                      <tr key={s.key + s.action}>
+                        <td>{s.action}</td>
+                        <td className="key">{s.key}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ))}
             <p>
               Feedback shapes the next edition, never
               today&apos;s. Read saves the story to Read Later and

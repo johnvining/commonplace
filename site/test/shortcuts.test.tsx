@@ -274,6 +274,48 @@ describe('registry conformance (#457)', () => {
       expect(tokens.has(d), `help missing ${d} (${b.scope} ${b.chord} ${b.concept})`).toBe(true)
     }
   })
+
+  it('one ? list shows every web shortcut, Universal first, Edition included (#596)', () => {
+    const { container } = render(
+      <HelpOverlay
+        isVisible={true}
+        onClose={() => {}}
+        currentContext={{ activeScopes: new Set([constants.keyboardScopes.GLOBAL]) }}
+      />
+    )
+    const titles = [...container.querySelectorAll('.help-section h3')].map((el) => el.textContent)
+    expect(titles[0]).toBe('Universal')
+    expect(titles).toContain('Edition')
+    const tokens = new Set<string>()
+    container.querySelectorAll('kbd').forEach((el) => {
+      for (const t of (el.textContent ?? '').split(/\s+\/\s+|\s+or\s+/)) {
+        if (!t.trim()) continue
+        tokens.add(t.trim())
+        // A range display (Edition's 1-8) covers each digit in it.
+        const range = t.trim().match(/^(\d)–(\d)$/)
+        if (range) for (let d = +range[1]; d <= +range[2]; d++) tokens.add(String(d))
+      }
+    })
+    const displayOf = (b: any): string => {
+      if (b.display) return b.display
+      const special: Record<string, string> = {
+        'shift+8': '*', 'shift+3': '#', escape: 'Escape', return: 'Enter', 'ctrl+k': 'Ctrl+K',
+      }
+      if (special[b.chord]) return special[b.chord]
+      return b.chord
+        .split('+')
+        .map((p: string) =>
+          p === 'ctrl' ? 'Ctrl' : p === 'shift' ? 'Shift' : p === 'cmd' ? 'Cmd'
+            : p.length === 1 ? p.toUpperCase() : p)
+        .join('+')
+        .replace(/^([A-Z])$/, (s: string) => s.toLowerCase())
+    }
+    for (const b of webBindings) {
+      if (b.concept.startsWith('maintenance.') || b.concept === 'form.submit') continue
+      const d = displayOf(b)
+      expect(tokens.has(d), `one-list missing ${d} (${b.scope} ${b.chord} ${b.concept})`).toBe(true)
+    }
+  })
 })
 
 describe('input shield (#457, SHORTCUT_SYSTEM §4)', () => {

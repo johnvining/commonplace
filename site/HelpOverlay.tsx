@@ -1,17 +1,17 @@
-import * as constants from './constants'
 import registryJson from './shortcutRegistry.json'
 
-// Help overlay: context-sensitive keyboard shortcuts, rendered
-// from the canonical registry (#455): shortcutRegistry.json is
-// a byte-identical copy of the repo-root shortcuts.json, kept
-// in sync by scripts/gen-shortcuts-md.py because the site
-// image build context is site/ only. Chords, scopes, and which bindings exist on the web
-// surface come from the registry; this file only supplies the
-// human label per concept and which registry scopes each
-// context shows. A binding not in the registry does not appear
-// here. The one exception is the Search Bar section: Enter /
-// Backspace / Escape inside that field are field keys, not
-// registered bindings.
+// Help overlay: the one big keyboard shortcut list (#596),
+// rendered from the canonical registry (#455):
+// shortcutRegistry.json is a byte-identical copy of the
+// repo-root shortcuts.json, kept in sync by
+// scripts/gen-shortcuts-md.py because the site image build
+// context is site/ only. Chords, scopes, and which bindings
+// exist on the web surface come from the registry; this file
+// only supplies the human label per concept. A binding not in
+// the registry does not appear here, and every registered web
+// binding appears exactly in its scope's section: Universal
+// (global) first, then by page/view. Edition renders these
+// same sections instead of a hand-kept table.
 
 interface Binding {
   apps: string[]
@@ -82,6 +82,19 @@ const LABELS: Record<string, string> = {
   'edit.toggleFields': 'Fewer / all fields',
   'item.showMore': 'Show more',
   'image.zoom': 'Zoom open image',
+  'edition.next': 'Next story',
+  'edition.prev': 'Previous story',
+  'edition.read': 'Read in Read Later',
+  'edition.email': 'Email',
+  'edition.looseEnds': 'Send to Loose Ends',
+  'edition.readLater': 'Read later',
+  'edition.markRead': 'Mark read',
+  'edition.showRead': 'Show / hide read',
+  'edition.coverage': 'Other outlets covering this story',
+  'edition.thumbUp': 'More like this',
+  'edition.thumbDown': 'Less like this',
+  'edition.section': 'Jump to section (plain digit, no Cmd/Ctrl)',
+  'edition.back': 'Escape / close',
 }
 
 const LABEL_OVERRIDES: Record<string, string> = {
@@ -119,7 +132,8 @@ interface ShortcutRow {
 
 // Rows for one registry scope, grouped by concept (aliases of
 // one concept share a row). Maintenance bindings stay unlisted
-// and form submit is labeled on its buttons, not here.
+// and form submit is labeled on its buttons, not here. A range
+// display (Edition's 1-8) covers its whole chord group.
 function rowsForScope(scope: string, onlyConcepts?: string[]): ShortcutRow[] {
   const byConcept = new Map<string, Binding[]>()
   for (const b of webBindings) {
@@ -130,137 +144,41 @@ function rowsForScope(scope: string, onlyConcepts?: string[]): ShortcutRow[] {
     group.push(b)
     byConcept.set(b.concept, group)
   }
-  return [...byConcept.entries()].map(([concept, group]) => ({
-    key: group.map(displayChord).join(' or '),
-    action: LABEL_OVERRIDES[`${scope}|${concept}`] ?? LABELS[concept] ?? concept,
-  }))
+  return [...byConcept.entries()].map(([concept, group]) => {
+    const range = group.find((b) => b.display?.includes('–'))
+    return {
+      key: range?.display ?? group.map(displayChord).join(' or '),
+      action: LABEL_OVERRIDES[`${scope}|${concept}`] ?? LABELS[concept] ?? concept,
+    }
+  })
 }
 
-// One concept's row from whichever scope registers it, for
-// contexts that surface a binding outside its home scope.
-function rowForConcept(concept: string, labelScope: string): ShortcutRow[] {
-  const group = webBindings.filter((b) => b.concept === concept)
-  if (!group.length) return []
-  // Prefer the chords registered for the label scope's context:
-  // entity rows show the selected-scope chord, not the plain
-  // list key, when both exist.
-  const preferred = group.filter((b) => b.scope === 'selected')
-  const shown = labelScope === 'entity_page' && preferred.length ? preferred : group
-  return [{
-    key: shown.map(displayChord).join(' or '),
-    action: LABEL_OVERRIDES[`${labelScope}|${concept}`] ?? LABELS[concept] ?? concept,
-  }]
+export interface ShortcutSection {
+  title: string
+  shortcuts: ShortcutRow[]
 }
 
-function HelpOverlay({ isVisible, onClose, currentContext }: any) {
+// The one big list (#596): Universal first, then one section
+// per page/view scope. Every web surface (Commonplace, Read
+// Later, Timer, Edition, Writing) opens this same list with ?;
+// Edition renders these sections in its own help dialog rather
+// than keeping a separate hand-written table.
+export function allShortcutSections(): ShortcutSection[] {
+  return [
+    { title: 'Universal', shortcuts: rowsForScope('global') },
+    { title: 'Note List', shortcuts: rowsForScope('list') },
+    { title: 'Selected Note', shortcuts: rowsForScope('selected') },
+    { title: 'Note Editing', shortcuts: rowsForScope('edit') },
+    { title: 'Entity Page', shortcuts: rowsForScope('entity_page') },
+    { title: 'Flip', shortcuts: rowsForScope('review') },
+    { title: 'Edition', shortcuts: rowsForScope('edition') },
+  ]
+}
+
+function HelpOverlay({ isVisible, onClose }: any) {
   if (!isVisible) return null
 
-  interface ShortcutSection {
-    title: string
-    shortcuts: ShortcutRow[]
-  }
-
-  const getContextualShortcuts = (): ShortcutSection[] => {
-    const activeScopes: Set<string> = currentContext.activeScopes instanceof Set
-      ? currentContext.activeScopes
-      : new Set(currentContext.activeScopes || [])
-    const hasScope = (scope: string) => activeScopes.has(scope)
-    const sections: ShortcutSection[] = []
-
-    sections.push({ title: 'Global', shortcuts: rowsForScope('global') })
-
-    // Search bar context: field keys, not registered bindings.
-    if (currentContext.searchBarOpen || hasScope(constants.keyboardScopes.SEARCH_BAR)) {
-      sections.push({
-        title: 'Search Bar',
-        shortcuts: [
-          { key: 'Enter', action: 'Execute command' },
-          { key: 'Backspace', action: 'Go back (when empty)' },
-          { key: 'Escape', action: 'Close search bar' },
-        ],
-      })
-    }
-
-    // Entity page context: entity_page scope plus the selected /
-    // edit bindings that act on the entity from its page.
-    if (currentContext.entityPage || hasScope(constants.keyboardScopes.ENTITY_PAGE) || hasScope(constants.keyboardScopes.ENTITY_EDIT)) {
-      sections.push({
-        title: `${currentContext.entityPage || 'Entity'} Page`,
-        shortcuts: [
-          ...rowForConcept('item.edit', 'entity_page'),
-          ...rowForConcept('edit.save', 'entity_page'),
-          ...rowForConcept('item.starOrSuggest', 'entity_page'),
-          ...rowsForScope('entity_page'),
-          ...rowForConcept('assign.container', 'entity_page'),
-          ...rowForConcept('jump.container', 'entity_page'),
-          ...rowForConcept('assign.tags', 'entity_page'),
-          ...rowForConcept('item.delete', 'entity_page'),
-        ],
-      })
-    }
-
-    // Selecting notes (slim, grid, tile)
-    if (
-      currentContext.viewMode !== constants.view_modes.FULL &&
-      !currentContext.searchBarOpen &&
-      hasScope(constants.keyboardScopes.NOTE_LIST)
-    ) {
-      sections.push({
-        title: 'Selecting Notes',
-        shortcuts: [
-          ...rowsForScope('list', [
-            'select.toggle', 'select.all', 'item.delete',
-            'assign.work', 'assign.author', 'item.ocr', 'item.copy',
-            'page.prev', 'page.next',
-          ]),
-          ...rowForConcept('assign.tags', 'list'),
-          ...rowForConcept('assign.container', 'list'),
-        ],
-      })
-    }
-
-    // Note list context (Full view only)
-    if (
-      currentContext.viewMode === constants.view_modes.FULL &&
-      !currentContext.searchBarOpen &&
-      hasScope(constants.keyboardScopes.NOTE_LIST)
-    ) {
-      sections.push({
-        title: 'Note List (Full View)',
-        shortcuts: [
-          ...rowsForScope('list'),
-          ...rowForConcept('assign.container', 'list'),
-          ...rowForConcept('jump.container', 'list'),
-        ],
-      })
-    }
-
-    if (hasScope(constants.keyboardScopes.FLIP)) {
-      sections.push({ title: 'Flip', shortcuts: rowsForScope('review') })
-    }
-
-    // Note editing / selected context
-    if (currentContext.noteMode) {
-      const shortcuts: ShortcutRow[] = []
-      if (currentContext.noteMode === constants.note_modes.EDIT) {
-        shortcuts.push(...rowsForScope('edit'))
-        shortcuts.push(...rowForConcept('item.starOrSuggest', 'edit'))
-      }
-      if (currentContext.noteMode === constants.note_modes.EDIT_LINKS) {
-        shortcuts.push({ key: 'Enter', action: 'Add link' })
-      }
-      if (currentContext.noteMode === constants.note_modes.SELECTED) {
-        shortcuts.push(...rowsForScope('selected'))
-        shortcuts.push(...rowForConcept('item.copy', 'selected'))
-      }
-      shortcuts.push(...rowForConcept('escape', 'edit'))
-      sections.push({ title: 'Note Editing', shortcuts })
-    }
-
-    return sections
-  }
-
-  const sections = getContextualShortcuts()
+  const sections = allShortcutSections()
 
   return (
     <div className="help-overlay" onClick={onClose}>
