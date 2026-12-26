@@ -3149,6 +3149,12 @@ mark.search-highlight {
   .articles-row-actions { justify-content: flex-start; width: 100%; }
 }
 
+.article-end {
+  display: flex; justify-content: center;
+  margin-top: 28px; padding: 28px 0 8px;
+  border-top: 1px solid var(--hairline);
+}
+
 .article-body {
   font-family: $reading_font; font-size: var(--text-reading-body); line-height: 1.6; color: var(--ink);
   p { margin: 0 0 1em; }

@@ -1215,6 +1215,15 @@ function Article(props: any) {
         />
       ) : null}
 
+      {/* End of the article (#602, native #466): archive without
+          scrolling back to the top row. Same button and handler,
+          so busy/toast/navigate behavior is identical in every
+          state. Short articles show both, exactly as native does;
+          the top row remains the primary action. */}
+      {article.markdown ? (
+        <div className="article-end">{archiveButton}</div>
+      ) : null}
+
       {highlightStatus === 'saving' ? (
         <div className="article-selection-bar" role="status">
           <span>Highlighting…</span>

@@ -205,8 +205,9 @@ describe('article highlight bar', () => {
       '.article-floating-progress-bar, .article-floating-progress .articles-progress-bar',
     ) as HTMLElement
     expect(bar.style.width).toBe('37%')
-    // Header and floating bar each carry Archive.
-    expect(screen.getAllByRole('button', { name: 'Archive' })).toHaveLength(2)
+    // Header, floating bar, and end-of-article (#602) each carry Archive.
+    expect(screen.getAllByRole('button', { name: 'Archive' })).toHaveLength(3)
+    expect(container.querySelector('.article-end')).toBeTruthy()
 
     setScrollY(620)
     fireEvent.scroll(window)
