@@ -17,6 +17,7 @@
 		1CCECE54B5E9DE1811AE39BD /* TimeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E184FD0CD1C04661FFE7C7B /* TimeView.swift */; };
 		27B9B6ED030B5D4D920E3FB3 /* PinsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F6406BF5C7EA83B394DCCCB /* PinsView.swift */; };
 		2CADEEF32C801AE016AB8957 /* NoteDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE1EBBE19B806BB9CFA95D76 /* NoteDetailView.swift */; };
+		W613W613W613W613W613W613 /* WritingViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = W612W612W612W612W612W612 /* WritingViews.swift */; };
 		34B6DEE33389D453EF078EDF /* PileListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B05006D056F2E6604BCF998 /* PileListView.swift */; };
 		3551D62695DCD30A8D66DDF2 /* DesignSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 065E8ED6E13F03E9D6405757 /* DesignSystem.swift */; };
 		38974704666925281F13CB38 /* ReadView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47D0C391185DEC84C91ACF14 /* ReadView.swift */; };
@@ -38,6 +39,7 @@
 		827F3A899787AAFCE2E4FB46 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 998B4C8FDCDE82D695DFCDCF /* SettingsView.swift */; };
 		A159A77EBE591992EF0BA0AE /* MaintenanceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9854D8978B751EA42D92FC6E /* MaintenanceView.swift */; };
 		A18E6039DF90322F82E9BFEC /* NoteDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE1EBBE19B806BB9CFA95D76 /* NoteDetailView.swift */; };
+		W614W614W614W614W614W614 /* WritingViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = W612W612W612W612W612W612 /* WritingViews.swift */; };
 		A42321B99F63B39C0B55530E /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8419AA657B5F870CC6D7E7D /* AppState.swift */; };
 		A782D520023C394699F7B6E2 /* SearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5185ED4844F94E9B12A67B90 /* SearchView.swift */; };
 		A87B5261F1358FF23AA79A18 /* PileListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B05006D056F2E6604BCF998 /* PileListView.swift */; };
@@ -242,6 +244,7 @@
 		DD28120530D7173800501980 /* Reader copy-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Reader copy-Info.plist"; sourceTree = "<group>"; };
 		DD28120630D72A6C00501980 /* ReaderMac.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ReaderMac.entitlements; sourceTree = "<group>"; };
 		DE1EBBE19B806BB9CFA95D76 /* NoteDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteDetailView.swift; sourceTree = "<group>"; };
+		W612W612W612W612W612W612 /* WritingViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WritingViews.swift; sourceTree = "<group>"; };
 		E8419AA657B5F870CC6D7E7D /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
 		FF11FF11FF11FF11FF11FF11 /* FormFocus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FormFocus.swift; sourceTree = "<group>"; };
 		HO11HO11HO11HO11HO11HO11 /* HelpOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HelpOverlayView.swift; sourceTree = "<group>"; };
@@ -418,6 +421,7 @@
 				9854D8978B751EA42D92FC6E /* MaintenanceView.swift */,
 				8EB9E73B525B0E75EB4A663F /* MenuTimerView.swift */,
 				DE1EBBE19B806BB9CFA95D76 /* NoteDetailView.swift */,
+				W612W612W612W612W612W612 /* WritingViews.swift */,
 				1BB8CED081CEA1575E7F7D03 /* NotesView.swift */,
 				058E71DCB9421DD6CFDE2123 /* PileDetailView.swift */,
 				8B05006D056F2E6604BCF998 /* PileListView.swift */,
@@ -996,6 +1000,7 @@
 				D2CD718589EB27F4CAC24EFD /* MaintenanceView.swift in Sources */,
 				FD0194844098F7573556B503 /* MenuTimerView.swift in Sources */,
 				A18E6039DF90322F82E9BFEC /* NoteDetailView.swift in Sources */,
+				W614W614W614W614W614W614 /* WritingViews.swift in Sources */,
 				74ADB37509312BC8B3BDF759 /* NotesView.swift in Sources */,
 				F8E245A4ADA8755E9F1C65AA /* PileDetailView.swift in Sources */,
 				A87B5261F1358FF23AA79A18 /* PileListView.swift in Sources */,
@@ -1042,6 +1047,7 @@
 				A159A77EBE591992EF0BA0AE /* MaintenanceView.swift in Sources */,
 				7D755586789010A08058C00A /* MenuTimerView.swift in Sources */,
 				2CADEEF32C801AE016AB8957 /* NoteDetailView.swift in Sources */,
+				W613W613W613W613W613W613 /* WritingViews.swift in Sources */,
 				7B6AB655C73DA2D22B98410E /* NotesView.swift in Sources */,
 				4852A4CDE23FF5C39B00AE8A /* PileDetailView.swift in Sources */,
 				34B6DEE33389D453EF078EDF /* PileListView.swift in Sources */,

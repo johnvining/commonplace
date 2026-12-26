@@ -82,6 +82,7 @@ final class AppRouter: ObservableObject {
         case .maintenance: return .maintenance
         case .settings: return .settings
         case .listen: return .listen
+        case .writing: return .writing
         case .edition: return .edition()
         default: return .notes
         }
@@ -96,7 +97,8 @@ final class AppRouter: ObservableObject {
     private func isSectionRoot(_ route: Route) -> Bool {
         switch route {
         case .notes, .piles, .search, .flip, .files, .load,
-             .maintenance, .starred, .settings, .find, .filter, .time, .listen:
+             .maintenance, .starred, .settings, .find, .filter, .time, .listen,
+             .writing:
             return true
         case .edition(let date):
             // Today's paper is the section root; a dated edition
@@ -252,6 +254,10 @@ struct RouteDestination: View {
             SettingsView()
         case .listen:
             ListenPlaylistView()
+        case .writing:
+            WritingListView()
+        case .writingPiece(let id):
+            WritingPieceView(pieceId: id)
         case .edition(let date):
             EditionView(date: date)
         case .editionArchive:

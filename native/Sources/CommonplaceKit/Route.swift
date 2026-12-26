@@ -8,7 +8,7 @@ import Foundation
 
 public enum SectionID: String, CaseIterable, Hashable, Sendable {
     case notes, time, timeline, piles, works, authors, ideas, filter, search
-    case flip, starred, files, listen, edition
+    case flip, starred, files, listen, edition, writing
     case importLoad = "import"
     case maintenance, settings, more
 }
@@ -39,6 +39,9 @@ public enum Route: Hashable, Sendable {
     /// The timeline; a pile id scopes it (web `/timeline?pile=`).
     case timeline(pileId: String? = nil)
     case flip, files, load, maintenance, starred, search, settings, listen
+    /// Writing pieces inside Commonplace (#612): list + one piece.
+    case writing
+    case writingPiece(id: String)
     /// The daily Edition newspaper: today's front page (nil) or
     /// a frozen past edition by YYYY-MM-DD date key (#555/#556).
     case edition(date: String? = nil)
@@ -76,6 +79,7 @@ public enum Route: Hashable, Sendable {
         case .starred: return .starred
         case .settings: return .settings
         case .listen: return .listen
+        case .writing, .writingPiece: return .writing
         case .edition, .editionArchive, .editionFeeds,
              .editionStory, .editionArticle: return .edition
         }
@@ -122,6 +126,8 @@ public enum Route: Hashable, Sendable {
         case .search: return "/search"
         case .settings: return "/settings"
         case .listen: return "/articles?listen=1"
+        case .writing: return "/writing"
+        case .writingPiece(let id): return "/writing/\(id)"
         case .edition(let date): return date.map { "/edition/\($0)" } ?? "/edition"
         case .editionArchive: return "/edition/archive"
         case .editionFeeds: return "/edition/feeds"
@@ -198,6 +204,7 @@ public enum Route: Hashable, Sendable {
             case "search": self = .search
             case "settings": self = .settings
             case "edition": self = .edition()
+            case "writing": self = .writing
             case "articles" where queryValue("listen") == "1": self = .listen
             case "filter": self = .filter(pileIds: idList("piles"), ideaIds: idList("ideas"))
             case "time": self = .time(subject: queryValue("subject"))
@@ -218,6 +225,7 @@ public enum Route: Hashable, Sendable {
             case "idea": self = .idea(id: tail)
             case "pile": self = .pile(id: tail)
             case "find": self = .find(query: tail, category: nil)
+            case "writing": self = .writingPiece(id: tail)
             case "recent": self = .recent(type: tail)
             case "edition" where tail == "archive": self = .editionArchive
             case "edition" where tail == "feeds": self = .editionFeeds

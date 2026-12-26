@@ -179,6 +179,7 @@ struct MoreView: View {
             NavigationLink(value: Route.flip) { Text("Review (Flip)") }
             NavigationLink(value: Route.timeline()) { Text("Timeline") }
             NavigationLink(value: Route.listen) { Text("Listen playlist") }
+            NavigationLink(value: Route.writing) { Text("Writing") }
             NavigationLink(value: Route.edition()) { Text("Edition") }
             NavigationLink(value: Route.files) { Text("Notes to file") }
             NavigationLink(value: Route.load) { Text("Import / Load") }

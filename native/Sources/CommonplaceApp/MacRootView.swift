@@ -55,6 +55,8 @@ struct MacRootView: View {
         (.importLoad, "Import", "square.and.arrow.down"),
         (.maintenance, "Maintenance", "wrench"),
         (.settings, "Settings", "gear"),
+        // Last, so existing digit shortcuts never renumber.
+        (.writing, "Writing", "pencil"),
     ]
 
     private var timeSection: (id: SectionID, label: String, icon: String) {
@@ -428,6 +430,7 @@ struct MacRootView: View {
         case .importLoad: ImportView()
         case .maintenance: MaintenanceView()
         case .settings: SettingsView()
+        case .writing: WritingListView()
         default: NotesView()
         }
     }
