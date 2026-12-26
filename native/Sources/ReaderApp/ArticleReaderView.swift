@@ -139,6 +139,17 @@ struct ArticleReaderView: View {
             }
         }
         .background(RDS.background)
+        // Ctrl+L Loose Ends capture (#610): with a highlight bar
+        // up it sends the selected text; otherwise it sends the
+        // article. Hidden shortcut button, same pattern as the
+        // bar's Cmd+Z undo; disabled while the take field types.
+        .background {
+            Button("") { captureLooseEnds() }
+                .keyboardShortcut("l", modifiers: .control)
+                .disabled(article == nil || takeFocused)
+                .frame(width: 0, height: 0)
+                .opacity(0)
+        }
         // Distraction-free, as the web reader: no app chrome.
         // Hiding the bar disables the edge swipe in SwiftUI, so
         // re-enable the navigation controller's pop gesture.
@@ -706,6 +717,18 @@ struct ArticleReaderView: View {
                     machine.wrappedValue.sendFailed()
                 }
             }
+        }
+    }
+
+    /// Ctrl+L (#610): capture the selection when the highlight
+    /// bar owns one, else the article — the visible buttons'
+    /// behavior, on the keyboard.
+    private func captureLooseEnds() {
+        guard let article else { return }
+        if let active {
+            toggleLooseEndsHighlight(article, active: active)
+        } else {
+            toggleLooseEndsArticle(article)
         }
     }
 
