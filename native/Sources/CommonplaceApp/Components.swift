@@ -1916,6 +1916,8 @@ enum AutocompleteProfile {
 final class AutocompleteEngine: ObservableObject {
     let profile: AutocompleteProfile
     @Published var matches: [PickOption] = []
+    /// Matches hidden beyond the visible cap (#607).
+    @Published private(set) var overflowCount = 0
     @Published var highlighted = 0
     @Published var isOpen = false
     private var searchTask: Task<Void, Never>?
@@ -1943,7 +1945,15 @@ final class AutocompleteEngine: ObservableObject {
             let results = await load(q)
             if Task.isCancelled { return }
             guard let self, self.generation == scheduled else { return }
-            self.matches = results
+            // Rank like web and cap the rendered rows (#607):
+            // exact name first, then prefixes and surnames; an
+            // exact match always lands inside the cap, which
+            // keeps the create-row suppression sound.
+            let ranked = PickerRank.rankedIndices(
+                results.map { PickerRank.Candidate(name: $0.name, aliases: $0.aliases) },
+                query: q).map { results[$0] }
+            self.matches = Array(ranked.prefix(PickerRank.maxVisibleMatches))
+            self.overflowCount = max(0, ranked.count - PickerRank.maxVisibleMatches)
             self.highlighted = 0
             self.isOpen = true
         }
@@ -2023,6 +2033,8 @@ struct AutocompletePanel: View {
     /// Full create-row wording (quick bar: "Create author 'mark'");
     /// nil keeps the plain "+ name" row the pickers use.
     var createText: String? = nil
+    /// Ranked matches beyond the visible cap (#607).
+    var overflowCount: Int = 0
     /// Quick bar rows put the years subtitle at the trailing edge
     /// (web quick-bar rows); pickers keep it beside the name.
     var metaTrailing: Bool = false
@@ -2088,6 +2100,14 @@ struct AutocompletePanel: View {
                 .onHover { if $0 { onHover(idx) } }
                 .accessibilityIdentifier(rowIdentifier)
                 .id(idx)
+            }
+            if overflowCount > 0 {
+                Text("\(overflowCount) more \u{2014} keep typing to narrow")
+                    .font(DS.ui(DS.FontSize.sm))
+                    .foregroundStyle(DS.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, DS.Space.buttonPadH)
+                    .padding(.vertical, 5)
             }
             if let createLabel, let onCreate {
                 Button { onCreate() } label: {
@@ -2290,6 +2310,7 @@ struct TypeaheadField: View {
                     highlighted: engine.highlighted,
                     pileLabels: pileLabels,
                     createLabel: canCreate ? trimmed : nil,
+                    overflowCount: engine.overflowCount,
                     onPick: { pick($0) },
                     onCreate: { create() },
                     onHover: { engine.highlighted = $0 }
@@ -2483,6 +2504,7 @@ struct PillEditor: View {
                 highlighted: engine.highlighted,
                 pileLabels: pileLabels,
                 createLabel: canCreate ? trimmed : nil,
+                overflowCount: engine.overflowCount,
                 onPick: { pick($0) },
                 onCreate: { create() },
                 onHover: { engine.highlighted = $0 }
