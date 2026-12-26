@@ -486,6 +486,23 @@ public func articleSavedDateString(_ article: Article) -> String {
     return articleDateString(raw)
 }
 
+/// Author records with a displayable name, in citation order
+/// (#599): these link to /auth/:id in the reader; when this is
+/// empty the raw byline renders as plain text instead.
+public func articleAuthorRecords(_ article: Article) -> [PopulatedRef] {
+    (article.workAuthors ?? []).filter { !($0.name ?? "").isEmpty }
+}
+
+/// Markdown for the tappable byline: "[Name](commonplace://auth/id)".
+public func articleAuthorLinksMarkdown(_ records: [PopulatedRef]) -> String {
+    records.map { record in
+        let name = (record.name ?? "")
+            .replacingOccurrences(of: "[", with: "")
+            .replacingOccurrences(of: "]", with: "")
+        return "[\(name)](commonplace://auth/\(record.id))"
+    }.joined(separator: ", ")
+}
+
 /// Author-record names win over the raw extracted byline,
 /// same as the web meta line and the reader header; the raw
 /// byline is only a fallback when no author is attached.

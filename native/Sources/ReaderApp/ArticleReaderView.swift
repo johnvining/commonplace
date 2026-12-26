@@ -492,20 +492,32 @@ struct ArticleReaderView: View {
         }
     }
 
+    /// Tappable byline from the Kit link builder (#599).
+    private func authorLinksMarkdown(_ records: [PopulatedRef]) -> AttributedString {
+        (try? AttributedString(
+            markdown: articleAuthorLinksMarkdown(records),
+            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            ?? AttributedString(records.compactMap(\.name).joined(separator: ", "))
+    }
+
     private func header(_ article: Article) -> some View {
         let authors = article.workAuthors ?? []
+        // Author records link to the author page, as on web
+        // (#599); the raw byline fallback stays plain text.
+        let authorRecords = articleAuthorRecords(article)
         let authorLine: String? = !authors.isEmpty
             ? authors.compactMap(\.name).joined(separator: ", ")
             : article.byline
         let saved = article.savedAt ?? article.createdAt
-        let meta = [
-            authorLine,
+        let metaRest = [
             article.workOutlet ?? article.siteName,
             article.publishedAt.map { "published \(articleDateString($0))" }
                 ?? article.workYear.map { "published \($0)" },
             saved.map { "saved \(articleDateString($0))" },
             article.readingMinutes.map { "\(max(1, Int($0.rounded()))) min read" },
         ].compactMap { $0 }.joined(separator: " \u{00B7} ")
+        let meta = [authorLine, metaRest.isEmpty ? nil : metaRest]
+            .compactMap { $0 }.joined(separator: " \u{00B7} ")
         let titleSize: CGFloat = 26
         return VStack(alignment: .leading, spacing: 0) {
             Button("Read later") { dismiss() }
@@ -520,7 +532,30 @@ struct ArticleReaderView: View {
                 .lineSpacing(2)
                 .padding(.top, 10)
                 .textSelection(.enabled)
-            if !meta.isEmpty {
+            if !authorRecords.isEmpty {
+                // Each author name is a link to /auth/:id (web
+                // Article.tsx): deep link into Commonplace, web
+                // fallback, exactly as openInCommonplace does
+                // for the Work button.
+                HStack(alignment: .firstTextBaseline, spacing: 0) {
+                    Text(authorLinksMarkdown(authorRecords))
+                        .tint(RDS.accent)
+                        .environment(\.openURL, OpenURLAction { url in
+                            guard url.scheme == "commonplace", let host = url.host else {
+                                return .systemAction
+                            }
+                            openInCommonplace(path: "/\(host)\(url.path)")
+                            return .handled
+                        })
+                    if !metaRest.isEmpty {
+                        Text(" \u{00B7} " + metaRest)
+                    }
+                }
+                .font(RDS.ui(12))
+                .foregroundStyle(RDS.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 6)
+            } else if !meta.isEmpty {
                 Text(meta)
                     .font(RDS.ui(12))
                     .foregroundStyle(RDS.muted)
