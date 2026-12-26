@@ -1834,6 +1834,9 @@ enum NotePngCopy {
               let data = render(layout)
         else { return false }
         #if os(iOS)
+        // Image plus PNG data: some iOS paste targets only
+        // accept a UIImage, others read the PNG representation.
+        if let image = UIImage(data: data) { UIPasteboard.general.image = image }
         UIPasteboard.general.setData(data, forPasteboardType: UTType.png.identifier)
         #elseif os(macOS)
         NSPasteboard.general.clearContents()
