@@ -468,6 +468,45 @@ final class ArticleListenPlayer: ObservableObject {
             status: status.status, error: status.error, hasChunks: !chunks.isEmpty)
     }
 
+    /// Mark this moment (#608): a highlight (becomes a note)
+    /// spanning the words spoken ±12s around the play position,
+    /// take stamped with the clock. Playback never pauses.
+    /// Returns the toast text (success or failure) for the view.
+    func markThisMoment() async -> (message: String, isError: Bool) {
+        let at = currentTime
+        guard let wordRange = listenMarkWordRange(words: words, at: at) else {
+            return ("No spoken words to mark yet.", true)
+        }
+        do {
+            let article = try await client.article(id: articleId)
+            let plain = markdownToPlainText(article.markdown).text
+            let mapping = mapTtsWordsToBody(
+                words: words, bodyText: plain, introText: lastStatus?.introText)
+            guard let bodyRange = listenMarkBodyRange(mapping: mapping, wordRange: wordRange),
+                  let anchor = makeSelectionAnchor(
+                    fullText: plain, range: bodyRange, overlapsMark: false)
+            else { return ("No spoken words to mark yet.", true) }
+            let result = try await client.createArticleHighlight(
+                id: articleId,
+                .init(text: anchor.text, prefix: anchor.prefix, suffix: anchor.suffix,
+                      take: "Marked at \(Self.clock(at)) while listening"))
+            return result.existed == true
+                ? ("Already marked there.", false)
+                : ("Marked \(Self.clock(at)).", false)
+        } catch {
+            return ("Could not mark this moment.", true)
+        }
+    }
+
+    /// M:SS (H:MM:SS past an hour), the shared listen clock.
+    static func clock(_ seconds: Double) -> String {
+        let total = max(0, Int(seconds))
+        if total >= 3600 {
+            return String(format: "%d:%02d:%02d", total / 3600, (total % 3600) / 60, total % 60)
+        }
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+
     /// Retry a partially failed render (#601): the server
     /// reuses ready chunks, and the player keeps its position —
     /// nothing here seeks, rebuilds the queue, or drops chunks.
@@ -932,6 +971,8 @@ struct ArticleListenView: View {
     @ObservedObject var player: ArticleListenPlayer
     var loadOnAppear = true
     @State private var scrubbing: Double?
+    @State private var marking = false
+    @State private var markNotice: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.sm) {
@@ -946,6 +987,20 @@ struct ArticleListenView: View {
                 if player.phase == .ready {
                     Button("-15s") { player.skip(by: -15) }
                     Button("+15s") { player.skip(by: 15) }
+                    // Mark this moment (#608).
+                    Button {
+                        marking = true
+                        Task {
+                            let result = await player.markThisMoment()
+                            markNotice = result.message
+                            marking = false
+                        }
+                    } label: {
+                        Image(systemName: "bookmark")
+                    }
+                    .disabled(marking || player.words.isEmpty)
+                    .accessibilityLabel("Mark this moment")
+                    .help("Mark this moment")
                     Text("\(format(player.currentTime)) / \(format(player.duration))")
                         .font(DS.ui(DS.FontSize.sm))
                         .foregroundStyle(DS.muted)
@@ -989,6 +1044,11 @@ struct ArticleListenView: View {
                 Text(message)
                     .font(DS.ui(DS.FontSize.sm))
                     .foregroundStyle(DS.danger)
+            }
+            if let markNotice {
+                Text(markNotice)
+                    .font(DS.ui(DS.FontSize.sm))
+                    .foregroundStyle(DS.muted)
             }
             if let renderError = player.renderError {
                 // Partial failure (#601): ready chunks keep

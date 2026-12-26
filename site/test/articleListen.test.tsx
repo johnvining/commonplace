@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mapSpokenToTokens } from '../ArticleListen'
+import { mapSpokenToTokens, markBodyRange, markWordRange } from '../ArticleListen'
 
 // Mirror of the native Kit tests for mapTtsWordsToBody (#467):
 // duplicate phrases and unspoken blocks must not strand the
@@ -99,6 +99,17 @@ describe('mapSpokenToTokens', () => {
     const legacy = mapSpokenToTokens(spoken, tokensOf(body))
     expect(legacy[4]).not.toBeNull()
     expect(legacy[16]).not.toBeNull()
+  })
+
+  it('mark range takes words within +/-12s and the span they cover (#608)', () => {
+    const words = Array.from({ length: 20 }, (_, i) => ({ start: i * 3, end: i * 3 + 2 }))
+    expect(markWordRange(words, 30)).toEqual({ first: 6, last: 14 })
+    expect(markWordRange(words, 30, 6)).toEqual({ first: 8, last: 12 })
+    expect(markWordRange(words, 500)).toBeNull()
+    expect(markWordRange([], 30)).toBeNull()
+    const mapping = words.map((_, i) => (i % 4 === 3 ? null : { start: i * 10, end: i * 10 + 5 }))
+    expect(markBodyRange(mapping, { first: 6, last: 13 })).toEqual({ start: 60, end: 135 })
+    expect(markBodyRange(mapping, { first: 3, last: 3 })).toBeNull()
   })
 
   it('maps the video opening: curly quotes, hyphen split, repeated phrase', () => {

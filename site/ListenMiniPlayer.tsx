@@ -77,6 +77,13 @@ export function BookIcon() {
     </svg>
   )
 }
+export function BookmarkIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className="listen-svg" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round">
+      <path d="M6 3h12v18l-6-4.5L6 21z" />
+    </svg>
+  )
+}
 function PrevIcon() {
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true" className="listen-svg">
@@ -127,6 +134,7 @@ export default function ListenMiniPlayer(props: {
   onSpeed: (speed: number) => void
   onPrevious?: () => void
   onNext?: () => void
+  onMark?: () => void
   canPrevious?: boolean
   canNext?: boolean
 }) {
@@ -179,6 +187,12 @@ export default function ListenMiniPlayer(props: {
             <button type="button" className="listen-mini-btn" onClick={props.onNext}
               disabled={!props.canNext} aria-label="Next article">
               <NextIcon />
+            </button>
+          ) : null}
+          {props.onMark ? (
+            <button type="button" className="listen-mini-btn" onClick={props.onMark}
+              aria-label="Mark this moment">
+              <BookmarkIcon />
             </button>
           ) : null}
         </div>

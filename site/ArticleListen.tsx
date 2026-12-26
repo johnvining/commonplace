@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as db from './Database'
 import type { ArticleTts, ArticleTtsWord } from './Database'
-import ListenMiniPlayer, { LISTEN_SPEEDS } from './ListenMiniPlayer'
+import ListenMiniPlayer, { LISTEN_SPEEDS, listenClock } from './ListenMiniPlayer'
+import { showToast } from './Toast'
 
 // Listen to a saved article: server-rendered TTS audio (ElevenLabs,
 // cached on the server; mock placeholder tones until a key is set —
@@ -92,6 +93,43 @@ function mapWordsToBody(
   }
   const spoken = words.map(w => normToken(w.w))
   return mapSpokenToTokens(spoken, tokens, words.map(w => w.imageDescription === true))
+}
+
+// Mark this moment (#608, native #482): the words spoken
+// within +/-12s of the play position, and the body span they
+// cover. Mirrors CommonplaceKit listenMarkWordRange /
+// listenMarkBodyRange; keep them in step.
+export function markWordRange(
+  words: Array<{ start: number; end: number }>,
+  at: number,
+  window = 12,
+): { first: number; last: number } | null {
+  const lo = at - window
+  const hi = at + window
+  let first: number | null = null
+  let last: number | null = null
+  words.forEach((word, i) => {
+    if (word.end >= lo && word.start <= hi) {
+      if (first === null) first = i
+      last = i
+    }
+  })
+  return first === null || last === null ? null : { first, last }
+}
+
+export function markBodyRange(
+  mapping: Array<{ start: number; end: number } | null>,
+  range: { first: number; last: number },
+): { start: number; end: number } | null {
+  let start: number | null = null
+  let end: number | null = null
+  for (let i = range.first; i <= range.last && i < mapping.length; i++) {
+    const mapped = mapping[i]
+    if (!mapped) continue
+    if (start === null) start = mapped.start
+    end = mapped.end
+  }
+  return start === null || end === null || end <= start ? null : { start, end }
 }
 
 // Pure core of the mapping (exported for tests): normalized
@@ -668,6 +706,48 @@ export default function ArticleListen({
     }
   }
 
+  const [marking, setMarking] = useState(false)
+  // Mark this moment (#608, native #482): a highlight (becomes
+  // a note) spanning the words spoken +/-12s around the play
+  // position; never pauses playback.
+  const markThisMoment = async () => {
+    if (marking) return
+    const at = currentTime
+    const range = markWordRange(wordsRef.current, at)
+    const bodyRange = range ? markBodyRange(mappingRef.current, range) : null
+    if (!range || !bodyRange || !bodyRef.current) {
+      showToast({ kind: 'error', message: 'No spoken words to mark yet.' })
+      return
+    }
+    const full = bodyText(bodyRef.current)
+    let { start, end } = bodyRange
+    while (start < end && /\s/.test(full[start])) start++
+    while (end > start && /\s/.test(full[end - 1])) end--
+    if (end <= start) {
+      showToast({ kind: 'error', message: 'No spoken words to mark yet.' })
+      return
+    }
+    setMarking(true)
+    try {
+      const response = await db.createArticleHighlight(articleId, {
+        text: full.slice(start, end),
+        prefix: full.slice(Math.max(0, start - 32), start),
+        suffix: full.slice(end, end + 32),
+        take: `Marked at ${listenClock(at)} while listening`,
+      })
+      const { highlight, existed } = db.highlightFromResponse(response.data)
+      if (!highlight || existed) {
+        showToast({ kind: 'success', message: 'Already marked there.' })
+      } else {
+        showToast({ kind: 'success', message: `Marked ${listenClock(at)}.` })
+      }
+    } catch {
+      showToast({ kind: 'error', message: 'Could not mark this moment. Try again.' })
+    } finally {
+      setMarking(false)
+    }
+  }
+
   const togglePlayPause = async () => {
     if (waiting) {
       // Cancel the auto-resume; stay at the frontier, paused.
@@ -1000,6 +1080,7 @@ export default function ArticleListen({
               ) : null
             }
             onToggle={togglePlayPause}
+            onMark={markThisMoment}
             onSeek={seekTo}
             onSkip={(delta) => seekTo(currentTime + delta)}
             onSpeed={(value) => {
