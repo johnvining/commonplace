@@ -641,6 +641,12 @@ struct ArticleReaderView: View {
                         Text(message)
                             .font(RDS.ui(11)).foregroundStyle(RDS.danger)
                             .lineLimit(2)
+                    } else if let renderError = listenPlayer.renderError {
+                        // Partial failure (#601): header shows
+                        // it too; Retry is in the mini-player.
+                        Text(renderError)
+                            .font(RDS.ui(11)).foregroundStyle(RDS.danger)
+                            .lineLimit(2)
                     } else if let error = listenPlayer.lastStatus?.error,
                               listenPlayer.phase == .rendering {
                         Text(error)

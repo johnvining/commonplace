@@ -58,6 +58,10 @@ final class ArticleListenPlayer: ObservableObject {
     /// Network stall: wants to play but is waiting on data.
     @Published private(set) var isBuffering = false
     @Published private(set) var playbackError: String?
+    /// Partial render failure (#601): the render failed after
+    /// some chunks were ready. Playback continues on those;
+    /// this error rides alongside for the error+Retry UI.
+    @Published private(set) var renderError: String?
     @Published private(set) var mock = false
     /// Last status payload (mode, chunks, error detail for the UI).
     @Published private(set) var lastStatus: APIClient.ArticleTts?
@@ -456,6 +460,31 @@ final class ArticleListenPlayer: ObservableObject {
                     if let chunk = byIndex[index] { enqueue(chunk) }
                 }
             }
+        }
+        // Partial failure (#601): failed-with-chunks keeps its
+        // error visible beside the ready state; anything else
+        // clears it. Failed-with-none is the .failed phase's job.
+        renderError = ListenQueuePlan.partialRenderError(
+            status: status.status, error: status.error, hasChunks: !chunks.isEmpty)
+    }
+
+    /// Retry a partially failed render (#601): the server
+    /// reuses ready chunks, and the player keeps its position —
+    /// nothing here seeks, rebuilds the queue, or drops chunks.
+    func retryRender() async {
+        renderError = nil
+        do {
+            let status = try await client.startArticleTts(id: articleId)
+            apply(status)
+            if status.status == "failed", chunks.isEmpty {
+                phase = .failed(status.error ?? "Render failed.")
+                isWaiting = false
+                wantPlayAt = nil
+            } else if status.status != "failed" {
+                poll()
+            }
+        } catch {
+            renderError = "Could not start the render."
         }
     }
 
@@ -960,6 +989,17 @@ struct ArticleListenView: View {
                 Text(message)
                     .font(DS.ui(DS.FontSize.sm))
                     .foregroundStyle(DS.danger)
+            }
+            if let renderError = player.renderError {
+                // Partial failure (#601): ready chunks keep
+                // playing; the failure and its Retry stay visible.
+                HStack(spacing: DS.Space.sm) {
+                    Text(renderError)
+                        .font(DS.ui(DS.FontSize.sm))
+                        .foregroundStyle(DS.danger)
+                    Button("Retry") { Task { await player.retryRender() } }
+                        .font(DS.ui(DS.FontSize.sm, weight: .medium))
+                }
             }
         }
         .task {

@@ -34,6 +34,19 @@ public enum ListenQueuePlan {
     ) -> Bool {
         queueItemIDs.contains { $0 != finishedID }
     }
+    /// Error to surface for a failed render (#601): a failure
+    /// with ready chunks is partial — playback can continue on
+    /// what rendered, so the error rides alongside the ready
+    /// state for the UI to show with Retry, instead of replacing
+    /// it. A failure with no chunks is total and has no partial
+    /// error (the failed phase carries it). Other statuses clear it.
+    public static func partialRenderError(
+        status: String?, error: String?, hasChunks: Bool
+    ) -> String? {
+        guard status == "failed", hasChunks else { return nil }
+        return error ?? "Render failed."
+    }
+
     /// Indices to append, in playback order: ready chunks at or
     /// after `queueStartIndex` that were never handed to this
     /// queue generation.

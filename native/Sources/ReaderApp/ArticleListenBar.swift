@@ -200,7 +200,16 @@ struct ListenMiniPlayer: View {
 
     @ViewBuilder
     private var statusLine: some View {
-        if let error = player.playbackError {
+        if let error = player.renderError {
+            // Partial failure (#601): error + Retry, agreeing
+            // with the queue row's "Retry audio" state.
+            HStack(spacing: 8) {
+                Text(error).font(RDS.ui(12)).foregroundStyle(RDS.danger).lineLimit(2)
+                Button("Retry") { Task { await player.retryRender() } }
+                    .font(RDS.ui(12, weight: .medium))
+                    .buttonStyle(.plain)
+            }
+        } else if let error = player.playbackError {
             Text(error).font(RDS.ui(12)).foregroundStyle(RDS.danger)
         } else if player.isWaiting {
             HStack(spacing: 6) {

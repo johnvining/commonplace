@@ -2,6 +2,27 @@ import XCTest
 @testable import CommonplaceKit
 
 final class ListenQueuePlanTests: XCTestCase {
+    // #601: failed-after-some-chunks keeps an error to show with
+    // Retry; failed-with-none and non-failed statuses do not.
+    func testPartialRenderError() {
+        XCTAssertEqual(
+            ListenQueuePlan.partialRenderError(
+                status: "failed", error: "Chunk 3 failed.", hasChunks: true),
+            "Chunk 3 failed.")
+        XCTAssertEqual(
+            ListenQueuePlan.partialRenderError(
+                status: "failed", error: nil, hasChunks: true),
+            "Render failed.")
+        XCTAssertNil(ListenQueuePlan.partialRenderError(
+            status: "failed", error: "Boom.", hasChunks: false))
+        XCTAssertNil(ListenQueuePlan.partialRenderError(
+            status: "rendering", error: nil, hasChunks: true))
+        XCTAssertNil(ListenQueuePlan.partialRenderError(
+            status: "ready", error: nil, hasChunks: true))
+        XCTAssertNil(ListenQueuePlan.partialRenderError(
+            status: nil, error: nil, hasChunks: true))
+    }
+
     // Chunk 0 finishes while chunks 1-2 are still rendering; the
     // next poll reports all ready so far. The finished chunk is
     // still in queuedOrPlayed, so only the new chunk appends.
