@@ -2464,6 +2464,10 @@ struct NoteTileView: View {
 /// "Image note" → "Untitled note" (Kit NoteResultText).
 struct NoteResultRow: View {
     @EnvironmentObject var state: AppState
+    #if os(macOS)
+    @State private var showHoverPreview = false
+    @State private var hoverWork: Task<Void, Never>?
+    #endif
     let note: Note
     var highlight: String? = nil
     /// Semantic (embedding) match: web NoteResult's "~" badge,
@@ -2531,7 +2535,77 @@ struct NoteResultRow: View {
             }
         }
         .wornBackground(openCount: note.openCount)
+        #if os(macOS)
+        // Full-note hover preview (#606, web .note-hover-preview):
+        // the row stays one line, so the untruncated citation,
+        // title, text, take, and opened count live in this card.
+        // Mac only; a short delay keeps row sweeps quiet.
+        .onHover { inside in
+            hoverWork?.cancel()
+            if inside {
+                hoverWork = Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 450_000_000)
+                    if !Task.isCancelled { showHoverPreview = true }
+                }
+            } else {
+                showHoverPreview = false
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            if showHoverPreview, hasHoverPreview {
+                hoverPreviewCard
+                    .offset(y: 22)
+                    .zIndex(10)
+                    .allowsHitTesting(false)
+            }
+        }
+        #endif
     }
+
+    #if os(macOS)
+    private var hasHoverPreview: Bool {
+        hasAttribution || (note.title?.isEmpty == false)
+            || (note.text?.isEmpty == false) || (note.take?.isEmpty == false)
+    }
+
+    /// Same sheet as the note page: citation, title, text, then
+    /// the take apart, and the worn opened line.
+    private var hoverPreviewCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if hasAttribution {
+                HStack(spacing: 0) {
+                    Text(joinAuthorNames(note.displayAuthors))
+                    if let work = note.work?.name, !work.isEmpty {
+                        if !note.displayAuthors.isEmpty { Text(", ") }
+                        Text(work).italic()
+                    }
+                }
+                .font(DS.ui(12, weight: .medium)).foregroundStyle(DS.muted)
+            }
+            if let title = note.title, !title.isEmpty {
+                Text(title).font(DS.ui(DS.FontSize.lg, weight: .medium)).foregroundStyle(DS.ink)
+            }
+            if let text = note.text, !text.isEmpty {
+                Text(text).font(DS.reading(DS.FontSize.lg)).foregroundStyle(DS.ink)
+                    .dsLineHeight(DS.LineHeight.body, fontSize: DS.FontSize.lg)
+                    .lineLimit(12)
+            }
+            if let take = note.take, !take.isEmpty, take != note.text {
+                Text(take).font(DS.reading(DS.FontSize.md)).italic().foregroundStyle(DS.muted)
+                    .lineLimit(6)
+            }
+            if let opened = wornTitle(openCount: note.openCount) {
+                Text(opened).font(DS.ui(11)).foregroundStyle(DS.faint)
+            }
+        }
+        .padding(12)
+        .frame(width: 480, alignment: .leading)
+        .background(DS.surface)
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.overlay).stroke(DS.hairline, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.overlay))
+        .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
+    }
+    #endif
 
     private func primaryLine(_ plan: NoteResultText) -> Text {
         var result = Text("")
