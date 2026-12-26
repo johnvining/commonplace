@@ -14,56 +14,30 @@ import AppKit
 /// `time/recent-subjects`), so a timer started here is the same
 /// timer the web, Commonplace, and menu bar see.
 ///
-/// Style is the Commonplace design system (DS in
-/// DesignSystem.swift), copied because the targets share only
-/// CommonplaceKit: 20pt content margin, standard 28pt buttons,
-/// edit inputs, hairlines, one blue accent.
+/// Style is the vendored design-system kit (CommonplaceKit
+/// DesignTokens.swift, DS.version pinned there; #588): every
+/// value below derives from the kit, never a local literal, so
+/// a kit re-vendor moves Timer with every other surface.
 enum TDS {
-    static func dynamic(light: (Double, Double, Double),
-                        dark: (Double, Double, Double)) -> Color {
-        #if os(iOS)
-        return Color(UIColor { traits in
-            let c = traits.userInterfaceStyle == .dark ? dark : light
-            return UIColor(red: c.0, green: c.1, blue: c.2, alpha: 1)
-        })
-        #elseif os(macOS)
-        return Color(NSColor(name: nil) { appearance in
-            let c = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
-            return NSColor(red: c.0, green: c.1, blue: c.2, alpha: 1)
-        })
-        #else
-        return Color(red: light.0, green: light.1, blue: light.2)
-        #endif
-    }
-
-    static let background = dynamic(light: (0.984, 0.984, 0.980),
-                                    dark: (0.067, 0.071, 0.078))
-    static let surface = dynamic(light: (1, 1, 1),
-                                 dark: (0.090, 0.094, 0.106))
-    static let hover = dynamic(light: (0.949, 0.949, 0.937),
-                               dark: (0.114, 0.122, 0.137))
+    static let background = DS.Color.background
+    static let surface = DS.Color.surface
+    static let hover = DS.Color.hover
     /// The one blue accent.
-    static let accent = dynamic(light: (0.145, 0.341, 0.788),
-                                dark: (0.494, 0.643, 1.0))
+    static let accent = DS.Color.accent
     /// One left edge on iPhone/iPad/Mac.
-    static let contentMargin: CGFloat = 20
-    /// The shared 44pt header row, hairline included
-    /// (DS.Layout.topbarHeight in the main app).
-    static let topbarHeight: CGFloat = 44
+    static let contentMargin: CGFloat = DS.Space.contentMargin
+    /// The shared 44pt header row, hairline included.
+    static let topbarHeight: CGFloat = DS.Layout.topbarHeight
     /// Right-aligned totals column, the main Time view's width.
     static let totalColumnWidth: CGFloat = 56
-    static let ink = dynamic(light: (0.106, 0.106, 0.102),
-                             dark: (0.894, 0.894, 0.878))
-    static let muted = dynamic(light: (0.431, 0.431, 0.420),
-                               dark: (0.608, 0.608, 0.588))
-    static let hairline = dynamic(light: (0.906, 0.906, 0.890),
-                                  dark: (0.149, 0.153, 0.165))
-    static let danger = dynamic(light: (0.702, 0.149, 0.118),
-                                dark: (0.949, 0.722, 0.710))
-    static let disabledOpacity: Double = 0.45
+    static let ink = DS.Color.ink
+    static let muted = DS.Color.muted
+    static let hairline = DS.Color.hairline
+    static let danger = DS.Color.danger
+    static let disabledOpacity: Double = DS.Opacity.disabled
 
     static func ui(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
-        .system(size: size, weight: weight)
+        DS.ui(size, weight)
     }
     static func mono(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
         .system(size: size, weight: weight, design: .monospaced)

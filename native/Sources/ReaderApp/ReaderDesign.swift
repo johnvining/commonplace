@@ -6,10 +6,9 @@ import UIKit
 import AppKit
 #endif
 
-/// Design tokens for the separate Read Later app: the same web
-/// tokens as the main app's DS (site/_minimal.scss via
-/// DesignSystem.swift), copied because the targets share only
-/// CommonplaceKit. Article sizes are the reader CSS values
+/// Design tokens for the separate Read Later app: derived from
+/// the vendored design-system kit in CommonplaceKit (#588),
+/// because the targets share only CommonplaceKit. Article sizes are the reader CSS values
 /// (site/style.scss .articles/.article): title 26 reading serif (reading-title token),
 /// row title 19/1.35, reader title 32, body 18/1.6 (17 narrow).
 enum RDS {
@@ -47,20 +46,24 @@ enum RDS {
 #endif
     }
 
-    static let ink = dynamic(light: (0.106, 0.106, 0.102), dark: (0.894, 0.894, 0.878))
-    static let muted = dynamic(light: (0.431, 0.431, 0.420), dark: (0.608, 0.608, 0.588))
-    static let faint = dynamic(light: (0.639, 0.639, 0.624), dark: (0.420, 0.420, 0.404))
-    static let hairline = dynamic(light: (0.906, 0.906, 0.890), dark: (0.149, 0.153, 0.165))
-    static let surface = dynamic(light: (1, 1, 1), dark: (0.090, 0.094, 0.106))
-    static let hover = dynamic(light: (0.949, 0.949, 0.937), dark: (0.114, 0.122, 0.137))
-    static let accent = dynamic(light: (0.145, 0.341, 0.788), dark: (0.494, 0.643, 1.0))
-    static let accentSoft = dynamic(light: (0.933, 0.953, 0.992), dark: (0.102, 0.137, 0.220))
-    static let pile = dynamic(light: (0.482, 0.247, 0.639), dark: (0.776, 0.604, 0.902))
-    static let pileSoft = dynamic(light: (0.961, 0.933, 0.976), dark: (0.141, 0.102, 0.173))
-    static let background = dynamic(light: (0.984, 0.984, 0.980), dark: (0.067, 0.071, 0.078))
-    static let danger = dynamic(light: (0.702, 0.149, 0.118), dark: (0.949, 0.722, 0.710))
-    /// Web row-error red (#b3261e light, #f2b8b5 dark).
-    static let rowError = dynamic(light: (179 / 255, 38 / 255, 30 / 255), dark: (242 / 255, 184 / 255, 181 / 255))
+    // Colors derive from the vendored design-system kit
+    // (CommonplaceKit DesignTokens.swift, DS.version; #588),
+    // never local literals. The *UI platform bridges below stay
+    // for UIKit/AppKit consumers that need a platform color.
+    static let ink = DS.Color.ink
+    static let muted = DS.Color.muted
+    static let faint = DS.Color.faint
+    static let hairline = DS.Color.hairline
+    static let surface = DS.Color.surface
+    static let hover = DS.Color.hover
+    static let accent = DS.Color.accent
+    static let accentSoft = DS.Color.accentSoft
+    static let pile = DS.Color.category
+    static let pileSoft = DS.Color.categorySoft
+    static let background = DS.Color.background
+    static let danger = DS.Color.danger
+    /// Web row-error red (the kit danger token).
+    static let rowError = DS.Color.danger
     /// Web mark: #f6e27a light, #66591c dark.
     static let markUI = dynamicUI(light: (246 / 255, 226 / 255, 122 / 255), dark: (102 / 255, 89 / 255, 28 / 255))
     static let inkUI = dynamicUI(light: (0.106, 0.106, 0.102), dark: (0.894, 0.894, 0.878))
@@ -82,9 +85,9 @@ enum RDS {
         #endif
     }
 
-    static let disabledOpacity: Double = 0.45
+    static let disabledOpacity: Double = DS.Opacity.disabled
     /// One left edge on iPhone/iPad/Mac (DS.Space.contentMargin).
-    static let contentMargin: CGFloat = 20
+    static let contentMargin: CGFloat = DS.Space.contentMargin
     /// Reader column 38em at 18px (reading prose only; the
     /// queue list fills the window — v0.38 content-fill rule).
     static let readerMaxWidth: CGFloat = 684

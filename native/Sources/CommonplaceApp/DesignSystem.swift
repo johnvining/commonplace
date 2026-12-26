@@ -6,48 +6,33 @@ import UIKit
 import AppKit
 #endif
 
-/// Design tokens ported from the web's minimal layer (site/_minimal.scss):
-/// one sans for UI, a reading serif for note text, hairlines instead of
-/// boxes, one blue accent, purple for piles.
+/// Design tokens and components for the main app: token values
+/// derive from the vendored kit in CommonplaceKit (#588); this
+/// file keeps the component layer (buttons, rows, labels) plus
+/// app-only token extras the kit does not carry.
 enum DS {
-    static func dynamic(light: (Double, Double, Double), dark: (Double, Double, Double)) -> Color {
-        #if os(iOS)
-        return Color(UIColor { traits in
-            let c = traits.userInterfaceStyle == .dark ? dark : light
-            return UIColor(red: c.0, green: c.1, blue: c.2, alpha: 1)
-        })
-        #elseif os(macOS)
-        // AppKit dynamic provider, so tokens flip with the system
-        // appearance (freezing these to the light values made dark
-        // mode render dark-ink text on dark backgrounds).
-        return Color(NSColor(name: nil) { appearance in
-            let c = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
-            return NSColor(red: c.0, green: c.1, blue: c.2, alpha: 1)
-        })
-        #else
-        return Color(red: light.0, green: light.1, blue: light.2)
-        #endif
-    }
-
-    // Values are the web's tokens (site/_minimal.scss), light/dark.
-    static let ink = dynamic(light: (0.106, 0.106, 0.102), dark: (0.894, 0.894, 0.878))
-    static let muted = dynamic(light: (0.431, 0.431, 0.420), dark: (0.608, 0.608, 0.588))
-    static let faint = dynamic(light: (0.639, 0.639, 0.624), dark: (0.420, 0.420, 0.404))
-    static let hairline = dynamic(light: (0.906, 0.906, 0.890), dark: (0.149, 0.153, 0.165))
-    static let surface = dynamic(light: (1, 1, 1), dark: (0.090, 0.094, 0.106))
-    static let hover = dynamic(light: (0.949, 0.949, 0.937), dark: (0.114, 0.122, 0.137))
-    static let accent = dynamic(light: (0.145, 0.341, 0.788), dark: (0.494, 0.643, 1.0))
-    static let accentSoft = dynamic(light: (0.933, 0.953, 0.992), dark: (0.102, 0.137, 0.220))
-    static let pile = dynamic(light: (0.482, 0.247, 0.639), dark: (0.776, 0.604, 0.902))
-    static let pileSoft = dynamic(light: (0.961, 0.933, 0.976), dark: (0.141, 0.102, 0.173))
+    // Colors derive from the vendored design-system kit
+    // (CommonplaceKit DesignTokens.swift, DS.version pinned at
+    // 0.40.0; #588), never local literals. This enum keeps the
+    // app's component layer and app-only extras below.
+    static let ink = CommonplaceKit.DS.Color.ink
+    static let muted = CommonplaceKit.DS.Color.muted
+    static let faint = CommonplaceKit.DS.Color.faint
+    static let hairline = CommonplaceKit.DS.Color.hairline
+    static let surface = CommonplaceKit.DS.Color.surface
+    static let hover = CommonplaceKit.DS.Color.hover
+    static let accent = CommonplaceKit.DS.Color.accent
+    static let accentSoft = CommonplaceKit.DS.Color.accentSoft
+    static let pile = CommonplaceKit.DS.Color.category
+    static let pileSoft = CommonplaceKit.DS.Color.categorySoft
     /// Page background (--background-color), distinct from surface.
-    static let background = dynamic(light: (0.984, 0.984, 0.980), dark: (0.067, 0.071, 0.078))
+    static let background = CommonplaceKit.DS.Color.background
     /// Removal/danger tint (--semantic-removal).
-    static let removalSoft = dynamic(light: (0.984, 0.914, 0.906), dark: (0.227, 0.114, 0.106))
-    static let danger = dynamic(light: (0.702, 0.149, 0.118), dark: (0.949, 0.722, 0.710))
+    static let removalSoft = CommonplaceKit.DS.Color.dangerSoft
+    static let danger = CommonplaceKit.DS.Color.danger
     /// Worn-stripe amber: the warning token family; only opacity
     /// varies (see wornOpacity).
-    static let worn = dynamic(light: (0.698, 0.416, 0.0), dark: (1.0, 0.718, 0.302))
+    static let worn = CommonplaceKit.DS.Color.warning
     /// Inverse surface (web --inverse-*): ink ground, background text.
     static var inverseBackground: Color { ink }
     static var inverseForeground: Color { background }
@@ -77,7 +62,7 @@ enum DS {
 
     /// The one disabled opacity everywhere (plan §2.2; web
     /// `.button.compact:disabled`). Lightbox/reader ends use 0.35.
-    static let disabledOpacity: Double = 0.45
+    static let disabledOpacity: Double = CommonplaceKit.DS.Opacity.disabled
 
     /// Worn-stripe opacity for an open count (web thresholds 5/20/50);
     /// nil below 5, where no stripe is drawn. Logic lives in Kit
@@ -92,15 +77,15 @@ enum DS {
     // (scripts/check-ds-tokens.sh enforces the font + radius half).
     // Existing on-scale literals migrate as their owners are touched.
 
-    /// Type scale: web --font-size-* plus named text styles.
+    /// Type scale: kit text tokens plus named app text styles.
     enum FontSize {
-        static let micro: CGFloat = 10  // pile-prefix / kind keys (10/600/0.06em)
-        static let xs: CGFloat = 11
-        static let sm: CGFloat = 12
-        static let md: CGFloat = 13
-        static let lg: CGFloat = 14
-        static let xl: CGFloat = 16
-        static let xxl: CGFloat = 20  // page titles: sans 600
+        static let micro: CGFloat = CommonplaceKit.DS.Text.micro  // pile-prefix / kind keys (10/600/0.06em)
+        static let xs: CGFloat = CommonplaceKit.DS.Text.xs
+        static let sm: CGFloat = CommonplaceKit.DS.Text.sm
+        static let md: CGFloat = CommonplaceKit.DS.Text.md
+        static let lg: CGFloat = CommonplaceKit.DS.Text.lg
+        static let xl: CGFloat = CommonplaceKit.DS.Text.xl
+        static let xxl: CGFloat = CommonplaceKit.DS.Text.xxl  // page titles: sans 600
         static let byline: CGFloat = 24  // entity-page byline (web .entity-page-byline)
         static let noteTitle: CGFloat = 15  // sans 600, LineHeight.title
         static let noteText: CGFloat = 15  // reading serif, LineHeight.noteText
@@ -109,12 +94,12 @@ enum DS {
 
     /// Spacing scale 2/4/6/8/12/16 plus named web component metrics.
     enum Space {
-        static let xxs: CGFloat = 2
-        static let xs: CGFloat = 4
-        static let sm: CGFloat = 6
-        static let md: CGFloat = 8
-        static let lg: CGFloat = 12
-        static let xl: CGFloat = 16
+        static let xxs: CGFloat = CommonplaceKit.DS.Space.xxs
+        static let xs: CGFloat = CommonplaceKit.DS.Space.xs
+        static let sm: CGFloat = CommonplaceKit.DS.Space.sm
+        static let md: CGFloat = CommonplaceKit.DS.Space.md
+        static let lg: CGFloat = CommonplaceKit.DS.Space.lg
+        static let xl: CGFloat = CommonplaceKit.DS.Space.xl
         /// Web .main side padding. NOTE: native rows keep the 20pt
         /// user-requested margin (contentMargin) until the user
         /// confirms the web 16pt default (plan §6.1).
@@ -143,13 +128,13 @@ enum DS {
     /// Corner radii (web): tags square, pills/inputs/panels/buttons
     /// stepping up, focus ring one past the button, overlays softest.
     enum Radius {
-        static let tag: CGFloat = 0
-        static let pill: CGFloat = 2
-        static let input: CGFloat = 3
-        static let panel: CGFloat = 4
-        static let button: CGFloat = 5
-        static let focusRing: CGFloat = 6
-        static let overlay: CGFloat = 8
+        static let tag: CGFloat = CommonplaceKit.DS.Radius.tag
+        static let pill: CGFloat = CommonplaceKit.DS.Radius.pill
+        static let input: CGFloat = CommonplaceKit.DS.Radius.input
+        static let panel: CGFloat = CommonplaceKit.DS.Radius.panel
+        static let button: CGFloat = CommonplaceKit.DS.Radius.button
+        static let focusRing: CGFloat = 6  // app-only: one past the kit button radius
+        static let overlay: CGFloat = CommonplaceKit.DS.Radius.overlay
     }
 
     /// CSS line-height multiples (web). SwiftUI lineSpacing is extra

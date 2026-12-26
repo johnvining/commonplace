@@ -92,18 +92,18 @@ final class SessionStore: ObservableObject {
 
 // MARK: - Preferences
 
-/// Client-owned display preferences. The theme mode survives
-/// only as the UI-test seam's fixed appearance; the app itself
-/// follows the OS (2026-12-03), with no manual cycle.
+/// Client-owned display preferences. Appearance is the OS
+/// setting only (design-system v0.40): no stored theme override
+/// is honored, and any `app_theme` left by an older build is
+/// cleared on launch (#588). The theme mode survives only as
+/// the UI-test seam's fixed appearance, in memory.
 @MainActor
 final class PrefsStore: ObservableObject {
-    @Published var themeMode: String {
-        didSet { UserDefaults.standard.set(themeMode, forKey: "app_theme") }
-    }
+    @Published var themeMode: String
 
     init() {
-        themeMode = UITestConfig.themeMode
-            ?? UserDefaults.standard.string(forKey: "app_theme") ?? "system"
+        UserDefaults.standard.removeObject(forKey: "app_theme")
+        themeMode = UITestConfig.themeMode ?? "system"
     }
 
     var preferredColorScheme: ColorScheme? {

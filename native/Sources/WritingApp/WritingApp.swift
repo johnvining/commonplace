@@ -13,35 +13,26 @@ import UniformTypeIdentifiers
 // live-markdown rendering, nick pills opening records, linked-
 // pile browsing (the pile name is editable), hide-headers.
 
-// MARK: - Tokens (vendored literals, Timer TDS pattern)
+// MARK: - Tokens (derived from the vendored kit, #588)
 
 enum WDS {
-    static func dynamic(light: (Double, Double, Double),
-                        dark: (Double, Double, Double)) -> Color {
-        Color(nsColor: NSColor(name: nil) { appearance in
-            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            let c = isDark ? dark : light
-            return NSColor(srgbRed: c.0, green: c.1, blue: c.2, alpha: 1)
-        })
-    }
+    static let ink = DS.Color.ink
+    static let muted = DS.Color.muted
+    static let faint = DS.Color.faint
+    static let hairline = DS.Color.hairline
+    static let surface = DS.Color.surface
+    static let accent = DS.Color.accent
+    static let accentSoft = DS.Color.accentSoft
+    static let hover = DS.Color.hover
+    static let background = DS.Color.background
+    static let danger = DS.Color.danger
+    static let review = DS.Color.review
 
-    static let ink = dynamic(light: (0.106, 0.106, 0.102), dark: (0.894, 0.894, 0.878))
-    static let muted = dynamic(light: (0.431, 0.431, 0.420), dark: (0.639, 0.639, 0.624))
-    static let faint = dynamic(light: (0.639, 0.639, 0.624), dark: (0.431, 0.431, 0.420))
-    static let hairline = dynamic(light: (0.906, 0.906, 0.890), dark: (0.149, 0.153, 0.165))
-    static let surface = dynamic(light: (1, 1, 1), dark: (0.090, 0.094, 0.106))
-    static let accent = dynamic(light: (0.145, 0.341, 0.788), dark: (0.494, 0.643, 1.0))
-    static let accentSoft = dynamic(light: (0.933, 0.953, 0.992), dark: (0.102, 0.137, 0.220))
-    static let hover = dynamic(light: (0.949, 0.949, 0.941), dark: (0.110, 0.114, 0.125))
-    static let background = dynamic(light: (0.984, 0.984, 0.980), dark: (0.067, 0.071, 0.078))
-    static let danger = dynamic(light: (0.643, 0.165, 0.161), dark: (0.918, 0.463, 0.443))
-    static let review = dynamic(light: (0.600, 0.400, 0.000), dark: (0.900, 0.700, 0.300))
-
-    static let contentMargin: CGFloat = 20
-    static let topbarHeight: CGFloat = 44
+    static let contentMargin: CGFloat = DS.Space.contentMargin
+    static let topbarHeight: CGFloat = DS.Layout.topbarHeight
 
     static func ui(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
-        .system(size: size, weight: weight)
+        DS.ui(size, weight)
     }
     static func serif(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
         .system(size: size, weight: weight, design: .serif)
