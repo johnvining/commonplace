@@ -426,20 +426,22 @@ struct NoteDetailView: View {
                     }
                 }
                 // Linked and related previews under the note, as
-                // search-result rows like the web (#465). Reading
-                // modes only; the edit modes own their editors.
+                // the same search-result rows used elsewhere
+                // (#603). Web renders them under the note in
+                // every mode but link editing (which has its own
+                // linked section), so native does the same.
                 // Empty lists render nothing — no bare headings.
-                if mode == .view || mode == .selected {
+                if mode != .editLinks {
                     if !linked.isEmpty {
                         Section("Linked notes") {
-                            previewRows(linked)
+                            previewRows(linked, semantic: false)
                         }
                         .listRowSeparator(.hidden)
                         .listSectionSeparator(.hidden)
                     }
                     if !related.isEmpty {
                         Section("Related notes") {
-                            previewRows(related)
+                            previewRows(related, semantic: true)
                         }
                         .listRowSeparator(.hidden)
                         .listSectionSeparator(.hidden)
@@ -932,14 +934,17 @@ struct NoteDetailView: View {
         moveFormFocus(from: formField, backward: backward)
     }
 
-    /// One preview list (linked or related): the slim
-    /// search-result row, tapped through the card stack.
+    /// One preview list (linked or related): the search-result
+    /// row (NoteResultRow: type-icon, snippet, tag pills, star)
+    /// used by search, Find, and Find-in-List — fields come from
+    /// the shared Kit NoteResultText plan. Related rows carry
+    /// the semantic "~" badge; linked rows don't (#603).
     @ViewBuilder
-    private func previewRows(_ rows: [Note]) -> some View {
+    private func previewRows(_ rows: [Note], semantic: Bool) -> some View {
         ForEach(rows, id: \.stableId) { n in
             if let id = n._id {
                 Button { cardRoute = .note(id) } label: {
-                    NoteRow(note: n)
+                    NoteResultRow(note: n, semantic: semantic)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                 }
