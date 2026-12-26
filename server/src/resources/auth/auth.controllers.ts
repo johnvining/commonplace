@@ -124,6 +124,18 @@ export const findAuthorsByString = async function (str: string, withCounts: bool
 }
 
 export const reqCreateAuthor = async (req: Request, res: Response) => {
+  // Create guard (#605): never duplicate a person under the
+  // other spelling. A name that already answers to an author —
+  // by canonical name or by synonym — is a 409 naming that
+  // author, so QuickBar/Find quick-create surfaces the existing
+  // record instead of minting a duplicate.
+  const existing = await findAuthorByString(String(req.body.name ?? ''))
+  if (existing) {
+    throw Object.assign(
+      new Error(
+        `"${req.body.name}" already exists as author "${existing.name}"`),
+      { status: 409 })
+  }
   const doc = await createAuthor(req.body.name)
   if (!doc) {
     return res.status(400).json({ message: 'Could not create the author' })

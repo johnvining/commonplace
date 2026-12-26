@@ -7,6 +7,7 @@ import {
   authorMatchesQuery,
   bestAuthorLabel,
   cleanSynonyms,
+  duplicateAuthorForCreate,
   exactAuthorMatch,
   labelMatchesQuery,
   mergedSynonyms,
@@ -16,6 +17,26 @@ import {
 } from '../src/utils/authorSynonyms.js'
 
 const peirce = { name: 'C. S. Peirce', synonyms: ['Charles Sanders Peirce'] }
+
+describe('duplicateAuthorForCreate (#605)', () => {
+  it('matches by canonical name, ignoring case and whitespace', () => {
+    expect(duplicateAuthorForCreate('c. s.  peirce', [peirce])).toEqual({
+      author: peirce, via: 'name',
+    })
+  })
+
+  it('matches by synonym', () => {
+    expect(duplicateAuthorForCreate('Charles Sanders Peirce', [peirce])).toEqual({
+      author: peirce, via: 'synonym',
+    })
+  })
+
+  it('returns null for a genuinely new person', () => {
+    expect(duplicateAuthorForCreate('Charles Peirce', [peirce])).toBeNull()
+    expect(duplicateAuthorForCreate('', [peirce])).toBeNull()
+    expect(duplicateAuthorForCreate('Anyone', [])).toBeNull()
+  })
+})
 
 describe('cleanSynonyms', () => {
   it('trims, collapses whitespace, drops empties and dedupes ignoring case', () => {

@@ -143,6 +143,23 @@ export function exactAuthorLabelRegex(name: string): RegExp {
   return new RegExp(`^\\s*${words.join('\\s+')}\\s*$`, 'i')
 }
 
+// Create guard (#605): the existing author a new name would
+// duplicate — the name exactly matches their canonical name or
+// one of their synonyms (case/whitespace ignored). Quick-create
+// paths check this before creating, so the same person is never
+// duplicated under the other spelling; the write path answers
+// 409 with this author named instead.
+export function duplicateAuthorForCreate<T extends AuthorLabels>(
+  name: unknown,
+  authors: T[]
+): { author: T; via: 'name' | 'synonym' } | null {
+  for (const author of authors) {
+    const via = exactAuthorMatch(author, name)
+    if (via) return { author, via }
+  }
+  return null
+}
+
 // The first synonym in `synonyms` that another author already answers
 // to, by name or by synonym. Ambiguity is worse than refusal, so the
 // write path rejects these instead of letting two authors share a

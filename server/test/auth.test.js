@@ -15,6 +15,29 @@ describe('auth (authors)', () => {
       await agent.post('/api/user/logout').expect(200)
       await agent.post('/api/auth/').send({ name: 'X' }).expect(401)
     })
+
+    // #605: quick-create must not duplicate a person under the
+    // other spelling — exact name or exact synonym is a 409.
+    it('refuses to create a duplicate by exact name', async () => {
+      const agent = await authedAgent()
+      await agent.post('/api/auth/').send({ name: 'Aristotle' }).expect(201)
+      const res = await agent.post('/api/auth/').send({ name: 'aristotle' }).expect(409)
+      expect(res.body.message).toContain('Aristotle')
+    })
+
+    it('refuses to create a duplicate by exact synonym', async () => {
+      const agent = await authedAgent()
+      const author = await createAuthor(agent, 'C. S. Peirce')
+      await agent
+        .put(`/api/auth/${author._id}`)
+        .send({ synonyms: ['Charles Sanders Peirce'] })
+        .expect(200)
+      const res = await agent
+        .post('/api/auth/')
+        .send({ name: 'Charles Sanders Peirce' })
+        .expect(409)
+      expect(res.body.message).toContain('C. S. Peirce')
+    })
   })
 
   describe('GET /api/auth/:id', () => {
