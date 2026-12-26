@@ -77,6 +77,11 @@ public struct Article: Codable, Sendable, Equatable, Identifiable {
     /// Save responses only: the URL was already in the queue.
     public var existed: Bool?
     public var keptExisting: Bool?
+    /// Save responses only (server b2e3cc0, #615): the re-save
+    /// upgraded the stored article in place. `outcome` is the
+    /// server's word: created | upgraded | already-saved.
+    public var upgraded: Bool?
+    public var outcome: String?
 
     public var id: String { _id ?? url }
     public var workId: String? { work?.id }
@@ -484,6 +489,22 @@ public func articleDateString(_ date: Date) -> String {
 public func articleSavedDateString(_ article: Article) -> String {
     guard let raw = article.savedAt ?? article.createdAt else { return "" }
     return articleDateString(raw)
+}
+
+/// Save feedback wording (#615, web Articles.tsx): an upgrade
+/// is not "already saved". Returns the message and whether it
+/// is an error (the fetch-failed case keeps its own wording).
+public func articleSaveFeedback(_ article: Article) -> (message: String, isError: Bool) {
+    if article.fetchStatus == "failed" {
+        return ("Saved, but fetching the article failed. Open it to paste the text.", true)
+    }
+    if article.outcome == "upgraded" || article.upgraded == true {
+        return ("Upgraded the existing article.", false)
+    }
+    if article.existed == true {
+        return ("Already in your queue.", false)
+    }
+    return ("Saved to read later.", false)
 }
 
 /// Author records with a displayable name, in citation order

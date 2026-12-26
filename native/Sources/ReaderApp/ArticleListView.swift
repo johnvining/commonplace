@@ -683,11 +683,8 @@ struct ArticleListView: View {
         saving = true
         do {
             let article = try await state.client.createArticle(url: trimmed)
-            if article.fetchStatus == "failed" {
-                state.showToast(.error, "Saved, but fetching the article failed. Open it to paste the text.")
-            } else {
-                state.showToast(.success, article.existed == true ? "Already in your queue." : "Saved to read later.")
-            }
+            let feedback = articleSaveFeedback(article)
+            state.showToast(feedback.isError ? .error : .success, feedback.message)
             if tab != .unread { tab = .unread } else { await load(.unread) }
             saving = false
             return true
