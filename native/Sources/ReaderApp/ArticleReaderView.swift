@@ -116,6 +116,17 @@ struct ArticleReaderView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 } else if let article {
                     reader(article)
+                        // Clicking outside the highlight bar is
+                        // Done (#614, web): same flush+close as
+                        // the Done button. Taps on an existing
+                        // mark also land here, but they switch the
+                        // bar (openExistingHighlight runs after and
+                        // sets the new active). Selection drags are
+                        // not taps, so making a highlight is safe.
+                        .simultaneousGesture(
+                            TapGesture().onEnded {
+                                if active != nil { dismissBar() }
+                            })
                 }
             }
             VStack(spacing: 8) {
