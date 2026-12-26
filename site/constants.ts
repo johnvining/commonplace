@@ -78,10 +78,10 @@ export const keyCodes = {
   listNext: 74, // j
   listPrev: 75, // k
   listOpen: 79, // o
-  // Global single keys: home, create a note, day/night
+  // Global single keys: home, create a note
   home: 72, // h
   create: 67, // c
-  theme: 68, // d
+  dryRun: 68, // d, with Shift: maintenance dry run
   quickSearch: 75, // k (Cmd/Ctrl+K, registry search.quick)
   // On a selected note: copy nick, show more, zoom (delete is Shift+3, #)
   copyNick: 89, // y

@@ -75,15 +75,6 @@
   },
   {
    "apps": [
-    "commonplace-web"
-   ],
-   "chord": "d",
-   "concept": "theme.cycle",
-   "note": "ruled 2026-12-13: todo has no theme shortcut (button only); d is deadline in todo",
-   "scope": "global"
-  },
-  {
-   "apps": [
     "commonplace",
     "todo"
    ],

@@ -1,32 +1,14 @@
-// Day/night theme: 'auto' follows the system; 'light' and 'dark' force it
-// by setting data-theme on <html> (see _minimal.scss). Remembered per
-// browser.
-export type Theme = 'auto' | 'light' | 'dark'
-
-const KEY = 'theme'
-
-export const NEXT_THEME: Record<Theme, Theme> = { auto: 'light', light: 'dark', dark: 'auto' }
-
-export function getTheme(): Theme {
+// Dark/light follows the OS only (prefers-color-scheme in
+// tokens.css / style.css); there is no in-app theme choice.
+// Older builds stored a forced 'theme' in localStorage and set
+// data-theme on <html>, which could stick a browser in dark (or
+// light) against the OS. Clear both on load so those browsers
+// recover; the stored value is never read.
+export function clearStoredTheme() {
   try {
-    const stored = localStorage.getItem(KEY)
-    return stored === 'light' || stored === 'dark' ? stored : 'auto'
+    localStorage.removeItem('theme')
   } catch {
-    return 'auto'
+    // Private mode etc.: nothing stored to clear.
   }
-}
-
-export function applyTheme(theme: Theme) {
-  if (theme === 'auto') delete document.documentElement.dataset.theme
-  else document.documentElement.dataset.theme = theme
-}
-
-export function setTheme(theme: Theme) {
-  try {
-    if (theme === 'auto') localStorage.removeItem(KEY)
-    else localStorage.setItem(KEY, theme)
-  } catch {
-    // Private mode etc.: the choice just won't stick.
-  }
-  applyTheme(theme)
+  delete document.documentElement.dataset.theme
 }

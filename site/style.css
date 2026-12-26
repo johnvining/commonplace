@@ -6667,12 +6667,9 @@ sup.footnote-ref a:hover {
 }
 
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme=light]) .article-body mark[data-highlight-id] {
+  .article-body mark[data-highlight-id] {
     background: #66591c;
   }
-}
-:root[data-theme=dark] .article-body mark[data-highlight-id] {
-  background: #66591c;
 }
 
 .article-work-pills {

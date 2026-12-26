@@ -96,21 +96,10 @@ export async function parityShot(page: Page, surface: string, theme: string) {
   return file
 }
 
-/// Pin the web theme (localStorage `theme`, site/theme.ts)
-/// before app code runs, every navigation.
-export const test = base.extend({
-  page: async ({ page }, use, testInfo) => {
-    const theme = (testInfo.project.metadata as any)?.parityTheme ?? 'light'
-    await page.addInitScript((t: string) => {
-      try {
-        localStorage.setItem('theme', t)
-      } catch {
-        /* private mode: colorScheme still applies */
-      }
-    }, theme)
-    await use(page)
-  },
-})
+/// Appearance follows the OS only; each project pins it with
+/// Playwright's colorScheme (playwright.config.ts), so no
+/// per-page setup is needed.
+export const test = base.extend({})
 
 export { expect }
 

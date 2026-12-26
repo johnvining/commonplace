@@ -112,7 +112,7 @@ Global: Ctrl+O app quick bar toggle; Ctrl+Shift+O quick app
 navigation (the nine surfaces, private family app excluded;
 an app with no quick bar of its own falls back to app
 navigation on Ctrl+O); `/` quick bar; `?` and Ctrl+/
-help; `h` home; `c` create item; `d` theme cycle (see conflicts);
+help; `h` home; `c` create item;
 Ctrl+Shift+1/2 full/slim rows (Commonplace adds 3/4 grid/tile);
 Escape aliases.
 
@@ -146,10 +146,10 @@ every surface (verified present: Commonplace web, Mac, iOS, Todo).
    web, Cmd stays system/browser; native menus may keep Cmd+K).
    Todo clean-up moves off the chord (quick-bar command; key
    TBD in Todo).
-2. `d` theme stays on Commonplace web (updated 2026-12-13:
-   Todo dropped its theme chord — button only — and `d` is the
-   deadline overlay there). Native follows the OS; documented
-   platform exception.
+2. No theme chord anywhere (updated 2026-12-26: Commonplace
+   web dropped its `d` theme cycle with the theme toggle;
+   appearance follows the OS on every surface, and `d` is the
+   deadline overlay in Todo).
 3. Plain key edits the assignment, Ctrl+key jumps to it:
    `p` edit piles/project, Ctrl+P jump; `l` edit zones, Ctrl+L
    jump. Commonplace Ctrl+P changes from edit-piles to jump;

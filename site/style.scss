@@ -3237,9 +3237,8 @@ sup.footnote-ref {
 }
 
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) .article-body mark[data-highlight-id] { background: #66591c; }
+  .article-body mark[data-highlight-id] { background: #66591c; }
 }
-:root[data-theme='dark'] .article-body mark[data-highlight-id] { background: #66591c; }
 
 // Reader header Work piles/ideas + selection-bar pill rows.
 .article-work-pills { margin: -6px 0 18px; }

@@ -122,7 +122,6 @@ const MATCHERS: Record<string, Matcher> = {
   'dialog.accept': isAcceptChord,
   'nav.home': shortcuts.global.home,
   'item.create': shortcuts.global.newNote,
-  'theme.cycle': shortcuts.global.theme,
   'view.full': shortcuts.global.viewFull,
   'view.slim': shortcuts.global.viewSlim,
   'view.grid': shortcuts.global.viewGrid,

@@ -322,7 +322,6 @@ export const shortcuts = {
     help: (e: KeyboardEvent) => isKey(e, constants.keyCodes.help, { shift: true }),
     home: (e: KeyboardEvent) => isKey(e, constants.keyCodes.home),
     newNote: (e: KeyboardEvent) => isKey(e, constants.keyCodes.create),
-    theme: (e: KeyboardEvent) => isKey(e, constants.keyCodes.theme),
   },
 
   // 2. Search Bar
@@ -352,7 +351,7 @@ export const shortcuts = {
     uploadImages: (e: KeyboardEvent) => isKey(e, constants.keyCodes.upload, { ctrl: true }),
     back: (e: KeyboardEvent) => isKey(e, constants.keyCodes.back),
     // Maintenance page (registered, deliberately not in help)
-    maintenanceDryRun: (e: KeyboardEvent) => isKey(e, constants.keyCodes.theme, { shift: true }),
+    maintenanceDryRun: (e: KeyboardEvent) => isKey(e, constants.keyCodes.dryRun, { shift: true }),
     maintenanceRun: (e: KeyboardEvent) => isKey(e, constants.keyCodes.read, { shift: true }),
   },
 

@@ -17,8 +17,8 @@
 //
 // Auth: e2e/auth.setup.ts logs in through the real API and
 // saves a storage state; every project starts signed in.
-// Theme: localStorage `theme` = light|dark (site/theme.ts),
-// pinned per project before any page code runs.
+// Theme: appearance follows the OS only; each project pins
+// light|dark with Playwright's colorScheme below.
 
 import { defineConfig, devices } from '@playwright/test'
 

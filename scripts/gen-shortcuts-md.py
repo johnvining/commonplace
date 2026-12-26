@@ -26,7 +26,6 @@ ACTIONS = {
     "help.toggle": "Toggle this help",
     "nav.home": "Go home",
     "item.create": "Create a note / task",
-    "theme.cycle": "Cycle day / night / follow system (web surfaces)",
     "view.full": "Full view",
     "view.slim": "Slim view",
     "view.grid": "Grid view",

@@ -36,7 +36,6 @@ const LABELS: Record<string, string> = {
   'dialog.accept': 'Accept dialog',
   'nav.home': 'Home',
   'item.create': 'Create a note',
-  'theme.cycle': 'Day / night / system',
   'view.full': 'Full view',
   'view.slim': 'Slim view',
   'view.grid': 'Grid view',

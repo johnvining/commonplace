@@ -124,7 +124,6 @@ Cmd is left to the system and browser (native apps may use Cmd).
 | `Ctrl+A` | dialog accept | commonplace, todo |
 | `h` | Go home | commonplace, todo |
 | `c` | Create a note / task | commonplace, todo |
-| `d` | Cycle day / night / follow system (web surfaces) — ruled 2026-12-13: todo has no theme shortcut (button only); d is deadline in todo | commonplace-web |
 | `Ctrl+Shift+1` | Full view | commonplace, todo |
 | `Ctrl+Shift+2` | Slim view | commonplace, todo |
 | `Ctrl+Shift+3` | Grid view | commonplace |

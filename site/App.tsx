@@ -1,8 +1,7 @@
 import { createNewNoteFromTitle, getAuthStatus, logout } from './Database'
 import { createRoot } from 'react-dom/client'
-import { applyTheme, getTheme } from './theme'
+import { clearStoredTheme } from './theme'
 import { setPageTitle as setBasePageTitle } from './pageTitle'
-import ThemeToggle from './ThemeToggle'
 import RefreshButton from './RefreshButton'
 import PullToRefresh from './PullToRefresh'
 import InstantTooltip from './InstantTooltip'
@@ -271,9 +270,6 @@ class App extends React.Component<any, any> {
               >
                 <img src={plus} alt="" />
               </TopLevelStandardButton>
-            </div>
-            <div className="tool-bar div">
-              <ThemeToggle />
             </div>
             <div className="tool-bar div">
               <ViewSelector
@@ -595,7 +591,7 @@ function AppWithKeyboard() {
         return true
       }
 
-      // h goes home, c creates a note (d, day/night, is ThemeToggle's)
+      // h goes home, c creates a note
       if (shortcuts.global.home(event)) {
         navigate('/')
         return true
@@ -701,7 +697,7 @@ function AppWithKeyboard() {
 
 const rootEl = document.getElementById('root')
 if (!rootEl) throw new Error('#root not found')
-applyTheme(getTheme())
+clearStoredTheme()
 const root = createRoot(rootEl)
 root.render(
   <BrowserRouter>
