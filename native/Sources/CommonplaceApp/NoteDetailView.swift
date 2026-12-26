@@ -1137,7 +1137,11 @@ struct NoteDetailView: View {
     /// Copy PNG (#593): the same quote card as web — text,
     /// author, work, nothing else — on the pasteboard as an image.
     private func copyPng(_ note: Note) {
-        if NotePngCopy.copy(note: note) { toast = "Copied PNG" }
+        // Failure feedback (#616): never silent — a note with
+        // no readable text (or a render failure) says so.
+        toast = NotePngCopy.copy(note: note)
+            ? "Copied PNG"
+            : "Could not copy PNG: the note has no readable text."
     }
 
     private func copyToPasteboard(_ text: String) {

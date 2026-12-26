@@ -1168,7 +1168,9 @@ struct NoteListView: View {
     }
 
     private func copyNotePng(_ note: Note) {
-        if NotePngCopy.copy(note: note) { showNotice("Copied PNG") }
+        showNotice(NotePngCopy.copy(note: note)
+            ? "Copied PNG"
+            : "Could not copy PNG: the note has no readable text.")
     }
 
     private func addNoteToPile(_ note: Note, index: Int) {
