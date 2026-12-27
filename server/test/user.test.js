@@ -88,7 +88,8 @@ describe('user', () => {
 
     it('returns 200 when authed', async () => {
       const agent = await authedAgent()
-      await agent.get('/api/user/me').expect(200)
+      const res = await agent.get('/api/user/me').expect(200)
+      expect(res.body).toEqual({ ok: true, service: 'commonplace' })
     })
   })
 

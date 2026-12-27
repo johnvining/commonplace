@@ -239,7 +239,9 @@ async function authenticate(req: Request, res: Response, next: NextFunction) {
 }
 
 export const reqCheckAuth = (req: Request, res: Response) => {
-  res.status(200).end()
+  // Identity, not just liveness: a client pointed at the wrong
+  // service can tell from the body, not only from the status.
+  res.status(200).json({ ok: true, service: 'commonplace' })
 }
 
 // Ends this session: its token stops working at once, wherever it is.
