@@ -88,6 +88,39 @@ final class WritingTests: XCTestCase {
             ["Quite", "on the one hand"])
     }
 
+    func testParseImagesRenderOnly() {
+        let md = """
+        Intro ![a cat](https://x.test/cat.png) done.
+        ```
+        ![fenced](https://x.test/no.png)
+        ```
+        ![](/img/local.png) and ![titled](pic.jpg "T")
+        A [plain link](https://x.test) is not an image.
+        """
+        let images = WritingText.parseImages(md)
+        XCTAssertEqual(images.map(\.src), [
+            "https://x.test/cat.png", "/img/local.png", "pic.jpg"])
+        XCTAssertEqual(images.map(\.alt), ["a cat", "", "titled"])
+        XCTAssertEqual(images.map(\.line), [1, 5, 5])
+        // Offsets land on the syntax in the source text.
+        let ns = md as NSString
+        for image in images {
+            XCTAssertTrue(ns.substring(with: NSRange(
+                location: image.offset, length: image.length)).hasPrefix("!["))
+        }
+        // Resolution: absolute passes through, relative hits the origin.
+        let base = URL(string: "https://srv.test:3456/api")!
+        XCTAssertEqual(WritingText.resolveImageURL(
+            "https://x.test/cat.png", serverBase: base)?.absoluteString,
+            "https://x.test/cat.png")
+        XCTAssertEqual(WritingText.resolveImageURL(
+            "/img/local.png", serverBase: base)?.absoluteString,
+            "https://srv.test:3456/img/local.png")
+        XCTAssertEqual(WritingText.resolveImageURL(
+            "pic.jpg", serverBase: base)?.absoluteString,
+            "https://srv.test:3456/pic.jpg")
+    }
+
     func testRepeatedWords() {
         let text = "Legions marched. The legions returned, and other legions waited."
         let hits = WritingText.findRepeatedWords(text)

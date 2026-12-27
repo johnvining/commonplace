@@ -20,7 +20,7 @@ checked during Phase 4/6; interaction is the desktop model for each.
 | Maintenance | `/maintenance` | MaintenanceView | Maintenance section | Dry run / run polling |
 | Settings | Login/settings | SettingsView | Settings scene (⌘,) | Server URL, password |
 | Help | HelpOverlay | HelpView | Help window | Shortcut list |
-| Writing | `/writing` | WritingListView / WritingPieceView in Commonplace | WritingMac (standalone) | Draft/scrap coequal; standalone app is Mac-only by ruling (#592), no standalone iOS target |
+| Writing | `/writing` | WritingListView / WritingPieceView in Commonplace | WritingMac (standalone) | Draft/scrap coequal; standalone app is Mac-only by ruling (#592), no standalone iOS target; images render-only (#591) |
 
 Parity rules: same Kit/API, same offline pin queue, same timer
 persistence keys, serif content + small sans controls (web tokens).

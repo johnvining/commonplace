@@ -12,6 +12,9 @@ import UniformTypeIdentifiers
 // role. Deferred from web parity, deliberately for v1: hybrid
 // live-markdown rendering, nick pills opening records, linked-
 // pile browsing (the pile name is editable), hide-headers.
+// Images are render-only parity (#591): ![alt](src) renders under
+// the editor, insert is URL markdown, no upload anywhere. Writing
+// is Mac-only as a standalone app (#592 ruling in MAC_PARITY.md).
 
 // MARK: - Tokens (derived from the vendored kit, #588)
 
@@ -1156,6 +1159,7 @@ struct WritingPane: View {
                     },
                     onInsertFootnote: { insertFootnote(in: file) })
                 .id(file.id)
+                imageStrip(for: file)
             } else {
                 Text("No file").font(WDS.ui(13)).foregroundStyle(WDS.faint)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1211,6 +1215,9 @@ struct WritingPane: View {
                     .help("Make this the draft (current draft is snapshotted first)")
             }
             if editable, let file {
+                Button("Image…") { insertImage(in: file) }
+                    .buttonStyle(.plain).font(WDS.ui(12)).foregroundStyle(WDS.muted)
+                    .help("Insert image markdown ![alt](url) at the caret (render-only, as on web)")
                 Button("Footnote") { insertFootnote(in: file) }
                     .buttonStyle(.plain).font(WDS.ui(12)).foregroundStyle(WDS.muted)
                     .help("Insert footnote (Ctrl+Shift+F)")
@@ -1282,6 +1289,81 @@ struct WritingPane: View {
         out += WritingText.findRepeatedWords(file.text)
             .map { WritingHighlight(range: NSRange(location: $0.from, length: $0.to - $0.from), kind: .repeated) }
         return out
+    }
+
+    /// Render-only image parity (#591): images referenced by the
+    /// open file, rendered under the editor the way the web's
+    /// rendered view shows them inline. No upload exists anywhere.
+    @ViewBuilder
+    private func imageStrip(for file: WritingFile) -> some View {
+        let images = WritingText.parseImages(file.text)
+        if !images.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 10) {
+                    ForEach(Array(images.enumerated()), id: \.offset) { _, image in
+                        VStack(spacing: 3) {
+                            if let url = WritingText.resolveImageURL(
+                                image.src,
+                                serverBase: store.serverConfig.resolved?.apiURL) {
+                                AsyncImage(url: url) { phase in
+                                    switch phase {
+                                    case .success(let view):
+                                        view.resizable().scaledToFit()
+                                    case .failure:
+                                        Image(systemName: "photo.badge.exclamationmark")
+                                            .foregroundStyle(WDS.faint)
+                                            .frame(width: 60, height: 60)
+                                    default:
+                                        ProgressView().frame(width: 60, height: 60)
+                                    }
+                                }
+                                .frame(maxHeight: 110)
+                            }
+                            if !image.alt.isEmpty {
+                                Text(image.alt).font(WDS.ui(10))
+                                    .foregroundStyle(WDS.faint).lineLimit(1)
+                            }
+                        }
+                        .frame(maxWidth: 170)
+                    }
+                }
+                .padding(.horizontal, 12).padding(.vertical, 8)
+            }
+            .background(WDS.surface)
+            .overlay(alignment: .top) {
+                Rectangle().fill(WDS.hairline).frame(height: 1)
+            }
+        }
+    }
+
+    /// Insert stays markdown/URL-based, exactly like web (#591):
+    /// prompt for a URL and alt text, drop the syntax at the caret.
+    private func insertImage(in file: WritingFile) {
+        let alert = NSAlert()
+        alert.messageText = "Insert image"
+        alert.informativeText = "Images are markdown: ![alt](url). The picture renders under the editor; nothing is uploaded."
+        let urlField = NSTextField(frame: NSRect(x: 0, y: 26, width: 320, height: 24))
+        urlField.placeholderString = "Image URL or /path"
+        let altField = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
+        altField.placeholderString = "Alt text (optional)"
+        let stack = NSStackView(frame: NSRect(x: 0, y: 0, width: 320, height: 50))
+        stack.orientation = .vertical
+        stack.addArrangedSubview(urlField)
+        stack.addArrangedSubview(altField)
+        alert.accessoryView = stack
+        alert.addButton(withTitle: "Insert")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = urlField
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let src = urlField.stringValue.trimmingCharacters(in: .whitespaces)
+        guard !src.isEmpty else { return }
+        let syntax = "![\(altField.stringValue)](\(src))"
+        let ns = file.text as NSString
+        let at = min(selection.location + selection.length, ns.length)
+        let updated = ns.replacingCharacters(
+            in: NSRange(location: at, length: 0), with: syntax)
+        store.setFileText(file.id, text: updated)
+        store.requestJump(pane: pane, offset: at + (syntax as NSString).length)
     }
 
     private func insertFootnote(in file: WritingFile) {

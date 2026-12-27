@@ -360,6 +360,52 @@ public enum WritingText {
         return out
     }
 
+    /// One `![alt](src)` occurrence (render-only image parity, #591:
+    /// the web renders these inline via renderMarkdown; there is no
+    /// upload anywhere, so src is a URL or a server-relative path).
+    public struct ImageRef: Equatable, Sendable {
+        public var alt: String
+        public var src: String
+        public var offset: Int // utf16 offset of the `!`
+        public var length: Int // utf16 length of the whole syntax
+        public var line: Int
+    }
+
+    public static func parseImages(_ markdown: String) -> [ImageRef] {
+        var out: [ImageRef] = []
+        var inFence = false
+        let fence = regex(#"^\s*(```|~~~)"#)
+        let image = regex(#"!\[([^\]]*)\]\(\s*([^)\s]+)(?:\s+\"[^\"]*\")?\s*\)"#)
+        for (i, line) in lines(markdown).enumerated() {
+            let ns = line.text as NSString
+            let range = NSRange(location: 0, length: ns.length)
+            if fence.firstMatch(in: line.text, range: range) != nil { inFence.toggle() }
+            if inFence { continue }
+            for m in image.matches(in: line.text, range: range) {
+                out.append(ImageRef(
+                    alt: ns.substring(with: m.range(at: 1)),
+                    src: ns.substring(with: m.range(at: 2)),
+                    offset: line.offset + m.range.location,
+                    length: m.range.length, line: i + 1))
+            }
+        }
+        return out
+    }
+
+    /// Absolute http(s)/data sources pass through; a relative source
+    /// resolves against the server origin (scheme + host + port).
+    public static func resolveImageURL(_ src: String, serverBase: URL?) -> URL? {
+        let trimmed = src.trimmingCharacters(in: .whitespaces)
+        if let url = URL(string: trimmed), url.scheme != nil { return url }
+        guard let base = serverBase,
+              var parts = URLComponents(url: base, resolvingAgainstBaseURL: false)
+        else { return URL(string: trimmed) }
+        parts.path = trimmed.hasPrefix("/") ? trimmed : "/" + trimmed
+        parts.query = nil
+        parts.fragment = nil
+        return parts.url
+    }
+
     public static func wordCount(_ markdown: String) -> Int {
         let cleaned = markdown.replacingOccurrences(
             of: "[#>*_`-]", with: " ", options: .regularExpression)
