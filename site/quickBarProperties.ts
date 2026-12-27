@@ -17,7 +17,7 @@ export const QUICK_BAR_PROPERTIES: QuickBarProperty[] = [
   { name: 'timer', path: '/timer' },
   { name: 'edition', path: '/edition' },
   { name: 'writing', path: '/writing' },
-  { name: 'not busy', port: 8443 },
+  { name: 'intention', port: 8443 },
   { name: 'daily', port: 8444 },
   { name: 'nutrition', port: 8445 },
   { name: 'loose ends', port: 8447 },

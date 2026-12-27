@@ -19,7 +19,7 @@ describe('quick bar properties', () => {
       'timer',
       'edition',
       'writing',
-      'not busy',
+      'intention',
       'daily',
       'nutrition',
       'loose ends',
