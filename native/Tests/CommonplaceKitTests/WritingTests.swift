@@ -121,6 +121,52 @@ final class WritingTests: XCTestCase {
             "https://srv.test:3456/pic.jpg")
     }
 
+    func testImageLayoutOffsetMapping() {
+        let md = "ab ![x](https://e.test/a.png) cd ![y](/b.png) ef"
+        let layout = WritingText.ImageLayout(markdown: md)
+        XCTAssertEqual(layout.images.count, 2)
+        // Canonical anchors: syntax starts and ends.
+        let first = layout.images[0], second = layout.images[1]
+        XCTAssertEqual(layout.displayOffset(ofImage: 0), first.offset)
+        XCTAssertEqual(layout.displayOffset(ofImage: 1),
+                       second.offset - (first.length - 1))
+        // Round-trip every canonical offset outside syntax interiors,
+        // and every display offset.
+        let total = (md as NSString).length
+        for offset in 0...total {
+            let inside = layout.images.contains {
+                offset > $0.offset && offset < $0.offset + $0.length
+            }
+            if !inside {
+                XCTAssertEqual(
+                    layout.displayToCanonical(layout.canonicalToDisplay(offset)),
+                    offset, "canonical offset \(offset)")
+            }
+        }
+        let displayTotal = total - layout.images.reduce(0) { $0 + $1.length - 1 }
+        for offset in 0...displayTotal {
+            XCTAssertEqual(
+                layout.canonicalToDisplay(layout.displayToCanonical(offset)),
+                offset, "display offset \(offset)")
+        }
+        // Interior canonical offsets clamp to the attachment; text
+        // after an image shifts by exactly the shrinkage.
+        XCTAssertEqual(layout.canonicalToDisplay(first.offset + 2),
+                       layout.displayOffset(ofImage: 0))
+        XCTAssertEqual(layout.canonicalToDisplay(first.offset + first.length),
+                       layout.displayOffset(ofImage: 0) + 1)
+        // Ranges: a highlight spanning plain text keeps its span; a
+        // zero-length caret after the image maps after the attachment.
+        let span = NSRange(location: 0, length: 2)
+        XCTAssertEqual(layout.canonicalRangeToDisplay(span), span)
+        let caret = NSRange(location: first.offset + first.length, length: 0)
+        XCTAssertEqual(layout.canonicalRangeToDisplay(caret).location,
+                       layout.displayOffset(ofImage: 0) + 1)
+        XCTAssertEqual(layout.displayRangeToCanonical(
+            NSRange(location: layout.displayOffset(ofImage: 0) + 1, length: 0)).location,
+            first.offset + first.length)
+    }
+
     func testRepeatedWords() {
         let text = "Legions marched. The legions returned, and other legions waited."
         let hits = WritingText.findRepeatedWords(text)

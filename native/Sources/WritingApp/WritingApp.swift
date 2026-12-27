@@ -12,9 +12,10 @@ import UniformTypeIdentifiers
 // role. Deferred from web parity, deliberately for v1: hybrid
 // live-markdown rendering, nick pills opening records, linked-
 // pile browsing (the pile name is editable), hide-headers.
-// Images are render-only parity (#591): ![alt](src) renders under
-// the editor, insert is URL markdown, no upload anywhere. Writing
-// is Mac-only as a standalone app (#592 ruling in MAC_PARITY.md).
+// Images are render-only (#591/#620): ![alt](src) renders inline
+// in the editor as an attachment, insert is typed/pasted URL
+// markdown, no upload anywhere. Writing is Mac-only as a
+// standalone app (#592 ruling in MAC_PARITY.md).
 
 // MARK: - Tokens (derived from the vendored kit, #588)
 
@@ -1144,6 +1145,7 @@ struct WritingPane: View {
             if let file {
                 WritingEditor(
                     text: file.text,
+                    imageBaseURL: store.serverConfig.resolved?.apiURL,
                     editable: editable,
                     fontSize: fontSize,
                     highlights: highlights(for: file),
@@ -1159,7 +1161,6 @@ struct WritingPane: View {
                     },
                     onInsertFootnote: { insertFootnote(in: file) })
                 .id(file.id)
-                imageStrip(for: file)
             } else {
                 Text("No file").font(WDS.ui(13)).foregroundStyle(WDS.faint)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1215,9 +1216,6 @@ struct WritingPane: View {
                     .help("Make this the draft (current draft is snapshotted first)")
             }
             if editable, let file {
-                Button("Image…") { insertImage(in: file) }
-                    .buttonStyle(.plain).font(WDS.ui(12)).foregroundStyle(WDS.muted)
-                    .help("Insert image markdown ![alt](url) at the caret (render-only, as on web)")
                 Button("Footnote") { insertFootnote(in: file) }
                     .buttonStyle(.plain).font(WDS.ui(12)).foregroundStyle(WDS.muted)
                     .help("Insert footnote (Ctrl+Shift+F)")
@@ -1291,81 +1289,6 @@ struct WritingPane: View {
         return out
     }
 
-    /// Render-only image parity (#591): images referenced by the
-    /// open file, rendered under the editor the way the web's
-    /// rendered view shows them inline. No upload exists anywhere.
-    @ViewBuilder
-    private func imageStrip(for file: WritingFile) -> some View {
-        let images = WritingText.parseImages(file.text)
-        if !images.isEmpty {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 10) {
-                    ForEach(Array(images.enumerated()), id: \.offset) { _, image in
-                        VStack(spacing: 3) {
-                            if let url = WritingText.resolveImageURL(
-                                image.src,
-                                serverBase: store.serverConfig.resolved?.apiURL) {
-                                AsyncImage(url: url) { phase in
-                                    switch phase {
-                                    case .success(let view):
-                                        view.resizable().scaledToFit()
-                                    case .failure:
-                                        Image(systemName: "photo.badge.exclamationmark")
-                                            .foregroundStyle(WDS.faint)
-                                            .frame(width: 60, height: 60)
-                                    default:
-                                        ProgressView().frame(width: 60, height: 60)
-                                    }
-                                }
-                                .frame(maxHeight: 110)
-                            }
-                            if !image.alt.isEmpty {
-                                Text(image.alt).font(WDS.ui(10))
-                                    .foregroundStyle(WDS.faint).lineLimit(1)
-                            }
-                        }
-                        .frame(maxWidth: 170)
-                    }
-                }
-                .padding(.horizontal, 12).padding(.vertical, 8)
-            }
-            .background(WDS.surface)
-            .overlay(alignment: .top) {
-                Rectangle().fill(WDS.hairline).frame(height: 1)
-            }
-        }
-    }
-
-    /// Insert stays markdown/URL-based, exactly like web (#591):
-    /// prompt for a URL and alt text, drop the syntax at the caret.
-    private func insertImage(in file: WritingFile) {
-        let alert = NSAlert()
-        alert.messageText = "Insert image"
-        alert.informativeText = "Images are markdown: ![alt](url). The picture renders under the editor; nothing is uploaded."
-        let urlField = NSTextField(frame: NSRect(x: 0, y: 26, width: 320, height: 24))
-        urlField.placeholderString = "Image URL or /path"
-        let altField = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
-        altField.placeholderString = "Alt text (optional)"
-        let stack = NSStackView(frame: NSRect(x: 0, y: 0, width: 320, height: 50))
-        stack.orientation = .vertical
-        stack.addArrangedSubview(urlField)
-        stack.addArrangedSubview(altField)
-        alert.accessoryView = stack
-        alert.addButton(withTitle: "Insert")
-        alert.addButton(withTitle: "Cancel")
-        alert.window.initialFirstResponder = urlField
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let src = urlField.stringValue.trimmingCharacters(in: .whitespaces)
-        guard !src.isEmpty else { return }
-        let syntax = "![\(altField.stringValue)](\(src))"
-        let ns = file.text as NSString
-        let at = min(selection.location + selection.length, ns.length)
-        let updated = ns.replacingCharacters(
-            in: NSRange(location: at, length: 0), with: syntax)
-        store.setFileText(file.id, text: updated)
-        store.requestJump(pane: pane, offset: at + (syntax as NSString).length)
-    }
-
     private func insertFootnote(in file: WritingFile) {
         guard editable else { return }
         if let caret = store.insertFootnote(in: file, at: selection.location + selection.length) {
@@ -1382,12 +1305,24 @@ struct WritingHighlight: Equatable {
 
 // MARK: - Editor (NSTextView)
 
+/// One rendered markdown image in the editor (#620). The storage
+/// character is U+FFFC; `syntax` is the exact canonical markdown
+/// it stands for, so expansion round-trips byte-for-byte.
+final class MarkdownImageAttachment: NSTextAttachment {
+    var syntax: String = ""
+    var source: String = ""
+}
+
 /// Serif markdown text view: plain-markdown editing like the
 /// web textarea mode, with Cmd+B/I/K wrapping, list Enter
 /// continuation, Tab indent, Ctrl+Shift+F footnote insert,
-/// and temporary-attribute highlights (never stored).
+/// and temporary-attribute highlights (never stored). Markdown
+/// images render inline as attachments (#620): the canonical
+/// markdown stays the truth in the pane; the coordinator maps
+/// offsets through WritingText.ImageLayout both ways.
 struct WritingEditor: NSViewRepresentable {
     var text: String
+    var imageBaseURL: URL?
     var editable: Bool
     var fontSize: Double
     var highlights: [WritingHighlight]
@@ -1426,7 +1361,7 @@ struct WritingEditor: NSViewRepresentable {
         tv.backgroundColor = Self.backgroundColor
         tv.drawsBackground = true
         tv.onInsertFootnote = { [weak coord = context.coordinator] in coord?.parent.onInsertFootnote() }
-        tv.string = text
+        context.coordinator.setCanonical(text, in: tv)
         scroll.documentView = tv
         context.coordinator.textView = tv
         return scroll
@@ -1434,47 +1369,55 @@ struct WritingEditor: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.parent = self
-        guard let tv = context.coordinator.textView else { return }
-        if tv.string != text {
-            let selection = tv.selectedRange()
-            context.coordinator.applyingExternal = true
-            tv.string = text
-            let clamped = NSRange(
-                location: min(selection.location, (text as NSString).length), length: 0)
-            tv.setSelectedRange(clamped)
-            context.coordinator.applyingExternal = false
+        let coord = context.coordinator
+        guard let tv = coord.textView else { return }
+        if coord.canonical != text {
+            // External change (file switch, restore, footnote
+            // insert): keep the caret in canonical terms.
+            let caret = coord.layout.displayToCanonical(tv.selectedRange().location)
+            coord.setCanonical(text, in: tv)
+            let display = coord.layout.canonicalToDisplay(
+                min(caret, (text as NSString).length))
+            tv.setSelectedRange(NSRange(location: display, length: 0))
         }
         tv.isEditable = editable
         if tv.font?.pointSize != CGFloat(fontSize) {
             tv.font = Self.serifFont(fontSize)
         }
-        applyHighlights(tv)
-        if jumpNonce != context.coordinator.lastJumpNonce, jumpNonce != 0 {
-            context.coordinator.lastJumpNonce = jumpNonce
-            let loc = min(jumpOffset, (text as NSString).length)
+        applyHighlights(tv, map: coord.layout)
+        if jumpNonce != coord.lastJumpNonce, jumpNonce != 0 {
+            coord.lastJumpNonce = jumpNonce
+            let loc = coord.layout.canonicalToDisplay(
+                min(jumpOffset, (text as NSString).length))
             tv.setSelectedRange(NSRange(location: loc, length: 0))
             tv.scrollRangeToVisible(NSRange(location: loc, length: 0))
             scroll.window?.makeFirstResponder(tv)
         }
     }
 
-    private func applyHighlights(_ tv: NSTextView) {
-        guard let layout = tv.layoutManager else { return }
-        let full = NSRange(location: 0, length: (tv.string as NSString).length)
+    private func applyHighlights(_ tv: NSTextView, map: WritingText.ImageLayout) {
+        guard let layoutManager = tv.layoutManager, let storage = tv.textStorage
+        else { return }
+        let full = NSRange(location: 0, length: storage.length)
         guard full.length > 0 else { return }
         for attr in [NSAttributedString.Key.underlineStyle, .underlineColor, .backgroundColor] {
-            layout.removeTemporaryAttribute(attr, forCharacterRange: full)
+            layoutManager.removeTemporaryAttribute(attr, forCharacterRange: full)
         }
-        for h in highlights where NSIntersectionRange(h.range, full).length > 0 {
+        // Highlights arrive in canonical offsets; the view works
+        // in display offsets (#620 mapping).
+        for h in highlights {
+            let display = map.canonicalRangeToDisplay(h.range)
+            guard NSIntersectionRange(display, full).length > 0 else { continue }
             let attrs: [NSAttributedString.Key: Any] = [
                 .underlineStyle: NSUnderlineStyle.patternDot.rawValue
                     | NSUnderlineStyle.single.rawValue,
                 .underlineColor: h.kind == .repeated ? Self.faintColor : Self.reviewColor,
                 .backgroundColor: h.kind == .repeated ? Self.repeatedWash : Self.dislikedWash,
             ]
-            layout.addTemporaryAttributes(attrs, forCharacterRange: h.range)
+            layoutManager.addTemporaryAttributes(attrs, forCharacterRange: display)
         }
     }
+
 
     static func serifFont(_ size: Double) -> NSFont {
         let descriptor = NSFontDescriptor.preferredFontDescriptor(forTextStyle: .body)
@@ -1503,18 +1446,226 @@ struct WritingEditor: NSViewRepresentable {
         var parent: WritingEditor
         weak var textView: WTextView?
         var applyingExternal = false
+        var converting = false
         var lastJumpNonce = 0
+        /// Canonical markdown the view currently represents, and
+        /// the offset map that goes with it (#620).
+        var canonical = ""
+        var layout = WritingText.ImageLayout(images: [])
+        private var pendingLoads: Set<String> = []
+        private static var imageCache: [String: NSImage] = [:]
 
         init(parent: WritingEditor) { self.parent = parent }
 
+        // MARK: Canonical <-> display
+
+        /// Expand the storage back to canonical markdown: every
+        /// image attachment becomes its exact stored syntax again.
+        func expand(_ storage: NSTextStorage) -> String {
+            let string = storage.string
+            let ns = string as NSString
+            var out = ""
+            var cursor = 0
+            storage.enumerateAttribute(
+                .attachment, in: NSRange(location: 0, length: storage.length)
+            ) { value, range, _ in
+                if range.location > cursor {
+                    out += ns.substring(with: NSRange(
+                        location: cursor, length: range.location - cursor))
+                }
+                if let attachment = value as? MarkdownImageAttachment {
+                    out += attachment.syntax
+                } else {
+                    out += ns.substring(with: range)
+                }
+                cursor = range.location + range.length
+            }
+            if cursor < storage.length {
+                out += ns.substring(with: NSRange(
+                    location: cursor, length: storage.length - cursor))
+            }
+            return out
+        }
+
+        private func baseAttributes(for tv: NSTextView) -> [NSAttributedString.Key: Any] {
+            [.font: tv.font ?? WritingEditor.serifFont(parent.fontSize),
+             .foregroundColor: WritingEditor.inkColor]
+        }
+
+        private func attachmentString(
+            image: WritingText.ImageRef, syntax: String, tv: NSTextView
+        ) -> NSAttributedString {
+            let attachment = MarkdownImageAttachment()
+            attachment.syntax = syntax
+            attachment.source = image.src
+            prepare(attachment, tv: tv)
+            let string = NSMutableAttributedString(
+                string: "\u{FFFC}", attributes: baseAttributes(for: tv))
+            string.addAttribute(.attachment, value: attachment,
+                                range: NSRange(location: 0, length: 1))
+            return string
+        }
+
+        /// Full rebuild from canonical text (external changes only;
+        /// ordinary typing converts in place below).
+        func setCanonical(_ text: String, in tv: WTextView) {
+            guard let storage = tv.textStorage else { return }
+            layout = WritingText.ImageLayout(markdown: text)
+            canonical = text
+            let display = NSMutableAttributedString(
+                string: text, attributes: baseAttributes(for: tv))
+            let ns = text as NSString
+            for index in layout.images.indices.reversed() {
+                let image = layout.images[index]
+                let syntax = ns.substring(with: NSRange(
+                    location: image.offset, length: image.length))
+                display.replaceCharacters(
+                    in: NSRange(location: image.offset, length: image.length),
+                    with: attachmentString(image: image, syntax: syntax, tv: tv))
+            }
+            applyingExternal = true
+            storage.setAttributedString(display)
+            applyingExternal = false
+        }
+
+        /// After an edit, turn any newly completed image syntax
+        /// into an attachment in place — no rebuild, so undo and
+        /// the caret survive. Attachments already in place (their
+        /// syntax still parses at the mapped spot) are left alone.
+        private func syncAttachments(in tv: WTextView) {
+            guard let storage = tv.textStorage else { return }
+            let expanded = expand(storage)
+            let images = WritingText.parseImages(expanded)
+            let ns = expanded as NSString
+            // Left to right: find which images already render.
+            var displayStarts: [Int] = []
+            var rendered: [Bool] = []
+            var shift = 0
+            for image in images {
+                let start = image.offset - shift
+                displayStarts.append(start)
+                let existing = start < storage.length
+                    ? storage.attribute(.attachment, at: start,
+                                        effectiveRange: nil) as? MarkdownImageAttachment
+                    : nil
+                let syntax = ns.substring(with: NSRange(
+                    location: image.offset, length: image.length))
+                if existing?.syntax == syntax {
+                    rendered.append(true)
+                    shift += image.length - 1
+                } else {
+                    rendered.append(false)
+                }
+            }
+            let needsWork = rendered.contains(false)
+            if needsWork {
+                var selection = tv.selectedRange()
+                converting = true
+                tv.undoManager?.disableUndoRegistration()
+                storage.beginEditing()
+                for index in images.indices.reversed() where !rendered[index] {
+                    let image = images[index]
+                    let start = displayStarts[index]
+                    guard start + image.length <= storage.length else { continue }
+                    let syntax = ns.substring(with: NSRange(
+                        location: image.offset, length: image.length))
+                    storage.replaceCharacters(
+                        in: NSRange(location: start, length: image.length),
+                        with: attachmentString(image: image, syntax: syntax, tv: tv))
+                    // Keep the caret where the user left it, in the
+                    // shrunken display coordinates.
+                    if selection.location >= start + image.length {
+                        selection.location -= image.length - 1
+                    } else if selection.location > start {
+                        selection.location = start + 1
+                        selection.length = 0
+                    }
+                    if selection.location + selection.length > start + 1,
+                       selection.location <= start {
+                        selection.length = max(
+                            0, selection.length - (image.length - 1))
+                    }
+                }
+                storage.endEditing()
+                tv.undoManager?.enableUndoRegistration()
+                converting = false
+                tv.setSelectedRange(selection)
+            }
+            layout = WritingText.ImageLayout(images: images)
+            canonical = expanded
+        }
+
+        // MARK: Image loading
+
+        private func prepare(_ attachment: MarkdownImageAttachment, tv: NSTextView) {
+            let url = WritingText.resolveImageURL(
+                attachment.source, serverBase: parent.imageBaseURL)
+            attachment.image = NSImage(
+                systemSymbolName: "photo", accessibilityDescription: attachment.source)
+            attachment.bounds = NSRect(x: 0, y: 0, width: 150, height: 100)
+            guard let url else { return }
+            let key = url.absoluteString
+            if let cached = Self.imageCache[key] {
+                attachment.image = cached
+                attachment.bounds = displayBounds(for: cached, tv: tv)
+                return
+            }
+            guard !pendingLoads.contains(key) else { return }
+            pendingLoads.insert(key)
+            let load: @Sendable () async -> NSImage? = {
+                if url.isFileURL { return NSImage(contentsOf: url) }
+                guard let (data, _) = try? await URLSession.shared.data(from: url)
+                else { return nil }
+                return NSImage(data: data)
+            }
+            Task { @MainActor [weak self, weak tv] in
+                let image = await load()
+                self?.pendingLoads.remove(key)
+                guard let self, let tv, let storage = tv.textStorage else { return }
+                if let image { Self.imageCache[key] = image }
+                storage.enumerateAttribute(
+                    .attachment, in: NSRange(location: 0, length: storage.length)
+                ) { value, range, _ in
+                    guard let found = value as? MarkdownImageAttachment,
+                          found.source == attachment.source else { return }
+                    if let image {
+                        found.image = image
+                        found.bounds = self.displayBounds(for: image, tv: tv)
+                    } else {
+                        found.image = NSImage(
+                            systemSymbolName: "photo.badge.exclamationmark",
+                            accessibilityDescription: attachment.source)
+                    }
+                    tv.layoutManager?.invalidateDisplay(forCharacterRange: range)
+                }
+            }
+        }
+
+        private func displayBounds(for image: NSImage, tv: NSTextView) -> NSRect {
+            let containerWidth = tv.textContainer?.containerSize.width
+                ?? tv.bounds.width
+            let maxWidth = max(120, min(containerWidth, 640) - 40)
+            let size = image.size
+            guard size.width > 0, size.height > 0 else {
+                return NSRect(x: 0, y: 0, width: 150, height: 100)
+            }
+            let width = min(size.width, maxWidth)
+            let height = min(size.height * width / size.width, 300)
+            return NSRect(x: 0, y: -2, width: width, height: height)
+        }
+
+        // MARK: Delegate
+
         func textDidChange(_ notification: Notification) {
-            guard !applyingExternal, let tv = textView else { return }
-            parent.onTextChange(tv.string)
+            guard !applyingExternal, !converting, let tv = textView else { return }
+            syncAttachments(in: tv)
+            parent.onTextChange(canonical)
         }
 
         func textViewDidChangeSelection(_ notification: Notification) {
             guard let tv = textView else { return }
-            parent.onSelection(tv.selectedRange())
+            // The pane thinks in canonical offsets (#620).
+            parent.onSelection(layout.displayRangeToCanonical(tv.selectedRange()))
         }
     }
 }

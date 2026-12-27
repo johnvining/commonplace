@@ -392,6 +392,61 @@ public enum WritingText {
         return out
     }
 
+    /// Offset map between canonical markdown and the editor's
+    /// display text, where each image syntax collapses to one
+    /// attachment character (#620). Pure math so highlights, jumps,
+    /// footnotes, and selection stay in canonical coordinates in
+    /// the pane while the view works in display coordinates.
+    public struct ImageLayout: Equatable, Sendable {
+        public var images: [ImageRef]
+        public init(images: [ImageRef]) { self.images = images }
+        public init(markdown: String) { self.init(images: parseImages(markdown)) }
+
+        /// Display position of each image's attachment character.
+        public func displayOffset(ofImage index: Int) -> Int {
+            let image = images[index]
+            var shift = 0
+            for prior in images[..<index] { shift += prior.length - 1 }
+            return image.offset - shift
+        }
+
+        public func canonicalToDisplay(_ offset: Int) -> Int {
+            var shift = 0
+            for image in images {
+                if offset <= image.offset { break }
+                if offset >= image.offset + image.length {
+                    shift += image.length - 1
+                } else {
+                    // Inside the syntax: clamp to the attachment start.
+                    return image.offset - shift
+                }
+            }
+            return offset - shift
+        }
+
+        public func displayToCanonical(_ offset: Int) -> Int {
+            var shift = 0
+            for (index, image) in images.enumerated() {
+                let start = displayOffset(ofImage: index)
+                if offset <= start { break }
+                if offset >= start + 1 { shift += image.length - 1 }
+            }
+            return offset + shift
+        }
+
+        public func canonicalRangeToDisplay(_ range: NSRange) -> NSRange {
+            let start = canonicalToDisplay(range.location)
+            let end = canonicalToDisplay(range.location + range.length)
+            return NSRange(location: start, length: max(0, end - start))
+        }
+
+        public func displayRangeToCanonical(_ range: NSRange) -> NSRange {
+            let start = displayToCanonical(range.location)
+            let end = displayToCanonical(range.location + range.length)
+            return NSRange(location: start, length: max(0, end - start))
+        }
+    }
+
     /// Absolute http(s)/data sources pass through; a relative source
     /// resolves against the server origin (scheme + host + port).
     public static func resolveImageURL(_ src: String, serverBase: URL?) -> URL? {
