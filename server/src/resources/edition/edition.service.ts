@@ -90,6 +90,7 @@ import {
   READ_LATER_PILE,
 } from '../article/article.controllers.js'
 import { deleteEntity } from '../../utils/deleteEntity.js'
+import { deriveHighlightTexts } from '../../utils/articleDerived.js'
 
 // Fetch -> frozen edition. One scheduled run per publish day
 // (settings.publishDays, default Mon-Fri, skipping US federal
@@ -1282,7 +1283,15 @@ export async function createHighlight(
   const { articleId } = await ensureArticle(item, 'none')
   const article = await Article.findById(articleId).lean()
   if (!article) throw httpError(502, 'Article save did not land')
-  const existing = article.highlights.find((h) => h.text === body.text)
+  const existingNotes = await Note.find({
+    _id: { $in: article.highlights.map((h) => h.note) },
+  })
+    .select('text')
+    .lean()
+  const existing = deriveHighlightTexts(
+    article.highlights,
+    new Map(existingNotes.map((n) => [String(n._id), n.text]))
+  ).find((h) => h.text === body.text)
   if (existing) return { highlight: existing, existed: true, articleId }
 
   const work = await Work.findById(article.work)
@@ -1298,10 +1307,10 @@ export async function createHighlight(
     ideas: body.ideaIds ?? [],
     piles: body.pileIds ?? [],
   })
+  // No text copy on the anchor (#623): the note is canonical.
   const highlight = {
     _id: new Types.ObjectId(),
     note: note._id,
-    text: body.text,
     prefix: body.prefix,
     suffix: body.suffix,
     createdAt: new Date(),
@@ -1314,7 +1323,7 @@ export async function createHighlight(
     { _id: item._id },
     { $inc: { highlightCount: 1 } }
   )
-  return { highlight, existed: false, articleId }
+  return { highlight: { ...highlight, text: body.text }, existed: false, articleId }
 }
 
 export async function deleteHighlight(

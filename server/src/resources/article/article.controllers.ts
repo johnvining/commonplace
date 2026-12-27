@@ -43,6 +43,10 @@ import { outletForUrl } from '../../utils/outlet.js'
 // service here would be circular (it imports saveArticle from here).
 import { EditionItem } from '../edition/edition.model.js'
 import { guessYearFromUrl } from '../../utils/urls.js'
+import {
+  deriveHighlightTexts,
+  readingMinutesFor,
+} from '../../utils/articleDerived.js'
 
 // Queue state lives on the Work's piles, never on the Article (see
 // article.model.ts). Found-or-created by exact name, like every pile.
@@ -65,9 +69,6 @@ function scheduleTtsBufferCheck(reason: string) {
     .then((m) => m.ensureTtsBuffer(reason))
     .catch(() => {})
 }
-
-const readingMinutesFor = (wordCount: number) =>
-  wordCount > 0 ? Math.max(1, Math.ceil(wordCount / 200)) : 0
 
 // A year with a dated source behind it, strictest first: an
 // explicit publishedAt, the page's own date metadata, a date in
@@ -244,6 +245,14 @@ async function serialize(
     workOutlet: work?.outlet ?? outletForUrl(article.url, article.siteName),
   }
   if (!full) return base
+  const highlightNotes = await Note.find({
+    _id: { $in: (highlights ?? []).map((h) => h.note) },
+  })
+    .select('text')
+    .lean()
+  const noteTextById = new Map(
+    highlightNotes.map((n) => [String(n._id), n.text])
+  )
   const [workPiles, workIdeas, workAuthors] = await Promise.all([
     Pile.find({ _id: { $in: work?.piles ?? [] } }).select('name').lean(),
     Idea.find({ _id: { $in: work?.ideas ?? [] } }).select('name').lean(),
@@ -259,7 +268,9 @@ async function serialize(
   return {
     ...base,
     markdown,
-    highlights,
+    // Highlight text is derived from each highlight's note (#623);
+    // the stored copy on older anchors is only a fallback.
+    highlights: deriveHighlightTexts(highlights, noteTextById),
     // Unified reading/listening position, derived lazily from
     // legacy progress/positionSeconds when none is stored yet.
     // Full payload only: the queue list runs on the derived
@@ -949,7 +960,18 @@ export const reqCreateHighlight = async (req: Request, res: Response) => {
   const text = typeof body.text === 'string' ? body.text.trim() : ''
   if (!text) throw httpError(400, 'Highlight text is required')
 
-  const existing = article.highlights.find((h) => h.text === text)
+  const existingNotes = await Note.find({
+    _id: { $in: article.highlights.map((h) => h.note) },
+  })
+    .select('text')
+    .lean()
+  const existingTextById = new Map(
+    existingNotes.map((n) => [String(n._id), n.text])
+  )
+  const existing = deriveHighlightTexts(
+    article.highlights,
+    existingTextById
+  ).find((h) => h.text === text)
   if (existing) {
     res.status(200).json({ data: { highlight: existing, existed: true } })
     return
@@ -977,16 +999,17 @@ export const reqCreateHighlight = async (req: Request, res: Response) => {
     ideas: [...ideaIds],
     piles: [...pileIds],
   })
+  // No text copy on the anchor (#623): the note above is canonical
+  // and reads derive highlight text from it.
   const highlight = {
     _id: new Types.ObjectId(),
     note: note._id,
-    text,
     prefix: typeof body.prefix === 'string' ? body.prefix : undefined,
     suffix: typeof body.suffix === 'string' ? body.suffix : undefined,
     createdAt: new Date(),
   }
   await Article.updateOne({ _id: article._id }, { $push: { highlights: highlight } })
-  return { highlight, existed: false }
+  return { highlight: { ...highlight, text }, existed: false }
 }
 
 // DELETE /article/:id/highlight/:highlightId — removes the highlight
