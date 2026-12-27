@@ -28,9 +28,9 @@ final class ReaderState: ObservableObject {
     @Published var portOverrideString: String {
         didSet { UserDefaults.standard.set(portOverrideString, forKey: "serverPortOverride") }
     }
-    @Published var username: String {
-        didSet { UserDefaults.standard.set(username, forKey: "username") }
-    }
+    /// No stored username (#619): the fixed account name is sent
+    /// internally; the old preference is deleted in init.
+    var username: String { APIClient.fixedAccountUsername }
     @Published var isSignedIn = false
     @Published var authChecking = true
     @Published var authError: String?
@@ -105,7 +105,8 @@ final class ReaderState: ObservableObject {
             ?? ""
         portOverrideString = UserDefaults.standard.string(forKey: "serverPortOverride")
             ?? ""
-        username = UserDefaults.standard.string(forKey: "username") ?? "commonplace"
+        // Upgrade cleanup (#619): drop any stored username.
+        UserDefaults.standard.removeObject(forKey: "username")
         // Migration: older builds kept the session cookie and the
         // save token in the App Group snapshot. Move both to the
         // Keychain once and scrub the snapshot copies.

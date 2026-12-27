@@ -54,10 +54,8 @@ final class AppState: ObservableObject {
     }
     var serverConfig: ServerURLConfig { session.serverConfig }
     var serverIdentity: String { session.serverIdentity }
-    var username: String {
-        get { session.username }
-        set { session.username = newValue }
-    }
+    /// Fixed internal account name; never user input (#618/#619).
+    var username: String { session.username }
     var isSignedIn: Bool {
         get { session.isSignedIn }
         set { session.isSignedIn = newValue }

@@ -825,7 +825,7 @@ struct WritingLoginView: View {
                     Task {
                         // No username field anywhere (#585 decision):
                         // the server's one fixed account name.
-                        await store.login(username: "commonplace", password: password)
+                        await store.login(username: APIClient.fixedAccountUsername, password: password)
                         busy = false
                         if store.isSignedIn { onDone() }
                     }

@@ -106,9 +106,9 @@ final class TimerState: ObservableObject {
 
     /// The session's durable store.
     let sessionKeychain = SessionKeychain(service: "com.commonplacejv.timer")
-    @Published var username: String {
-        didSet { UserDefaults.standard.set(username, forKey: "username") }
-    }
+    /// No stored username (#618): the fixed account name is sent
+    /// internally; the old preference is deleted in init.
+    var username: String { APIClient.fixedAccountUsername }
     @Published var isSignedIn = false { didSet { refreshMenuBarText() } }
     @Published var authChecking = true
     @Published var error: String?
@@ -181,8 +181,8 @@ final class TimerState: ObservableObject {
             ?? ""
         portOverrideString = UserDefaults.standard.string(forKey: "serverPortOverride")
             ?? ""
-        username = UserDefaults.standard.string(forKey: "username")
-            ?? "commonplace"
+        // Upgrade cleanup (#618): drop any stored username.
+        UserDefaults.standard.removeObject(forKey: "username")
     }
 
     // MARK: Session

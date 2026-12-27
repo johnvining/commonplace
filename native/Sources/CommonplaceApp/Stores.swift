@@ -51,9 +51,10 @@ final class SessionStore: ObservableObject {
         serverURLString.trimmingCharacters(in: .whitespacesAndNewlines)
             + "\n" + portOverrideString.trimmingCharacters(in: .whitespacesAndNewlines)
     }
-    @Published var username: String {
-        didSet { UserDefaults.standard.set(username, forKey: "username") }
-    }
+    /// No stored username (#618): the fixed account name is sent
+    /// internally; a previously edited wrong value must not break
+    /// sign-in, so the old preference is deleted in init.
+    var username: String { APIClient.fixedAccountUsername }
     @Published var isSignedIn = false
     @Published var authChecking = true
     @Published var authError: String?
@@ -69,7 +70,8 @@ final class SessionStore: ObservableObject {
         // first-run setup prompt. No localhost is substituted.
         serverURLString = UITestConfig.serverURLString ?? stored ?? ""
         portOverrideString = UserDefaults.standard.string(forKey: "serverPortOverride") ?? ""
-        username = UserDefaults.standard.string(forKey: "username") ?? "commonplace"
+        // Upgrade cleanup (#618): drop any stored username.
+        UserDefaults.standard.removeObject(forKey: "username")
     }
 
     private var cachedClient: (url: URL, client: APIClient)?

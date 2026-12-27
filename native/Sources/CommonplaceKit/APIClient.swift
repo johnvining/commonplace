@@ -296,6 +296,11 @@ public final class APIClient: Sendable {
                                          body: ["username": username, "password": password]))
     }
 
+    /// The server's one fixed account name (#585/#618/#619 ruling:
+    /// no app ever asks the user for a username; this is sent
+    /// internally, the way the web login does).
+    public static let fixedAccountUsername = "commonplace"
+
     public func login(username: String, password: String) async throws -> AuthMessage {
         try await performRaw(try request(path: "user/auth", method: "POST",
                                          body: ["username": username, "password": password]))
