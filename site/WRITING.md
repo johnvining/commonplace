@@ -1,7 +1,13 @@
 # Writing
 
-Promoted to production Dec 23, 2026, at `/writing`. Web only.
+Promoted to production Dec 23, 2026, at `/writing`.
 In app navigation (Ctrl+Shift+O) as `writing`.
+
+Platform ruling (#592): the standalone Writing app is Mac-only
+(`WritingMac`). There is no standalone Writing iOS target, and
+parity work should not be filed for one. On iOS, Writing pieces
+live inside the Commonplace app; web, Mac, and iOS all use the
+same server data.
 
 A piece has one editable draft, frozen versions, and multiple scrap
 pages, all markdown. Layout rule: drafting always in the left
