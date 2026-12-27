@@ -59,6 +59,10 @@ snapshots the current draft first).
   marker — or arrow/outline-jump into the line — to reveal and
   edit that heading; it hides again when the cursor leaves.
   Display only, markdown unchanged.
+- **Images**: paste, drop, or the pane-head image button uploads
+  to the server (`POST /api/writing/image`, stored beside note
+  images under `writing/`) and inserts `![alt](/api/writing/image/…)`
+  at the cursor; renders in place, click into it to edit the markdown.
 - **Export .md** downloads every file of the piece in one
   markdown file with file separators.
 

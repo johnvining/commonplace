@@ -211,6 +211,12 @@ describe('repeated unusual words', () => {
       'software while people watched the software change.'
     expect(findRepeatedWords(text)).toEqual([])
   })
+  it('ignores contractions and common adverbs', () => {
+    const text =
+      "It doesn't usually exist, and it doesn't usually matter " +
+      "because it couldn't usually work and wouldn't usually help."
+    expect(findRepeatedWords(text)).toEqual([])
+  })
   it('single use is fine', () => {
     expect(findRepeatedWords('The legions marched home.')).toEqual([])
   })

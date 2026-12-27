@@ -115,6 +115,15 @@ export function auditEventText(event: any): string {
   }
 }
 
+export function recentDayLabel(date: string, today = todayLocal()): string {
+  if (date === today) return 'Today'
+  if (date === shiftDay(today, -1)) return 'Yesterday'
+  const d = new Date(date + 'T12:00:00')
+  return Number.isNaN(d.getTime())
+    ? date
+    : d.toLocaleDateString([], { month: 'short', day: 'numeric' })
+}
+
 function shiftDay(date: string, delta: number): string {
   const d = new Date(date + 'T12:00:00')
   d.setDate(d.getDate() + delta)
@@ -441,11 +450,7 @@ function Time(props: any) {
     const out: { key: string; label: string }[] = []
     for (const pin of starred) {
       const s = subjects.find((x: any) => x.key === pin.id)
-      const label = s
-        ? s.pile
-          ? s.pile.name + (s.title ? ` — ${s.title}` : '')
-          : s.title
-        : pin.label || pin.id
+      const label = s ? subjectLabelForKey(s.key) : pin.label || pin.id
       out.push({ key: pin.id, label: `★ ${label}` })
     }
     const q = timerQuery.trim().toLowerCase()
@@ -454,10 +459,7 @@ function Time(props: any) {
         !starred.some((p: any) => p.id === x.key) &&
         (!q || (x.pile?.name ?? x.title ?? '').toLowerCase().includes(q))
     ) as any[]) {
-      out.push({
-        key: s.key,
-        label: s.pile ? s.pile.name + (s.title ? ` — ${s.title}` : '') : s.title,
-      })
+      out.push({ key: s.key, label: subjectLabelForKey(s.key) })
     }
     for (const p of timerPiles) out.push({ key: `pile:${p._id}`, label: `Pile: ${p.name}` })
     for (const w of timerWorks) out.push({ key: `work:${w._id}`, label: `Work: ${w.name}` })
@@ -561,6 +563,11 @@ function Time(props: any) {
     pickTimerSubject(key, label)
     startTimerFor(key, entry.kind === 'reading' ? 'reading' : 'writing', 'start-again')
     window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  const restartRecent = (subject: any) => {
+    pickTimerSubject(subject.key, subjectLabelForKey(subject.key))
+    startTimerFor(subject.key, subject.kind === 'reading' ? 'reading' : 'writing', 'start-again')
   }
 
   const stopTimer = async () => {
@@ -945,6 +952,42 @@ function Time(props: any) {
           </div>
         ) : null}
         {error ? <div className="time-error">{error}</div> : null}
+        {subjects.length ? (
+          <div className="time-recent">
+            <div className="top-level form-label time-recent-head">Recent</div>
+            <ul className="time-recent-list">
+              {subjects.slice(0, 8).map((subject: any) => (
+                <li key={subject.key} className="time-recent-row">
+                  <span className={'time-kind time-kind-' + subject.kind}>
+                    {subject.kind === 'reading' ? 'Reading' : 'Writing'}
+                  </span>
+                  <span className="time-recent-label" title={subjectLabelForKey(subject.key)}>
+                    {subject.pile ? (
+                      <PileLabel name={subject.pile.name} />
+                    ) : subject.work ? (
+                      <em>{subject.work.name}</em>
+                    ) : (
+                      subject.title
+                    )}
+                    {subject.title && (subject.pile || subject.work) ? ` — ${subject.title}` : null}
+                  </span>
+                  <span className="time-recent-when">
+                    {recentDayLabel(subject.lastDate)} · {formatMinutes(subject.minutes)}
+                  </span>
+                  <button
+                    className="button compact time-recent-restart"
+                    disabled={timerStartedAt !== null}
+                    title={timerStartedAt !== null ? 'Stop the running timer first' : 'Restart this timer'}
+                    aria-label={`Restart ${subjectLabelForKey(subject.key)}`}
+                    onClick={() => restartRecent(subject)}
+                  >
+                    Restart
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
       </div>
 
       {auditEvents.length ? (

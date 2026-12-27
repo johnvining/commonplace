@@ -96,6 +96,8 @@ class ImageWidget extends WidgetType {
     el.className = 'md-image'
     el.src = this.src
     el.alt = this.alt
+    el.title = this.alt
+    el.loading = 'lazy'
     return el
   }
 }
@@ -149,7 +151,7 @@ class HeadingMarkerWidget extends WidgetType {
 }
 
 const INLINE =
-  /!\[([^\]]*)\]\(([^)\s]+)\)|(`[^`]+`)|\[\^([^\]\s]+)\](?!:)|\[([^\]]*)\]\(([^)]*)\)|(\*\*[^*]+\*\*|__[^_]+__)|(\*[^*\n]+\*|_[^_\n]+_)|(~~[^~]+~~)|\b(TODO|TK)\b|:?\b([nwipa]\d{6})\b/g
+  /!\[([^\]]*)\]\((?:<([^>]+)>|([^)\s]+))(?:\s+\"[^\"]*\")?\)|(`[^`]+`)|\[\^([^\]\s]+)\](?!:)|\[([^\]]*)\]\(([^)]*)\)|(\*\*[^*]+\*\*|__[^_]+__)|(\*[^*\n]+\*|_[^_\n]+_)|(~~[^~]+~~)|\b(TODO|TK)\b|\b(START HERE)\b|:?\b([nwipa]\d{6})\b/g
 
 function buildDecorations(
   view: EditorView,
@@ -391,9 +393,10 @@ function buildDecorations(
         const consumed: [number, number][] = []
         let m: RegExpExecArray | null
         while (!hiddenHeading && (m = INLINE.exec(text))) {
-          const [whole, imgAlt, imgSrc, code, footnoteLabel, linkText, , bold, italic, strike, markerWord, nick] = m
+          const [whole, imgAlt, imgSrcAngle, imgSrcRaw, code, footnoteLabel, linkText, , bold, italic, strike, markerWord, startHere, nick] = m
           const at = m.index
-          if (imgSrc !== undefined || footnoteLabel !== undefined || code || nick)
+          const imgSrc = imgSrcAngle ?? imgSrcRaw
+          if (imgSrc !== undefined || footnoteLabel !== undefined || code || nick || startHere)
             consumed.push([at, at + whole.length])
           else if (linkText !== undefined)
             consumed.push([at + 1 + linkText.length, at + whole.length])
@@ -464,6 +467,7 @@ function buildDecorations(
             add(at + 2, at + whole.length - 2, 'md-strike')
             marker(at + whole.length - 2, at + whole.length, tokenRevealed)
           } else if (markerWord) add(at, at + whole.length, `md-${markerWord.toLowerCase()}`)
+          else if (startHere) add(at, at + whole.length, 'md-start-here')
           else if (nick) addNick(at, at + whole.length, nick)
         }
         // Disliked phrases: a subtle wash + dotted underline,
@@ -683,9 +687,12 @@ export interface LiveEditorProps {
   hideHeaders?: boolean
   ariaLabel: string
   onChange: (text: string) => void
-  onCursor: (offset: number) => void
+  onCursor: (offset: number, text: string) => void
+  onSelection?: (from: number, to: number, text: string) => void
   onNickClick: (nick: string) => void
   onFootnoteClick: (label: string, kind: 'ref' | 'definition') => void
+  // Paste/drop of image files: caller uploads and inserts markdown.
+  onImageFiles?: (files: File[], view: EditorView) => void
   registerView: (view: EditorView | null) => void
 }
 
@@ -739,11 +746,25 @@ export default function LiveEditor(props: LiveEditorProps) {
           ),
           EditorView.updateListener.of((update) => {
             if (update.docChanged) propsRef.current.onChange(update.state.doc.toString())
-            if (update.selectionSet || update.docChanged)
-              propsRef.current.onCursor(update.state.selection.main.head)
+            if (update.selectionSet || update.docChanged) {
+              propsRef.current.onCursor(
+                update.state.selection.main.head,
+                update.state.doc.toString()
+              )
+              const sel = update.state.selection.main
+              propsRef.current.onSelection?.(
+                sel.from, sel.to, update.state.doc.toString())
+            }
           }),
           EditorView.domEventHandlers({
             paste: (event, v) => {
+              const images = Array.from(event.clipboardData?.files || [])
+                .filter((f) => f.type.startsWith('image/'))
+              if (images.length && propsRef.current.onImageFiles && !propsRef.current.readOnly) {
+                event.preventDefault()
+                propsRef.current.onImageFiles(images, v)
+                return true
+              }
               const text = event.clipboardData?.getData('text/plain')
               if (!text) return false
               const sel = v.state.selection.main
@@ -757,6 +778,25 @@ export default function LiveEditor(props: LiveEditorProps) {
                 scrollIntoView: true,
               })
               return true
+            },
+            drop: (event, v) => {
+              const images = Array.from(event.dataTransfer?.files || [])
+                .filter((f) => f.type.startsWith('image/'))
+              if (!images.length || !propsRef.current.onImageFiles || propsRef.current.readOnly)
+                return false
+              event.preventDefault()
+              const pos = v.posAtCoords({ x: event.clientX, y: event.clientY })
+              if (pos != null) v.dispatch({ selection: { anchor: pos } })
+              v.focus()
+              propsRef.current.onImageFiles(images, v)
+              return true
+            },
+            dragover: (event) => {
+              if (Array.from(event.dataTransfer?.types || []).includes('Files')) {
+                event.preventDefault()
+                return true
+              }
+              return false
             },
             // Nick pills are inline links: a plain click opens
             // the record (the caller pushes it on the material

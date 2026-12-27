@@ -109,9 +109,15 @@ class Note extends React.Component<any, any> {
   _serverText: string | null = null
   _textRef = React.createRef<HTMLDivElement>()
 
-  // Clamp long text everywhere but the note's own page.
+  // Clamp long text everywhere but the note's own page (and
+  // surfaces that ask for the full text, e.g. writing's
+  // opened-note pane).
   clampText() {
-    return !this.state.textExpanded && window.location.pathname !== '/note/' + this.props.id
+    return (
+      !this.props.showFullText &&
+      !this.state.textExpanded &&
+      window.location.pathname !== '/note/' + this.props.id
+    )
   }
 
   measureTextOverflow() {

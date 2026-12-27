@@ -21,9 +21,10 @@
 }
 
 .writing-top {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  gap: var(--space-lg);
+  gap: var(--space-md);
   height: var(--topbar-height);
   padding: 0 var(--main-pad);
   border-bottom: var(--header-hairline-width) solid var(--hairline);
@@ -34,13 +35,25 @@
   font-weight: var(--weight-semibold);
   letter-spacing: var(--tracking-title);
 }
+.writing-top-left {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  min-width: 0;
+}
+.writing-brand { flex: none; }
 .writing-title {
   border: none;
   background: transparent;
   color: var(--ink);
   font: inherit;
   font-size: var(--text-lg);
-  min-width: 220px;
+  flex: 0 1 auto;
+  min-width: 0;
+  width: auto;
+  field-sizing: content;
+  max-width: 380px;
+  text-overflow: ellipsis;
   padding: var(--space-xs) var(--space-sm);
 }
 .writing-title:focus {
@@ -52,7 +65,7 @@
   font-size: var(--text-sm);
 }
 .writing-top-actions {
-  margin-left: auto;
+  justify-self: end;
   display: flex;
   align-items: center;
   gap: var(--space-xxs);
@@ -137,6 +150,11 @@
   text-align: left;
   font-size: var(--text-md);
 }
+.writing a.writing-row {
+  color: inherit;
+  text-decoration: none;
+  box-sizing: border-box;
+}
 .writing .writing-row-selected {
   background: var(--hover);
   border-left-color: var(--accent);
@@ -151,6 +169,24 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
+.writing-outline-current {
+  font-weight: var(--weight-semibold, 600);
+  color: var(--ink);
+  background: var(--hover);
+  border-left-color: var(--accent);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+/* Dot = this section contains START HERE. The accent bar and
+   shading above alone mean the cursor is in this section. */
+.writing-outline-start-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--accent);
+  align-self: center;
+}
 .writing-marker-kind {
   flex: none;
   font-size: var(--text-xs);
@@ -160,6 +196,9 @@
 }
 .writing-marker-tk {
   color: var(--category);
+}
+.writing-marker-start {
+  color: var(--accent);
 }
 .writing-marker-text {
   overflow: hidden;
@@ -396,7 +435,7 @@
   vertical-align: middle;
   border-top: 1px solid var(--hairline);
 }
-.writing-live .md-image { max-width: 100%; border-radius: var(--radius-input); }
+.writing-live .md-image { display: block; max-width: 100%; height: auto; margin: 0.5em 0; border-radius: var(--radius-input); }
 .writing-live .md-table { font-family: var(--font-mono); font-size: 0.92em; }
 .writing-live .md-fence-label {
   font-family: var(--font-mono);
@@ -455,6 +494,13 @@
 .writing-live .md-list-raw { padding-left: 0; text-indent: 0; background-image: none; }
 .writing-live .md-todo { color: var(--warning); font-weight: var(--weight-semibold); background: var(--hover); }
 .writing-live .md-tk { color: var(--category); font-weight: var(--weight-semibold); background: var(--hover); }
+.writing-live .md-start-here {
+  color: var(--accent);
+  font-weight: var(--weight-semibold);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  box-shadow: inset 0 -2px 0 var(--accent);
+  border-radius: 2px;
+}
 /* Disliked phrases: subtle enough to write past, visible on
    a reread. Faint wash, dotted underline, no color change. */
 /* Repeated unusual words: dotted underline, no wash. */
@@ -492,7 +538,9 @@
      out of the pill background. Reset it. */
   text-indent: 0;
 }
-.writing-nick-pill-static { font-size: var(--text-sm); cursor: default; }
+/* Pane-head nick: click copies it (ClickToCopyNick). */
+.writing-nick-pill-static { font-size: var(--text-sm); cursor: pointer; }
+.writing-nick-pill-static code { color: inherit; }
 .writing-live .md-nick-pill:hover,
 .writing-live .md-nick:hover {
   background: color-mix(in srgb, var(--muted) 20%, var(--surface));
@@ -546,22 +594,17 @@
   width: 100%;
 }
 
-/* Opened record in the material pane, displayed like
-   Commonplace itself. */
+/* Opened record in the material pane. A note is Commonplace's
+   own Note card with its normal styles; no writing-pane type
+   overrides. Other records use the same normal note styles. */
 .writing-stack-note {
   flex: 1;
   overflow-y: auto;
   background: var(--surface);
-  padding: var(--space-xxl) var(--pane-pad);
-  font-size: var(--text-title);
-  line-height: var(--leading-reading);
+  padding: var(--space-lg) var(--pane-pad);
 }
-.writing-stack-note .title {
-  font-family: var(--font-reading);
-  font-weight: var(--weight-semibold);
-  margin-bottom: var(--space-sm);
-}
-.writing-stack-note .citation { margin-bottom: var(--space-lg); }
+.writing-stack-commonplace .note-full.outer { margin: 0; }
+.writing-stack-note:not(.writing-stack-commonplace) .citation { margin-bottom: var(--space-lg); }
 .writing-stack-images {
   display: flex;
   flex-wrap: wrap;
@@ -574,21 +617,8 @@
   border-radius: var(--radius-input);
   display: block;
 }
-.writing-stack-note .note-text,
-.writing-stack-note .note-take {
-  font-family: var(--font-reading);
-  font-size: var(--text-title);
-  line-height: var(--leading-reading);
-  padding: 0;
-  margin-bottom: var(--space-lg);
-}
-.writing-stack-note .note-take {
-  font-style: italic;
-  color: var(--muted);
-  border-left: 2px solid var(--hairline);
-  padding-left: var(--space-lg);
-  border-radius: 0;
-}
+.writing-stack-note:not(.writing-stack-commonplace) .note-text,
+.writing-stack-note:not(.writing-stack-commonplace) .note-take { margin-bottom: var(--space-lg); }
 .writing-stack-pills {
   display: flex;
   flex-wrap: wrap;
@@ -645,14 +675,20 @@
   background: var(--hover);
   border-color: var(--hairline);
 }
-.writing-top { position: relative; }
 .writing-top-timer {
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
   display: flex;
   align-items: center;
-  max-width: 40%;
+  justify-self: center;
+  min-width: 0;
+  max-width: 320px;
+  overflow: hidden;
+}
+.writing-top-timer .timer { min-width: 0; }
+.writing-top-timer .timer-label {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .writing-pane-foot {
   display: flex;
@@ -706,16 +742,27 @@
 .writing-pile-browser .writing-pile-options { left: var(--pane-pad); right: var(--pane-pad); }
 .writing-pile-browser .writing-browse-insert { margin-right: var(--pane-pad); }
 
-.writing-pieces-list { max-width: 760px; margin: 0 auto; padding: var(--space-xl) var(--main-pad); overflow-y: auto; }
+.writing-pieces-list { width: 100%; max-width: 960px; margin: 0 auto; padding: var(--space-xl) var(--main-pad); overflow-y: auto; box-sizing: border-box; }
 .writing-pieces-list h1 { font-size: var(--text-title); }
-.writing-piece-row { display: flex; align-items: baseline; gap: var(--space-lg);
-  padding: var(--space-md) 0; border-bottom: 1px solid var(--hairline); flex-wrap: wrap; }
-.writing-piece-title { color: inherit; text-decoration: none; font-weight: var(--weight-semibold); }
-.writing-status-group { margin-left: auto; display: inline-flex; gap: var(--space-xxs); }
-.writing-status-btn { border: 1px solid transparent; background: transparent; color: var(--muted);
-  border-radius: var(--radius-button); padding: 2px 8px; cursor: pointer; font: inherit; font-size: var(--text-sm); }
-.writing-status-btn:hover { background: var(--hover); color: var(--ink); }
-.writing-status-btn-on { background: var(--hover); color: var(--ink); border-color: var(--hairline); }
+.writing-piece-row { display: flex; align-items: center; gap: var(--space-md);
+  padding: var(--space-sm); margin: 0 calc(-1 * var(--space-sm));
+  border-bottom: 1px solid var(--hairline); flex-wrap: nowrap; cursor: pointer; min-height: 28px; }
+.writing-piece-row:hover { background: var(--hover); }
+.writing-piece-title { color: inherit; text-decoration: none; font-weight: var(--weight-semibold);
+  flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.writing-piece-row:hover .writing-piece-title { text-decoration: underline; }
+.writing-piece-pile { color: var(--faint); font-size: var(--text-xs); flex: 0 1 auto; min-width: 0;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.writing-piece-pile-link { text-decoration: none; flex: none; }
+.writing-piece-pile-link:hover { color: var(--accent); text-decoration: underline; }
+.writing-piece-unlinked { color: var(--warning); border: 1px solid var(--hairline);
+  border-radius: 999px; padding: 1px 8px; flex: none; }
+.writing-status-group { margin-left: auto; display: inline-flex; gap: var(--space-xxs); flex: none; }
+.writing .writing-status-btn { height: 24px; border: 1px solid transparent; background: transparent; color: var(--muted);
+  border-radius: var(--radius-button); padding: 2px 7px; cursor: pointer; font: inherit; font-size: var(--text-sm); }
+.writing .writing-status-btn:hover { background: var(--hover); color: var(--ink); }
+.writing .writing-status-btn-on { background: var(--hover); color: var(--ink);
+  border-color: var(--accent); font-weight: var(--weight-semibold); }
 .writing-side-link { color: inherit; text-decoration: none; }
 
 .writing-font-controls { display: inline-flex; gap: var(--space-xxs); }
@@ -764,3 +811,40 @@
 }
 .writing-footnote-missing-row .writing-footnote-num,
 .writing-footnote-missing-row .writing-marker-text { color: var(--warning); }
+
+.writing-link-pile { flex: none; max-width: 140px; overflow: hidden; text-overflow: ellipsis; font: inherit; font-size: var(--text-sm, 13px); color: var(--accent); background: none; border: 1px solid var(--hairline); border-radius: var(--radius-sm, 6px); padding: 2px 8px; cursor: pointer; white-space: nowrap; }
+.writing-link-pile:hover { background: var(--surface-hover, rgba(127,127,127,.12)); }
+.writing-link-pile.is-linked { color: var(--muted); border-color: transparent; }
+
+@media (max-width: 900px) {
+  .writing-title { max-width: 200px; }
+  .writing-top-timer .timer-label, .writing-top-timer .timer-kind { display: none; }
+}
+
+/* Related ideas (embedding search from a selection) */
+.writing-related { overflow-y: auto; padding-bottom: var(--space-lg); }
+.writing-related-query {
+  margin: 0 var(--main-pad) var(--space-sm);
+  font-style: italic;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.writing-related-ideas {
+  display: flex; flex-wrap: wrap; gap: var(--space-xs);
+  margin: 0 var(--main-pad) var(--space-md);
+}
+.writing-related-note {
+  padding: var(--space-sm) var(--main-pad);
+  border-top: 1px solid var(--hairline);
+}
+.writing-related-note-head { display: flex; align-items: baseline; gap: var(--space-sm); }
+.writing-related-title { flex: 1; min-width: 0; color: var(--ink); font-weight: 600; text-decoration: none; }
+.writing-related-title:hover { color: var(--accent); }
+.writing-related-score { flex: none; color: var(--muted); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+.writing-related-meta { color: var(--muted); font-size: var(--text-sm); margin-top: 2px; }
+.writing-related-text, .writing-related-take {
+  margin: var(--space-xs) 0 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-body, 1.45);
+}
+.writing-related-take { font-style: italic; border-left: 2px solid var(--hairline); padding-left: var(--space-md); }

@@ -9,6 +9,17 @@ export interface Heading {
   line: number
 }
 
+// Index of the heading section the cursor is under: the last
+// heading at or before the cursor, -1 before the first heading.
+export function currentHeadingIndex(headings: Heading[], offset: number): number {
+  let idx = -1
+  for (let i = 0; i < headings.length; i++) {
+    if (headings[i].offset <= offset) idx = i
+    else break
+  }
+  return idx
+}
+
 export interface Marker {
   kind: 'TODO' | 'TK'
   text: string
@@ -42,19 +53,92 @@ export function parseMarkers(markdown: string): Marker[] {
     if (!inFence) {
       // Open markers only: TODO / TK not struck through and not in a
       // completed checkbox. "TODO:", "[TODO]", "TK —" all count.
-      const done = /^\s*[-*]\s*\[[xX]\]/.test(raw) || /~~[^~]*(TODO|TK)[^~]*~~/.test(raw)
+      // Each marker in a paragraph is its own entry: a marker's
+      // text runs only to the next marker on the line, never to
+      // end of line (that swallowed every later marker).
+      const done = /^\s*[-*]\s*\[[xX]\]/.test(raw)
       if (!done) {
-        const re = /\b(TODO|TK)\b[:\s—-]*(.*)$/g
+        const scrubbed = raw.replace(/`[^`\n]*`/g, (x) => ' '.repeat(x.length))
+        const struck: [number, number][] = []
+        const strikeRe = /~~[^~]*~~/g
+        let s: RegExpExecArray | null
+        while ((s = strikeRe.exec(scrubbed))) struck.push([s.index, s.index + s[0].length])
+        const found: { kind: 'TODO' | 'TK'; index: number; end: number }[] = []
+        const re = /\b(TODO|TK)\b/g
         let m: RegExpExecArray | null
-        while ((m = re.exec(raw))) {
+        while ((m = re.exec(scrubbed))) {
+          if (struck.some(([a, b]) => m!.index >= a && m!.index < b)) continue
+          found.push({ kind: m[1] as 'TODO' | 'TK', index: m.index, end: m.index + m[0].length })
+        }
+        found.forEach((f, j) => {
+          const stop = j + 1 < found.length ? found[j + 1].index : raw.length
+          const text = raw
+            .slice(f.end, stop)
+            .replace(/~~[^~]*~~/g, ' ')
+            .replace(/^[\s:—\-\]]+/, '')
+            .replace(stop < raw.length ? /[\s,;—\-~)\]]+$/ : /[\s,;—\-~]+$/, '')
+            .replace(/\s+/g, ' ')
+            .trim()
           out.push({
-            kind: m[1] as 'TODO' | 'TK',
-            text: (m[2] || '').trim() || raw.trim(),
-            offset: offset + m.index,
+            kind: f.kind,
+            text: text || (found.length === 1 ? raw.trim() : ''),
+            offset: offset + f.index,
             line: i + 1,
           })
-        }
+        })
       }
+    }
+    offset += raw.length + 1
+  })
+  return out
+}
+
+export interface StartHere {
+  text: string
+  offset: number
+  line: number
+}
+
+// "START HERE" resume markers, exact uppercase as written.
+// Context is the rest of the marker line, else the next
+// non-empty line, else the heading section it sits under, so
+// several markers in one draft are tellable apart in the
+// sidebar. Fenced code and inline code do not count.
+export function parseStartHere(markdown: string): StartHere[] {
+  const out: StartHere[] = []
+  const lines = markdown.split('\n')
+  const headings = parseHeadings(markdown)
+  let offset = 0
+  let inFence = false
+  lines.forEach((raw, i) => {
+    if (/^\s*(```|~~~)/.test(raw)) inFence = !inFence
+    if (!inFence) {
+      const scrubbed = raw.replace(/`[^`\n]*`/g, (x) => ' '.repeat(x.length))
+      // Several markers on one line are separate entries; a
+      // marker's context runs only to the next marker.
+      const starts: number[] = []
+      const re = /\bSTART HERE\b/g
+      let m: RegExpExecArray | null
+      while ((m = re.exec(scrubbed))) starts.push(m.index)
+      starts.forEach((index, j) => {
+        const stop = j + 1 < starts.length ? starts[j + 1] : raw.length
+        let text = raw
+          .slice(index + 'START HERE'.length, stop)
+          .replace(/^[\s:—\-]+/, '')
+          .replace(stop < raw.length ? /[\s,;—\-]+$/ : /$/, '')
+          .trim()
+        if (!text && stop === raw.length) {
+          for (let k = i + 1; k < lines.length; k++) {
+            const next = lines[k].trim().replace(/^#{1,6}\s+/, '').replace(/^[-*+]\s+/, '')
+            if (next) { text = next; break }
+          }
+        }
+        if (!text) {
+          const h = currentHeadingIndex(headings, offset + index)
+          text = h >= 0 ? headings[h].text : ''
+        }
+        out.push({ text, offset: offset + index, line: i + 1 })
+      })
     }
     offset += raw.length + 1
   })
@@ -153,6 +237,16 @@ export function encodeWritingUrl(state: WritingUrlState): string {
   q.set('right', state.paneFiles[1])
   q.set('pane', String(state.activePane))
   return q.toString()
+}
+
+// Only a plain left click may be handled in-page. Modified
+// clicks (Cmd/Ctrl/Shift/Alt, middle button) belong to the
+// browser: anchors carry a real href so they open a new tab.
+export function isPlainLeftClick(e: {
+  button: number; metaKey: boolean; ctrlKey: boolean
+  shiftKey: boolean; altKey: boolean
+}): boolean {
+  return e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey
 }
 
 export function parseWritingUrl(search: string): Partial<WritingUrlState> {
@@ -414,8 +508,8 @@ export function findDislikedPhrases(
   return matches.sort((a, b) => a.from - b.from)
 }
 
-// Repeated unusual words: a distinctive word used more than
-// once in a document ("legions" twice) is subtly highlighted
+// Repeated unusual words: a distinctive word used three or
+// more times in a document is subtly highlighted
 // at every occurrence, so the echo is visible on a reread.
 // Deliberately insensitive: only words of seven letters or
 // more, and ordinary vocabulary (including likely topic words
@@ -438,7 +532,16 @@ const COMMON_WORDS = new Set(
     'those though three through thus together too toward towards under until ' +
     'upon used using very want wanted wants way ways well were what when where ' +
     'which while whole whose will with within without word words work working ' +
-    'world would writing written year years young your yours'
+    'world would writing written year years young your yours ' +
+    // Common 7+ letter function words and adverbs.
+    'usually whether several someone everyone nothing everything ' +
+    'sometimes probably certainly finally recently currently generally ' +
+    'especially instead almost nearly mostly mainly simply merely ' +
+    'hardly barely rarely seldom frequently occasionally immediately ' +
+    'eventually originally basically essentially literally truly ' +
+    'clearly obviously apparently presumably supposedly maybe possibly ' +
+    'definitely surely indeed otherwise therefore thus hence meanwhile ' +
+    'moreover furthermore nevertheless nonetheless regardless anyway besides'
   ).split(' ')
 )
 
@@ -457,7 +560,11 @@ export function findRepeatedWords(text: string): RepeatedWord[] {
   let m: RegExpExecArray | null
   while ((m = re.exec(text))) {
     const raw = m[0].replace(/['’]s$/i, '')
-    const word = raw.toLowerCase()
+    const word = raw.toLowerCase().replace(/’/g, "'")
+    // Contractions (doesn't, couldn't, it's) are ordinary
+    // vocabulary, never a distinctive echo. The apostrophe
+    // also inflated length past the seven-letter floor.
+    if (/['’]/.test(raw)) continue
     if (word.length < 7 || COMMON_WORDS.has(word)) continue
     if (raw === word) seenLowercase.add(word)
     counts.set(word, (counts.get(word) || 0) + 1)
@@ -465,6 +572,40 @@ export function findRepeatedWords(text: string): RepeatedWord[] {
   }
   // All-capitalized words are names; they repeat legitimately.
   return occurrences
-    .filter((o) => (counts.get(o.word) || 0) > 1 && seenLowercase.has(o.word))
+    .filter((o) => (counts.get(o.word) || 0) >= 3 && seenLowercase.has(o.word))
     .map((o) => ({ ...o, count: counts.get(o.word)! }))
+}
+
+// Sentence around a caret offset, for related-ideas search when
+// nothing is selected: expand to the nearest sentence-ending
+// punctuation or paragraph break on each side.
+export function sentenceAt(text: string, offset: number): string {
+  const at = Math.max(0, Math.min(offset, text.length))
+  let start = at
+  while (start > 0) {
+    const ch = text[start - 1]
+    if (ch === '\n' && text[start - 2] === '\n') break
+    if ('.!?'.includes(ch) && /\s/.test(text[start] || ' ')) break
+    start--
+  }
+  let end = at
+  while (end < text.length) {
+    const ch = text[end]
+    if (ch === '\n' && text[end + 1] === '\n') break
+    end++
+    if ('.!?'.includes(ch)) break
+  }
+  return cleanSelectionForSearch(text.slice(start, end))
+}
+
+// Markdown selection to plain search text: links keep their
+// words, nick pills and syntax markers drop out.
+export function cleanSelectionForSearch(text: string): string {
+  return text
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/`[:]?[nwipa]\d{6}`/g, ' ')
+    .replace(/\[\^[^\]]+\]/g, ' ')
+    .replace(/[#>*_`~]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
 }

@@ -1251,6 +1251,12 @@ export function articleTtsChunkAudioUrl(id: string, index: number): string {
 
 
 // Writing pieces (server persistence)
+export async function uploadWritingImage(image: File | Blob, filename?: string) {
+  const data = new FormData()
+  if (filename) data.append('image', image, filename)
+  else data.append('image', image)
+  return axios.post(url_api + 'writing/image', data)
+}
 export async function getWritingPieces() {
   return axios.get(url_api + 'writing', { silent: true } as any)
 }
@@ -1265,4 +1271,8 @@ export async function getWritingConfig() {
 }
 export async function saveWritingConfig(dislikedPhrases: string[]) {
   return axios.put(url_api + 'writing/config', { dislikedPhrases }, { silent: true } as any)
+}
+
+export async function getWritingRelated(text: string) {
+  return axios.post(url_api + 'writing/related', { text })
 }

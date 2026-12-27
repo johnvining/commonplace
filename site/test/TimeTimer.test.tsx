@@ -207,7 +207,7 @@ describe('Time timer (#417, #418)', () => {
 
     const input = await screen.findByPlaceholderText(/Type a name/)
     fireEvent.focus(input)
-    fireEvent.click(await screen.findByText('Piece'))
+    fireEvent.click(await screen.findByRole('option', { name: 'Piece' }))
     fireEvent.click(screen.getByText('Start'))
     await waitFor(() => {
       const err = document.querySelector('.time-error')
@@ -234,7 +234,7 @@ describe('Time timer (#417, #418)', () => {
 
     const input = await screen.findByPlaceholderText(/Type a name/)
     fireEvent.focus(input)
-    fireEvent.click(await screen.findByText('Piece'))
+    fireEvent.click(await screen.findByRole('option', { name: 'Piece' }))
     fireEvent.click(screen.getByText('Start'))
     await waitFor(() => {
       const err = document.querySelector('.time-error')
@@ -242,6 +242,23 @@ describe('Time timer (#417, #418)', () => {
     })
     expect(setRunningTimer).not.toHaveBeenCalled()
     expect(screen.queryByText('Stop')).toBeNull()
+  })
+
+  it('recent timers restart yesterday in one click', async () => {
+    mockLoad()
+    getRunningTimer.mockResolvedValue({ data: { data: { timer: null } } })
+    const yesterday = new Date(Date.now() - 86400000)
+    const pad = (n: number) => String(n).padStart(2, '0')
+    const lastDate = `${yesterday.getFullYear()}-${pad(yesterday.getMonth() + 1)}-${pad(yesterday.getDate())}`
+    getRecentSubjects.mockResolvedValue({
+      data: { data: [{ key: PILE_KEY, pile: { id: PILE_KEY.slice(5), name: 'Piece' }, kind: 'writing', minutes: 30, lastDate }] },
+    })
+    render(<MemoryRouter><Time setPageTitle={() => {}} /></MemoryRouter>)
+    expect(await screen.findByText(/Yesterday/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Restart Piece' }))
+    await waitFor(() => expect(setRunningTimer).toHaveBeenCalled())
+    expect(setRunningTimer.mock.calls[0][0]).toMatchObject({ key: PILE_KEY, kind: 'writing' })
+    expect(setRunningTimer.mock.calls[0][1]).toBe('start-again')
   })
 
   it('running timer shows when it started and which app started it', async () => {
