@@ -1,11 +1,15 @@
-version: '3.7'
+# Tracked compose reproduces production defaults on its own.
+# Host-only tweaks belong in an untracked override layered on top
+# (see docker-compose.override.example.yml); never commit host
+# names, addresses, or personal values here.
 
 services:
   ngrok:
     image: ngrok/ngrok:latest
     container_name: commonplace-ngrok
     network_mode: "host"
-    # restart: unless-stopped
+    profiles: ["ngrok"]
+    restart: unless-stopped
     command:
       - "start"
       - "--all"
@@ -23,6 +27,15 @@ services:
       context: ./server
       dockerfile: Dockerfile
     image: commonplace-server-image
+    restart: unless-stopped
+    healthcheck:
+      # Unauthenticated /api/user/me answers 401 when the API is up;
+      # any non-5xx response proves the process is serving.
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/user/me').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
     volumes:
       - ./server/:/usr/src/app
       - image-store:/usr/src/app/image-store
@@ -34,7 +47,8 @@ services:
     ports:
       - "3000:3000"
     depends_on:
-      - mongo
+      mongo:
+        condition: service_healthy
     environment:
       - NODE_ENV=production
       # ElevenLabs TTS (article listening). Empty key = mock audio.
@@ -71,7 +85,17 @@ services:
     networks:
       - app-network
   mongo:
-    image: mongo:4.4.8
+    # Pinned to the major version the data volume was created
+    # with; starting an older major against it crashes the
+    # database. Upgrading majors is a deliberate migration.
+    image: mongo:8.0
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "quit(db.adminCommand('ping').ok ? 0 : 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
     volumes:
       - mongo-data:/data/db
     # Only reachable from the Pi itself: Mongo has no password, so it must
@@ -86,6 +110,13 @@ services:
       context: ./site
       dockerfile: Dockerfile
     image: commonplace-site-image
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
     volumes:
       - ./client/:/usr/app
       - /usr/app/node_modules

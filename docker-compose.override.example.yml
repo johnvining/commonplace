@@ -1,0 +1,28 @@
+# Example host override. Copy to an untracked file (for example
+# docker-compose.override.yml, which .gitignore covers) and layer
+# it on top of the tracked compose file:
+#
+#   docker compose -f docker-compose.yml \
+#     -f docker-compose.override.yml up -d --build -V
+#
+# Keep host names, addresses, and personal values in the untracked
+# copy only; this example carries placeholders.
+services:
+  # Pin a different Mongo major only when the data volume was
+  # created with it; the tracked file already pins the current one.
+  # mongo:
+  #   image: mongo:<major.minor>
+
+  commonplace-server:
+    environment:
+      # 0 disables the background TTS pre-render buffer.
+      - TTS_AUTO_PREPARE=0
+      # Base URL of a sibling service reachable from this
+      # container, when the send-to feature is wanted.
+      # - LOOSE_ENDS_URL=http://<host>:<port>
+
+  # The tunnel service is behind the "ngrok" profile in the
+  # tracked file; enable it per host with --profile ngrok and a
+  # local ngrok.yml, or pin it off here:
+  # ngrok:
+  #   profiles: ["never-start"]
