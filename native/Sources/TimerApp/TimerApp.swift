@@ -653,13 +653,6 @@ struct TimerLoginView: View {
                 case .failure:
                     EmptyView()
                 }
-                field("Username") {
-                    TextField("Username", text: $state.username)
-                        .autocorrectionDisabled()
-                        #if os(iOS)
-                        .textInputAutocapitalization(.never)
-                        #endif
-                }
                 field("Password") {
                     SecureField("Password", text: $password)
                         .textContentType(.password)

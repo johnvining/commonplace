@@ -80,7 +80,7 @@ struct SettingsView: View {
     /// Current password → New password. The segmented pickers
     /// keep native focus; they are not text stops.
     private static let formChain = FormFocusChain<String>(
-        order: ["server", "username", "current", "new"])
+        order: ["server", "current", "new"])
     @AppStorage("reading_scale") private var readingScale: Double = 1.0
 
     var body: some View {
@@ -96,15 +96,6 @@ struct SettingsView: View {
                 ServerFields(base: $draftBase, portOverride: $draftPort)
                     .listRowInsets(.standardRow)
                     .listRowSeparator(.hidden)
-                field("Username") {
-                    TextField("Username", text: Binding(get: { state.username }, set: { state.username = $0 }))
-                        .dsInput(focused: $focusedInput, equals: "username").font(DS.ui(13))
-                        .onTabKey { FormFocus.move($focusedInput, chain: Self.formChain, backward: $0) }
-                        .autocorrectionDisabled()
-                    #if os(iOS)
-                        .textInputAutocapitalization(.never)
-                    #endif
-                }
                 HStack(spacing: 6) {
                     DSButton(title: "Apply") {
                         state.serverURLString = draftBase

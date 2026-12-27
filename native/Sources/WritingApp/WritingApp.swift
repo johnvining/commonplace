@@ -260,7 +260,7 @@ extension WritingStore {
             await loadConfig(client)
             scheduleSave()
         } catch {
-            self.error = "Sign-in failed. Check the server URL, username, and password."
+            self.error = "Sign-in failed. Check the server URL and password."
         }
     }
 
@@ -760,7 +760,6 @@ struct WritingRootView: View {
 
 struct WritingLoginView: View {
     @EnvironmentObject var store: WritingStore
-    @State private var username = ""
     @State private var password = ""
     @State private var busy = false
     @State private var testResult: String?
@@ -790,7 +789,6 @@ struct WritingLoginView: View {
             case .failure:
                 EmptyView()
             }
-            field("USERNAME") { TextField("Username", text: $username) }
             field("PASSWORD") { SecureField("Password", text: $password) }
             if let error = store.error {
                 Text(error).font(WDS.ui(12)).foregroundStyle(WDS.danger)
@@ -822,13 +820,15 @@ struct WritingLoginView: View {
                 Button(busy ? "Signing In…" : "Sign In") {
                     busy = true
                     Task {
-                        await store.login(username: username, password: password)
+                        // No username field anywhere (#585 decision):
+                        // the server's one fixed account name.
+                        await store.login(username: "commonplace", password: password)
                         busy = false
                         if store.isSignedIn { onDone() }
                     }
                 }
                 .buttonStyle(WritingButtonStyle(primary: true))
-                .disabled(busy || !store.hasServer || username.isEmpty || password.isEmpty)
+                .disabled(busy || !store.hasServer || password.isEmpty)
                 .keyboardShortcut(.return, modifiers: .command)
             }
         }

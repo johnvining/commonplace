@@ -202,7 +202,8 @@ struct ReaderServerFields: View {
     }
 }
 
-/// Sign-in: server URL, username, password, as the main app.
+/// Sign-in: server URL and password, as the main app (#585: no
+/// username field; the fixed account name stays internal).
 struct ReaderLoginView: View {
     @EnvironmentObject var state: ReaderState
     @State private var password = ""
@@ -218,14 +219,6 @@ struct ReaderLoginView: View {
                     .foregroundStyle(RDS.ink)
                 ReaderServerFields(base: $state.serverURLString,
                                    portOverride: $state.portOverrideString)
-                field("Username") {
-                    TextField("Username", text: $state.username)
-                        .autocorrectionDisabled()
-#if os(iOS)
-.textInputAutocapitalization(.never)
-                    #endif
-}
-            
                 field("Password") {
                     SecureField("Password", text: $password)
                         .textContentType(.password)
@@ -362,11 +355,6 @@ struct ReaderSettingsView: View {
         Form {
             Section("Server") {
                 ReaderServerFields(base: $draftBase, portOverride: $draftPort)
-                TextField("Username", text: $state.username)
-                    .autocorrectionDisabled()
-#if os(iOS)
-.textInputAutocapitalization(.never)
-                #endif
                 // The saved configuration stays in effect until a
                 // valid one is applied; invalid drafts never land.
                 Button("Apply server change") {

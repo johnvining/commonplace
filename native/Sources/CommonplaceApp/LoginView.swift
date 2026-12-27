@@ -2,7 +2,9 @@ import SwiftUI
 import CommonplaceKit
 
 /// Sign-in screen. Mirrors the web single-password form (site/Login.tsx):
-/// secure password field, error banner, retry on unreachable.
+/// server fields, secure password field, error banner, retry on
+/// unreachable. No username field anywhere (#585 decision): the
+/// server's one fixed account name stays internal.
 struct LoginView: View {
     @EnvironmentObject var state: AppState
     @State private var password = ""
@@ -10,8 +12,8 @@ struct LoginView: View {
     @FocusState private var focusedInput: String?
     @State private var error: String?
 
-    /// Tab walks Server → Username → Password (U4 FormFocus chain).
-    private static let formChain = FormFocusChain<String>(order: ["server", "username", "password"])
+    /// Tab walks Server → Password (U4 FormFocus chain).
+    private static let formChain = FormFocusChain<String>(order: ["server", "password"])
 
     var body: some View {
         NavigationStack {
@@ -23,16 +25,6 @@ struct LoginView: View {
                         base: Binding(get: { state.serverURLString }, set: { state.serverURLString = $0 }),
                         portOverride: Binding(get: { state.portOverrideString }, set: { state.portOverrideString = $0 }),
                         topLevel: true)
-                    VStack(alignment: .leading, spacing: 4) {
-                        DSLabel(text: "Username", variant: .topLevel)
-                        TextField("Username", text: Binding(get: { state.username }, set: { state.username = $0 }))
-                            .dsInput(.topLevel, focused: $focusedInput, equals: "username")
-                            .onTabKey { FormFocus.move($focusedInput, chain: Self.formChain, backward: $0) }
-                            .autocorrectionDisabled()
-                        #if os(iOS)
-                            .textInputAutocapitalization(.never)
-                        #endif
-                    }
                     VStack(alignment: .leading, spacing: 4) {
                         DSLabel(text: "Password", variant: .topLevel)
                         SecureField("Password", text: $password)
