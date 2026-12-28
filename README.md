@@ -5,12 +5,20 @@ Icons from:  https://systemuicons.com/
 
 ## Deploying
 
-Always deploy with both compose files:
+The tracked compose file reproduces production defaults on its
+own, including the Mongo major version the data volume was
+created with, restart policies, and healthchecks:
 
-    docker compose -f docker-compose.yml -f docker-compose.mini.yml up -d --build
+    docker compose up -d --build -V
 
-The mini override pins the Mongo image version the data volume
-was created with. Deploying with only `docker-compose.yml` can
-start an incompatible Mongo against the existing volume and take
-the database down. Never drop the override, including for a
-single-service rebuild.
+`-V` renews the anonymous `node_modules` volumes so new
+dependencies actually land. Host-only tweaks go in an untracked
+override layered on top (see
+`docker-compose.override.example.yml`); where such an override
+exists, keep passing it on every deploy, including
+single-service rebuilds:
+
+    docker compose -f docker-compose.yml -f <host-override>.yml up -d --build -V
+
+Never start an older Mongo major against the existing volume;
+upgrading majors is a deliberate migration.

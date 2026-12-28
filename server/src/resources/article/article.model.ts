@@ -14,7 +14,10 @@ import type { FetchStatus } from '../../utils/articleFetch.js'
 export interface ArticleHighlight {
   _id: Types.ObjectId
   note: Types.ObjectId
-  text: string
+  // Deprecated copy (#623): the note's text is canonical and the
+  // serializer derives `text` from it. New anchors do not store
+  // this; older ones keep it as a fallback if the note is gone.
+  text?: string
   prefix?: string
   suffix?: string
   createdAt: Date
@@ -108,8 +111,14 @@ export interface ArticleDoc {
   siteName?: string
   excerpt?: string
   markdown: string
+  // Derived cache (#623): recomputed in the same write by every
+  // markdown writer (articleFields, paste/refetch update) so list
+  // payloads never load body text. readingMinutes is a pure
+  // function of wordCount (utils/articleDerived.ts).
   wordCount: number
   readingMinutes: number
+  // Derived cache of the canonical `position` below, maintained
+  // on every position write for cheap queue-list reads (#623).
   progress: number
   position?: ArticlePositionDoc | null
   savedAt: Date
@@ -126,7 +135,8 @@ export interface ArticleDoc {
 const highlightSchema = new Schema<ArticleHighlight>(
   {
     note: { type: Schema.Types.ObjectId, ref: 'note', required: true },
-    text: { type: String, required: true },
+    // Deprecated (#623), see ArticleHighlight: not written anymore.
+    text: String,
     // Surrounding context, for re-anchoring the highlight in the text.
     prefix: String,
     suffix: String,

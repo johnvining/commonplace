@@ -27,9 +27,10 @@ $black: black;
 $white: white;
 
 // The component-color custom properties (--background-color, --font-color,
-// and the rest, in light and dark) are design tokens. They live in
-// tokens.css, the single source of truth synced to todo-v0. The SCSS
-// aliases below still resolve through those custom properties.
+// and the rest, in light and dark) are legacy aliases over the canonical
+// design tokens. They live in token-aliases.css (local, not vendored);
+// tokens.css is the verbatim design-system copy (see design-system.json).
+// The SCSS aliases below still resolve through those custom properties.
 
 // Component colors, which change based on theme
 // Background Colors

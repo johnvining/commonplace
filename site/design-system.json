@@ -1,0 +1,7 @@
+{
+  "version": "0.46.0",
+  "files": {
+    "tokens.css": "tokens/tokens.css",
+    "scripts/design-system-sync.mjs": "scripts/design-system-sync.mjs"
+  }
+}

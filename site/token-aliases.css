@@ -1,0 +1,49 @@
+/* Legacy aliases: this app's older local token names, mapped onto
+   the canonical design-system tokens in tokens.css. This file is
+   local to this app and is NOT vendored: tokens.css stays a verbatim
+   copy of the design system (see design-system.json), so the aliases
+   that older stylesheets still use live here instead. New code
+   should use the canonical names in tokens.css. Loaded after
+   tokens.css in index.html. */
+:root {
+  --font-size-xs: var(--text-xs);
+  --font-size-sm: var(--text-sm);
+  --font-size-md: var(--text-md);
+  --font-size-lg: var(--text-lg);
+  --font-size-xl: var(--text-xl);
+  --font-size-xxl: var(--text-xxl);
+  --font-interface: var(--font-ui);
+  --idea: var(--accent);
+  --pile: var(--category);
+  --background-color: var(--background);
+  --font-color: var(--ink);
+  --link-color: var(--ink);
+  --note-background: var(--surface);
+  --note-background-not-selected: transparent;
+  --note-background-edit: var(--surface);
+  --note-border: var(--hairline);
+  --note-border-focused: var(--hairline);
+  --note-border-selected: var(--accent);
+  --note-border-edit: var(--hairline);
+  --low-intensity-border: var(--hairline);
+  --high-intensity-border: var(--ink);
+  --button-background: transparent;
+  --button-border: var(--accent);
+  --button-selected: var(--hover);
+  --button-input-background-selected: var(--hover);
+  --button-shadow-color: var(--accent-soft);
+  --input-background: var(--hover);
+  --semantic-idea: var(--accent-soft);
+  --semantic-pile: var(--category-soft);
+  --semantic-selection: var(--hover);
+  --semantic-removal: var(--danger-soft);
+  --inverse-background-color: var(--ink);
+  --inverse-font-color: var(--background-color);
+  --icon-filter: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --icon-filter: invert(1);
+  }
+}
