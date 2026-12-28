@@ -1,13 +1,7 @@
-/* Design tokens — vendored from the shared design system.
-   Source: https://github.com/johnvining/design-system (tokens/tokens.css)
-   Pinned version: v0.40.0. See DESIGN.md.
-   Appearance is the OS setting only: no data-theme override, no toggle.
-   Synced verbatim to not-busy by its sync-design.sh; edit the
-   design system first, then re-pin here and sync.
-   Do not edit values here: change the design system first, then
-   re-pin and copy the new tokens.css. The legacy aliases at the
-   bottom preserve this app's older token names; new code should
-   use the canonical names above them. */
+/* design-system v0.46.0 tokens — vendored verbatim into apps;
+   edit only in the design-system repo (docs/vendoring.md).
+   Mirror of tokens.json. Edit both, run npm run check.
+   Appearance is the OS setting only: no data-theme override, no toggle. */
 :root {
   --ink: #1b1b1a;
   --muted: #6e6e6b;
@@ -116,47 +110,3 @@
   }
 }
 
-/* Legacy aliases: older local names, mapped onto canonical tokens.
-   Values are identical to the canonical tokens they reference. */
-:root {
-  --font-size-xs: var(--text-xs);
-  --font-size-sm: var(--text-sm);
-  --font-size-md: var(--text-md);
-  --font-size-lg: var(--text-lg);
-  --font-size-xl: var(--text-xl);
-  --font-size-xxl: var(--text-xxl);
-  --font-interface: var(--font-ui);
-  --idea: var(--accent);
-  --pile: var(--category);
-  --background-color: var(--background);
-  --font-color: var(--ink);
-  --link-color: var(--ink);
-  --note-background: var(--surface);
-  --note-background-not-selected: transparent;
-  --note-background-edit: var(--surface);
-  --note-border: var(--hairline);
-  --note-border-focused: var(--hairline);
-  --note-border-selected: var(--accent);
-  --note-border-edit: var(--hairline);
-  --low-intensity-border: var(--hairline);
-  --high-intensity-border: var(--ink);
-  --button-background: transparent;
-  --button-border: var(--accent);
-  --button-selected: var(--hover);
-  --button-input-background-selected: var(--hover);
-  --button-shadow-color: var(--accent-soft);
-  --input-background: var(--hover);
-  --semantic-idea: var(--accent-soft);
-  --semantic-pile: var(--category-soft);
-  --semantic-selection: var(--hover);
-  --semantic-removal: var(--danger-soft);
-  --inverse-background-color: var(--ink);
-  --inverse-font-color: var(--background-color);
-  --icon-filter: none;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --icon-filter: invert(1);
-  }
-}
