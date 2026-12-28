@@ -3,7 +3,8 @@
 This app follows the shared design system:
 https://github.com/johnvining/design-system
 
-Pinned version: **v0.40.0**
+Pinned version: **v0.46.0** (machine-readable pin:
+`site/design-system.json`)
 
 Before any UI work, read in that repo:
 
@@ -29,8 +30,16 @@ Before any UI work, read in that repo:
   icon actions / view options right, with tooltip, label, and
   shortcut. No refresh button where auto-refresh exists.
   Sidebar width is the shared `--sidebar-width` token.
-- Web tokens: `site/tokens.css` carries the pinned canonical
-  values plus legacy aliases; not-busy syncs this file verbatim.
+- Web tokens: `site/tokens.css` is a verbatim vendored copy of
+  the design system's `tokens/tokens.css` under the standard
+  vendoring contract (design-system `docs/vendoring.md`).
+  `site/design-system.json` pins the version and maps each
+  vendored file; `site/scripts/design-system-sync.mjs` (itself
+  vendored) syncs them. From `site/`:
+  `node scripts/design-system-sync.mjs` copies and re-pins,
+  `node scripts/design-system-sync.mjs --check` fails on drift.
+  This app's legacy token aliases are local, not vendored: they
+  live in `site/token-aliases.css`, loaded after `tokens.css`.
 - To change a design value: change it in the design system
   first, bump its version, then update this app's pinned copy
   and the version pinned above. Fixing a value inside this app
@@ -39,7 +48,7 @@ Before any UI work, read in that repo:
 ## Version
 
 App version: **1.1.0** (`site/package.json`). Design-system
-pin: **v0.40.0**. Versioning: major = server/client
+pin: **v0.46.0** (`site/design-system.json`). Versioning: major = server/client
 incompatibility (server accepts the previous major client, or
 deploy waits for TestFlight); minor = new feature, backward
 compatible; patch/build = fixes/styling, marketing version
