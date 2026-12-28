@@ -33,6 +33,17 @@ public enum SuiteApp: String, CaseIterable, Identifiable, Sendable {
     }
 
     public var url: URL { URL(string: "\(scheme)://")! }
+
+    /// Suite apps that exist on this platform (#627): Writing
+    /// is Mac-only (pieces are part of the Commonplace iOS app),
+    /// so on iOS it can only ever report not installed.
+    public static var platformCases: [SuiteApp] {
+        #if os(iOS)
+        return allCases.filter { $0 != .writing }
+        #else
+        return allCases
+        #endif
+    }
 }
 
 /// Whether any installed app answers to the suite scheme.
@@ -70,7 +81,7 @@ public struct AppNavPickerView: View {
                 .foregroundStyle(DS.Color.muted)
                 .padding(.horizontal, 10)
                 .padding(.bottom, 4)
-            ForEach(SuiteApp.allCases) { app in
+            ForEach(SuiteApp.platformCases) { app in
                 Button {
                     if suiteAppCanOpen(app) {
                         onOpen(app)
