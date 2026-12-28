@@ -5,7 +5,7 @@ import SwiftUI
 public enum DS {
     /// Design-system version this file mirrors. Apps record the pin
     /// they vendored; a mismatch with package.json is drift.
-    public static let version = "0.40.0"
+    public static let version = "0.46.0"
     public enum Color {
         public static let ink = SwiftUI.Color(light: 0x1B1B1A, dark: 0xE4E4E0)
         public static let muted = SwiftUI.Color(light: 0x6E6E6B, dark: 0x9B9B96)

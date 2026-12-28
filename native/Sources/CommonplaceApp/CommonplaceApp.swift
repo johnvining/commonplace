@@ -424,10 +424,9 @@ struct UnreachableView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Can't reach the Commonplace server.")
                 .font(DS.ui(13)).foregroundStyle(DS.muted)
-            ServerFields(
+            ServerFormFields(
                 base: Binding(get: { state.serverURLString }, set: { state.serverURLString = $0 }),
-                portOverride: Binding(get: { state.portOverrideString }, set: { state.portOverrideString = $0 }),
-                topLevel: true)
+                portOverride: Binding(get: { state.portOverrideString }, set: { state.portOverrideString = $0 }))
             Text("First time here? Set your server above, then Retry.")
                 .font(DS.ui(12)).foregroundStyle(DS.muted)
             HStack(spacing: 6) {

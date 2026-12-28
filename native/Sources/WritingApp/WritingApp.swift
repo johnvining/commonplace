@@ -762,98 +762,40 @@ struct WritingRootView: View {
     }
 }
 
+/// Writing sign-in (#626): the shared login card; only the
+/// intro, name, and store wiring are Writing's.
 struct WritingLoginView: View {
     @EnvironmentObject var store: WritingStore
-    @State private var password = ""
     @State private var busy = false
-    @State private var testResult: String?
-    @State private var testing = false
     var onDone: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Writing")
-                .font(WDS.ui(20, weight: .semibold)).foregroundStyle(WDS.ink)
-            Text("Sign in to sync pieces with the server. Writing works offline either way — pieces stay on this Mac until you sign in.")
-                .font(WDS.ui(13)).foregroundStyle(WDS.muted)
-                .fixedSize(horizontal: false, vertical: true)
-            field("SERVER URL") {
-                TextField(ServerURLConfig.placeholder, text: $store.serverURLString)
-            }
-            field("PORT OVERRIDE (OPTIONAL)") {
-                TextField("Port", text: $store.portOverrideString)
-            }
-            switch store.serverConfig.resolve() {
-            case .success(let resolved):
-                Text("Port \(resolved.effectivePort) · \(resolved.apiURL.absoluteString)")
-                    .font(WDS.mono(12)).foregroundStyle(WDS.muted)
-            case .failure(let problem) where store.serverConfig.isConfigured:
-                Text(problem.message)
-                    .font(WDS.ui(12)).foregroundStyle(WDS.danger)
-            case .failure:
-                EmptyView()
-            }
-            field("PASSWORD") { SecureField("Password", text: $password) }
-            if let error = store.error {
-                Text(error).font(WDS.ui(12)).foregroundStyle(WDS.danger)
-            }
-            if let testResult {
-                Text(testResult).font(WDS.ui(12)).foregroundStyle(WDS.muted)
-            }
-            HStack(spacing: 6) {
-                Button("Cancel") { onDone() }
-                    .buttonStyle(WritingButtonStyle())
-                Button(testing ? "Testing…" : "Test connection") {
-                    guard let resolved = store.serverConfig.resolved else { return }
-                    testing = true
-                    testResult = nil
-                    Task {
-                        testResult = await APIClient(baseURL: resolved.apiURL).testConnection().message
-                        testing = false
-                    }
+        SharedLoginCard(
+            appName: "Writing",
+            intro: "Sign in to sync pieces with the server. Writing works offline either way — pieces stay on this Mac until you sign in.",
+            base: $store.serverURLString,
+            portOverride: $store.portOverrideString,
+            hasServer: store.hasServer,
+            busy: busy,
+            error: store.error,
+            test: { url in await APIClient(baseURL: url).testConnection() },
+            onReset: {
+                // The documented default is unconfigured.
+                store.serverURLString = ""
+                store.portOverrideString = ""
+            },
+            onSignIn: { password in
+                busy = true
+                Task {
+                    // No username field anywhere (#585 decision):
+                    // the server's one fixed account name.
+                    await store.login(username: APIClient.fixedAccountUsername, password: password)
+                    busy = false
+                    if store.isSignedIn { onDone() }
                 }
-                .buttonStyle(WritingButtonStyle())
-                .disabled(testing || !store.hasServer)
-                Button("Reset") {
-                    // The documented default is unconfigured.
-                    store.serverURLString = ""
-                    store.portOverrideString = ""
-                }
-                .buttonStyle(WritingButtonStyle())
-                Spacer()
-                Button(busy ? "Signing In…" : "Sign In") {
-                    busy = true
-                    Task {
-                        // No username field anywhere (#585 decision):
-                        // the server's one fixed account name.
-                        await store.login(username: APIClient.fixedAccountUsername, password: password)
-                        busy = false
-                        if store.isSignedIn { onDone() }
-                    }
-                }
-                .buttonStyle(WritingButtonStyle(primary: true))
-                .disabled(busy || !store.hasServer || password.isEmpty)
-                .keyboardShortcut(.return, modifiers: .command)
-            }
-        }
-        .padding(20)
-        .frame(width: 420)
+            },
+            onCancel: { onDone() })
         .background(WDS.background)
-    }
-
-    private func field<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(label)
-                .font(WDS.ui(11, weight: .semibold)).tracking(11 * 0.04)
-                .foregroundStyle(WDS.muted)
-            content()
-                .textFieldStyle(.plain)
-                .font(WDS.ui(14))
-                .foregroundStyle(WDS.ink)
-                .padding(.horizontal, 10).padding(.vertical, 7)
-                .background(WDS.surface, in: RoundedRectangle(cornerRadius: 6))
-                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(WDS.hairline, lineWidth: 1))
-        }
     }
 }
 

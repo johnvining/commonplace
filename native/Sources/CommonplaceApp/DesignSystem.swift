@@ -13,8 +13,9 @@ import AppKit
 enum DS {
     // Colors derive from the vendored design-system kit
     // (CommonplaceKit DesignTokens.swift, DS.version pinned at
-    // 0.40.0; #588), never local literals. This enum keeps the
-    // app's component layer and app-only extras below.
+    // 0.46.0 (#626; #588)), never local literals. This enum is
+    // the app's forwarding + component layer, so a re-vendor
+    // moves every token at once (#626).
     static let ink = CommonplaceKit.DS.Color.ink
     static let muted = CommonplaceKit.DS.Color.muted
     static let faint = CommonplaceKit.DS.Color.faint

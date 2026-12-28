@@ -608,137 +608,39 @@ private struct TimerMenuView: View {
 }
 #endif
 
+/// Timer sign-in (#626): the shared login card; only the
+/// name, defaults, and state wiring are Timer's.
 struct TimerLoginView: View {
     @EnvironmentObject var state: TimerState
-    @State private var password = ""
     @State private var serverAtFocus = ""
-    @State private var testResult: String?
-    @State private var testing = false
-    @FocusState private var passwordFocused: Bool
-    @FocusState private var serverFocused: Bool
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                Text("Timer")
-                    .font(TDS.ui(20, weight: .semibold))
-                    .foregroundStyle(TDS.ink)
-                field("Server URL") {
-                    TextField(ServerURLConfig.placeholder, text: $state.serverURLString)
-                        .font(TDS.mono(13))
-                        .autocorrectionDisabled()
-                        .focused($serverFocused)
-                        #if os(iOS)
-                        .textInputAutocapitalization(.never)
-                        .keyboardType(.URL)
-                        #endif
-                        .onSubmit { state.applyServerChange(oldConfig: serverAtFocus) }
-                }
-                field("Port override (optional)") {
-                    TextField("Port", text: $state.portOverrideString)
-                        .font(TDS.mono(13))
-                        .autocorrectionDisabled()
-                        #if os(iOS)
-                        .textInputAutocapitalization(.never)
-                        .keyboardType(.numberPad)
-                        #endif
-                }
-                switch state.serverConfig.resolve() {
-                case .success(let resolved):
-                    Text("Port \(resolved.effectivePort) · \(resolved.apiURL.absoluteString)")
-                        .font(TDS.mono(12)).foregroundStyle(TDS.muted)
-                case .failure(let problem) where state.serverConfig.isConfigured:
-                    Text(problem.message)
-                        .font(TDS.ui(12)).foregroundStyle(TDS.danger)
-                case .failure:
-                    EmptyView()
-                }
-                field("Password") {
-                    SecureField("Password", text: $password)
-                        .textContentType(.password)
-                        .focused($passwordFocused)
-                        .onSubmit { signIn() }
-                }
-                if !state.hasServer {
-                    Text("First time here? Set your server above, then sign in.")
-                        .font(TDS.ui(12)).foregroundStyle(TDS.muted)
-                }
-                if let error = state.error {
-                    Text(error).font(TDS.ui(12)).foregroundStyle(TDS.danger)
-                }
-                HStack(spacing: 6) {
-                    Button(state.busy ? "Signing in…" : "Sign In") { signIn() }
-                        .buttonStyle(TimerButtonStyle(primary: true))
-                        .disabled(state.busy || password.isEmpty || !state.hasServer)
-                    Button(testing ? "Testing…" : "Test connection") {
-                        guard let resolved = state.serverConfig.resolved else { return }
-                        testing = true
-                        testResult = nil
-                        Task {
-                            testResult = await APIClient(baseURL: resolved.apiURL).testConnection().message
-                            testing = false
-                        }
-                    }
-                    .buttonStyle(TimerButtonStyle())
-                    .disabled(testing || !state.hasServer)
-                    Button("Reset") {
-                        // The documented default is unconfigured.
-                        state.serverURLString = ""
-                        state.portOverrideString = ""
-                        state.applyServerChange(oldConfig: serverAtFocus)
-                        serverAtFocus = state.serverIdentity
-                    }
-                    .buttonStyle(TimerButtonStyle())
-                    Spacer()
-                }
-                if let testResult {
-                    Text(testResult).font(TDS.ui(12)).foregroundStyle(TDS.muted)
-                }
-            }
-            .padding(24)
-            .frame(maxWidth: 420, alignment: .leading)
-            .background(TDS.surface, in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(TDS.hairline, lineWidth: 1))
-            .padding(24)
-            .frame(maxWidth: .infinity)
+            SharedLoginCard(
+                appName: "Timer",
+                base: $state.serverURLString,
+                portOverride: $state.portOverrideString,
+                hasServer: state.hasServer,
+                busy: state.busy,
+                error: state.error,
+                test: { url in await APIClient(baseURL: url).testConnection() },
+                onReset: {
+                    // The documented default is unconfigured.
+                    state.serverURLString = ""
+                    state.portOverrideString = ""
+                    state.applyServerChange(oldConfig: serverAtFocus)
+                    serverAtFocus = state.serverIdentity
+                },
+                onSignIn: { password in
+                    state.applyServerChange(oldConfig: serverAtFocus)
+                    serverAtFocus = state.serverIdentity
+                    Task { await state.signIn(password: password) }
+                })
+                .padding(24)
+                .frame(maxWidth: .infinity)
         }
         .background(TDS.background)
-        .onAppear {
-            serverAtFocus = state.serverIdentity
-            // First run starts in the server field; a returning
-            // user with a saved server goes straight to password.
-            if state.hasServer {
-                passwordFocused = true
-            } else {
-                serverFocused = true
-            }
-        }
-    }
-
-    private func field<Content: View>(
-        _ label: String, @ViewBuilder content: () -> Content
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(label.uppercased()).font(TDS.ui(12))
-                .tracking(12 * 0.04)
-                .foregroundStyle(TDS.muted)
-            content()
-                .textFieldStyle(.plain)
-                .font(TDS.ui(14))
-                .foregroundStyle(TDS.ink)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
-                .background(TDS.background, in: RoundedRectangle(cornerRadius: 3))
-                .overlay(RoundedRectangle(cornerRadius: 3)
-                    .strokeBorder(TDS.hairline, lineWidth: 1))
-        }
-    }
-
-    private func signIn() {
-        state.applyServerChange(oldConfig: serverAtFocus)
-        serverAtFocus = state.serverIdentity
-        Task { await state.signIn(password: password) }
+        .onAppear { serverAtFocus = state.serverIdentity }
     }
 }
 

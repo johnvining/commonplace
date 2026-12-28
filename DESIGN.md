@@ -3,7 +3,7 @@
 This app follows the shared design system:
 https://github.com/johnvining/design-system
 
-Pinned version: **v0.40.0**
+Pinned version: **v0.46.0**
 
 Before any UI work, read in that repo:
 

@@ -18,38 +18,19 @@ struct LoginView: View {
     var body: some View {
         NavigationStack {
             List {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text("Commonplace")
-                        .font(DS.ui(DS.FontSize.xxl, weight: .semibold)).foregroundStyle(DS.ink)
-                    ServerFields(
-                        base: Binding(get: { state.serverURLString }, set: { state.serverURLString = $0 }),
-                        portOverride: Binding(get: { state.portOverrideString }, set: { state.portOverrideString = $0 }),
-                        topLevel: true)
-                    VStack(alignment: .leading, spacing: 4) {
-                        DSLabel(text: "Password", variant: .topLevel)
-                        SecureField("Password", text: $password)
-                            .textContentType(.password)
-                            .dsInput(.topLevel, focused: $focusedInput, equals: "password")
-                            .onTabKey { FormFocus.move($focusedInput, chain: Self.formChain, backward: $0) }
-                            .keyboardTextInput(focusedInput != nil)
-                            .onSubmit { signIn() }
-                    }
-                    if let error {
-                        Text(error).font(DS.ui(12)).foregroundStyle(DS.danger)
-                    } else if let authError = state.authError {
-                        Text(authError).font(DS.ui(12)).foregroundStyle(DS.danger)
-                    }
-                    HStack {
-                        DSButton(title: busy ? "Signing in…" : "Sign In", submit: true) { signIn() }
-                            .disabled(busy || password.isEmpty || state.serverConfig.resolved == nil)
-                        Spacer()
-                    }
-                }
-                .padding(24)
-                .frame(maxWidth: 420, alignment: .leading)
-                .background(DS.surface)
-                .overlay(RoundedRectangle(cornerRadius: DS.Radius.overlay).stroke(DS.hairline, lineWidth: 1))
-                .clipShape(RoundedRectangle(cornerRadius: DS.Radius.overlay))
+                SharedLoginCard(
+                    appName: "Commonplace",
+                    base: Binding(get: { state.serverURLString }, set: { state.serverURLString = $0 }),
+                    portOverride: Binding(get: { state.portOverrideString }, set: { state.portOverrideString = $0 }),
+                    hasServer: state.serverConfig.resolved != nil,
+                    busy: busy,
+                    error: error ?? state.authError,
+                    test: { url in await APIClient(baseURL: url).testConnection() },
+                    onReset: {
+                        state.serverURLString = ""
+                        state.portOverrideString = ""
+                    },
+                    onSignIn: { password in signIn(password: password) })
                 .listRowInsets(EdgeInsets(top: 32, leading: 24, bottom: 24, trailing: 24))
                 .listRowSeparator(.hidden)
                 .frame(maxWidth: .infinity, alignment: .center)
@@ -67,12 +48,10 @@ struct LoginView: View {
                     .accessibilityLabel("Settings")
                 }
             }
-            // Autofocus the password (web focuses its only field).
-            .onAppear { focusedInput = "password" }
         }
     }
 
-    private func signIn() {
+    private func signIn(password: String) {
         busy = true
         self.error = nil
         Task {
@@ -83,7 +62,6 @@ struct LoginView: View {
                     state.captureSession()
                     state.authError = nil
                     busy = false
-                    password = ""
                 }
                 // Exact redirect-restore happens in ContentView's
                 // isSignedIn observer; warm the shell here.

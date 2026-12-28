@@ -147,127 +147,40 @@ struct ReaderApp: App {
 
 /// The standard server fields (base URL + optional port
 /// override) with inline validation and the derived effective
-/// port, updating as the fields change. Shared by sign-in,
-/// the unreachable gate, and Settings.
-struct ReaderServerFields: View {
-    @Binding var base: String
-    @Binding var portOverride: String
+/// Server fields (#626): the shared CommonplaceKit form — see
+/// ServerSettingsForm.swift in the kit. Kept as a Reader name
+/// so the unreachable gate and Settings read the same form.
 
-    private var config: ServerURLConfig {
-        ServerURLConfig(base: base, portOverride: portOverride)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            field("Server URL") {
-                TextField(ServerURLConfig.placeholder, text: $base)
-                    .font(RDS.mono(13))
-                    .autocorrectionDisabled()
-#if os(iOS)
-                    .textInputAutocapitalization(.never)
-                    .keyboardType(.URL)
-#endif
-            }
-            field("Port override (optional)") {
-                TextField("Port", text: $portOverride)
-                    .font(RDS.mono(13))
-                    .autocorrectionDisabled()
-#if os(iOS)
-                    .textInputAutocapitalization(.never)
-                    .keyboardType(.numberPad)
-#endif
-            }
-            switch config.resolve() {
-            case .success(let resolved):
-                Text("Port \(resolved.effectivePort) · \(resolved.apiURL.absoluteString)")
-                    .font(RDS.mono(12)).foregroundStyle(RDS.muted)
-            case .failure(let problem) where config.isConfigured:
-                Text(problem.message)
-                    .font(RDS.ui(12)).foregroundStyle(RDS.danger)
-            case .failure:
-                EmptyView()
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func field<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(label.uppercased())
-                .font(RDS.ui(12))
-                .tracking(12 * 0.04)
-                .foregroundStyle(RDS.muted)
-            content().readerInput()
-        }
-    }
-}
-
-/// Sign-in: server URL and password, as the main app (#585: no
-/// username field; the fixed account name stays internal).
+/// Sign-in (#626): the shared login card; only the name,
+/// defaults, and state wiring are Reader's. #585: no username
+/// field; the fixed account name stays internal.
 struct ReaderLoginView: View {
     @EnvironmentObject var state: ReaderState
-    @State private var password = ""
     @State private var busy = false
     @State private var error: String?
-    @FocusState private var passwordFocused: Bool
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                Text("Read later")
-                    .font(RDS.ui(20, weight: .semibold))
-                    .foregroundStyle(RDS.ink)
-                ReaderServerFields(base: $state.serverURLString,
-                                   portOverride: $state.portOverrideString)
-                field("Password") {
-                    SecureField("Password", text: $password)
-                        .textContentType(.password)
-                        .focused($passwordFocused)
-                        .onSubmit { signIn() }
-                }
-                if !state.hasServer {
-                    Text("First time here? Set your server above, then sign in.")
-                        .font(RDS.ui(12)).foregroundStyle(RDS.muted)
-                }
-                if let error {
-                    Text(error).font(RDS.ui(12)).foregroundStyle(RDS.danger)
-                }
-                HStack {
-                    Button(busy ? "Signing in…" : "Sign In") { signIn() }
-                        .buttonStyle(ReaderButtonStyle())
-                        .disabled(busy || password.isEmpty || !state.hasServer)
-                    Spacer()
-                }
-            }
-            .padding(24)
-            .frame(maxWidth: 420, alignment: .leading)
-            .background(RDS.surface, in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(RDS.hairline, lineWidth: 1))
-            .padding(24)
-            .frame(maxWidth: .infinity)
+            SharedLoginCard(
+                appName: "Read later",
+                base: $state.serverURLString,
+                portOverride: $state.portOverrideString,
+                hasServer: state.hasServer,
+                busy: busy,
+                error: error,
+                test: { url in await APIClient(baseURL: url).testConnection() },
+                onReset: {
+                    state.serverURLString = ""
+                    state.portOverrideString = ""
+                },
+                onSignIn: { password in signIn(password: password) })
+                .padding(24)
+                .frame(maxWidth: .infinity)
         }
         .background(RDS.background)
-        .onAppear {
-            if state.hasServer { passwordFocused = true }
-        }
     }
 
-    @ViewBuilder
-    private func field<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(label.uppercased())
-                .font(RDS.ui(12))
-                .tracking(12 * 0.04)
-                .foregroundStyle(RDS.muted)
-            content().readerInput()
-        }
-    }
-
-    private func signIn() {
-        guard state.hasServer else {
-            error = "Set the server URL first."
-            return
-        }
+    private func signIn(password: String) {
         busy = true
         error = nil
         Task {
@@ -276,7 +189,6 @@ struct ReaderLoginView: View {
                 state.captureSession()
                 state.isSignedIn = true
                 state.unreachable = false
-                password = ""
                 state.publishShareSnapshot()
             } catch let e as APIError {
                 error = loginErrorMessage(for: e)
@@ -300,7 +212,7 @@ struct ReaderUnreachableView: View {
             VStack(alignment: .leading, spacing: 14) {
                 Text("Can't reach the Commonplace server.")
                     .font(RDS.ui(13)).foregroundStyle(RDS.muted)
-                ReaderServerFields(base: $state.serverURLString,
+                ServerFormFields(base: $state.serverURLString,
                                    portOverride: $state.portOverrideString)
                 Text("First time here? Set your server above, then Retry.")
                     .font(RDS.ui(12)).foregroundStyle(RDS.muted)
@@ -354,42 +266,30 @@ struct ReaderSettingsView: View {
     var body: some View {
         Form {
             Section("Server") {
-                ReaderServerFields(base: $draftBase, portOverride: $draftPort)
+                ServerFormFields(base: $draftBase, portOverride: $draftPort)
                 // The saved configuration stays in effect until a
                 // valid one is applied; invalid drafts never land.
-                Button("Apply server change") {
-                    state.serverURLString = draftBase
-                    state.portOverrideString = draftPort
-                    state.applyServerChange(oldConfig: serverOnAppear)
-                    serverOnAppear = state.serverIdentity
-                    Task { await state.validateSession() }
-                }
-                .disabled(draftConfig.resolved == nil)
-                Button(testing ? "Testing…" : "Test connection") {
-                    guard let resolved = draftConfig.resolved else { return }
-                    testing = true
-                    testResult = nil
-                    Task {
-                        let outcome = await APIClient(baseURL: resolved.apiURL).testConnection()
-                        testResult = outcome.message
-                        testing = false
-                    }
-                }
-                .disabled(testing || draftConfig.resolved == nil)
-                if let testResult {
-                    Text(testResult).font(RDS.ui(12)).foregroundStyle(RDS.muted)
-                }
-                Button("Reset to default") {
-                    // The documented default is unconfigured: no
-                    // host is shipped in the app.
-                    draftBase = ""
-                    draftPort = ""
-                    state.serverURLString = ""
-                    state.portOverrideString = ""
-                    state.applyServerChange(oldConfig: serverOnAppear)
-                    serverOnAppear = state.serverIdentity
-                    Task { await state.validateSession() }
-                }
+                ServerFormActions(
+                    config: draftConfig,
+                    onApply: {
+                        state.serverURLString = draftBase
+                        state.portOverrideString = draftPort
+                        state.applyServerChange(oldConfig: serverOnAppear)
+                        serverOnAppear = state.serverIdentity
+                        Task { await state.validateSession() }
+                    },
+                    onReset: {
+                        // The documented default is unconfigured: no
+                        // host is shipped in the app.
+                        draftBase = ""
+                        draftPort = ""
+                        state.serverURLString = ""
+                        state.portOverrideString = ""
+                        state.applyServerChange(oldConfig: serverOnAppear)
+                        serverOnAppear = state.serverIdentity
+                        Task { await state.validateSession() }
+                    },
+                    test: { url in await APIClient(baseURL: url).testConnection() })
             }
             Section("API tokens") {
                 Text("For API and CLI use. A new token is shown once — copy it now. This app never asks you to paste one back in.")

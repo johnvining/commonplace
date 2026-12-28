@@ -6,8 +6,8 @@ import XCTest
 /// and the widget adapter derives from it instead of copying
 /// literals, so a re-vendor cannot leave widgets behind.
 final class DesignKitTests: XCTestCase {
-    func testVendoredKitPinIs040() {
-        XCTAssertEqual(DS.version, "0.40.0")
+    func testVendoredKitPinIs046() {
+        XCTAssertEqual(DS.version, "0.46.0")
     }
 
     func testWidgetTokensDeriveFromKit() {

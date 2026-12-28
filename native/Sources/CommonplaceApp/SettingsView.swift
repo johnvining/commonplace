@@ -7,54 +7,10 @@ import CommonplaceKit
 /// section/route once signed in, and a sheet over the pre-auth
 /// gates (login/unreachable, Mac Cmd+,) so first-run server
 /// setup is reachable; there is still no separate Settings scene.
-/// The standard server fields (base URL + optional port
-/// override) with inline validation and the derived effective
-/// port, updating as the fields change. Shared by Settings,
-/// Login, and the unreachable gate.
-struct ServerFields: View {
-    @Binding var base: String
-    @Binding var portOverride: String
-    var topLevel = false
-
-    private var config: ServerURLConfig {
-        ServerURLConfig(base: base, portOverride: portOverride)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 4) {
-                DSLabel(text: "Server URL", variant: topLevel ? .topLevel : .noteForm)
-                TextField(ServerURLConfig.placeholder, text: $base)
-                    .font(DS.mono(13))
-                    .autocorrectionDisabled()
-                #if os(iOS)
-                    .textInputAutocapitalization(.never)
-                    .keyboardType(.URL)
-                #endif
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                DSLabel(text: "Port override (optional)", variant: topLevel ? .topLevel : .noteForm)
-                TextField("Port", text: $portOverride)
-                    .font(DS.mono(13))
-                    .autocorrectionDisabled()
-                #if os(iOS)
-                    .textInputAutocapitalization(.never)
-                    .keyboardType(.numberPad)
-                #endif
-            }
-            switch config.resolve() {
-            case .success(let resolved):
-                Text("Port \(resolved.effectivePort) · \(resolved.apiURL.absoluteString)")
-                    .font(DS.mono(12)).foregroundStyle(DS.muted)
-            case .failure(let problem) where config.isConfigured:
-                Text(problem.message)
-                    .font(DS.ui(12)).foregroundStyle(DS.danger)
-            case .failure:
-                EmptyView()
-            }
-        }
-    }
-}
+/// The standard server fields now live in the shared kit form
+/// (#626): ServerFormFields in CommonplaceKit's
+/// ServerSettingsForm.swift, used by Settings, Login, and the
+/// unreachable gate alike.
 
 struct SettingsView: View {
     @EnvironmentObject var state: AppState
@@ -93,31 +49,18 @@ struct SettingsView: View {
             Section {
                 // Draft fields: the saved configuration stays in
                 // effect until a valid one is applied.
-                ServerFields(base: $draftBase, portOverride: $draftPort)
+                ServerFormFields(base: $draftBase, portOverride: $draftPort)
                     .listRowInsets(.standardRow)
                     .listRowSeparator(.hidden)
-                HStack(spacing: 6) {
-                    DSButton(title: "Apply") {
+                ServerFormActions(
+                    config: draftConfig,
+                    onApply: {
                         state.serverURLString = draftBase
                         state.portOverrideString = draftPort
                         state.applyServerSwitch()
                         Task { await state.validateSession() }
-                    }
-                    .disabled(draftConfig.resolved == nil)
-                    DSButton(title: testing ? "Testing…" : "Test connection") {
-                        guard let resolved = draftConfig.resolved else { return }
-                        testing = true
-                        testResult = nil
-                        Task {
-                            let outcome = await APIClient(baseURL: resolved.apiURL).testConnection()
-                            await MainActor.run {
-                                testResult = outcome.message
-                                testing = false
-                            }
-                        }
-                    }
-                    .disabled(testing || draftConfig.resolved == nil)
-                    DSButton(title: "Reset to default") {
+                    },
+                    onReset: {
                         // The documented default is unconfigured:
                         // no host is shipped in the app.
                         draftBase = ""
@@ -126,7 +69,11 @@ struct SettingsView: View {
                         state.portOverrideString = ""
                         state.applyServerSwitch()
                         Task { await state.validateSession() }
-                    }
+                    },
+                    test: { url in await APIClient(baseURL: url).testConnection() })
+                    .listRowInsets(.standardRow)
+                    .listRowSeparator(.hidden)
+                HStack(spacing: 6) {
                     DSButton(title: "Check session") {
                         Task {
                             await state.validateSession()
@@ -139,11 +86,6 @@ struct SettingsView: View {
                 }
                 .listRowInsets(.standardRow)
                 .listRowSeparator(.hidden)
-                if let testResult {
-                    Text(testResult).font(DS.ui(12)).foregroundStyle(DS.muted)
-                        .listRowInsets(.standardRow)
-                        .listRowSeparator(.hidden)
-                }
             } header: { DSLabel(text: "Server") }
 
             Section {
