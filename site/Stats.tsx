@@ -25,25 +25,33 @@ function writeCache(data: any) {
 }
 
 function Stats() {
-  const [stats, setStats] = useState(() => readCache())
+  // First-paint order (#640): never paint the localStorage cache and
+  // then replace it with fresh counts. The cache is read only if the
+  // fresh fetch fails, so the first counts painted are the only ones.
+  const [stats, setStats] = useState<any>(null)
   const [error, setError] = useState<any>(null)
   const navigate = useNavigate()
 
   useEffect(() => {
-    // If we already have cached data, fetch in the background to refresh it
+    let mounted = true
     const fetchStats = async () => {
       try {
         const response = await db.getStats()
+        if (!mounted) return
         setStats(response.data.data)
         setError(null)
         writeCache(response.data.data)
       } catch (err: any) {
         console.error('Error fetching stats:', err)
-        if (!stats) setError('Failed to load statistics')
+        if (!mounted) return
+        const cached = readCache()
+        if (cached) setStats(cached)
+        else setError('Failed to load statistics')
       }
     }
 
     fetchStats()
+    return () => { mounted = false }
   }, [])
 
   // Silent auto-refresh (#530): totals publish only on change.
@@ -62,7 +70,7 @@ function Stats() {
   }
 
   if (!stats) {
-    return <div className="stats-loading">...</div>
+    return <div className="stats-loading" aria-busy="true">...</div>
   }
 
   return (

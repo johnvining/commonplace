@@ -296,6 +296,20 @@ div .top-bar {
   opacity: 1;
 }
 
+// First paint (#640): loading placeholders reserve the sections'
+// space so fresh data does not shift the sections below them.
+.sidebar-loading-list {
+  min-height: 120px;
+}
+
+.stats-loading {
+  display: inline-block;
+  min-width: 300px;
+  min-height: 1em;
+  font-size: var(--font-size-xs);
+  color: var(--faint);
+}
+
 .sidebar-maintenance {
   font-size: var(--font-size-sm);
   color: var(--muted);

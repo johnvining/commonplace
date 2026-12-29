@@ -397,10 +397,17 @@ a {
 }
 
 .stats-loading {
+  display: inline-block;
+  min-width: 300px;
+  min-height: 1em;
   font-size: var(--font-size-xs);
   color: $font_color;
   opacity: 0.4;
   margin: 0 8px;
+}
+
+.sidebar-loading-list {
+  min-height: 120px;
 }
 
 .clickable-label-button {

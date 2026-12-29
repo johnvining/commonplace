@@ -29,19 +29,35 @@ function writeSidebarCache(data: any) {
 // Below 1100px the sidebar is hidden unless `open`, when it slides in as
 // a panel (#108); following a link in it calls onClose.
 function Sidebar({ open = false, onClose }: { open?: boolean; onClose?: () => void }) {
-  const cached = readSidebarCache()
-  const [recentIdeas, setRecentIdeas] = useState<any[]>(cached?.ideas || [])
-  const [recentPiles, setRecentPiles] = useState<any[]>(cached?.piles || [])
+  // First-paint order (#640): never paint the localStorage cache and
+  // then replace it with fresh data. The cache is read only if the
+  // fresh fetch fails, so the first data paint is the only one.
+  const [recentIdeas, setRecentIdeas] = useState<any[]>([])
+  const [recentPiles, setRecentPiles] = useState<any[]>([])
   const [pinnedItems, setPinnedItems] = useState<import('./pinned').PinnedItem[]>([])
-  const [loading, setLoading] = useState(!cached)
+  const [pinnedLoading, setPinnedLoading] = useState(true)
+  const [loading, setLoading] = useState(true)
   // Maintenance tasks still to run after an update.
   const [pendingTasks, setPendingTasks] = useState(0)
   // Stars are stored on the server: refresh them now and whenever the
   // window comes back into focus (e.g. after starring on another device).
   useEffect(() => {
-    syncPinned()
+    let mounted = true
+    // Starred items also wait for the first sync (#640): painting the
+    // local confirmed list and then replacing it with the server list
+    // is the same paint-then-replace fault. syncPinned swallows
+    // failures, so on error getPinnedItems() is the local fallback
+    // and that fallback is still the first data paint.
+    void syncPinned().then(() => {
+      if (!mounted) return
+      setPinnedItems(getPinnedItems())
+      setPinnedLoading(false)
+    })
     window.addEventListener('focus', syncPinned)
-    return () => window.removeEventListener('focus', syncPinned)
+    return () => {
+      mounted = false
+      window.removeEventListener('focus', syncPinned)
+    }
   }, [])
   // Silent auto-refresh (#530): stars, recents, and the
   // maintenance count re-fetch on the shared poll and publish
@@ -92,9 +108,10 @@ function Sidebar({ open = false, onClose }: { open?: boolean; onClose?: () => vo
         writeSidebarCache({ ideas, piles })
       } catch (error: any) {
         console.error('Sidebar recent load error:', error)
-        if (isMounted && !cached) {
-          setRecentIdeas([])
-          setRecentPiles([])
+        if (isMounted) {
+          const cached = readSidebarCache()
+          setRecentIdeas(cached?.ideas || [])
+          setRecentPiles(cached?.piles || [])
         }
       } finally {
         if (isMounted) {
@@ -111,8 +128,10 @@ function Sidebar({ open = false, onClose }: { open?: boolean; onClose?: () => vo
   }, [])
 
   useEffect(() => {
+    // No immediate refreshPinned(): the first sync above owns the
+    // first paint. Later announcements are local edits or changed
+    // sync results, which are genuine updates, not a cache swap.
     const refreshPinned = () => setPinnedItems(getPinnedItems())
-    refreshPinned()
     window.addEventListener('pinned-items-updated', refreshPinned)
     return () => window.removeEventListener('pinned-items-updated', refreshPinned)
   }, [])
@@ -159,7 +178,9 @@ function Sidebar({ open = false, onClose }: { open?: boolean; onClose?: () => vo
       </div>
       <div className="sidebar-section">
         <div className="sidebar-title">Starred Items</div>
-        {pinnedItems.length ? (
+        {pinnedLoading ? (
+          <div className="sidebar-muted sidebar-loading" aria-busy="true">Loading...</div>
+        ) : pinnedItems.length ? (
           <div className="sidebar-list sidebar-list-compact">
             {pinnedItems.map((item: any) => (
               <div
@@ -198,7 +219,7 @@ function Sidebar({ open = false, onClose }: { open?: boolean; onClose?: () => vo
       <div className="sidebar-section">
         <div className="sidebar-title">Recent Ideas</div>
         {loading ? (
-          <div className="sidebar-muted">Loading...</div>
+          <div className="sidebar-muted sidebar-loading sidebar-loading-list" aria-busy="true">Loading...</div>
         ) : (
           <div className="sidebar-list sidebar-list-compact">
             {recentIdeas.length ? (
@@ -223,7 +244,7 @@ function Sidebar({ open = false, onClose }: { open?: boolean; onClose?: () => vo
       <div className="sidebar-section">
         <div className="sidebar-title">Recent Piles</div>
         {loading ? (
-          <div className="sidebar-muted">Loading...</div>
+          <div className="sidebar-muted sidebar-loading sidebar-loading-list" aria-busy="true">Loading...</div>
         ) : (
           <div className="sidebar-list sidebar-list-compact">
             {recentPiles.length ? (
