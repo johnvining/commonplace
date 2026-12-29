@@ -3,6 +3,9 @@ import { Link, useSearchParams } from 'react-router'
 import * as db from './Database'
 import { getPinnedItems } from './pinned'
 import PinButton from './PinButton'
+import timerFavicon from 'url:./favicon-timer.svg'
+import timerFaviconDark from 'url:./favicon-timer-dark.svg'
+import { useSurfaceFavicon } from './favicon'
 import { PileLabel } from './PilesPillList'
 import { isEditingFocus, publishIfChanged, useSilentPoll } from './silentRefresh'
 import {
@@ -217,6 +220,7 @@ function SubjectTable({
 }
 
 function Time(props: any) {
+  useSurfaceFavicon(timerFavicon, timerFaviconDark)
   const [selectedDate, setSelectedDate] = useState(todayLocal())
   const [summary, setSummary] = useState<any>(null)
   const [dayEntries, setDayEntries] = useState<any[]>([])
@@ -805,7 +809,7 @@ function Time(props: any) {
     load(selectedDate)
   }
 
-  props.setPageTitle('Time')
+  props.setPageTitle('timer')
 
   const weekly = summary?.weekly
   const daily = summary?.daily

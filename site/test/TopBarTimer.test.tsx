@@ -70,14 +70,14 @@ describe('TopBarTimer', () => {
     )
 
     expect(await screen.findByText('Piece')).toBeTruthy()
-    await waitFor(() => expect(document.title).toMatch(/^\d+:\d{2} · Commonplace$/))
+    await waitFor(() => expect(document.title).toMatch(/^\d+:\d{2} · commonplace$/))
 
     // The Time page writes its page title on every one-second render;
     // that must update the title underneath, not flash over the timer.
     act(() => setPageTitle('Time'))
-    expect(document.title).toMatch(/^\d+:\d{2} · Commonplace$/)
+    expect(document.title).toMatch(/^\d+:\d{2} · commonplace$/)
     act(() => setPageTitle('Latest page'))
-    expect(document.title).toMatch(/^\d+:\d{2} · Commonplace$/)
+    expect(document.title).toMatch(/^\d+:\d{2} · commonplace$/)
 
     getRunningTimer.mockResolvedValue({ data: { data: { timer: null } } })
     act(() => window.dispatchEvent(new Event('focus')))
@@ -109,7 +109,7 @@ describe('TopBarTimer', () => {
       </MemoryRouter>
     )
     expect(await screen.findByText('Piece')).toBeTruthy()
-    await waitFor(() => expect(document.title).toMatch(/^\d+:\d{2} · Commonplace$/))
+    await waitFor(() => expect(document.title).toMatch(/^\d+:\d{2} · commonplace$/))
 
     // Record every tab-title assignment from here on.
     const assigned: string[] = []
@@ -124,14 +124,14 @@ describe('TopBarTimer', () => {
     })
     try {
       act(() => setPageTitle('Time'))
-      expect(document.title).toMatch(/^\d+:\d{2} · Commonplace$/)
+      expect(document.title).toMatch(/^\d+:\d{2} · commonplace$/)
 
       // A poll (focus refetch takes the same path) returning the
       // same timer must not clear the elapsed title, even briefly.
       await act(async () => {
         window.dispatchEvent(new Event('focus'))
       })
-      expect(document.title).toMatch(/^\d+:\d{2} · Commonplace$/)
+      expect(document.title).toMatch(/^\d+:\d{2} · commonplace$/)
       expect(assigned).not.toContain('Time')
     } finally {
       delete (document as any).title

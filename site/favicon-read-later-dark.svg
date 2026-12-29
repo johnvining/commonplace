@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <style>
+    .bg { fill: #000000; }
+    .g { fill: #5b9bd5; }
+    .s { stroke: #5b9bd5; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+  </style>
+  <rect class="bg" width="64" height="64" rx="14" />
+  <path class="s" stroke-width="5" d="M20 12 H44 V52 L32 42 L20 52 Z" />
+</svg>

@@ -13,6 +13,9 @@ import {
 } from './articleSelection'
 import type { SelectionAnchor } from './articleSelection'
 import ArticleListen from './ArticleListen'
+import readLaterFavicon from 'url:./favicon-read-later.svg'
+import readLaterFaviconDark from 'url:./favicon-read-later-dark.svg'
+import { useSurfaceFavicon } from './favicon'
 import { listenClock } from './ListenMiniPlayer'
 import type { ListenMarkAnchor } from './listenMark'
 import {
@@ -198,6 +201,7 @@ function scrollProgress(): number {
 // One saved article, read in place: highlights become notes on the
 // article's Work, scroll progress is kept, archive when done.
 function Article(props: any) {
+  useSurfaceFavicon(readLaterFavicon, readLaterFaviconDark)
   const { id = '' } = useParams()
   const navigate = useNavigate()
   const location = useLocation()
@@ -274,7 +278,7 @@ function Article(props: any) {
     [article?.markdown],
   )
 
-  props.setPageTitle(article?.title || 'Read later')
+  props.setPageTitle(article?.title || 'read later')
 
   const load = useCallback(async () => {
     setLoading(true)

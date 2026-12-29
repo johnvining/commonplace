@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <style>
+    .bg { fill: #000000; }
+    .g { fill: #5b9bd5; }
+    .s { stroke: #5b9bd5; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+  </style>
+  <rect class="bg" width="64" height="64" rx="14" />
+  <path class="s" stroke-width="5" d="M26 9 H38 M32 9 V15" />
+  <circle class="s" cx="32" cy="36" r="17" stroke-width="5" />
+  <path class="s" stroke-width="5" d="M32 36 V26 M32 36 L39 40" />
+</svg>

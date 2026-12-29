@@ -29,6 +29,9 @@ import ClickToCopyNick from './ClickToCopyNick'
 import * as constants from './constants'
 import { EditorView } from '@codemirror/view'
 import TopBarTimer from './TopBarTimer'
+import writingFavicon from 'url:./favicon-writing.svg'
+import writingFaviconDark from 'url:./favicon-writing-dark.svg'
+import { useSurfaceFavicon } from './favicon'
 import './writing.css'
 
 // Writing surface, promoted to production (Dec 23, 2026):
@@ -314,6 +317,7 @@ const wordCount = (text: string) => (text.trim() ? text.trim().split(/\s+/).leng
 
 // Separate page to browse all pieces: /writing/pieces
 function WritingPieces() {
+  useSurfaceFavicon(writingFavicon, writingFaviconDark)
   const [pieces, setPieces] = useState<Piece[]>(load)
   // Pieces store the pile by name only; resolve names to ids
   // so the pile link can go to the pile page.
@@ -394,6 +398,7 @@ function WritingPieces() {
 }
 
 export default function Writing() {
+  useSurfaceFavicon(writingFavicon, writingFaviconDark)
   if (window.location.pathname === '/writing/pieces') return <WritingPieces />
   const [pieces, setPieces] = useState<Piece[]>(load)
   // Refresh stays on the same work: piece, panes, and active

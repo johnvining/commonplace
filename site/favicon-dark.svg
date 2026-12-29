@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <style>
+    .bg { fill: #000000; }
+    .g { fill: #5b9bd5; }
+    .s { stroke: #5b9bd5; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+    .page { fill: #141414; stroke: #5b9bd5; }
+  </style>
+  <rect class="bg" width="64" height="64" rx="14" />
+  <text class="g" x="50%" y="50%" dy="0.35em" text-anchor="middle"
+        font-family="Iowan Old Style, Palatino, Charter, Georgia, 'Times New Roman', serif"
+        font-size="54" font-weight="600">C</text>
+</svg>

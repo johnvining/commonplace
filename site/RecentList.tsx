@@ -18,7 +18,7 @@ class RecentList extends React.Component<any, any> {
   }
 
   render() {
-    this.props.setPageTitle('Commonplace')
+    this.props.setPageTitle('commonplace')
     return (
       <div>
         <NoteList

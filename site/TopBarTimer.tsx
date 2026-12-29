@@ -77,7 +77,7 @@ export default function TopBarTimer() {
   }, [timer])
 
   // Elapsed in the tab title while running (#415), so the timer is
-  // visible with the tab in the background: "12:34 · Commonplace".
+  // visible with the tab in the background: "12:34 · commonplace".
   // The page-title owner keeps page writes underneath this override
   // and restores the latest one when the timer clears.
   useEffect(() => {
@@ -89,7 +89,7 @@ export default function TopBarTimer() {
     const elapsed = h > 0
       ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
       : `${m}:${String(s).padStart(2, '0')}`
-    setTimerTitle(`${elapsed} · Commonplace`)
+    setTimerTitle(`${elapsed} · commonplace`)
   }, [timer, now])
 
   useEffect(() => {

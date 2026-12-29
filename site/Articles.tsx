@@ -8,6 +8,9 @@ import {
   bookmarkletStatusLine,
 } from './articlesBookmarkletSection'
 import { showToast } from './Toast'
+import readLaterFavicon from 'url:./favicon-read-later.svg'
+import readLaterFaviconDark from 'url:./favicon-read-later-dark.svg'
+import { useSurfaceFavicon } from './favicon'
 import { isEditingFocus, publishIfChanged, useSilentPoll } from './silentRefresh'
 import { articleAudioView, audioIsPreparing } from './articleAudioStatus'
 import {
@@ -152,6 +155,7 @@ function ArticleAudioControl({
 
 // The read-later queue: save a URL, read it here later, archive when done.
 function Articles(props: any) {
+  useSurfaceFavicon(readLaterFavicon, readLaterFaviconDark)
   const [tab, setTab] = useState<Tab>('unread')
   const [articles, setArticles] = useState<Article[]>([])
   const [loading, setLoading] = useState(true)
@@ -192,7 +196,7 @@ function Articles(props: any) {
   const rowRefs = useRef(new Map<string, HTMLLIElement>())
   const lastPositionSaveRef = useRef(0)
 
-  props.setPageTitle('Read later')
+  props.setPageTitle('read later')
 
   const load = useCallback(async (which: Tab, silent = false) => {
     if (!silent) {
@@ -625,7 +629,7 @@ function Articles(props: any) {
 
   return (
     <div className={'articles' + (playingId ? ' articles-has-playlist-bar' : '')}>
-      <h1 className="articles-title">Read later</h1>
+      <h1 className="articles-title">read later</h1>
 
       <div className="articles-tabs" role="tablist" aria-label="Queue">
         {TABS.map(({ key, label }) => (

@@ -9,6 +9,8 @@ import { SendToLooseEndsButton } from './SendToLooseEnds'
 import { allShortcutSections } from './HelpOverlay'
 import './edition.css'
 import editionFavicon from 'url:./favicon-edition.svg'
+import editionFaviconDark from 'url:./favicon-edition-dark.svg'
+import { useSurfaceFavicon } from './favicon'
 
 // edition: the weekday newspaper (publish days default Mon-Fri,
 // skipping US federal holidays). Front page + sections, frozen
@@ -48,17 +50,7 @@ function dateKeyLabel(
 // cross-app-links entry for it; the tab icon is the one place it
 // gets its own identity (folded page, icon cream/blue tokens).
 function useEditionFavicon() {
-  useEffect(() => {
-    const link = document.querySelector<HTMLLinkElement>(
-      'link[rel="icon"][type="image/svg+xml"]'
-    )
-    if (!link) return
-    const previous = link.href
-    link.href = editionFavicon
-    return () => {
-      link.href = previous
-    }
-  }, [])
+  useSurfaceFavicon(editionFavicon, editionFaviconDark)
 }
 
 // Standard header row: lowercase brand + muted tabular system
