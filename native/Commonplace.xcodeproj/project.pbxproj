@@ -1235,6 +1235,7 @@
 				DEVELOPMENT_TEAM = 44RDP8JPDQ;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Commonplace-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = commonplace;
 				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -1256,6 +1257,7 @@
 				DEVELOPMENT_TEAM = 44RDP8JPDQ;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Commonplace-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = commonplace;
 				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -1442,7 +1444,7 @@
 				DEVELOPMENT_TEAM = 44RDP8JPDQ;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Reader-Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = "Read Later";
+				INFOPLIST_KEY_CFBundleDisplayName = "read later";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
@@ -1470,7 +1472,7 @@
 				DEVELOPMENT_TEAM = 44RDP8JPDQ;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Reader-Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = "Read Later";
+				INFOPLIST_KEY_CFBundleDisplayName = "read later";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
@@ -1675,7 +1677,7 @@
 				DEVELOPMENT_TEAM = 44RDP8JPDQ;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Timer-Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = Timer;
+				INFOPLIST_KEY_CFBundleDisplayName = timer;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -1702,7 +1704,7 @@
 				DEVELOPMENT_TEAM = 44RDP8JPDQ;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Timer-Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = Timer;
+				INFOPLIST_KEY_CFBundleDisplayName = timer;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
