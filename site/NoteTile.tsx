@@ -57,7 +57,7 @@ class NoteTile extends React.PureComponent<CompactNoteProps> {
                       className="note-slim tile-image-frame"
                       key={`${this.props.id}-tile-image-${idx}`}
                     >
-                      <img src={url} className="note-slim tile-image" alt="" />
+                      {url ? <img src={url} className="note-slim tile-image" alt="" /> : null}
                     </div>
                   ))}
                 </div>

@@ -16,6 +16,7 @@ import {
   TopLevelStandardButton,
 } from './TopLevelStandardButton'
 import { useKeyboardShortcuts, shortcuts } from './KeyboardContext'
+import { useNoteImages } from './useNoteImages'
 import { useNavigate } from 'react-router'
 import { isEditingFocus, sameData, startSilentPoll } from './silentRefresh'
 
@@ -49,6 +50,8 @@ class NoteList extends React.Component<any, any> {
     // Full match count when the list endpoint reports one (entity pages);
     // null for lists that don't, which keep open-ended paging.
     total: null,
+    imageEnabled: {},
+    imageReload: {},
   }
 
   getActiveNoteId(event: any) {
@@ -131,11 +134,7 @@ class NoteList extends React.Component<any, any> {
         '[data-note-id]'
       )?.getAttribute('data-note-id') ?? null
     if (focusedId && !freshIds.has(focusedId)) return
-    const byId = new Map<string, any>(this.state.notes.map((n: any) => [n._id, n]))
-    const merged = fresh.map((n: any) => {
-      const prev = byId.get(n._id)
-      return prev?.imageUrls ? { ...n, imageUrls: prev.imageUrls } : n
-    })
+    const merged = fresh
     const selectedIds = new Set(
       this.state.notes
         .filter((_: any, i: number) => this.state.selectedArray[i])
@@ -478,7 +477,6 @@ class NoteList extends React.Component<any, any> {
     var notes = this.state.notes
     const response = await db.getInfo(db.types.note, notes[index]._id)
     var note = response.data.data[0]
-    note.imageUrls = this.state.notes[index].imageUrls
     notes[index] = note
     this.setState({ notes: notes })
 
@@ -506,7 +504,12 @@ class NoteList extends React.Component<any, any> {
           if (entry.isIntersecting) {
             const index = parseInt((entry.target as HTMLElement).dataset.noteIndex || '', 10)
             if (!isNaN(index)) {
-              this.getImagesForNoteAtIndex(index, false)
+              const noteId = this.state.notes?.[index]?._id
+              if (noteId && !this.state.imageEnabled?.[noteId]) {
+                this.setState((prev: any) => ({
+                  imageEnabled: { ...prev.imageEnabled, [noteId]: true },
+                }))
+              }
               this._imageObserver?.unobserve(entry.target)
             }
           }
@@ -528,75 +531,27 @@ class NoteList extends React.Component<any, any> {
   }
 
 
+  // Upload/delete refresh: refetch the note (fresh image list), then
+  // bump its reload trigger so useNoteImages refetches blobs. The hook
+  // owns blob URLs and revocation; NoteList no longer loads images.
   async getImagesForNoteAtIndex(index: any, refetch: any) {
     if (refetch) {
-      // Need to refetch so we have the correct number of images to fetch
       await this.refetchNoteAtIndex(index)
     }
-
-    var notes = this.state.notes
-    var noteAtIndex = notes?.[index]
-    if (!noteAtIndex) return
-    var numberImages = noteAtIndex.images?.length
-
-    if (numberImages == 0) return
-
-    const noteId = noteAtIndex._id
-    const imagePromises: Array<Promise<{ data: Blob } | null>> = []
-    for (let i = 1; i <= numberImages; i++) {
-      imagePromises.push(
-        db.getImagesForNote(noteId, i).catch((error: any) => {
-          if (error?.response?.status !== 404) {
-            console.error('Error fetching image', error)
-          }
-          return null
-        })
-      )
-    }
-
-    await Promise.all(imagePromises).then((responses: any) => {
-      const imagesArray: string[] = []
-      responses.forEach((response: any) => {
-        if (response?.data) {
-          imagesArray.push(URL.createObjectURL(response.data))
-        }
-      })
-      // Use the updater form: several notes load at once, and each
-      // completion must build on the latest state, not the array this
-      // call captured when it started. Otherwise the last one to
-      // finish wipes the images the earlier ones loaded.
-      this.setState((prevState: any) => {
-        const prevNotes = prevState.notes
-        const prevIndex = prevNotes.findIndex((n: any) => n._id === noteId)
-        if (prevIndex === -1) {
-          for (const u of imagesArray) URL.revokeObjectURL(u)
-          return null
-        }
-        const prevNote = prevNotes[prevIndex]
-        // Revoke the previous batch's URLs before overwriting — blob URLs hold
-        // refs to the underlying Blob forever otherwise.
-        if (Array.isArray(prevNote.imageUrls)) {
-          for (const u of prevNote.imageUrls) URL.revokeObjectURL(u)
-        }
-        // Copy the note and the array: NoteTile is a PureComponent, so
-        // mutating the same note object in the same array never re-renders
-        // and the tile keeps its empty image space.
-        const updatedNote = { ...prevNote, imageUrls: imagesArray }
-        const updatedNotes = [...prevNotes]
-        updatedNotes[prevIndex] = updatedNote
-        return { notes: updatedNotes }
-      })
-    })
+    const noteId = this.state.notes?.[index]?._id
+    if (!noteId) return
+    this.setState((prev: any) => ({
+      imageEnabled: { ...prev.imageEnabled, [noteId]: true },
+      imageReload: {
+        ...prev.imageReload,
+        [noteId]: (prev.imageReload?.[noteId] ?? 0) + 1,
+      },
+    }))
   }
 
   componentWillUnmount() {
     this._stopSilentPoll?.()
     if (this._imageObserver) this._imageObserver.disconnect()
-    for (const note of this.state.notes ?? []) {
-      if (Array.isArray(note.imageUrls)) {
-        for (const u of note.imageUrls) URL.revokeObjectURL(u)
-      }
-    }
   }
 
   setNoteMode(noteId: any, mode: any) {
@@ -1046,7 +1001,10 @@ class NoteList extends React.Component<any, any> {
                   className={isTileView ? 'note-tile-grid-item' : ''}
                 >
                   {CompactView ? (
-                    <CompactView
+                    <CompactNoteWithImages
+                      view={CompactView}
+                      enabled={!!this.state.imageEnabled?.[note._id]}
+                      reload={this.state.imageReload?.[note._id] ?? 0}
                       pdfAnchors={this.props.pdfAnchors?.[note._id] ?? note.pdfAnchors}
                       hasPdf={this.props.hasPdf}
                       note={note}
@@ -1061,7 +1019,9 @@ class NoteList extends React.Component<any, any> {
                   ) : this.props.viewMode == constants.view_modes.RESULT ? (
                     <NoteResult note={note} id={note._id} key={note._id} />
                   ) : (
-                    <Note
+                    <NoteWithImages
+                      enabled={!!this.state.imageEnabled?.[note._id]}
+                      reload={this.state.imageReload?.[note._id] ?? 0}
                       pdfAnchors={this.props.pdfAnchors?.[note._id] ?? note.pdfAnchors}
                       hasPdf={this.props.hasPdf}
                       note={note}
@@ -1100,6 +1060,18 @@ class NoteList extends React.Component<any, any> {
       </div>
     )
   }
+}
+
+function NoteWithImages(props: any) {
+  const imageUrls = useNoteImages(props.note?._id, props.note?.images, props.enabled, props.reload)
+  const { enabled: _e, reload: _r, ...rest } = props
+  return <Note {...rest} note={{ ...props.note, imageUrls }} />
+}
+
+function CompactNoteWithImages(props: any) {
+  const imageUrls = useNoteImages(props.note?._id, props.note?.images, props.enabled, props.reload)
+  const { view: View, enabled: _e, reload: _r, ...rest } = props
+  return <View {...rest} note={{ ...props.note, imageUrls }} />
 }
 
 // Wrapper component that provides keyboard shortcuts
