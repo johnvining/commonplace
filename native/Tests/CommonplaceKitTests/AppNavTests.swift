@@ -5,8 +5,9 @@ import XCTest
 /// suite with the URL schemes the Info.plists register.
 final class AppNavTests: XCTestCase {
     func testSuiteAppsAndSchemes() {
+        // Brand names lowercase wherever they name the app (#633).
         XCTAssertEqual(SuiteApp.allCases.map(\.name),
-                       ["Commonplace", "Read Later", "Timer", "Writing"])
+                       ["commonplace", "read later", "timer", "writing"])
         XCTAssertEqual(SuiteApp.allCases.map(\.scheme),
                        ["commonplace", "commonplacereader",
                         "commonplacetimer", "commonplacewriting"])

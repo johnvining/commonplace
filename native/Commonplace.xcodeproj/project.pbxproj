@@ -1216,7 +1216,7 @@
 				INFOPLIST_FILE = "Commonplace-Info.plist";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				MARKETING_VERSION = 1.1;
-				INFOPLIST_KEY_CFBundleDisplayName = Commonplace;
+				INFOPLIST_KEY_CFBundleDisplayName = commonplace;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				PRODUCT_BUNDLE_IDENTIFIER = com.commonplacejv.app.mac;
 				PRODUCT_NAME = Commonplace;
@@ -1343,7 +1343,7 @@
 				INFOPLIST_FILE = "Commonplace-Info.plist";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				MARKETING_VERSION = 1.1;
-				INFOPLIST_KEY_CFBundleDisplayName = Commonplace;
+				INFOPLIST_KEY_CFBundleDisplayName = commonplace;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				PRODUCT_BUNDLE_IDENTIFIER = com.commonplacejv.app.mac;
 				PRODUCT_NAME = Commonplace;
@@ -1365,7 +1365,7 @@
 				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Reader-Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = "Read Later";
+				INFOPLIST_KEY_CFBundleDisplayName = "read later";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -1400,7 +1400,7 @@
 				DEVELOPMENT_TEAM = 44RDP8JPDQ;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Reader-Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = "Read Later";
+				INFOPLIST_KEY_CFBundleDisplayName = "read later";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -1733,7 +1733,7 @@
 				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "TimerMac-Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = Timer;
+				INFOPLIST_KEY_CFBundleDisplayName = timer;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -1766,7 +1766,7 @@
 				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "WritingMac-Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = Writing;
+				INFOPLIST_KEY_CFBundleDisplayName = writing;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -1799,7 +1799,7 @@
 				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "TimerMac-Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = Timer;
+				INFOPLIST_KEY_CFBundleDisplayName = timer;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -1832,7 +1832,7 @@
 				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "WritingMac-Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = Writing;
+				INFOPLIST_KEY_CFBundleDisplayName = writing;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;

@@ -14,12 +14,14 @@ public enum SuiteApp: String, CaseIterable, Identifiable, Sendable {
 
     public var id: String { rawValue }
 
+    /// Brand names are lowercase wherever they name the
+    /// app (design update, #633).
     public var name: String {
         switch self {
-        case .commonplace: return "Commonplace"
-        case .reader: return "Read Later"
-        case .timer: return "Timer"
-        case .writing: return "Writing"
+        case .commonplace: return "commonplace"
+        case .reader: return "read later"
+        case .timer: return "timer"
+        case .writing: return "writing"
         }
     }
 

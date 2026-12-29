@@ -19,7 +19,7 @@ struct LoginView: View {
         NavigationStack {
             List {
                 SharedLoginCard(
-                    appName: "Commonplace",
+                    appName: "commonplace",
                     base: Binding(get: { state.serverURLString }, set: { state.serverURLString = $0 }),
                     portOverride: Binding(get: { state.portOverrideString }, set: { state.portOverrideString = $0 }),
                     hasServer: state.serverConfig.resolved != nil,
@@ -36,7 +36,7 @@ struct LoginView: View {
                 .frame(maxWidth: .infinity, alignment: .center)
             }
             .listStyle(.plain)
-            .navigationTitle("Commonplace")
+            .navigationTitle("commonplace")
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Button {

@@ -162,7 +162,7 @@ struct ReaderQueueWidget: Widget {
         StaticConfiguration(kind: "ReaderQueueWidget", provider: ReaderQueueProvider()) { entry in
             ReaderQueueWidgetView(entry: entry)
         }
-        .configurationDisplayName("Read Later")
+        .configurationDisplayName("read later")
         .description("The next articles in your queue.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge])
     }

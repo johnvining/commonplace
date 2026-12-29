@@ -286,7 +286,7 @@ struct TimerHomeWidget: Widget {
         StaticConfiguration(kind: "TimerHomeWidget", provider: TimerProvider()) { entry in
             TimerWidgetView(entry: entry)
         }
-        .configurationDisplayName("Timer")
+        .configurationDisplayName("timer")
         .description("See the running timer, or start a recent one.")
         .supportedFamilies([.systemSmall, .systemMedium])
     }

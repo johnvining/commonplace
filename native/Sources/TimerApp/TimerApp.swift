@@ -617,7 +617,7 @@ struct TimerLoginView: View {
     var body: some View {
         ScrollView {
             SharedLoginCard(
-                appName: "Timer",
+                appName: "timer",
                 base: $state.serverURLString,
                 portOverride: $state.portOverrideString,
                 hasServer: state.hasServer,

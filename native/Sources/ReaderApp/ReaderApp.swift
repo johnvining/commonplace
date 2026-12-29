@@ -162,7 +162,7 @@ struct ReaderLoginView: View {
     var body: some View {
         ScrollView {
             SharedLoginCard(
-                appName: "Read later",
+                appName: "read later",
                 base: $state.serverURLString,
                 portOverride: $state.portOverrideString,
                 hasServer: state.hasServer,

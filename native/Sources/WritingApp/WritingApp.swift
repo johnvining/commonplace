@@ -53,7 +53,7 @@ struct WritingMacApp: App {
     @StateObject private var store = WritingStore()
 
     var body: some Scene {
-        WindowGroup("Writing") {
+        WindowGroup("writing") {
             WritingRootView()
                 .environmentObject(store)
                 .frame(minWidth: 920, minHeight: 560)
@@ -771,7 +771,7 @@ struct WritingLoginView: View {
 
     var body: some View {
         SharedLoginCard(
-            appName: "Writing",
+            appName: "writing",
             intro: "Sign in to sync pieces with the server. Writing works offline either way — pieces stay on this Mac until you sign in.",
             base: $store.serverURLString,
             portOverride: $store.portOverrideString,
