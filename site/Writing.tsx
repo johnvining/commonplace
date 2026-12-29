@@ -28,6 +28,7 @@ import Note from './Note'
 import ClickToCopyNick from './ClickToCopyNick'
 import * as constants from './constants'
 import { EditorView } from '@codemirror/view'
+import { useNoteImages } from './useNoteImages'
 import TopBarTimer from './TopBarTimer'
 import writingFavicon from 'url:./favicon-writing.svg'
 import writingFaviconDark from 'url:./favicon-writing-dark.svg'
@@ -92,51 +93,10 @@ interface StackItem {
 // full text, never clamped like a list row.
 function StackNote({ item, onRefetch }: { item: StackItem; onRefetch: () => void }) {
   const [mode, setMode] = useState(constants.note_modes.NO_SELECTION)
-  const [imageUrls, setImageUrls] = useState<string[] | undefined>(undefined)
   const [imageReload, setImageReload] = useState(0)
   const noteId = item.note?._id
   const images: any[] = Array.isArray(item.note?.images) ? item.note.images : []
-  const imagesSignature = images.join('\0')
-
-  // Note renders an <img> only from note.imageUrls, and the fetched
-  // note JSON never carries them — they are blobs. Load them the
-  // way NoteList does (1-based), in order, and revoke on change.
-  useEffect(() => {
-    if (!noteId || images.length === 0) {
-      setImageUrls(undefined)
-      return
-    }
-    let cancelled = false
-    let created: string[] = []
-    setImageUrls(undefined)
-    ;(async () => {
-      const responses = await Promise.all(
-        images.map((_: any, i: number) =>
-          db.getImagesForNote(noteId, i + 1).catch((error: any) => {
-            if (error?.response?.status !== 404) {
-              console.error('Error fetching image', error)
-            }
-            return null
-          })
-        )
-      )
-      for (const response of responses as any[]) {
-        if (response?.data) created.push(URL.createObjectURL(response.data))
-      }
-      if (cancelled) {
-        for (const url of created) URL.revokeObjectURL(url)
-        return
-      }
-      setImageUrls(created)
-    })()
-    return () => {
-      cancelled = true
-      for (const url of created) URL.revokeObjectURL(url)
-    }
-    // imagesSignature captures the image list; images itself is a
-    // new array identity on every render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [noteId, imagesSignature, imageReload])
+  const imageUrls = useNoteImages(noteId, images, true, imageReload)
 
   const reloadImages = () => {
     onRefetch()
@@ -145,7 +105,7 @@ function StackNote({ item, onRefetch }: { item: StackItem; onRefetch: () => void
   const note = {
     ...item.note,
     nick: item.nick,
-    ...(imageUrls ? { imageUrls } : {}),
+    imageUrls,
   }
   return (
     <Note

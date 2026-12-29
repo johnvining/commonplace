@@ -933,7 +933,7 @@ class Note extends React.Component<any, any> {
                   key={this.props.id + index + 'div-img'}
                   onClick={() => this.handleFocusImage(index)}
                 >
-                  {this.props.note.imageUrls ? (
+                  {this.props.note.imageUrls?.[index] ? (
                     <img
                       key={this.props.id + index + 'img'}
                       src={this.props.note.imageUrls[index]}
