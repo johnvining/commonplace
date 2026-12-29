@@ -89,7 +89,61 @@ interface StackItem {
 // full text, never clamped like a list row.
 function StackNote({ item, onRefetch }: { item: StackItem; onRefetch: () => void }) {
   const [mode, setMode] = useState(constants.note_modes.NO_SELECTION)
-  const note = { ...item.note, nick: item.nick }
+  const [imageUrls, setImageUrls] = useState<string[] | undefined>(undefined)
+  const [imageReload, setImageReload] = useState(0)
+  const noteId = item.note?._id
+  const images: any[] = Array.isArray(item.note?.images) ? item.note.images : []
+  const imagesSignature = images.join('\0')
+
+  // Note renders an <img> only from note.imageUrls, and the fetched
+  // note JSON never carries them — they are blobs. Load them the
+  // way NoteList does (1-based), in order, and revoke on change.
+  useEffect(() => {
+    if (!noteId || images.length === 0) {
+      setImageUrls(undefined)
+      return
+    }
+    let cancelled = false
+    let created: string[] = []
+    setImageUrls(undefined)
+    ;(async () => {
+      const responses = await Promise.all(
+        images.map((_: any, i: number) =>
+          db.getImagesForNote(noteId, i + 1).catch((error: any) => {
+            if (error?.response?.status !== 404) {
+              console.error('Error fetching image', error)
+            }
+            return null
+          })
+        )
+      )
+      for (const response of responses as any[]) {
+        if (response?.data) created.push(URL.createObjectURL(response.data))
+      }
+      if (cancelled) {
+        for (const url of created) URL.revokeObjectURL(url)
+        return
+      }
+      setImageUrls(created)
+    })()
+    return () => {
+      cancelled = true
+      for (const url of created) URL.revokeObjectURL(url)
+    }
+    // imagesSignature captures the image list; images itself is a
+    // new array identity on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [noteId, imagesSignature, imageReload])
+
+  const reloadImages = () => {
+    onRefetch()
+    setImageReload((n) => n + 1)
+  }
+  const note = {
+    ...item.note,
+    nick: item.nick,
+    ...(imageUrls ? { imageUrls } : {}),
+  }
   return (
     <Note
       key={note._id || item.nick}
@@ -100,7 +154,7 @@ function StackNote({ item, onRefetch }: { item: StackItem; onRefetch: () => void
       mode={mode}
       setNoteMode={(_id: string, m: string) => setMode(m)}
       refetchMe={onRefetch}
-      getImagesForNoteAtIndex={onRefetch}
+      getImagesForNoteAtIndex={reloadImages}
       showFullText={true}
     />
   )
