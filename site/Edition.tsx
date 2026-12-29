@@ -805,7 +805,16 @@ export default function Edition({
   const { date } = useParams()
   const navigate = useNavigate()
   const location = useLocation()
-  const [payload, setPayload] = useState<EditionPayload | null>(null)
+  // Payload is tagged with the route it was fetched for, so a
+  // previous edition is never painted after date navigation:
+  // until the fetch for the current route lands, payload is null
+  // and the page shows Loading… (#639).
+  const requestKey = date ?? 'today'
+  const [loaded, setLoaded] = useState<{
+    key: string
+    payload: EditionPayload
+  } | null>(null)
+  const payload = loaded?.key === requestKey ? loaded.payload : null
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [help, setHelp] = useState(false)
   const [commentFor, setCommentFor] = useState<string | null>(null)
@@ -835,10 +844,21 @@ export default function Edition({
 
   useEffect(() => {
     setPageTitle?.('edition')
+    setSelectedId(null)
+    let cancelled = false
     ;(date ? api.getEdition(date) : api.getToday())
-      .then(setPayload)
-      .catch(() => setPayload({ edition: null }))
-  }, [date, setPageTitle])
+      .then((p) => {
+        if (!cancelled) setLoaded({ key: requestKey, payload: p })
+      })
+      .catch(() => {
+        if (!cancelled)
+          setLoaded({ key: requestKey, payload: { edition: null } })
+      })
+    // Ignore responses that land after a later navigation.
+    return () => {
+      cancelled = true
+    }
+  }, [date, requestKey, setPageTitle])
 
   // No front-page jumble (John, 2026-12-21): the lead,
   // secondaries and briefs fold back into their own sections.
@@ -866,9 +886,12 @@ export default function Edition({
         if (!showDismissed && s.dismissedAt) return false
         return true
       })
+      // Equal scores order by id, the server's tiebreaker, so the
+      // order is deterministic and never reshuffles (#639).
       merged.sort(
         (a, b) =>
-          (b.why?.score ?? b.score ?? 0) - (a.why?.score ?? a.score ?? 0)
+          (b.why?.score ?? b.score ?? 0) - (a.why?.score ?? a.score ?? 0) ||
+          (a._id < b._id ? -1 : a._id > b._id ? 1 : 0)
       )
       const cap = section.section === 'Weird' ? 6 : 12
       overflow.push(...merged.slice(cap))
@@ -993,23 +1016,29 @@ export default function Edition({
 
   const patchStory = useCallback(
     (id: string, patch: Partial<EditionStory>) => {
-      setPayload((p) => {
-        if (!p) return p
+      setLoaded((cur) => {
+        if (!cur) return cur
+        const p = cur.payload
         const map = (s: EditionStory | null | undefined) =>
           s && s._id === id ? { ...s, ...patch } : s
         return {
-          ...p,
-          sundayLongRead: map(p.sundayLongRead) as EditionStory | null,
-          stillToRead: p.stillToRead?.map((s) => map(s) as EditionStory),
-          frontLead: map(p.frontLead),
-          frontSecondary: p.frontSecondary?.map((s) => map(s) as EditionStory),
-          frontBriefs: p.frontBriefs?.map((s) => map(s) as EditionStory),
-          sections: p.sections?.map((section) => ({
-            ...section,
-            lead: map(section.lead) as EditionStory | null,
-            stories: section.stories.map((s) => map(s) as EditionStory),
-          })),
-          alsoInFeeds: p.alsoInFeeds?.map((s) => map(s) as EditionStory),
+          key: cur.key,
+          payload: {
+            ...p,
+            sundayLongRead: map(p.sundayLongRead) as EditionStory | null,
+            stillToRead: p.stillToRead?.map((s) => map(s) as EditionStory),
+            frontLead: map(p.frontLead),
+            frontSecondary: p.frontSecondary?.map(
+              (s) => map(s) as EditionStory
+            ),
+            frontBriefs: p.frontBriefs?.map((s) => map(s) as EditionStory),
+            sections: p.sections?.map((section) => ({
+              ...section,
+              lead: map(section.lead) as EditionStory | null,
+              stories: section.stories.map((s) => map(s) as EditionStory),
+            })),
+            alsoInFeeds: p.alsoInFeeds?.map((s) => map(s) as EditionStory),
+          },
         }
       })
     },

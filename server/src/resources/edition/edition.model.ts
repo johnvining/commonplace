@@ -230,7 +230,7 @@ const itemSchema = new Schema<EditionItemDoc>(
   },
   { timestamps: true }
 )
-itemSchema.index({ editionDate: 1, score: -1 })
+itemSchema.index({ editionDate: 1, score: -1, _id: 1 })
 itemSchema.index({ mustRead: 1, editionDate: 1 })
 itemSchema.index({ feed: 1, guid: 1 })
 
