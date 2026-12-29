@@ -761,6 +761,30 @@ export default function Writing() {
     [activeFile?.text, activeFile?.id]
   )
 
+  // Every hook must run before the Loading gate below (#642):
+  // hooks declared after an early return are skipped on the
+  // loading render and React crashes when the settled render
+  // calls them ("Rendered more hooks than during the previous
+  // render"). These refs and the related-search shortcut belong
+  // to helpers defined further down; they live here so the hook
+  // count is the same on both paints.
+  const imageInputRef = useRef<HTMLInputElement>(null)
+  const imageTargetRef = useRef<{ pane: 0 | 1; file: WritingFile } | null>(null)
+  const pileSearchSeq = useRef(0)
+  const workNotesSeq = useRef(0)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'r') {
+        e.preventDefault()
+        if (!pieces) return
+        searchRelated()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activePane, paneFiles, piece, pieces])
+
   if (pieces === null)
     return (
       <div className="writing">
@@ -967,18 +991,6 @@ export default function Writing() {
       setRelatedStatus(e?.response?.data?.message || 'related search failed')
     }
   }
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'r') {
-        e.preventDefault()
-        searchRelated()
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activePane, paneFiles, piece])
-
   function jumpTo(offset: number, fileId: string) {
     const kind = piece.files.find((f) => f.id === fileId)?.kind
     let pane = kind === 'draft' ? 0 : 1
@@ -1057,8 +1069,6 @@ export default function Writing() {
   // placeholder lands first so typing can continue; it is
   // replaced by ![alt](url) when the upload lands, removed on
   // failure with the error in the pane footer status.
-  const imageInputRef = useRef<HTMLInputElement>(null)
-  const imageTargetRef = useRef<{ pane: 0 | 1; file: WritingFile } | null>(null)
   async function insertImages(pane: 0 | 1, file: WritingFile, files: File[], view?: EditorView) {
     const v = view || editors[pane].current
     if (!v || file.kind === 'version' || !files.length) return
@@ -1098,7 +1108,6 @@ export default function Writing() {
   // Pile search goes through the autocomplete endpoint, NOT
   // pile/all: that list is capped at the first 100 piles, so
   // e.g. "Piece: Computers, The teenage years" never appeared.
-  const pileSearchSeq = useRef(0)
   async function searchPiles(query: string) {
     const q = query.trim()
     if (!q) { setPileOptions([]); return [] }
@@ -1189,7 +1198,6 @@ export default function Writing() {
     }
   }
 
-  const workNotesSeq = useRef(0)
   async function toggleWork(work: any) {
     const seq = ++workNotesSeq.current
     if (expandedWork === work._id) {
