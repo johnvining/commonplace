@@ -153,6 +153,14 @@ class HeadingMarkerWidget extends WidgetType {
 const INLINE =
   /!\[([^\]]*)\]\((?:<([^>]+)>|([^)\s]+))(?:\s+\"[^\"]*\")?\)|(`[^`]+`)|\[\^([^\]\s]+)\](?!:)|\[([^\]]*)\]\(([^)]*)\)|(\*\*[^*]+\*\*|__[^_]+__)|(\*[^*\n]+\*|_[^_\n]+_)|(~~[^~]+~~)|\b(TODO|TK)\b|\b(START HERE)\b|:?\b([nwipa]\d{6})\b/g
 
+// CommonMark thematic break: up to three leading spaces, then
+// three or more of the same marker (`-`, `*`, or `_`), optionally
+// separated by spaces/tabs, and nothing else on the line. Spaced
+// forms (`- - -`, `* * *`) count, just like `---` / `***` / `___`;
+// two markers (`- -`) or trailing text (`- - x`) do not.
+const THEMATIC_BREAK =
+  /^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/
+
 function buildDecorations(
   view: EditorView,
   dislikedPhrases: string[],
@@ -258,6 +266,7 @@ function buildDecorations(
         const heading = text.match(/^(#{1,6})(\s+)(.*)$/)
         const quote = text.match(/^(\s*>\s?)(.*)$/)
         const list = text.match(/^(\s*)([-*+]|\d+[.)])(\s+)(\[[ xX]\]\s+)?/)
+        const isHr = THEMATIC_BREAK.test(text)
         if (footnoteDef) {
           const label = footnoteDef[2]
           const def = footnoteByLabel.get(label)
@@ -317,7 +326,7 @@ function buildDecorations(
             builder.add(line.from, line.from, lineDeco(`md-h${heading[1].length}`))
             marker(0, heading[1].length + heading[2].length, lineRevealed)
           }
-        } else if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(text)) {
+        } else if (isHr) {
           builder.add(line.from, line.from, lineDeco('md-hr'))
           if (lineRevealed) add(0, text.length, 'md-marker')
           else
@@ -384,6 +393,10 @@ function buildDecorations(
           builder.add(line.from, line.from, lineDeco('md-table'))
         }
         const hiddenHeading = !!(heading && hideHeaders && !lineRevealed)
+        // A rule line carries no prose: inline emphasis would
+        // otherwise match inside `* * *` / `_ _ _` and overlap the
+        // rule widget, and word warnings have nothing to scan.
+        const hideInline = hiddenHeading || isHr
         // Inline formatting. Code, images, and links consume
         // their span; TODO/TK and nicks highlight wherever
         // they appear.
@@ -392,7 +405,7 @@ function buildDecorations(
         // code, images, footnote refs, link URLs, nicks.
         const consumed: [number, number][] = []
         let m: RegExpExecArray | null
-        while (!hiddenHeading && (m = INLINE.exec(text))) {
+        while (!hideInline && (m = INLINE.exec(text))) {
           const [whole, imgAlt, imgSrcAngle, imgSrcRaw, code, footnoteLabel, linkText, , bold, italic, strike, markerWord, startHere, nick] = m
           const at = m.index
           const imgSrc = imgSrcAngle ?? imgSrcRaw
@@ -473,7 +486,7 @@ function buildDecorations(
         // Disliked phrases: a subtle wash + dotted underline,
         // wherever they appear in prose (not code/URLs/nicks).
         const disliked =
-          wordWarnings && !hiddenHeading
+          wordWarnings && !hideInline
             ? findDislikedPhrases(text, dislikedPhrases)
             : []
         for (const hit of disliked) {
@@ -489,7 +502,7 @@ function buildDecorations(
         }
         // Repeated unusual words: dotted underline only, at
         // every occurrence. Disliked phrases win overlaps.
-        for (const hit of hiddenHeading ? [] : repeatedWords) {
+        for (const hit of hideInline ? [] : repeatedWords) {
           if (hit.from < line.from || hit.to > line.to) continue
           const from = hit.from - line.from
           const to = hit.to - line.from
@@ -562,6 +575,10 @@ function continueList(view: EditorView): boolean {
   const sel = view.state.selection.main
   if (!sel.empty) return false
   const line = view.state.doc.lineAt(sel.head)
+  // A thematic break (`---`, `- - -`, `* * *`, ...) only looks
+  // like a list item to the pattern below; Enter must just split
+  // the line, never continue it as another bullet.
+  if (THEMATIC_BREAK.test(line.text)) return false
   const before = line.text.slice(0, sel.head - line.from)
   const list = before.match(/^(\s*)([-*+]|\d+[.)])(\s+)(\[[ xX]\]\s+)?(.*)$/)
   const quote = list ? null : before.match(/^(\s*>\s?)(.*)$/)
