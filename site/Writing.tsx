@@ -59,6 +59,18 @@ interface WritingFile {
   text: string
   createdAt: string
 }
+// The one piece order everywhere (server list, local cache first
+// paint, merged load): newest first, id as tiebreaker. Painting
+// the cache in any other order reshuffles the sidebar/pieces
+// list when the server answer lands.
+export function sortPieces(pieces: Piece[]): Piece[] {
+  return [...pieces].sort(
+    (a, b) =>
+      +new Date(b.updatedAt) - +new Date(a.updatedAt) ||
+      String(a.id).localeCompare(String(b.id))
+  )
+}
+
 interface Piece {
   id: string
   title: string
@@ -179,7 +191,7 @@ function load(): Piece[] {
       if (Array.isArray(parsed) && parsed.length) {
         // One editable draft at a time: any extra drafts from
         // the prototype become frozen versions.
-        return parsed.map((piece: Piece) => {
+        return sortPieces(parsed.map((piece: Piece) => {
           piece = { status: 'drafting', ...piece }
           let seenDraft = false
           return {
@@ -190,7 +202,7 @@ function load(): Piece[] {
               return { ...f, kind: 'version' as FileKind }
             }),
           }
-        })
+        }))
       }
     }
   } catch {}
@@ -278,7 +290,12 @@ const wordCount = (text: string) => (text.trim() ? text.trim().split(/\s+/).leng
 // Separate page to browse all pieces: /writing/pieces
 function WritingPieces() {
   useSurfaceFavicon(writingFavicon, writingFaviconDark)
-  const [pieces, setPieces] = useState<Piece[]>(load)
+  // Null until the server answers: painting the local cache
+  // first (or the seed piece on a fresh browser) and then
+  // replacing it with the server list is the load-one-thing-
+  // then-another fault. The cache is the fallback only when
+  // the server has nothing or cannot be reached.
+  const [pieces, setPieces] = useState<Piece[] | null>(null)
   // Pieces store the pile by name only; resolve names to ids
   // so the pile link can go to the pile page.
   const [pileIds, setPileIds] = useState<Record<string, string>>({})
@@ -286,11 +303,11 @@ function WritingPieces() {
   useEffect(() => {
     db.getWritingPieces().then((res: any) => {
       const server: Piece[] = res?.data?.data || []
-      if (server.length) setPieces(server)
-    }).catch(() => {})
+      setPieces(server.length ? sortPieces(server) : load())
+    }).catch(() => setPieces(load()))
   }, [])
   useEffect(() => {
-    const names = [...new Set(pieces.map((p) => p.pileName).filter(Boolean))] as string[]
+    const names = [...new Set((pieces ?? []).map((p) => p.pileName).filter(Boolean))] as string[]
     names.filter((n) => !pileIds[n]).forEach((name) => {
       db.getSuggestions('pile', name).then((res: any) => {
         const pile = (res?.data?.data || []).find(
@@ -301,7 +318,7 @@ function WritingPieces() {
   }, [pieces])
   const setStatus = (piece: Piece, status: string) => {
     const next = { ...piece, status, updatedAt: now() }
-    setPieces((all) => all.map((p) => (p.id === piece.id ? next : p)))
+    setPieces((all) => (all ?? []).map((p) => (p.id === piece.id ? next : p)))
     db.saveWritingPiece(next).catch(() => {})
   }
   return (
@@ -312,7 +329,7 @@ function WritingPieces() {
       </header>
       <main className="writing-pieces-list">
         <h1>Pieces</h1>
-        {pieces.map((p) => {
+        {pieces === null ? <p className="writing-empty">Loading…</p> : pieces.map((p) => {
           const href = `/writing?piece=${encodeURIComponent(p.id)}`
           // Title already comes from the linked pile, so naming
           // the pile again just duplicates it. Show it only
@@ -504,9 +521,7 @@ export default function Writing() {
           const cur = byId.get(p.id)
           if (!cur || new Date(p.updatedAt) > new Date(cur.updatedAt)) byId.set(p.id, p)
         }
-        let merged = [...byId.values()].sort(
-          (a, b) => +new Date(b.updatedAt) - +new Date(a.updatedAt)
-        )
+        let merged = sortPieces([...byId.values()])
         // Import anything the server does not have (or has older).
         const toImport = merged.filter((p) => {
           const srv = server.find((x) => x.id === p.id)
@@ -514,7 +529,7 @@ export default function Writing() {
         })
         if (toImport.length) {
           const res: Piece[] = (await db.importWritingPieces(toImport))?.data?.data || []
-          if (res.length) merged = res
+          if (res.length) merged = sortPieces(res)
         }
         if (cancelled) return
         savedJson.current = Object.fromEntries(merged.map((p) => [p.id, JSON.stringify(p)]))
@@ -673,6 +688,12 @@ export default function Writing() {
 
   const pileName = piece?.pileName || (piece ? `Piece: ${piece.title}` : '')
   useEffect(() => {
+    // The previous piece's material must not paint under the
+    // new piece while its pile loads.
+    setPileWorks([])
+    setPileNotes([])
+    setExpandedWork(null)
+    setWorkNotes([])
     if (piece) loadPile()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [piece?.id])
@@ -1136,7 +1157,9 @@ export default function Writing() {
     }
   }
 
+  const workNotesSeq = useRef(0)
   async function toggleWork(work: any) {
+    const seq = ++workNotesSeq.current
     if (expandedWork === work._id) {
       setExpandedWork(null)
       return
@@ -1145,7 +1168,10 @@ export default function Writing() {
     setWorkNotes([])
     try {
       const notes = await db.getNotesPageForEntity(db.types.work, work._id, 1)
-      setWorkNotes(notes?.data?.data || [])
+      // A slower earlier expansion must not land its notes
+      // under the work expanded since.
+      if (seq === workNotesSeq.current)
+        setWorkNotes(notes?.data?.data || [])
     } catch {}
   }
 

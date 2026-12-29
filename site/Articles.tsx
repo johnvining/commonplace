@@ -198,7 +198,12 @@ function Articles(props: any) {
 
   props.setPageTitle('read later')
 
+  // Only the latest load may publish: switching tabs (or a silent
+  // poll for the previous tab) must not let a slower earlier
+  // response replace the current tab's list.
+  const loadSeqRef = useRef(0)
   const load = useCallback(async (which: Tab, silent = false) => {
+    const seq = ++loadSeqRef.current
     if (!silent) {
       setLoading(true)
       setLoadError('')
@@ -208,6 +213,7 @@ function Articles(props: any) {
         which === 'listen'
           ? await db.getArticles('unread', 'ready')
           : await db.getArticles(which)
+      if (seq !== loadSeqRef.current) return
       const fresh = db.articlesFromResponse(response.data)
       // Silent cycles publish only on change (#530): no loading
       // flash, and the playlist queue effect never re-runs for
@@ -215,11 +221,12 @@ function Articles(props: any) {
       if (silent) publishIfChanged(setArticles, fresh)
       else setArticles(fresh)
     } catch (error: any) {
+      if (seq !== loadSeqRef.current) return
       if (!silent) {
         setLoadError(error?.response?.data?.message || 'Could not load the queue.')
       }
     } finally {
-      if (!silent) setLoading(false)
+      if (!silent && seq === loadSeqRef.current) setLoading(false)
     }
   }, [])
 

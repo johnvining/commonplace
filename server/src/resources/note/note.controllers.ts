@@ -111,7 +111,7 @@ async function keywordSearchNotes(rawQuery: string, limit: number): Promise<Popu
     phrase
       ? populate(
           Note.find({ $or: PHRASE_FIELDS.map((f) => ({ [f]: phraseRegex })) })
-            .sort({ updatedAt: -1 })
+            .sort({ updatedAt: -1, _id: -1 })
             .limit(limit)
         )
       : Promise.resolve([] as PopulatedNote[]),
@@ -125,7 +125,9 @@ async function keywordSearchNotes(rawQuery: string, limit: number): Promise<Popu
     const prev = byId.get(String(n._id))
     byId.set(String(n._id), { ...(prev ?? n), score: 1 + (prev?.score ?? 0) })
   }
-  return [...byId.values()].sort((a, b) => (b.score ?? 0) - (a.score ?? 0)).slice(0, limit)
+  return [...byId.values()]
+    .sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || String(a._id).localeCompare(String(b._id)))
+    .slice(0, limit)
 }
 
 async function attachNicks(notes: PopulatedNote[]) {
@@ -162,7 +164,7 @@ export const reqDeleteNote = async (req: Request, res: Response) => {
 export const reqGetRecentNotes = async (req: Request, res: Response) => {
   return findNotesAndPopulate(
     {},
-    { updatedAt: -1 },
+    { updatedAt: -1, _id: -1 },
     false,
     // Pages start at 1; clamp so page 0 or junk can't send a negative skip
     Math.max(0, (Number(req.params.skip) - 1) * pageSize || 0),
@@ -174,7 +176,7 @@ export const reqGetEarliestNotesToFile = async (req: Request, res: Response) => 
   // TODO: Faster way to do this? -- size: 0 may be slow
   return findNotesAndPopulate(
     { ideas: { $size: 0 } },
-    { updatedAt: 1 },
+    { updatedAt: 1, _id: 1 },
     false,
     (Number(req.params.skip) - 1) * pageSize,
     pageSize
@@ -738,7 +740,11 @@ async function hybridSearch(
     const sem = semanticScoreMap.get(id) ?? 0
     scored.push({ ...note, _hybridScore: 0.6 * kw + 0.4 * sem, _semantic: sem > 0 && kw === 0 })
   }
-  scored.sort((a, b) => (b._hybridScore ?? 0) - (a._hybridScore ?? 0))
+  scored.sort(
+    (a, b) =>
+      (b._hybridScore ?? 0) - (a._hybridScore ?? 0) ||
+      String(a._id).localeCompare(String(b._id))
+  )
   const top = scored.filter((n) => (n._hybridScore ?? 0) >= 0.15).slice(0, limit)
 
   await Promise.all([attachNicks(top), attachPdfAnchors(top)])
@@ -773,7 +779,7 @@ export function rankByEmbedding(
     const score = cosineSimilarity(selfEmbedding, embedding)
     if (Number.isFinite(score)) scored.push({ id, score })
   }
-  scored.sort((a, b) => b.score - a.score)
+  scored.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id))
   return scored.slice(0, limit)
 }
 
@@ -898,7 +904,23 @@ export const reqUnifiedSearch = async (req: Request, res: Response) => {
     })
   }
 
-  results.sort((a, b) => b.score - a.score)
+  // Equal scores are common (entity name scores are discrete), so
+  // break ties deterministically: type group in push order, then
+  // name/title, then id. Without this the order of equal-scored
+  // results is Mongo's natural order and a silent refresh can
+  // reshuffle them.
+  const typeRank: Record<SearchResult['type'], number> = {
+    note: 0, auth: 1, work: 2, idea: 3, pile: 4, pdf: 5,
+  }
+  const label = (r: SearchResult) =>
+    String((r.item as any)?.name ?? (r.item as any)?.title ?? '')
+  results.sort(
+    (a, b) =>
+      b.score - a.score ||
+      typeRank[a.type] - typeRank[b.type] ||
+      label(a).localeCompare(label(b)) ||
+      String((a.item as any)?._id ?? '').localeCompare(String((b.item as any)?._id ?? ''))
+  )
   return results
 }
 

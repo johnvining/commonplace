@@ -48,7 +48,7 @@ function buildCountMap(
 
 async function recentNotes() {
   const notes = await Note.find({})
-    .sort({ createdAt: -1 })
+    .sort({ createdAt: -1, _id: -1 })
     .limit(RECENT_LIMIT)
     .select('-embedding -ocrText -embeddingHash')
     .populate('authors')
@@ -63,7 +63,7 @@ async function recentNotes() {
 }
 
 async function recentAuthors() {
-  const items = await Auth.find({}).sort({ createdAt: -1 }).limit(RECENT_LIMIT).lean().exec()
+  const items = await Auth.find({}).sort({ createdAt: -1, _id: -1 }).limit(RECENT_LIMIT).lean().exec()
   const ids = items.map((i) => i._id)
   // authors is an array field — same unwind pattern as ideas/piles below.
   const [noteCounts, workCounts] = await Promise.all([
@@ -91,7 +91,7 @@ async function recentAuthors() {
 
 async function recentWorks() {
   const items = await Work.find({})
-    .sort({ createdAt: -1 })
+    .sort({ createdAt: -1, _id: -1 })
     .limit(RECENT_LIMIT)
     .populate('authors')
     .populate('piles')
@@ -110,7 +110,7 @@ async function recentWorks() {
 }
 
 async function recentIdeas() {
-  const items = await Idea.find({}).sort({ updatedAt: -1 }).limit(RECENT_LIMIT).lean().exec()
+  const items = await Idea.find({}).sort({ updatedAt: -1, _id: -1 }).limit(RECENT_LIMIT).lean().exec()
   const ids = items.map((i) => i._id)
   // ideas is an array field — need to unwind for accurate per-idea counts
   const ideaNoteCounts = await Note.aggregate([
@@ -127,7 +127,7 @@ async function recentIdeas() {
 }
 
 async function recentPiles() {
-  const items = await Pile.find({}).sort({ updatedAt: -1 }).limit(RECENT_LIMIT).lean().exec()
+  const items = await Pile.find({}).sort({ updatedAt: -1, _id: -1 }).limit(RECENT_LIMIT).lean().exec()
   const ids = items.map((i) => i._id)
   const [noteAgg, workAgg] = await Promise.all([
     Note.aggregate([

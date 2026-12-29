@@ -182,9 +182,15 @@ function Find(props: any) {
   // Silent auto-refresh (#530): unified results publish only
   // on change; page and focus stay where they are. Category
   // views poll through their shared lists.
+  const searchRef = React.useRef(search)
+  searchRef.current = search
   useSilentPoll(async () => {
     if (category || !results) return
-    const res = await db.unifiedSearch(search, 50)
+    const asked = search
+    const res = await db.unifiedSearch(asked, 50)
+    // The search changed while this poll was in flight; its
+    // results belong to the old query and must not paint.
+    if (searchRef.current !== asked) return
     publishIfChanged(setResults, res.data.data)
   })
 

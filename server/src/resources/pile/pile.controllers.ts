@@ -15,7 +15,7 @@ export const reqGetNotesForPile = async (req: Request, res: Response) => {
 }
 
 export const reqGetPileList = async (req: Request, res: Response) => {
-  const doc = await findPiles({}, { name: 1 })
+  const doc = await findPiles({}, { name: 1, _id: 1 })
   if (!doc) {
     return res.status(400).json({ message: 'Could not list piles' })
   }
@@ -115,6 +115,7 @@ export const findPiles = async function (
 
 export const getWorksForPile = async function (pileId: string) {
   const works = await Work.find({ piles: pileId })
+    .sort({ name: 1, _id: 1 })
     .populate('authors')
     .populate('piles')
     .populate('ideas')

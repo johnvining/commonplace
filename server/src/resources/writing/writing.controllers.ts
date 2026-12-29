@@ -67,7 +67,7 @@ const toPiece = (p: any) => ({
 })
 
 export const reqListPieces = async () => {
-  const pieces = await WritingPiece.find({}).sort({ updatedAt: -1 }).lean().exec()
+  const pieces = await WritingPiece.find({}).sort({ updatedAt: -1, clientId: 1 }).lean().exec()
   return pieces.map(toPiece)
 }
 
@@ -75,7 +75,7 @@ export const reqListPieces = async () => {
 export const reqListPieceSummaries = async () => {
   const pieces = await WritingPiece.find({})
     .select('clientId title status updatedAt')
-    .sort({ updatedAt: -1 })
+    .sort({ updatedAt: -1, clientId: 1 })
     .lean()
     .exec()
   return pieces.map((p: any) => ({

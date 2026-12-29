@@ -17,7 +17,7 @@ export const reqGetWorksForIdea = async (req: Request, res: Response) => {
     .populate('authors')
     .populate('piles')
     .populate('ideas')
-    .sort({ year: 1 })
+    .sort({ year: 1, name: 1, _id: 1 })
     .lean()
     .exec()
   return withNoteCounts(works)

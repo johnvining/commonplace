@@ -742,7 +742,7 @@ export const reqListArticles = async (req: Request) => {
     filter = { work: { $in: works.map((w) => w._id) } }
   }
   if (audio === 'ready') filter['tts.status'] = 'ready'
-  const articles = await Article.find(filter).sort({ savedAt: -1 }).lean()
+  const articles = await Article.find(filter).sort({ savedAt: -1, _id: -1 }).lean()
   const serialized = await Promise.all(
     articles.map((a) => serialize(a as LeanArticle, piles, { full: false }))
   )

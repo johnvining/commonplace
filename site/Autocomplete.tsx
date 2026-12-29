@@ -125,6 +125,7 @@ class Autocomplete extends React.Component<any, any> {
   }
 
   _debounceTimer: ReturnType<typeof setTimeout> | null = null
+  _suggestSeq = 0
 
   handleTypingChange = (val: any) => {
     this.setState(
@@ -198,9 +199,13 @@ class Autocomplete extends React.Component<any, any> {
       this.setState({ responses: [] })
       return
     }
+    // Only the latest query may publish: a slower earlier
+    // response must not replace the current suggestions.
+    const seq = ++this._suggestSeq
     this.props
       .getSuggestions(this.props.apiType, query)
       .then((response: any) => {
+        if (seq !== this._suggestSeq) return
         let options = response.data.data
         // Exact means the same name, ignoring case and surrounding
         // space; a substring of an existing name is not exact, so

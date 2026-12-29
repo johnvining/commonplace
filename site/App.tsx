@@ -322,7 +322,12 @@ class App extends React.Component<any, any> {
           <div className="app-content">
             <ErrorBoundary>
             <Suspense fallback={null}>
-            <Routes>
+            {/* Keyed by pathname so navigating to another record
+                (or edition date) remounts the page instead of
+                painting the previous record's header/list under
+                the new URL until its fetch lands. Query-only
+                changes (Writing piece, Articles save) keep state. */}
+            <Routes key={this.props.pathname}>
               <Route
                 path="/auth/:id"
                 element={

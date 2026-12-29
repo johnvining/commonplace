@@ -54,7 +54,7 @@ function parse(input: PinInput) {
 // Starred = has no tombstone. Stars whose record no longer exists are
 // dropped as the list is read (#381).
 export const reqListPins = async () => {
-  const pins = await Pin.find({ unpinnedAt: null }).sort({ pinnedAt: -1 }).lean().exec()
+  const pins = await Pin.find({ unpinnedAt: null }).sort({ pinnedAt: -1, _id: -1 }).lean().exec()
   const gone = await danglingPins(pins)
   if (gone.length) await Pin.deleteMany({ _id: { $in: gone } }).exec()
   const goneIds = new Set(gone.map(String))

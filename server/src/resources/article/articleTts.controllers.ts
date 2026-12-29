@@ -548,7 +548,7 @@ export async function ensureTtsBuffer(reason: string): Promise<void> {
       const articles = await Article.find({
         work: { $in: works.map((w) => w._id) },
       })
-        .sort({ savedAt: -1 })
+        .sort({ savedAt: -1, _id: -1 })
         .limit(50)
         .select('title fetchStatus wordCount readingMinutes tts')
         .lean()

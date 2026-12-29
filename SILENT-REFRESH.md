@@ -16,6 +16,14 @@ fallback.
 - Skip a cycle while editing, confirming, picking, or while a text
   selection is active. Defer a cycle that would remove the focused
   row or replace a scrolled article body.
+- First paint is final order (2026-12-29 audit): no view paints a
+  cached, local, previous-record, or partial list and then
+  replaces it with a different list or order. Lists wait for
+  their data (or paint the cache only in the settled order),
+  every server/client sort ends in a unique tiebreaker, only the
+  latest in-flight request for a list may publish, and routes
+  remount per pathname so a previous record never paints under a
+  new URL.
 
 ## Coverage
 

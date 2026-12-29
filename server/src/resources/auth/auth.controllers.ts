@@ -148,7 +148,7 @@ export const reqGetWorksForAuthor = async (req: Request, res: Response) => {
     .populate('authors')
     .populate('piles')
     .populate('ideas')
-    .sort({ year: 1 })
+    .sort({ year: 1, name: 1, _id: 1 })
     .lean()
     .exec()
   return withNoteCounts(works)
@@ -164,7 +164,7 @@ export const reqGetCreditsForAuthor = async (req: Request, res: Response) => {
   const find = (field: string) =>
     Work.find({ [field]: req.params.id })
       .populate('authors')
-      .sort({ year: 1 })
+      .sort({ year: 1, name: 1, _id: 1 })
       .lean()
       .exec()
       .then(withNoteCounts)
