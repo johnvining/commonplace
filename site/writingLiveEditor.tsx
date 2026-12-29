@@ -397,23 +397,34 @@ function buildDecorations(
         // otherwise match inside `* * *` / `_ _ _` and overlap the
         // rule widget, and word warnings have nothing to scan.
         const hideInline = hiddenHeading || isHr
-        // Inline formatting. Code, images, and links consume
-        // their span; TODO/TK and nicks highlight wherever
-        // they appear.
-        INLINE.lastIndex = 0
+        // Inline formatting. Formatting can nest — emphasis,
+        // strike, or code inside link text, and a link inside
+        // emphasis — so links/emphasis recurse into their inner
+        // span instead of consuming it whole. Code, images, and
+        // footnote refs stay leaves; TODO/TK and nicks highlight
+        // wherever they appear.
         // Spans disliked-phrase highlighting must not touch:
         // code, images, footnote refs, link URLs, nicks.
         const consumed: [number, number][] = []
-        let m: RegExpExecArray | null
-        while (!hideInline && (m = INLINE.exec(text))) {
+        const scanInline = (
+          segFrom: number,
+          segTo: number,
+          revealedOverride: boolean | null
+        ): void => {
+          const segment = text.slice(segFrom, segTo)
+          const re = new RegExp(INLINE.source, 'g')
+          let m: RegExpExecArray | null
+          while ((m = re.exec(segment))) {
           const [whole, imgAlt, imgSrcAngle, imgSrcRaw, code, footnoteLabel, linkText, , bold, italic, strike, markerWord, startHere, nick] = m
-          const at = m.index
+          const at = segFrom + m.index
           const imgSrc = imgSrcAngle ?? imgSrcRaw
           if (imgSrc !== undefined || footnoteLabel !== undefined || code || nick || startHere)
             consumed.push([at, at + whole.length])
           else if (linkText !== undefined)
             consumed.push([at + 1 + linkText.length, at + whole.length])
-          const tokenRevealed = revealed(line.from + at, line.from + at + whole.length)
+          const tokenRevealed =
+            revealedOverride ??
+            revealed(line.from + at, line.from + at + whole.length)
           const codeNick = code?.match(/^`:?([nwipa]\d{6})`$/)
           if (imgSrc !== undefined) {
             if (tokenRevealed) add(at, at + whole.length, 'md-marker')
@@ -467,22 +478,28 @@ function buildDecorations(
             marker(at, at + 1, tokenRevealed)
             add(at + 1, at + 1 + linkText.length, 'md-link')
             marker(at + 1 + linkText.length, at + whole.length, tokenRevealed)
+            scanInline(at + 1, at + 1 + linkText.length, tokenRevealed)
           } else if (bold) {
             marker(at, at + 2, tokenRevealed)
             add(at + 2, at + whole.length - 2, 'md-bold')
             marker(at + whole.length - 2, at + whole.length, tokenRevealed)
+            scanInline(at + 2, at + whole.length - 2, tokenRevealed)
           } else if (italic) {
             marker(at, at + 1, tokenRevealed)
             add(at + 1, at + whole.length - 1, 'md-italic')
             marker(at + whole.length - 1, at + whole.length, tokenRevealed)
+            scanInline(at + 1, at + whole.length - 1, tokenRevealed)
           } else if (strike) {
             marker(at, at + 2, tokenRevealed)
             add(at + 2, at + whole.length - 2, 'md-strike')
             marker(at + whole.length - 2, at + whole.length, tokenRevealed)
+            scanInline(at + 2, at + whole.length - 2, tokenRevealed)
           } else if (markerWord) add(at, at + whole.length, `md-${markerWord.toLowerCase()}`)
           else if (startHere) add(at, at + whole.length, 'md-start-here')
           else if (nick) addNick(at, at + whole.length, nick)
+          }
         }
+        if (!hideInline) scanInline(0, text.length, null)
         // Disliked phrases: a subtle wash + dotted underline,
         // wherever they appear in prose (not code/URLs/nicks).
         const disliked =
