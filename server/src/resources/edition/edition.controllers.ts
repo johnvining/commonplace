@@ -146,8 +146,10 @@ function serializeStory(
 async function editionPayload(dateKey: string) {
   const edition = await Edition.findOne({ date: dateKey }).lean()
   if (!edition) return null
+  // Equal scores order by _id: Mongo tie order is otherwise
+  // unspecified and can change after writes to the documents (#639).
   const items = await EditionItem.find({ editionDate: dateKey })
-    .sort({ score: -1 })
+    .sort({ score: -1, _id: 1 })
     .lean()
   const stories = items.map((i) =>
     serializeStory(i as EditionItemDoc, false, dateKey)

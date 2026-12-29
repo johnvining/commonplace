@@ -5,7 +5,7 @@ import { setPageTitle as setBasePageTitle } from './pageTitle'
 import RefreshButton from './RefreshButton'
 import PullToRefresh from './PullToRefresh'
 import InstantTooltip from './InstantTooltip'
-import { Routes, Route, Link, BrowserRouter, useLocation, useNavigate } from 'react-router'
+import { Routes, Route, Link, BrowserRouter, useLocation, useNavigate, useParams } from 'react-router'
 import plus from 'url:./icons/plus.svg'
 import React, { Suspense } from 'react'
 import search from 'url:./icons/search.svg'
@@ -89,6 +89,17 @@ const EditionFeeds = React.lazy(() =>
   import('./Edition').then((m) => ({ default: m.EditionFeeds }))
 )
 const Writing = React.lazy(() => import('./Writing'))
+
+// Keyed by date so navigating between editions remounts the page:
+// the previous edition is never painted while the new one loads (#639).
+function EditionRoute({
+  setPageTitle,
+}: {
+  setPageTitle: (t: string) => void
+}) {
+  const { date } = useParams()
+  return <Edition key={date ?? 'today'} setPageTitle={setPageTitle} />
+}
 
 class App extends React.Component<any, any> {
   // auth: see AuthGate. Starts 'checking', so the login page doesn't
@@ -515,14 +526,14 @@ class App extends React.Component<any, any> {
               />
               <Route
                 path="/edition"
-                element={<Edition setPageTitle={this.setPageTitle.bind(this)} />}
+                element={<EditionRoute setPageTitle={this.setPageTitle.bind(this)} />}
               />
               <Route path="/edition/archive" element={<EditionArchive />} />
               <Route path="/edition/feeds" element={<EditionFeeds />} />
               <Route path="/edition/story/:id" element={<EditionReader />} />
               <Route
                 path="/edition/:date"
-                element={<Edition setPageTitle={this.setPageTitle.bind(this)} />}
+                element={<EditionRoute setPageTitle={this.setPageTitle.bind(this)} />}
               />
               <Route path="/writing" element={<Writing />} />
               <Route path="/writing/pieces" element={<Writing />} />
