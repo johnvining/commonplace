@@ -6,7 +6,7 @@ import { titleWithNick } from './utils'
 import ResultWork from './ResultWork'
 import NoteResult from './NoteResult'
 import YearSpan from './YearSpan'
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import {
   TopLevelStandardButtonContainer,
   TopLevelStandardButton,
@@ -49,6 +49,24 @@ function Author(props: any) {
   // Set when the author doesn't exist (#386)
   const [missing, setMissing] = useState<{ name?: string | null } | null>(null)
   const [nick, setNick] = useState('')
+  // First paint is final (#641): the header, works, credits,
+  // author-only notes, and notes-about sections each arrive from
+  // their own fetch and insert above the sections below them, so
+  // nothing paints until every one of those initial fetches has
+  // settled (success or failure). Silent polls afterwards keep
+  // publishing only on change and never re-arm this gate.
+  const settledSections = useRef(new Set<string>())
+  const [initialReady, setInitialReady] = useState(false)
+  const markSectionSettled = (section: string) => {
+    settledSections.current.add(section)
+    if (
+      ['info', 'nick', 'works', 'credits', 'about', 'authorNotes'].every((s) =>
+        settledSections.current.has(s)
+      )
+    ) {
+      setInitialReady(true)
+    }
+  }
   const navigate = useNavigate()
 
   const fetchAuthorInfo = (id: any, silent = false) => {
@@ -57,7 +75,7 @@ function Author(props: any) {
       setNick('')
     }
     // Its nick, made now if it predates author nicks (#382)
-    db.getAuthNick(id).then((r: any) => setNick(r?.data?.data?.key ?? '')).catch(() => {})
+    db.getAuthNick(id).then((r: any) => setNick(r?.data?.data?.key ?? '')).catch(() => {}).finally(() => markSectionSettled('nick'))
     db.getInfo(db.types.auth, id)
       .then((response: any) => {
         const author = response.data.data
@@ -77,6 +95,7 @@ function Author(props: any) {
           else setMissing({ name })
         })
       })
+      .finally(() => markSectionSettled('info'))
   }
 
   const fetchAuthorWorks = (id: any, silent = false) => {
@@ -87,7 +106,12 @@ function Author(props: any) {
       })
       .catch((error: any) => {
         console.error(error)
+        // A failed first load paints as no works (and lets the
+        // chained author-only notes fetch run) instead of holding
+        // the page blank forever.
+        if (!silent) setWorks([])
       })
+      .finally(() => markSectionSettled('works'))
   }
 
   // Notes attributed to this author directly. We exclude notes whose work
@@ -110,6 +134,7 @@ function Author(props: any) {
         setAuthorOnlyNotes(filtered)
       })
       .catch((err: any) => console.error(err))
+      .finally(() => { if (!cancelled) markSectionSettled('authorNotes') })
     return () => { cancelled = true }
   }, [id, works])
 
@@ -155,6 +180,7 @@ function Author(props: any) {
         publishIfChanged(setCredits, { edited: data?.edited ?? [], translated: data?.translated ?? [] })
       })
       .catch((err: any) => console.error(err))
+      .finally(() => { if (!cancelled) markSectionSettled('credits') })
     return () => { cancelled = true }
   }, [id])
 
@@ -171,6 +197,7 @@ function Author(props: any) {
         })
       })
       .catch((err: any) => console.error(err))
+      .finally(() => { if (!cancelled) markSectionSettled('about') })
     return () => { cancelled = true }
   }, [id])
 
@@ -206,6 +233,7 @@ function Author(props: any) {
   }
 
   props.setPageTitle(titleWithNick(pending.name, nick))
+  if (!initialReady) return null
   return (
     <div>
       {/* Header and Edit */}

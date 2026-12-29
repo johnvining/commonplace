@@ -7,10 +7,19 @@ class WorkList extends React.Component<any, any> {
   _stopSilentPoll: (() => void) | null = null
 
   async componentDidMount() {
-    const response = await this.props.getListOfWorks()
+    let works: any[] = []
+    try {
+      const response = await this.props.getListOfWorks()
+      works = response?.data?.data ?? []
+    } catch {
+      works = []
+    }
     this.setState({
-      works: response.data.data
+      works
     })
+    // Lets a parent hold the list below this one until this list
+    // is in its final position (#641).
+    this.props.onLoaded?.(works)
     this._stopSilentPoll = startSilentPoll(async () => {
       const fresh = await fetchListIfChanged(
         this.state.works,

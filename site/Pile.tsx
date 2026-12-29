@@ -47,6 +47,13 @@ function Pile(props: any) {
     total: number
     count: number
   } | null>(null)
+  // First paint is final (#641): the header and time summary
+  // insert above the works/note lists, and the works list inserts
+  // above the note list, so nothing paints until the header and
+  // time fetches settle, and the note list waits for the works.
+  const [infoLoaded, setInfoLoaded] = useState(false)
+  const [timeLoaded, setTimeLoaded] = useState(false)
+  const [worksLoaded, setWorksLoaded] = useState(false)
   const navigate = useNavigate()
 
   const fetchPileInfo = (pileId: any, silent = false) => {
@@ -70,10 +77,13 @@ function Pile(props: any) {
         if (forwardTo) navigate('/pile/' + forwardTo, { replace: true })
         else setMissing({ name })
       })
-    })
+    }).finally(() => setInfoLoaded(true))
   }
 
   useEffect(() => {
+    setInfoLoaded(false)
+    setTimeLoaded(false)
+    setWorksLoaded(false)
     fetchPileInfo(id)
   }, [id])
 
@@ -127,6 +137,7 @@ function Pile(props: any) {
         })
       })
       .catch(() => setTimeTotals(null))
+      .finally(() => setTimeLoaded(true))
   }, [id])
 
   const handleDeletePile = async () => {
@@ -213,6 +224,7 @@ function Pile(props: any) {
   }
 
   props.setPageTitle(titleWithNick(pending.name, nick))
+  if (!(infoLoaded && timeLoaded)) return null
   return (
     <div>
       {/* Header and Edit */}
@@ -348,13 +360,15 @@ function Pile(props: any) {
         />
       ) : (
         <>
-          <WorkList key={'workList' + id} getListOfWorks={getListOfWorks} hidePileId={id} />
-          <NoteList
-            key={'noteList' + id}
-            viewMode={constants.view_modes.RESULT}
-            getListOfNotes={getListOfNotes}
-            pageSize={constants.ENTITY_NOTES_PAGE_SIZE}
-          />
+          <WorkList key={'workList' + id} getListOfWorks={getListOfWorks} hidePileId={id} onLoaded={() => setWorksLoaded(true)} />
+          {worksLoaded ? (
+            <NoteList
+              key={'noteList' + id}
+              viewMode={constants.view_modes.RESULT}
+              getListOfNotes={getListOfNotes}
+              pageSize={constants.ENTITY_NOTES_PAGE_SIZE}
+            />
+          ) : null}
         </>
       )}
     </div>

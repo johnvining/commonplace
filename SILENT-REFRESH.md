@@ -24,6 +24,15 @@ fallback.
   latest in-flight request for a list may publish, and routes
   remount per pathname so a previous record never paints under a
   new URL.
+- Entity pages hold their first paint (#641): Author, Work, and
+  Pile paint nothing until every section that sits above another
+  section has settled (Author: header/nick, works, credits,
+  notes-about, and the author-only notes chained after works;
+  Work: header, scans, and PDFs above the note list; Pile:
+  header and time summary, with the note list also waiting for
+  the works list above it). A failed fetch settles as its empty
+  section, so the page never waits forever. Silent polls after
+  that first paint publish only on change, as above.
 
 ## Coverage
 

@@ -74,6 +74,12 @@ function Work(props: any) {
   const [pdfFilter, setPdfFilter] = useState<'all' | 'linked' | 'unlinked'>('all')
   const [outlet, setOutlet] = useState('')
   const [scansLoaded, setScansLoaded] = useState(false)
+  // First paint is final (#641): header/piles/ideas, scans, and
+  // PDFs arrive separately and insert above the note list, so
+  // nothing paints until all three initial fetches have settled.
+  // Silent polls never re-arm this gate.
+  const [infoLoaded, setInfoLoaded] = useState(false)
+  const [pdfsLoaded, setPdfsLoaded] = useState(false)
   const [searchParams, setSearchParams] = useSearchParams()
   const scanParamHandled = useRef('')
   // Set when the work doesn't exist (#384)
@@ -138,7 +144,7 @@ function Work(props: any) {
         if (forwardTo) navigate('/work/' + forwardTo, { replace: true })
         else setMissing({ name })
       })
-    })
+    }).finally(() => setInfoLoaded(true))
   }
 
   useEffect(() => {
@@ -146,6 +152,8 @@ function Work(props: any) {
     setPdfCount(null)
     setPdfAnchors({})
     setPdfNoteCounts(null)
+    setInfoLoaded(false)
+    setPdfsLoaded(false)
     fetchWorkInfo(id)
   }, [id])
 
@@ -199,6 +207,7 @@ function Work(props: any) {
     db.listPdfsForWork(id)
       .then((pdfs: any) => publishIfChanged(setWorkPdfs, pdfs))
       .catch(() => {})
+      .finally(() => setPdfsLoaded(true))
   }
 
   useEffect(loadWorkPdfs, [id])
@@ -469,6 +478,7 @@ function Work(props: any) {
 
   props.setPageTitle(titleWithNick(pending.name, nick))
 
+  if (!(infoLoaded && scansLoaded && pdfsLoaded)) return null
   return (
     <>
       {edit ? (
