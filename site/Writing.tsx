@@ -71,6 +71,13 @@ export function sortPieces(pieces: Piece[]): Piece[] {
   )
 }
 
+// How long the editor waits for the server merge before it
+// paints the local cache as the settled fallback (#642). The
+// cache exists so writing works offline, so a hung server must
+// not block the first paint forever; a late answer after the
+// fallback is ignored, never swapped in over what was painted.
+export const WRITING_SERVER_WAIT_MS = 5000
+
 interface Piece {
   id: string
   title: string
@@ -377,23 +384,25 @@ function WritingPieces() {
 export default function Writing() {
   useSurfaceFavicon(writingFavicon, writingFaviconDark)
   if (window.location.pathname === '/writing/pieces') return <WritingPieces />
-  const [pieces, setPieces] = useState<Piece[]>(load)
+  // Null until the first paint is settled (#642): painting the
+  // localStorage cache (or the seed piece on a fresh browser)
+  // and then replacing it with the server merge swaps the
+  // sidebar set and possibly the open draft after first paint.
+  // The cache is painted only as the fallback when the server
+  // answers with nothing, fails, or hangs (see the mount effect
+  // below); same rule as /writing/pieces and the #640/#641 views.
+  const [pieces, setPieces] = useState<Piece[] | null>(null)
   // Refresh stays on the same work: piece, panes, and active
-  // pane are read from the URL on load and kept
-  // in sync (replaceState, so no history spam) on every change.
-  const [initialUrl] = useState<WritingUrlState>(() =>
-    resolveUrlState(pieces, window.location.search)
-  )
-  // Cold load of a piece link (Cmd-click from pieces/sidebar):
-  // the piece may not be in localStorage yet, so initialUrl
-  // fell back to the first local piece. Keep the requested
-  // search and re-resolve once server pieces arrive; the URL
-  // sync below must not overwrite ?piece= before that.
+  // pane are read from the URL once the settled pieces arrive
+  // and kept in sync (replaceState, so no history spam) on every
+  // change. A piece link may name a piece that is not in
+  // localStorage yet, so resolution waits for the settled set;
+  // the URL sync below must not overwrite ?piece= before that.
   const initialSearch = useRef(window.location.search)
-  const [pieceId, setPieceId] = useState<string>(initialUrl.pieceId)
+  const [pieceId, setPieceId] = useState<string>('')
   // Two panes, each pointing at a file id of the current piece.
-  const [paneFiles, setPaneFiles] = useState<[string, string]>(initialUrl.paneFiles)
-  const [activePane, setActivePane] = useState<0 | 1>(initialUrl.activePane)
+  const [paneFiles, setPaneFiles] = useState<[string, string]>(['draft', 'draft'])
+  const [activePane, setActivePane] = useState<0 | 1>(0)
   const [savedAt, setSavedAt] = useState('')
   const [serverLoaded, setServerLoaded] = useState(false)
   const savedJson = useRef<Record<string, string>>({})
@@ -492,11 +501,9 @@ export default function Writing() {
   } | null>(null)
   const editors = [useRef<EditorView | null>(null), useRef<EditorView | null>(null)]
   const piecesRef = useRef<Piece[]>([])
-  piecesRef.current = pieces
-  const pieceIdRef = useRef(pieceId)
-  pieceIdRef.current = pieceId
+  piecesRef.current = pieces ?? []
 
-  const piece = pieces.find((p) => p.id === pieceId) || pieces[0]
+  const piece = (pieces ?? []).find((p) => p.id === pieceId) || (pieces ?? [])[0]
   const drafts = piece?.files.filter((f) => f.kind === 'draft') || []
   const draft = drafts[0]
   const versions = piece?.files.filter((f) => f.kind === 'version') || []
@@ -505,13 +512,31 @@ export default function Writing() {
   // Server is truth; localStorage is cache + migration source.
   // On load: fetch server pieces, merge with local by id keeping
   // the newer updatedAt, import the merged set, then autosave.
+  // Nothing paints until that merge settles (#642): the cache is
+  // read here, never painted first. If the server fails or does
+  // not answer within WRITING_SERVER_WAIT_MS, the cache paints as
+  // the settled fallback and any late answer is ignored, so the
+  // painted set never swaps; autosave then carries the cache to
+  // the server when it is back, as it does after any outage.
   useEffect(() => {
     let cancelled = false
+    const local = load()
+    const paintFallback = () => {
+      if (cancelled) return
+      cancelled = true
+      const s = resolveUrlState(local, initialSearch.current)
+      setPieces(local)
+      setPieceId(s.pieceId)
+      setPaneFiles(s.paneFiles)
+      setActivePane(s.activePane)
+      setServerLoaded(true)
+      setNickStatus('server unavailable — saving in this browser')
+    }
+    const waitTimer = window.setTimeout(paintFallback, WRITING_SERVER_WAIT_MS)
     ;(async () => {
       try {
         const server: Piece[] = (await db.getWritingPieces())?.data?.data || []
         if (cancelled) return
-        const local = piecesRef.current
         const byId = new Map<string, Piece>()
         for (const p of server) byId.set(p.id, { status: 'drafting', ...p })
         for (const p of local) {
@@ -532,30 +557,29 @@ export default function Writing() {
           if (res.length) merged = sortPieces(res)
         }
         if (cancelled) return
+        cancelled = true
+        window.clearTimeout(waitTimer)
         savedJson.current = Object.fromEntries(merged.map((p) => [p.id, JSON.stringify(p)]))
         setPieces(merged)
-        // Land on the piece the link named, unless the user
-        // already picked another piece while loading.
-        const requested = parseWritingUrl(initialSearch.current).pieceId
-        if (requested && requested !== pieceIdRef.current &&
-            pieceIdRef.current === initialUrl.pieceId &&
-            merged.some((p) => p.id === requested)) {
-          const s = resolveUrlState(merged, initialSearch.current)
-          setPieceId(s.pieceId)
-          setPaneFiles(s.paneFiles)
-          setActivePane(s.activePane)
-        }
+        // Land on the piece the link named. Nothing has painted
+        // yet, so there is no earlier pick to preserve.
+        const s = resolveUrlState(merged, initialSearch.current)
+        setPieceId(s.pieceId)
+        setPaneFiles(s.paneFiles)
+        setActivePane(s.activePane)
         setServerLoaded(true)
         setSavedAt(new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))
       } catch {
-        if (!cancelled) { setServerLoaded(true); setNickStatus('server unavailable — saving in this browser') }
+        window.clearTimeout(waitTimer)
+        paintFallback()
       }
     })()
-    return () => { cancelled = true }
+    return () => { cancelled = true; window.clearTimeout(waitTimer) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   useEffect(() => {
+    if (!pieces) return
     localStorage.setItem(KEY, JSON.stringify(pieces))
     if (!serverLoaded) return
     const dirtyNow = () =>
@@ -647,6 +671,7 @@ export default function Writing() {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
         e.preventDefault()
+        if (!pieces) return
         localStorage.setItem(KEY, JSON.stringify(pieces))
         const dirty = pieces.filter(
           (p) => savedJson.current[p.id] !== JSON.stringify(p)
@@ -736,10 +761,17 @@ export default function Writing() {
     [activeFile?.text, activeFile?.id]
   )
 
+  if (pieces === null)
+    return (
+      <div className="writing">
+        <p className="writing-empty">Loading…</p>
+      </div>
+    )
+
   if (!piece || !draft) return null
 
   function updatePiece(fn: (p: Piece) => Piece) {
-    setPieces((all) => all.map((p) => (p.id === piece.id ? { ...fn(p), updatedAt: now() } : p)))
+    setPieces((all) => (all ?? []).map((p) => (p.id === piece.id ? { ...fn(p), updatedAt: now() } : p)))
   }
 
   function setFileText(fileId: string, text: string) {
@@ -778,7 +810,7 @@ export default function Writing() {
         { id: uid(), kind: 'scrap', name: 'Scrap page', text: '', createdAt: now() },
       ],
     }
-    setPieces((all) => [p, ...all])
+    setPieces((all) => [p, ...(all ?? [])])
     setPaneStacks([[], []])
     setPieceId(p.id)
     setPaneFiles(['draft', p.files[1].id])
