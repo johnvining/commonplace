@@ -141,6 +141,9 @@ final class ReaderState: ObservableObject {
         var anchorText: String?
         var savedAt: Date
         var serverURL: String
+        /// Exact local scroll offset in points (#647); never
+        /// leaves this device (the server keeps the anchor).
+        var scrollY: Double?
     }
 
     private let pendingProgressDefaultsKey = "reader.pendingProgress.v1"
@@ -154,7 +157,8 @@ final class ReaderState: ObservableObject {
 
     func recordReaderProgress(
         articleId: String, progress: Double, anchorText: String? = nil,
-        savedAt capturedAt: Date? = nil, force: Bool = false
+        savedAt capturedAt: Date? = nil, force: Bool = false,
+        scrollY: Double? = nil
     ) {
         let clamped = min(1, max(0, progress))
         var all = loadPendingReaderProgress()
@@ -168,7 +172,8 @@ final class ReaderState: ObservableObject {
         }
         all[articleId] = PendingReaderProgress(
             progress: clamped, anchorText: anchorText,
-            savedAt: capturedAt ?? Date(), serverURL: serverURLString)
+            savedAt: capturedAt ?? Date(), serverURL: serverURLString,
+            scrollY: scrollY.map { max(0, $0) })
         savePendingReaderProgress(all)
         scheduleReaderProgressSync()
     }

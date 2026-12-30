@@ -51,3 +51,39 @@ final class PdfReadingPositionTests: XCTestCase {
             local: firstPage, server: nil, pageCount: 100).pushLocal)
     }
 }
+
+extension PdfReadingPositionTests {
+    func testFractionRoundTripsAndResumeRules() {
+        // #647: fraction survives local storage, clamped.
+        let raw = PdfReadingPositionSync.serializePosition(
+            page: 5, updatedAtMilliseconds: 1_000, fraction: 1.4)
+        let parsed = PdfReadingPositionSync.parseStoredPosition(raw, pageCount: 100)
+        XCTAssertEqual(parsed?.fraction, 1.0)
+        let local = PdfReadingPosition(page: 5, updatedAt: Date(timeIntervalSince1970: 5),
+                                       fraction: 0.4)
+        let olderServer = PdfReadingPosition(page: 9, updatedAt: Date(timeIntervalSince1970: 1))
+        let localWin = PdfReadingPositionSync.chooseResumePosition(
+            local: local, server: olderServer, pageCount: 100)
+        XCTAssertEqual(localWin.page, 5)
+        XCTAssertEqual(localWin.fraction, 0.4)
+        // Server newer, different page: fraction is stale.
+        let newerServer = PdfReadingPosition(page: 9, updatedAt: Date(timeIntervalSince1970: 50))
+        let serverWin = PdfReadingPositionSync.chooseResumePosition(
+            local: local, server: newerServer, pageCount: 100)
+        XCTAssertEqual(serverWin.page, 9)
+        XCTAssertNil(serverWin.fraction)
+        // Server newer, same page: the device spot still holds.
+        let samePageServer = PdfReadingPosition(page: 5, updatedAt: Date(timeIntervalSince1970: 50))
+        XCTAssertEqual(PdfReadingPositionSync.chooseResumePosition(
+            local: local, server: samePageServer, pageCount: 100).fraction, 0.4)
+    }
+
+    func testWithinPageFractionMath() {
+        XCTAssertEqual(PdfReadingPositionSync.withinPageFraction(
+            pageTopY: 800, pageHeight: 800, destinationY: 800), 0)
+        XCTAssertEqual(PdfReadingPositionSync.withinPageFraction(
+            pageTopY: 800, pageHeight: 800, destinationY: 600), 0.25)
+        XCTAssertEqual(PdfReadingPositionSync.destinationY(
+            pageTopY: 800, pageHeight: 800, fraction: 0.25), 600)
+    }
+}

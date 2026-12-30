@@ -265,11 +265,17 @@ public enum ArticlePositionSync {
         public var anchorText: String
         public var progress: Double
         public var capturedAt: Date
+        /// This device's exact scroll offset in points (#647),
+        /// local only: relaunch lands on the same spot, not
+        /// merely the same fraction. Never sent to the server.
+        public var scrollY: Double?
 
-        public init(anchorText: String, progress: Double, capturedAt: Date) {
+        public init(anchorText: String, progress: Double, capturedAt: Date,
+                    scrollY: Double? = nil) {
             self.anchorText = anchorText
             self.progress = progress
             self.capturedAt = capturedAt
+            self.scrollY = scrollY.map { max(0, $0) }
         }
     }
 
@@ -277,11 +283,15 @@ public enum ArticlePositionSync {
         public var anchorText: String
         public var progress: Double
         public var updatedAt: Date
+        /// Exact local scroll offset (#647); stays on device.
+        public var scrollY: Double?
 
-        public init(anchorText: String, progress: Double, updatedAt: Date) {
+        public init(anchorText: String, progress: Double, updatedAt: Date,
+                    scrollY: Double? = nil) {
             self.anchorText = anchorText
             self.progress = progress
             self.updatedAt = updatedAt
+            self.scrollY = scrollY.map { max(0, $0) }
         }
     }
 
@@ -292,7 +302,8 @@ public enum ArticlePositionSync {
         return PositionReport(
             anchorText: snapshot.anchorText,
             progress: min(1, max(0, snapshot.progress)),
-            updatedAt: snapshot.capturedAt)
+            updatedAt: snapshot.capturedAt,
+            scrollY: snapshot.scrollY)
     }
 
     public static func progressPercent(_ progress: Double) -> Int {
@@ -427,6 +438,25 @@ public enum ReaderProgressRecovery {
         let span = contentHeight - viewportHeight
         guard span > 0 else { return 0 }
         return min(1, max(0, -scrollOffset / span))
+    }
+
+    /// Exact-spot restore (#647, web articlePosition): this
+    /// device's saved scroll offset wins when the local copy
+    /// is the same activity as the server's (stamp >= the
+    /// server's) — an older copy means another device read
+    /// since and the offset would be stale. Returns the body
+    /// fraction to scroll to, or nil to use the anchor path.
+    public static func exactRestoreFraction(
+        scrollY: Double?, localSavedAt: Date?, serverStamp: Date?,
+        contentHeight: Double, viewportHeight: Double
+    ) -> Double? {
+        guard let scrollY, scrollY.isFinite else { return nil }
+        if let localSavedAt, let serverStamp, localSavedAt < serverStamp {
+            return nil
+        }
+        return fraction(scrollOffset: -scrollY,
+                        contentHeight: contentHeight,
+                        viewportHeight: viewportHeight)
     }
 }
 

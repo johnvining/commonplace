@@ -118,3 +118,25 @@ final class ReaderProgressRecoveryTests: XCTestCase {
                 scrollOffset: -10, contentHeight: 200, viewportHeight: 300), 0)
     }
 }
+
+extension ReaderProgressRecoveryTests {
+    func testExactRestoreFractionRules() {
+        let local = Date(timeIntervalSince1970: 100)
+        let server = Date(timeIntervalSince1970: 50)
+        // Same activity (local stamp newer): exact spot wins.
+        XCTAssertEqual(ReaderProgressRecovery.exactRestoreFraction(
+            scrollY: 500, localSavedAt: local, serverStamp: server,
+            contentHeight: 2000, viewportHeight: 1000), 0.5)
+        // Equal stamps count as same activity (web >=).
+        XCTAssertEqual(ReaderProgressRecovery.exactRestoreFraction(
+            scrollY: 500, localSavedAt: server, serverStamp: server,
+            contentHeight: 2000, viewportHeight: 1000), 0.5)
+        // Older local copy: another device read since, stale.
+        XCTAssertNil(ReaderProgressRecovery.exactRestoreFraction(
+            scrollY: 500, localSavedAt: server, serverStamp: local,
+            contentHeight: 2000, viewportHeight: 1000))
+        XCTAssertNil(ReaderProgressRecovery.exactRestoreFraction(
+            scrollY: nil, localSavedAt: local, serverStamp: server,
+            contentHeight: 2000, viewportHeight: 1000))
+    }
+}

@@ -458,8 +458,14 @@ struct ArticleReaderView: View {
             state.syncReaderProgressNow()
         }
         lastSentProgress = progress
+        // Exact spot on this device (#647): a local offset from
+        // the same activity as the server's beats the anchor
+        // fraction, and restoring it never re-stamps anything
+        // (tracking stays off until the attempts finish).
+        let exactScrollY = localWins ? pending?.scrollY : nil
         let hasAnchor = !(anchorText ?? "").isEmpty
-        guard hasAnchor || (progress > 0.01 && progress < 0.99) else {
+        guard exactScrollY != nil || hasAnchor
+                || (progress > 0.01 && progress < 0.99) else {
             restored = true
             return
         }
@@ -475,7 +481,13 @@ struct ArticleReaderView: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
                 guard !restored else { return }
                 if builtBody != nil || (article.markdown ?? "").isEmpty {
-                    proxy.scrollTo("article-body", anchor: UnitPoint(x: 0, y: progress))
+                    let target = ReaderProgressRecovery.exactRestoreFraction(
+                        scrollY: exactScrollY,
+                        localSavedAt: pending?.savedAt,
+                        serverStamp: serverStamp,
+                        contentHeight: Double(contentHeight),
+                        viewportHeight: Double(viewportHeight)) ?? progress
+                    proxy.scrollTo("article-body", anchor: UnitPoint(x: 0, y: target))
                 }
                 if index == delays.count - 1 {
                     restored = true
@@ -495,7 +507,8 @@ struct ArticleReaderView: View {
             anchorText: ArticlePositionSync.topAnchorText(
                 in: builtBody.plain, progress: progress),
             progress: progress,
-            capturedAt: Date())
+            capturedAt: Date(),
+            scrollY: max(0, Double(-scrollOffset)))
         progressDirty = true
     }
 
@@ -506,7 +519,8 @@ struct ArticleReaderView: View {
             articleId: articleId, progress: report.progress,
             anchorText: report.anchorText.isEmpty ? nil : report.anchorText,
             savedAt: report.updatedAt,
-            force: markSent)
+            force: markSent,
+            scrollY: report.scrollY)
         if markSent {
             lastSentProgress = report.progress
             lastSentAt = Date()

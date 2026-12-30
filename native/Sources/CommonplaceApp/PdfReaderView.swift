@@ -76,6 +76,7 @@ struct PdfReaderView: View {
     @State private var pendingPositionPdfId: String?
     @State private var positionSaveTask: Task<Void, Never>?
     @State private var programmaticPage: Int?
+    @State private var lastFraction: Double?
     @State private var suppressPositionSaveUntil: Date?
 
     private var activeId: String { activePdfId.isEmpty ? pdfId : activePdfId }
@@ -148,7 +149,8 @@ struct PdfReaderView: View {
                     onPageChange: recordPageChange,
                     onSelection: handleSelection,
                     onTap: handleTap,
-                    onDrag: handleDrag)
+                    onDrag: handleDrag,
+                    onFraction: noteScrollFraction)
             } else {
                 LoadStateView(state: .loading)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -338,6 +340,14 @@ struct PdfReaderView: View {
                 if let position = choice.position {
                     storeLocalPosition(position, id: id)
                     programmaticPage = position.page
+                    if let fraction = choice.fraction, fraction > 0.001 {
+                        // Exact spot inside the page (#647), a
+                        // beat after the document lands.
+                        let page = position.page
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                            issueCommand(.resume(page: page, fraction: fraction))
+                        }
+                    }
                     suppressPositionSaveUntil = Date().addingTimeInterval(1.5)
                     if choice.pushLocal {
                         let client = state.client
@@ -401,6 +411,21 @@ struct PdfReaderView: View {
         return items
     }
 
+    /// Within-page movement (#647): keep the device-local
+    /// exact spot fresh. Local storage only — the server
+    /// position keeps the page, and saving never re-stamps
+    /// the canonical position from a scroll sample alone.
+    private func noteScrollFraction(page: Int, fraction: Double) {
+        guard page == currentPage, document != nil else { return }
+        let clamped = min(1, max(0, fraction))
+        if let lastFraction, abs(lastFraction - clamped) < 0.004 { return }
+        lastFraction = clamped
+        storeLocalPosition(
+            PdfReadingPosition(page: page, updatedAt: Date(),
+                               fraction: clamped),
+            id: activeId)
+    }
+
     private func recordPageChange(_ newPage: Int) {
         let clamped = PdfReadingPositionSync.clampPage(newPage, pageCount: pageCount)
         currentPage = clamped
@@ -413,7 +438,9 @@ struct PdfReaderView: View {
     }
 
     private func savePosition(page: Int, id: String? = nil) {
-        let position = PdfReadingPosition(page: page, updatedAt: Date())
+        lastFraction = 0
+        let position = PdfReadingPosition(page: page, updatedAt: Date(),
+                                          fraction: 0)
         let targetId = id ?? activeId
         storeLocalPosition(position, id: targetId)
         pendingPosition = position
@@ -1338,6 +1365,7 @@ private struct PdfDragEvent {
 private struct PdfViewCommand {
     enum Kind {
         case page(Int)
+        case resume(page: Int, fraction: Double)
         case zoomIn, zoomOut, fitWidth, fitPage
         case selection(page: Int, selection: PDFSelection)
     }
@@ -1360,6 +1388,7 @@ private struct PdfKitView: View {
     let onSelection: (PDFSelection?) -> Void
     let onTap: (Int, PdfPoint) -> Void
     let onDrag: (PdfDragEvent) -> Void
+    var onFraction: ((Int, Double) -> Void)? = nil
 
     var body: some View {
         #if os(macOS)
@@ -1369,7 +1398,7 @@ private struct PdfKitView: View {
             selectedHighlightId: selectedHighlightId,
             previewHighlight: previewHighlight, mode: mode,
             onPageChange: onPageChange, onSelection: onSelection,
-            onTap: onTap, onDrag: onDrag)
+            onTap: onTap, onDrag: onDrag, onFraction: onFraction)
         #else
         PdfKitUIView(
             document: document, initialPage: initialPage,
@@ -1396,8 +1425,33 @@ private struct PdfKitView: View {
         var token: NSObjectProtocol?
         var lastPageCommandSequence: Int?
         var annotationSignature: String?
+        var fractionTimer: Timer?
+        var lastFraction: Double?
         deinit {
             if let token { NotificationCenter.default.removeObserver(token) }
+            fractionTimer?.invalidate()
+        }
+
+        /// Sample the visible within-page spot (#647) and
+        /// report real movement only, so the parent can keep
+        /// the local exact position fresh without server churn.
+        func sampleFraction(_ view: PDFView,
+                            onFraction: @escaping (Int, Double) -> Void) {
+            guard fractionTimer == nil else { return }
+            fractionTimer = Timer.scheduledTimer(withTimeInterval: 0.6,
+                                                 repeats: true) { [weak view, weak self] _ in
+                guard let self, let view, let dest = view.currentDestination,
+                      let page = dest.page,
+                      let document = view.document else { return }
+                let bounds = page.bounds(for: .cropBox)
+                let fraction = PdfReadingPositionSync.withinPageFraction(
+                    pageTopY: Double(bounds.maxY),
+                    pageHeight: Double(bounds.height),
+                    destinationY: Double(dest.point.y))
+                if let last = self.lastFraction, abs(last - fraction) < 0.002 { return }
+                self.lastFraction = fraction
+                onFraction(document.index(for: page) + 1, fraction)
+            }
         }
     }
 
@@ -1414,6 +1468,21 @@ private struct PdfKitView: View {
         switch command.kind {
         case .page(let page):
             go(to: page)
+        case .resume(let page, let fraction):
+            // Exact within-page spot (#647): page top from the
+            // pure fraction math, destination does the rest.
+            go(to: page)
+            let target = min(max(page - 1, 0), max(document.pageCount - 1, 0))
+            if let pdfPage = document.page(at: target) {
+                let bounds = pdfPage.bounds(for: .cropBox)
+                let y = PdfReadingPositionSync.destinationY(
+                    pageTopY: Double(bounds.maxY),
+                    pageHeight: Double(bounds.height),
+                    fraction: fraction)
+                view.go(to: PDFDestination(
+                    page: pdfPage,
+                    at: CGPoint(x: Double(bounds.minX), y: y)))
+            }
         case .zoomIn:
             view.autoScales = false
             view.scaleFactor = min(view.scaleFactor * 1.25, view.maxScaleFactor)
@@ -1496,8 +1565,15 @@ private struct PdfKitNSView: NSViewRepresentable {
     let onSelection: (PDFSelection?) -> Void
     let onTap: (Int, PdfPoint) -> Void
     let onDrag: (PdfDragEvent) -> Void
+    var onFraction: ((Int, Double) -> Void)? = nil
 
     func makeCoordinator() -> PdfKitView.Coordinator { PdfKitView.Coordinator() }
+
+    static func dismantleNSView(_ view: InteractivePDFView,
+                                coordinator: PdfKitView.Coordinator) {
+        coordinator.fractionTimer?.invalidate()
+        coordinator.fractionTimer = nil
+    }
 
     func makeNSView(context: Context) -> InteractivePDFView {
         let view = InteractivePDFView()
@@ -1518,6 +1594,9 @@ private struct PdfKitNSView: NSViewRepresentable {
             selectedHighlightId: selectedHighlightId, previewHighlight: previewHighlight)
         PdfKitView.applyPageCommand(
             view, coordinator: context.coordinator, command: pageCommand)
+        if let onFraction {
+            context.coordinator.sampleFraction(view, onFraction: onFraction)
+        }
     }
 
     private func updateHandlers(_ view: InteractivePDFView) {
