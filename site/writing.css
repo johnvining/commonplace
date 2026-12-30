@@ -137,6 +137,7 @@
 }
 
 .writing .writing-row {
+  box-sizing: border-box;
   display: flex;
   align-items: baseline;
   gap: var(--space-md);
@@ -166,8 +167,14 @@
   flex: none;
 }
 .writing-outline-row {
+  /* H1 aligns with the OUTLINE head and every other sidebar row
+     (--main-pad); deeper levels indent from that same edge.
+     Wrapped lines keep the indent, and border-box sizing on
+     .writing-row keeps the right padding inside the sidebar. */
+  padding-left: calc(var(--main-pad) + var(--outline-level, 0) * 14px);
   white-space: normal;
   overflow-wrap: anywhere;
+  min-width: 0;
 }
 .writing-outline-current {
   font-weight: var(--weight-semibold, 600);
