@@ -1955,7 +1955,7 @@ export default function Writing() {
                     ? ' writing-outline-current'
                     : '')
                 }
-                style={{ paddingLeft: 12 + (h.level - 1) * 14 }}
+                style={{ ['--outline-level' as string]: h.level - 1 } as React.CSSProperties}
                 onClick={() => jumpTo(h.offset, activeFile!.id)}
                 title={
                   startHereSections.has(h.offset)
