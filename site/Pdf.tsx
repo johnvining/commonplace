@@ -620,10 +620,13 @@ function Pdf(props: any) {
   // pending save for the next attempt (and the hide/unload flush);
   // the local copy stands either way, so the position is not lost.
   const savePosition = useCallback(
-    (page: number) => {
+    (page: number, fraction?: number) => {
       const updatedAt = Date.now()
       try {
-        localStorage.setItem(positionKey(id), serializePosition(page, updatedAt))
+        localStorage.setItem(
+          positionKey(id),
+          serializePosition(page, updatedAt, fraction),
+        )
       } catch {}
       pendingPositionRef.current = { id, page, updatedAt }
       window.clearTimeout(positionTimerRef.current)
@@ -672,21 +675,25 @@ function Pdf(props: any) {
       // reading there: they must not re-stamp the position, or
       // merely opening the PDF would outrank a device that is
       // actively reading it.
-      { save = true }: { save?: boolean } = {},
+      { save = true, fraction }: { save?: boolean; fraction?: number } = {},
     ) => {
       const target = clampPage(page, pageCountRef.current || 1)
       const element = pagesRef.current?.querySelector(
         `[data-page="${target}"]`,
       ) as HTMLElement | null
       if (element) {
+        const rect = element.getBoundingClientRect()
         const top =
-          element.getBoundingClientRect().top + window.scrollY - scrollOffset()
+          rect.top +
+          window.scrollY -
+          scrollOffset() +
+          (fraction != null ? fraction * rect.height : 0)
         window.scrollTo({ top: Math.max(0, top), behavior: 'auto' })
       }
       setCurrentPage(target)
       if (save) {
         programmaticPageRef.current = null
-        savePosition(target)
+        savePosition(target, fraction)
       } else {
         programmaticPageRef.current = {
           page: target,
@@ -713,6 +720,7 @@ function Pdf(props: any) {
         const top = scrollOffset()
         let current = currentPageRef.current
         let best = 0
+        let currentRect: DOMRect | null = null
         pagesRef.current
           ?.querySelectorAll<HTMLElement>('.pdf-page')
           .forEach(element => {
@@ -723,8 +731,21 @@ function Pdf(props: any) {
             if (visible > best) {
               best = visible
               current = Number(element.dataset.page) || current
+              currentRect = rect
             }
           })
+        // Exact within-page spot for refresh, saved with the page.
+        const fraction =
+          currentRect && (currentRect as DOMRect).height > 0
+            ? Math.min(
+                1,
+                Math.max(
+                  0,
+                  (top - (currentRect as DOMRect).top) /
+                    (currentRect as DOMRect).height,
+                ),
+              )
+            : undefined
         if (current !== currentPageRef.current) setCurrentPage(current)
         window.clearTimeout(saveTimer)
         saveTimer = window.setTimeout(() => {
@@ -739,8 +760,8 @@ function Pdf(props: any) {
           ) {
             return
           }
-          savePosition(current)
-        }, 300)
+          savePosition(current, fraction)
+        }, 150)
       })
     }
     window.addEventListener('scroll', onScroll, { passive: true })
@@ -797,15 +818,21 @@ function Pdf(props: any) {
       try {
         localStorage.setItem(
           positionKey(id),
-          serializePosition(choice.page, choice.updatedAt),
+          serializePosition(choice.page, choice.updatedAt, choice.fraction),
         )
       } catch {}
     }
-    if (choice.page > 1) {
+    if (choice.page > 1 || (choice.fraction ?? 0) > 0) {
       setResumedPage(choice.page)
-      requestAnimationFrame(() =>
-        goToPage(choice.page, undefined, { save: false }),
-      )
+      const resume = () =>
+        goToPage(choice.page, undefined, {
+          save: false,
+          fraction: choice.fraction,
+        })
+      requestAnimationFrame(resume)
+      // Pages render lazily and placeholders settle to real
+      // heights; re-anchor once, inside the programmatic window.
+      window.setTimeout(resume, 600)
     }
   }, [doc, cssWidth, id, pageCount, goToPage, searchParams])
 

@@ -32,6 +32,10 @@ export interface ReadingPosition {
   page: number
   // Epoch milliseconds; 0 = age unknown (pre-sync local entry).
   updatedAt: number
+  // Exact spot within the page (0-1 of page height below the
+  // toolbar line), local only: refresh lands mid-page where he
+  // was, not at the page top. The server keeps the page.
+  fraction?: number
 }
 
 export function parseStoredPosition(
@@ -44,9 +48,13 @@ export function parseStoredPosition(
     const page = typeof value === 'number' ? value : value?.page
     if (!Number.isFinite(Number(page))) return null
     const updatedAt = Number(value?.updatedAt)
+    const fraction = Number(value?.fraction)
     return {
       page: clampPage(Number(page) || 1, pageCount),
       updatedAt: Number.isFinite(updatedAt) && updatedAt > 0 ? updatedAt : 0,
+      ...(Number.isFinite(fraction)
+        ? { fraction: Math.min(1, Math.max(0, fraction)) }
+        : {}),
     }
   } catch {
     const page = Number(raw)
@@ -63,10 +71,14 @@ export function parsePosition(raw: string | null, pageCount: number): number {
 export function serializePosition(
   page: number,
   updatedAt: number = Date.now(),
+  fraction?: number,
 ): string {
   return JSON.stringify({
     page: Math.max(1, Math.round(page)),
     updatedAt,
+    ...(fraction != null && Number.isFinite(fraction)
+      ? { fraction: Math.min(1, Math.max(0, fraction)) }
+      : {}),
   })
 }
 
@@ -79,6 +91,7 @@ export interface ServerReadingPosition {
 export interface ResumeChoice {
   page: number
   updatedAt: number
+  fraction?: number
   source: 'local' | 'server' | 'none'
   // The local copy is the winner and the server does not have it
   // yet (or has an older one): send it up with its own stamp.
@@ -109,6 +122,7 @@ export function chooseResumePosition(
     return {
       page: local!.page,
       updatedAt: local!.updatedAt,
+      fraction: local!.fraction,
       source: 'local',
       // A legacy page-1 entry is not worth a write.
       pushLocal: local!.page > 1 || local!.updatedAt > 0,
@@ -118,6 +132,7 @@ export function chooseResumePosition(
     return {
       page: local.page,
       updatedAt: local.updatedAt,
+      fraction: local.fraction,
       source: 'local',
       pushLocal: true,
     }
@@ -125,6 +140,12 @@ export function chooseResumePosition(
   return {
     page: serverPosition.page,
     updatedAt: serverPosition.updatedAt,
+    // Same activity (this browser's save landed): the local
+    // within-page fraction is still the exact refresh spot.
+    fraction:
+      local && local.page === serverPosition.page
+        ? local.fraction
+        : undefined,
     source: 'server',
     pushLocal: false,
   }

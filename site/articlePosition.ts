@@ -24,6 +24,10 @@ export interface LocalArticlePosition {
   anchorText: string
   progress: number
   updatedAt: number
+  // Exact scroll offset in this browser, for refresh: the anchor
+  // paragraph alone lands at the paragraph top, losing where in
+  // it he was. Local only; the server keeps the canonical anchor.
+  scrollY?: number
 }
 
 export const localPositionKey = (articleId: string) =>
@@ -42,6 +46,12 @@ export function readLocalPosition(
       typeof parsed?.updatedAt !== 'number'
     ) {
       return null
+    }
+    if (
+      parsed.scrollY != null &&
+      (typeof parsed.scrollY !== 'number' || !Number.isFinite(parsed.scrollY))
+    ) {
+      delete parsed.scrollY
     }
     return parsed
   } catch {
@@ -150,6 +160,7 @@ export function topBlockAnchor(
 export interface PositionSnapshot {
   anchorText: string
   progress: number
+  scrollY?: number
   // When the reader was actually at this spot.
   capturedAt: number
 }

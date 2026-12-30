@@ -150,3 +150,33 @@ describe('flattenOutline', () => {
     expect(flattenOutline(null)).toEqual([])
   })
 })
+
+describe('exact refresh position (within-page fraction)', () => {
+  it('round-trips fraction and clamps it', () => {
+    expect(parseStoredPosition(serializePosition(12, 1000, 0.42), 240)).toEqual({
+      page: 12,
+      updatedAt: 1000,
+      fraction: 0.42,
+    })
+    expect(parseStoredPosition(serializePosition(12, 1000, 1.7), 240)?.fraction).toBe(1)
+    expect(parseStoredPosition('{"page":12,"updatedAt":5,"fraction":"junk"}', 240)).toEqual({
+      page: 12,
+      updatedAt: 5,
+    })
+  })
+  it('local winner carries fraction; server winner on same page keeps it', () => {
+    const local = { page: 12, updatedAt: 2000, fraction: 0.42 }
+    expect(
+      chooseResumePosition(local, { page: 9, updatedAt: 1000 }, 240).fraction,
+    ).toBe(0.42)
+    // This browser's save landed on the server: same page, exact
+    // fraction still restores on refresh.
+    expect(
+      chooseResumePosition(local, { page: 12, updatedAt: 2000 }, 240).fraction,
+    ).toBe(0.42)
+    // Another device read ahead: stale fraction must not apply.
+    expect(
+      chooseResumePosition(local, { page: 20, updatedAt: 3000 }, 240).fraction,
+    ).toBeUndefined()
+  })
+})

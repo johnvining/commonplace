@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   findAnchorInText,
+  readLocalPosition,
+  writeLocalPosition,
   headerScrolledOff,
   progressPercent,
   restoreChoice,
@@ -138,5 +140,27 @@ describe('headerScrolledOff', () => {
     // Below the viewport (not reached) does not show it.
     expect(headerScrolledOff(false, 800)).toBe(false)
     expect(headerScrolledOff(false, 0)).toBe(false)
+  })
+})
+
+describe('exact refresh position (local scrollY)', () => {
+  it('round-trips scrollY and drops a junk scrollY', () => {
+    writeLocalPosition('a1', {
+      anchorText: 'Alpha',
+      progress: 0.4,
+      updatedAt: 123,
+      scrollY: 4321,
+    })
+    expect(readLocalPosition('a1')).toEqual({
+      anchorText: 'Alpha',
+      progress: 0.4,
+      updatedAt: 123,
+      scrollY: 4321,
+    })
+    localStorage.setItem(
+      'article-position-a2',
+      JSON.stringify({ anchorText: 'B', progress: 0.1, updatedAt: 1, scrollY: 'x' }),
+    )
+    expect(readLocalPosition('a2')?.scrollY).toBeUndefined()
   })
 })

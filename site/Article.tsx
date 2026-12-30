@@ -371,11 +371,31 @@ function Article(props: any) {
         progress: local.progress,
       }).catch(() => {})
     }
-    if (!anchorText && !(fraction > 0.01 && fraction < 0.99)) return
+    // Exact refresh spot: this browser's scrollY, when the local
+    // copy is the same activity the server has (or newer). An
+    // older local copy means another device read since; the
+    // server anchor wins and scrollY would be stale.
+    const serverStamp = server ? new Date(server.updatedAt).getTime() : 0
+    const exactScrollY =
+      local?.scrollY != null && local.updatedAt >= serverStamp
+        ? local.scrollY
+        : null
+    if (
+      exactScrollY == null &&
+      !anchorText &&
+      !(fraction > 0.01 && fraction < 0.99)
+    )
+      return
     // No cleanup: an article state update re-runs this effect, and
     // clearing the timer then would lose the restore, since
     // restoredRef already blocks rescheduling.
-    window.setTimeout(() => {
+    const restoreOnce = () => {
+      if (exactScrollY != null) {
+        window.scrollTo(0, Math.max(0, exactScrollY))
+        progressRef.current.lastSent = scrollProgress()
+        progressRef.current.dirty = false
+        return
+      }
       let restored = false
       if (anchorText && bodyRef.current) {
         const { segments, full } = textSegments(bodyRef.current)
@@ -399,7 +419,14 @@ function Article(props: any) {
       }
       progressRef.current.lastSent = scrollProgress()
       progressRef.current.dirty = false
-    }, 60)
+    }
+    // After first paint, then once more after fonts/images settle
+    // (still inside the suppress window, so a reader who has not
+    // scrolled yet is re-anchored, never yanked mid-read).
+    requestAnimationFrame(() => requestAnimationFrame(restoreOnce))
+    window.setTimeout(() => {
+      if (!progressRef.current.dirty) restoreOnce()
+    }, 600)
   }, [article, id])
 
   // Capture the reading spot from the live page. Only ever called
@@ -423,10 +450,19 @@ function Article(props: any) {
       anchorText: topBlockAnchor(blocks, 90),
       progress: scrollProgress(),
       capturedAt: Date.now(),
+      scrollY: window.scrollY,
     }
     progressRef.current.snapshot = snapshot
+    // Exact spot in this browser, written at capture time so a
+    // refresh inside the report throttle still lands in place.
+    writeLocalPosition(id, {
+      anchorText: snapshot.anchorText,
+      progress: snapshot.progress,
+      updatedAt: snapshot.capturedAt,
+      scrollY: snapshot.scrollY,
+    })
     return snapshot
-  }, [])
+  }, [id])
 
   // Report the captured snapshot (local copy + server). Never reads
   // live scroll/DOM, so flushing during/after unmount is safe.
@@ -442,6 +478,7 @@ function Article(props: any) {
         anchorText: payload.anchorText,
         progress: payload.progress,
         updatedAt: payload.updatedAt,
+        scrollY: state.snapshot?.scrollY,
       })
       const report = { source: 'read' as const, ...payload }
       if (flush) db.flushArticlePosition(id, report)
