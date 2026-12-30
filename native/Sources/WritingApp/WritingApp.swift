@@ -986,10 +986,14 @@ struct WritingSidebar: View {
                             color: Color = WDS.ink,
                             action: @escaping () -> Void) -> some View {
         Button(action: action) {
+            // Indent inside the full-width frame (#645, web
+            // border-box): the old trailing padding widened the
+            // row past the sidebar and clipped the right edge;
+            // padding-first keeps wrapped lines at the indent.
             Text(text)
                 .font(WDS.ui(12)).foregroundStyle(color).lineLimit(2)
-                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.leading, indent)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
