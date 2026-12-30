@@ -38,7 +38,7 @@
     "jsonwebtoken": "^9.0.2",
     "linkedom": "^0.18.15",
     "lodash": "^4.17.21",
-    "mongoose": "^9.13.4",
+    "mongoose": "^9.13.5",
     "morgan": "^1.10.0",
     "openai": "^5",
     "pdfjs-dist": "6.5.438",
