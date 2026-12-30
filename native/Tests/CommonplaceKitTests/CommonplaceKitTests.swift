@@ -862,6 +862,7 @@ final class KeyboardResolverTests: XCTestCase {
             // web handler); native checks it in the topmost
             // dialog scope, active here alongside global.
             "global": [.global, .dialog],
+            "writing": [.writing],
         ]
         // Concepts with one native id regardless of chord; the
         // two-alias concepts are keyed by chord underneath.
@@ -914,6 +915,7 @@ final class KeyboardResolverTests: XCTestCase {
             "edition.coverage": ShortcutID.editionCoverage,
             "edition.thumbDown": ShortcutID.editionThumbDown,
             "edition.back": ShortcutID.editionBack,
+            "edit.bulletList": ShortcutID.writingBulletList,
         ]
         // concepts added in #550/#551 for the platform menu chords
         // (nav.section's Cmd+digit was removed in #579: Cmd+digit

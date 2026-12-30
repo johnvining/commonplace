@@ -32,13 +32,16 @@ public enum KeyboardScopeID: String, CaseIterable, Hashable, Sendable {
     case edition
     case entityEdit = "entity_edit"
     case entityPage = "entity_page"
+    /// The Writing editor (Mac, #646): its own scope in the
+    /// registry, priority with the other edit scopes.
+    case writing
     case global
 
     /// Web scopePriority: lower wins (more specific first).
     public var priority: Int {
         switch self {
         case .dialog, .autocomplete: return 0
-        case .searchBar, .noteEdit, .noteEditIdeas, .noteEditPiles, .noteEditLinks: return 1
+        case .searchBar, .noteEdit, .noteEditIdeas, .noteEditPiles, .noteEditLinks, .writing: return 1
         case .noteSelected: return 2
         case .noteList: return 4
         case .flip, .edition: return 5
@@ -150,6 +153,7 @@ public struct KeyChord: Hashable, Sendable, CustomStringConvertible {
 /// from what keys do.
 public enum ShortcutID {
     public static let dialogAccept = "dialog.accept"
+    public static let writingBulletList = "writing.bulletList"
     public static let globalToggleSearch = "global.toggleSearch"
     public static let globalAppNav = "global.appNav"
     public static let globalSearch = "global.search"
@@ -363,7 +367,15 @@ public enum ShortcutTable {
     public static let all: [ShortcutBinding] =
         dialogBindings + globalBindings + searchBindings + autocompleteBindings + entityBindings
         + noteListBindings + noteEditBindings + noteModeBindings + noteSelectedBindings + flipBindings
-        + maintenanceBindings + editionBindings
+        + maintenanceBindings + editionBindings + writingBindings
+
+    /// Writing editor (Mac, #646): Ctrl+Shift+B toggles a
+    /// bullet list over the selected lines; the WTextView owns
+    /// the key, this row registers it for Help and the router.
+    static let writingBindings: [ShortcutBinding] = [
+        .init(id: ShortcutID.writingBulletList, scope: .writing, chord: .ctrlShift("b"),
+              display: "Ctrl+Shift+B", action: "Bullet list over selected lines", help: [.global]),
+    ]
 
     public static func bindings(in scope: KeyboardScopeID) -> [ShortcutBinding] {
         all.filter { $0.scope == scope }
@@ -741,6 +753,7 @@ public enum ShortcutTable {
 extension ShortcutTable {
     public static let registryConcepts: [String: String] = [
         ShortcutID.dialogAccept: "dialog.accept",
+        ShortcutID.writingBulletList: "edit.bulletList",
         ShortcutID.globalToggleSearch: "quickbar.toggle",
         ShortcutID.globalAppNav: "appnav.toggle",
         ShortcutID.globalSearch: "quickbar.open",
