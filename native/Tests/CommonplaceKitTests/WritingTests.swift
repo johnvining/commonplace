@@ -277,3 +277,42 @@ final class WritingTests: XCTestCase {
         XCTAssertNil(fromServer.pileName)
     }
 }
+
+final class BulletListTests: XCTestCase {
+    func testToggleMakesAndUnmakes() {
+        let text = "alpha\nbeta\ngamma"
+        let all = NSRange(location: 0, length: (text as NSString).length)
+        let made = WritingText.toggleBulletList(text, selection: all)
+        XCTAssertEqual(made.text, "- alpha\n- beta\n- gamma")
+        XCTAssertTrue(made.bulleted)
+        let unmade = WritingText.toggleBulletList(made.text, selection:
+            NSRange(location: 0, length: (made.text as NSString).length))
+        XCTAssertEqual(unmade.text, text)
+        XCTAssertFalse(unmade.bulleted)
+    }
+
+    func testMixedMakesFirstAndIndentKept() {
+        let text = "- alpha\n  beta"
+        let all = NSRange(location: 0, length: (text as NSString).length)
+        XCTAssertEqual(WritingText.bulletListState(text, selection: all), .mixed)
+        let made = WritingText.toggleBulletList(text, selection: all)
+        XCTAssertEqual(made.text, "- alpha\n  - beta")
+    }
+
+    func testSelectionEndingAtLineStartLeavesThatLine() {
+        let text = "alpha\nbeta"
+        // Selects "alpha\n" only: beta stays plain.
+        let sel = NSRange(location: 0, length: 6)
+        let made = WritingText.toggleBulletList(text, selection: sel)
+        XCTAssertEqual(made.text, "- alpha\nbeta")
+        // Same words stay selected (web map): "alpha" + newline.
+        XCTAssertEqual(made.selection, NSRange(location: 2, length: 6))
+    }
+
+    func testBlankLinesSkipped() {
+        let text = "alpha\n\nbeta"
+        let all = NSRange(location: 0, length: (text as NSString).length)
+        XCTAssertEqual(WritingText.toggleBulletList(text, selection: all).text,
+                       "- alpha\n\n- beta")
+    }
+}

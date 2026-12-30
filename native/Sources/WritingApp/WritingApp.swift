@@ -95,6 +95,7 @@ final class WritingStore: ObservableObject {
     @Published var runningTimer: RunningTimerState?
     /// Editor jump request: pane + UTF-16 offset + nonce.
     @Published var jump: (pane: Int, offset: Int, nonce: Int) = (0, 0, 0)
+    @Published var bullets: (pane: Int, nonce: Int) = (0, 0)
 
     @Published var serverURLString: String {
         didSet {
@@ -517,6 +518,13 @@ extension WritingStore {
 
     func requestJump(pane: Int, offset: Int) {
         jump = (pane, offset, jump.nonce + 1)
+    }
+
+    /// Selection bullet toggle from the pane bar (#646): the
+    /// editor performs it so the undo step and selection live
+    /// in the text view, like typing.
+    func requestBullets(pane: Int) {
+        bullets = (pane, bullets.nonce + 1)
     }
 
     /// Sidebar missing-definition row: append `[^label]: ` to
@@ -1097,6 +1105,7 @@ struct WritingPane: View {
                     highlights: highlights(for: file),
                     jumpNonce: store.jump.pane == pane ? store.jump.nonce : 0,
                     jumpOffset: store.jump.pane == pane ? store.jump.offset : 0,
+                    bulletsNonce: store.bullets.pane == pane ? store.bullets.nonce : 0,
                     onTextChange: { store.setFileText(file.id, text: $0) },
                     onSelection: { range in
                         selection = range
@@ -1165,6 +1174,13 @@ struct WritingPane: View {
                 Button("Footnote") { insertFootnote(in: file) }
                     .buttonStyle(.plain).font(WDS.ui(12)).foregroundStyle(WDS.muted)
                     .help("Insert footnote (Ctrl+Shift+F)")
+                if selection.length > 0 {
+                    Button(bulletButtonTitle(for: file)) {
+                        store.requestBullets(pane: pane)
+                    }
+                    .buttonStyle(.plain).font(WDS.ui(12)).foregroundStyle(WDS.muted)
+                    .help("Toggle bullet list (Ctrl+Shift+B)")
+                }
                 if let piece = store.piece, !piece.scraps.isEmpty {
                     Menu("To scrap") {
                         ForEach(piece.scraps.filter { $0.id != file.id }) { scrap in
@@ -1235,6 +1251,11 @@ struct WritingPane: View {
         return out
     }
 
+    private func bulletButtonTitle(for file: WritingFile) -> String {
+        WritingText.bulletListState(file.text, selection: selection) == .bulleted
+            ? "Remove bullets" : "Bullet list"
+    }
+
     private func insertFootnote(in file: WritingFile) {
         guard editable else { return }
         if let caret = store.insertFootnote(in: file, at: selection.location + selection.length) {
@@ -1274,6 +1295,7 @@ struct WritingEditor: NSViewRepresentable {
     var highlights: [WritingHighlight]
     var jumpNonce: Int
     var jumpOffset: Int
+    var bulletsNonce: Int = 0
     var onTextChange: (String) -> Void
     var onSelection: (NSRange) -> Void
     var onInsertFootnote: () -> Void
@@ -1331,6 +1353,11 @@ struct WritingEditor: NSViewRepresentable {
             tv.font = Self.serifFont(fontSize)
         }
         applyHighlights(tv, map: coord.layout)
+        if bulletsNonce != coord.lastBulletsNonce, bulletsNonce != 0 {
+            coord.lastBulletsNonce = bulletsNonce
+            tv.toggleBullets()
+            scroll.window?.makeFirstResponder(tv)
+        }
         if jumpNonce != coord.lastJumpNonce, jumpNonce != 0 {
             coord.lastJumpNonce = jumpNonce
             let loc = coord.layout.canonicalToDisplay(
@@ -1391,6 +1418,7 @@ struct WritingEditor: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: WritingEditor
         weak var textView: WTextView?
+        var lastBulletsNonce = 0
         var applyingExternal = false
         var converting = false
         var lastJumpNonce = 0
@@ -1627,6 +1655,10 @@ final class WTextView: NSTextView {
                 onInsertFootnote?()
                 return
             }
+            if mods == [.control, .shift], chars == "b" {
+                toggleBullets()
+                return
+            }
             if mods == [.command] {
                 switch chars {
                 case "b": wrapSelection("**"); return
@@ -1642,6 +1674,39 @@ final class WTextView: NSTextView {
             }
         }
         super.keyDown(with: event)
+    }
+
+    /// Bullet list toggle (#646): markers over the selected
+    /// lines via one insertText, so undo is a single step and
+    /// the same words stay selected.
+    func toggleBullets() {
+        let range = selectedRange()
+        let result = WritingText.toggleBulletList(string, selection: range)
+        guard result.text != string else { return }
+        // Replace only the touched line block, in display
+        // offsets (the pure function's line math).
+        let ns = string as NSString
+        let from = range.location
+        let to = range.location + range.length
+        var start = from
+        if from > 0 {
+            let back = ns.range(of: "\n", options: .backwards,
+                                range: NSRange(location: 0, length: from))
+            start = back.location == NSNotFound ? 0 : back.location + 1
+        }
+        var end = ns.range(of: "\n",
+                           range: NSRange(location: min(to, ns.length),
+                                          length: max(0, ns.length - to)))
+        let lineEnd = end.location == NSNotFound ? ns.length : end.location
+        let block = NSRange(location: start, length: lineEnd - start)
+        let resultNS = result.text as NSString
+        // Every edit sits inside the block, so its result-side
+        // end shifts by the total length delta.
+        let delta = resultNS.length - ns.length
+        let insert = resultNS.substring(
+            with: NSRange(location: start, length: lineEnd + delta - start))
+        insertText(insert, replacementRange: block)
+        setSelectedRange(result.selection)
     }
 
     private func wrapSelection(_ marker: String) {

@@ -607,6 +607,128 @@ public enum WritingText {
         return (text, (text as NSString).length)
     }
 
+    // MARK: Bullet list toggle (#646, web toggleBulletList)
+
+    public enum BulletListState: Equatable, Sendable {
+        case bulleted, plain, mixed
+    }
+
+    private static let bulletMarker = try! NSRegularExpression(
+        pattern: #"^(\s*)[-*+]\s+"#)
+
+    /// Line spans the selection touches (UTF-16 offsets). A
+    /// selection ending exactly at a line start does not touch
+    /// that line, unless the selection is empty.
+    private static func bulletLines(
+        _ ns: NSString, from: Int, to: Int
+    ) -> [(start: Int, end: Int, text: String)] {
+        let length = ns.length
+        let start: Int
+        if from <= 0 {
+            start = 0
+        } else {
+            let back = ns.range(of: "\n", options: .backwards,
+                                range: NSRange(location: 0,
+                                               length: min(from, length)))
+            start = back.location == NSNotFound ? 0 : back.location + 1
+        }
+        var end: Int
+        let nl = ns.range(of: "\n",
+                          range: NSRange(location: min(to, length),
+                                         length: max(0, length - to)))
+        end = nl.location == NSNotFound ? length : nl.location
+        if to > from && to == start { end = to }
+        var lines: [(Int, Int, String)] = []
+        var at = start
+        while at <= end {
+            let next = ns.range(of: "\n",
+                                range: NSRange(location: at,
+                                               length: max(0, length - at)))
+            var lineEnd = next.location == NSNotFound ? length : next.location
+            if lineEnd > end { lineEnd = end }
+            if !(to > from && at == to) {
+                lines.append((at, lineEnd,
+                              ns.substring(with: NSRange(location: at,
+                                                         length: lineEnd - at))))
+            }
+            if lineEnd >= end { break }
+            at = lineEnd + 1
+        }
+        return lines
+    }
+
+    public static func bulletListState(
+        _ text: String, selection: NSRange
+    ) -> BulletListState {
+        let ns = text as NSString
+        let lines = bulletLines(ns, from: selection.location,
+                                to: selection.location + selection.length)
+            .filter { !$0.text.trimmingCharacters(in: .whitespaces).isEmpty }
+        guard !lines.isEmpty else { return .plain }
+        let marked = lines.filter {
+            bulletMarker.firstMatch(in: $0.text,
+                                    range: NSRange(location: 0,
+                                                   length: ($0.text as NSString).length)) != nil
+        }.count
+        if marked == lines.count { return .bulleted }
+        return marked > 0 ? .mixed : .plain
+    }
+
+    /// Toggle "- " markers over every non-blank line the
+    /// selection touches: all-marked unmakes, mixed makes
+    /// first. The selection maps through the marker edits so
+    /// the same words stay selected.
+    public static func toggleBulletList(
+        _ text: String, selection: NSRange
+    ) -> (text: String, selection: NSRange, bulleted: Bool) {
+        let ns = text as NSString
+        let from = selection.location
+        let to = selection.location + selection.length
+        let lines = bulletLines(ns, from: from, to: to)
+        let unmake = bulletListState(text, selection: selection) == .bulleted
+        var edits: [(at: Int, delta: Int)] = []
+        var out = ""
+        var cursor = 0
+        for line in lines {
+            out += ns.substring(with: NSRange(location: cursor,
+                                              length: line.start - cursor))
+            let lineNS = line.text as NSString
+            let match = bulletMarker.firstMatch(
+                in: line.text, range: NSRange(location: 0, length: lineNS.length))
+            if line.text.trimmingCharacters(in: .whitespaces).isEmpty {
+                out += line.text
+            } else if unmake, let match {
+                let marker = lineNS.substring(with: match.range)
+                let indent = lineNS.substring(with: match.range(at: 1))
+                out += indent + lineNS.substring(
+                    from: (marker as NSString).length)
+                edits.append((line.start + (indent as NSString).length,
+                              -((marker as NSString).length
+                                - (indent as NSString).length)))
+            } else if match != nil {
+                out += line.text
+            } else {
+                let indentMatch = try! NSRegularExpression(pattern: #"^\s*"#)
+                    .firstMatch(in: line.text,
+                                range: NSRange(location: 0, length: lineNS.length))
+                let indentLen = indentMatch?.range.length ?? 0
+                out += lineNS.substring(with: NSRange(location: 0, length: indentLen))
+                out += "- "
+                out += lineNS.substring(from: indentLen)
+                edits.append((line.start + indentLen, 2))
+            }
+            cursor = line.end
+        }
+        out += ns.substring(from: cursor)
+        func map(_ pos: Int) -> Int {
+            pos + edits.filter { $0.at < pos || ($0.at == pos && $0.delta > 0) }
+                .reduce(0) { $0 + $1.delta }
+        }
+        let anchor = max(0, map(from))
+        let head = max(anchor, map(to))
+        return (out, NSRange(location: anchor, length: head - anchor), !unmake)
+    }
+
     /// Insert a footnote at a UTF-16 offset; label is one past
     /// the largest numeric label in use (existing labels stable).
     public static func insertFootnote(
