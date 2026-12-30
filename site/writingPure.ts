@@ -609,3 +609,83 @@ export function cleanSelectionForSearch(text: string): string {
     .replace(/\s+/g, ' ')
     .trim()
 }
+
+// Bullet list toggle for the selection bar / Ctrl+Shift+B:
+// every non-blank line the selection touches gains a "- "
+// marker after its indent, or loses its marker when every
+// such line already has one (mixed state makes a list first,
+// so a second toggle unmakes it). A selection ending exactly
+// at a line start does not touch that line. Returns the new
+// text plus the selection mapped through the marker edits, so
+// the same words stay selected; one dispatch, one undo step.
+export interface BulletToggle {
+  text: string
+  anchor: number
+  head: number
+  bulleted: boolean // state after the toggle
+}
+
+const BULLET_LINE = /^(\s*)[-*+]\s+/
+
+function bulletLines(text: string, from: number, to: number) {
+  const start = text.lastIndexOf('\n', Math.max(0, from - 1)) + 1
+  let end = text.indexOf('\n', to)
+  if (end === -1) end = text.length
+  // Selection ending at a line start leaves that line alone,
+  // unless the selection is empty (caret on that line).
+  if (to > from && to === start) end = to
+  const lines: { start: number; end: number; text: string }[] = []
+  let at = start
+  while (at <= end) {
+    let nl = text.indexOf('\n', at)
+    if (nl === -1 || nl > end) nl = end
+    if (!(to > from && at === to)) lines.push({ start: at, end: nl, text: text.slice(at, nl) })
+    if (nl >= end) break
+    at = nl + 1
+  }
+  return lines
+}
+
+export function bulletListState(
+  text: string,
+  from: number,
+  to: number
+): 'bulleted' | 'plain' | 'mixed' {
+  const lines = bulletLines(text, from, to).filter((l) => l.text.trim())
+  if (!lines.length) return 'plain'
+  const marked = lines.filter((l) => BULLET_LINE.test(l.text)).length
+  if (marked === lines.length) return 'bulleted'
+  return marked ? 'mixed' : 'plain'
+}
+
+export function toggleBulletList(text: string, from: number, to: number): BulletToggle {
+  const lines = bulletLines(text, from, to)
+  const unmake = bulletListState(text, from, to) === 'bulleted'
+  // Marker edits as [offset, delta] so the selection maps exactly.
+  const edits: { at: number; delta: number }[] = []
+  let out = ''
+  let cursor = 0
+  for (const line of lines) {
+    out += text.slice(cursor, line.start)
+    if (!line.text.trim()) {
+      out += line.text
+    } else if (unmake) {
+      const m = line.text.match(BULLET_LINE)!
+      out += m[1] + line.text.slice(m[0].length)
+      edits.push({ at: line.start + m[1].length, delta: -(m[0].length - m[1].length) })
+    } else if (BULLET_LINE.test(line.text)) {
+      out += line.text
+    } else {
+      const indent = line.text.match(/^\s*/)![0]
+      out += indent + '- ' + line.text.slice(indent.length)
+      edits.push({ at: line.start + indent.length, delta: 2 })
+    }
+    cursor = line.end
+  }
+  out += text.slice(cursor)
+  const map = (pos: number) =>
+    pos + edits.filter((e) => e.at < pos || (e.at === pos && e.delta > 0)).reduce((a, e) => a + e.delta, 0)
+  const anchor = Math.max(0, map(from))
+  const head = Math.max(anchor, map(to))
+  return { text: out, anchor, head, bulleted: !unmake }
+}

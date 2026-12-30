@@ -21,6 +21,7 @@ import {
   insertFootnote,
   normalizeBulletPaste,
   parseFootnotes,
+  toggleBulletList,
 } from './writingPure'
 
 // Hybrid live-preview editor, Obsidian-style: there is no
@@ -696,6 +697,26 @@ function insertLink(view: EditorView): boolean {
   return true
 }
 
+
+// Ctrl+Shift+B: make/unmake a bulleted list over the selected
+// lines (same toggle as the selection-bar button). One change
+// over the touched lines, selection preserved, one undo step.
+function toggleBullets(view: EditorView): boolean {
+  const sel = view.state.selection.main
+  const doc = view.state.doc.toString()
+  const r = toggleBulletList(doc, sel.from, sel.to)
+  if (r.text === doc) return true
+  const start = doc.lastIndexOf('\n', Math.max(0, sel.from - 1)) + 1
+  let end = doc.indexOf('\n', sel.to)
+  if (end === -1) end = doc.length
+  view.dispatch({
+    changes: { from: start, to: end, insert: r.text.slice(start, end + (r.text.length - doc.length)) },
+    selection: { anchor: r.anchor, head: r.head },
+    scrollIntoView: true,
+  })
+  return true
+}
+
 // Insert a footnote at the cursor and land in its new
 // definition at the end of the document, ready to type.
 function insertFootnoteAtCursor(view: EditorView): boolean {
@@ -768,6 +789,7 @@ export default function LiveEditor(props: LiveEditorProps) {
             { key: 'Mod-i', run: (v) => wrapSelection(v, '*') },
             { key: 'Mod-k', run: insertLink },
             { key: 'Ctrl-Shift-f', run: insertFootnoteAtCursor },
+            { key: 'Ctrl-Shift-b', run: toggleBullets },
             ...defaultKeymap,
             ...historyKeymap,
           ]),

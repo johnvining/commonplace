@@ -93,6 +93,7 @@ const LABELS: Record<string, string> = {
   'edition.coverage': 'Other outlets covering this story',
   'edition.thumbUp': 'More like this',
   'edition.thumbDown': 'Less like this',
+  'edit.bulletList': 'Bullet list on/off (selected lines)',
   'edition.section': 'Jump to section (plain digit, no Cmd/Ctrl)',
   'edition.back': 'Escape / close',
 }
@@ -172,6 +173,7 @@ export function allShortcutSections(): ShortcutSection[] {
     { title: 'Entity Page', shortcuts: rowsForScope('entity_page') },
     { title: 'Flip', shortcuts: rowsForScope('review') },
     { title: 'Edition', shortcuts: rowsForScope('edition') },
+    { title: 'Writing', shortcuts: rowsForScope('writing') },
   ]
 }
 

@@ -221,3 +221,48 @@ describe('repeated unusual words', () => {
     expect(findRepeatedWords('The legions marched home.')).toEqual([])
   })
 })
+
+import { bulletListState, toggleBulletList } from '../writingPure'
+
+describe('bullet list toggle', () => {
+  it('makes a list over the selected lines, selection preserved', () => {
+    const text = 'intro\none\ntwo\noutro'
+    const from = text.indexOf('one')
+    const to = text.indexOf('two') + 3
+    const r = toggleBulletList(text, from, to)
+    expect(r.text).toBe('intro\n- one\n- two\noutro')
+    expect(r.bulleted).toBe(true)
+    expect(r.text.slice(r.anchor, r.head)).toBe('one\n- two')
+  })
+  it('unmakes a list, any bullet marker', () => {
+    const text = '- one\n* two\n+ three'
+    const r = toggleBulletList(text, 0, text.length)
+    expect(r.text).toBe('one\ntwo\nthree')
+    expect(r.bulleted).toBe(false)
+    expect(bulletListState(text, 0, text.length)).toBe('bulleted')
+  })
+  it('mixed state makes a list first, second toggle unmakes', () => {
+    const text = '- one\ntwo'
+    expect(bulletListState(text, 0, text.length)).toBe('mixed')
+    const made = toggleBulletList(text, 0, text.length)
+    expect(made.text).toBe('- one\n- two')
+    expect(toggleBulletList(made.text, 0, made.text.length).text).toBe('one\ntwo')
+  })
+  it('skips blank lines and keeps indent', () => {
+    const text = '  one\n\n  two'
+    const r = toggleBulletList(text, 0, text.length)
+    expect(r.text).toBe('  - one\n\n  - two')
+    expect(toggleBulletList(r.text, 0, r.text.length).text).toBe(text)
+  })
+  it('selection ending at a line start leaves that line alone', () => {
+    const text = 'one\ntwo\nthree'
+    const r = toggleBulletList(text, 0, 4)
+    expect(r.text).toBe('- one\ntwo\nthree')
+  })
+  it('caret toggles its own line', () => {
+    const text = 'one\ntwo'
+    const r = toggleBulletList(text, 5, 5)
+    expect(r.text).toBe('one\n- two')
+  })
+})
+

@@ -1060,6 +1060,15 @@
    "display": "X",
    "note": "native list range select to the focused note (#551)",
    "scope": "list"
+  },
+  {
+   "apps": [
+    "commonplace"
+   ],
+   "chord": "ctrl+shift+b",
+   "concept": "edit.bulletList",
+   "note": "writing editor: make/unmake a bulleted list over the selected lines",
+   "scope": "writing"
   }
  ],
  "scopes": [
@@ -1102,6 +1111,10 @@
   {
    "id": "global",
    "priority": 10
+  },
+  {
+   "id": "writing",
+   "priority": 1
   }
  ],
  "updated": "2026-12-23",

@@ -176,6 +176,7 @@ const MATCHERS: Record<string, Matcher> = {
   'edit.toggleFields': shortcuts.note.toggleFields,
   'item.showMore': shortcuts.note.more,
   'image.zoom': shortcuts.note.zoom,
+  'edit.bulletList': shortcuts.writing.bulletList,
 }
 
 describe('registry conformance (#457)', () => {

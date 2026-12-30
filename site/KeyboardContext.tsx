@@ -430,6 +430,11 @@ export const shortcuts = {
     prev: (e: KeyboardEvent) => isKey(e, constants.keyCodes.flipPrev),
     dealAgain: (e: KeyboardEvent) => isKey(e, constants.keyCodes.enter),
   },
+
+  // 8. Writing editor (CodeMirror keymap in writingLiveEditor)
+  writing: {
+    bulletList: (e: KeyboardEvent) => isKey(e, 66, { ctrl: true, shift: true }), // Ctrl+Shift+B
+  },
 }
 
 export default KeyboardContext

@@ -16,6 +16,8 @@ import {
   parseWritingUrl,
   cleanSelectionForSearch,
   sentenceAt,
+  bulletListState,
+  toggleBulletList,
   WritingUrlState,
 } from './writingPure'
 import * as db from './Database'
@@ -497,7 +499,7 @@ export default function Writing() {
   // highlight bar (.article-selection-bar + .button.compact),
   // not a new popover. Shown while text is selected.
   const [selBar, setSelBar] = useState<{
-    pane: 0 | 1; fileId: string; text: string
+    pane: 0 | 1; fileId: string; text: string; from: number; to: number
   } | null>(null)
   const editors = [useRef<EditorView | null>(null), useRef<EditorView | null>(null)]
   const piecesRef = useRef<Piece[]>([])
@@ -960,6 +962,35 @@ export default function Writing() {
         return f
       }),
     }))
+  }
+
+
+  // Selection-bar bullet toggle (Ctrl+Shift+B in the editor):
+  // make/unmake a bulleted list over the selected lines. The
+  // bar stays up with the same words selected, so toggling
+  // again unmakes it; one dispatch, one undo step.
+  function toggleBulletsInPane(pane: 0 | 1) {
+    const view = editors[pane].current
+    if (!view) return
+    const sel = view.state.selection.main
+    const doc = view.state.doc.toString()
+    const r = toggleBulletList(doc, sel.from, sel.to)
+    if (r.text !== doc) {
+      const start = doc.lastIndexOf('\n', Math.max(0, sel.from - 1)) + 1
+      let end = doc.indexOf('\n', sel.to)
+      if (end === -1) end = doc.length
+      view.dispatch({
+        changes: { from: start, to: end, insert: r.text.slice(start, end + (r.text.length - doc.length)) },
+        selection: { anchor: r.anchor, head: r.head },
+        scrollIntoView: true,
+      })
+    }
+    view.focus()
+    setSelBar((cur) =>
+      cur && cur.pane === pane
+        ? { ...cur, from: r.anchor, to: r.head, text: r.text.slice(r.anchor, r.head).trim() }
+        : cur
+    )
   }
 
   // Related ideas: embed the selection (or the sentence at the
@@ -1792,7 +1823,7 @@ export default function Writing() {
             setSelBar((cur) => {
               if (!selected) return cur?.pane === pane ? null : cur
               if (cur?.pane === pane && cur.fileId === file.id && cur.text === selected) return cur
-              return { pane: pane as 0 | 1, fileId: file.id, text: selected }
+              return { pane: pane as 0 | 1, fileId: file.id, text: selected, from, to }
             })
           }}
           onNickClick={(nick) => openNick(nick, pane)}
@@ -2146,6 +2177,30 @@ export default function Writing() {
           >
             Search related
           </button>
+          {piece.files.find((f) => f.id === selBar.fileId)?.kind !== 'version' ? (
+            <button
+              type="button"
+              className="button compact"
+              aria-pressed={
+                bulletListState(
+                  piece.files.find((f) => f.id === selBar.fileId)?.text ?? '',
+                  selBar.from,
+                  selBar.to
+                ) === 'bulleted'
+              }
+              title="Make or unmake a bulleted list (Ctrl+Shift+B)"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => toggleBulletsInPane(selBar.pane)}
+            >
+              {bulletListState(
+                piece.files.find((f) => f.id === selBar.fileId)?.text ?? '',
+                selBar.from,
+                selBar.to
+              ) === 'bulleted'
+                ? 'Remove bullets'
+                : 'Bullet list'}
+            </button>
+          ) : null}
           {piece.files.find((f) => f.id === selBar.fileId)?.kind === 'draft' ? (
             <button
               type="button"
