@@ -1406,7 +1406,7 @@ private struct PdfKitView: View {
             selectedHighlightId: selectedHighlightId,
             previewHighlight: previewHighlight, mode: mode,
             onPageChange: onPageChange, onSelection: onSelection,
-            onTap: onTap, onDrag: onDrag)
+            onTap: onTap, onDrag: onDrag, onFraction: onFraction)
         #endif
     }
 
@@ -1619,8 +1619,15 @@ private struct PdfKitUIView: UIViewRepresentable {
     let onSelection: (PDFSelection?) -> Void
     let onTap: (Int, PdfPoint) -> Void
     let onDrag: (PdfDragEvent) -> Void
+    var onFraction: ((Int, Double) -> Void)? = nil
 
     func makeCoordinator() -> PdfKitView.Coordinator { PdfKitView.Coordinator() }
+
+    static func dismantleUIView(_ view: InteractivePDFView,
+                                coordinator: PdfKitView.Coordinator) {
+        coordinator.fractionTimer?.invalidate()
+        coordinator.fractionTimer = nil
+    }
 
     func makeUIView(context: Context) -> InteractivePDFView {
         let view = InteractivePDFView()
@@ -1641,6 +1648,9 @@ private struct PdfKitUIView: UIViewRepresentable {
             selectedHighlightId: selectedHighlightId, previewHighlight: previewHighlight)
         PdfKitView.applyPageCommand(
             view, coordinator: context.coordinator, command: pageCommand)
+        if let onFraction {
+            context.coordinator.sampleFraction(view, onFraction: onFraction)
+        }
     }
 
     private func updateHandlers(_ view: InteractivePDFView) {
