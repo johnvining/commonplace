@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express'
 import { isValidObjectId, type Model } from 'mongoose'
 import { pickAllowed } from './pickAllowed.js'
+import { chicagoDayStart } from './openedDay.js'
 
 // Accept any Mongoose Model — controllers across resources pass concretely
 // typed models (Note, Auth, Work, ...) and inferred schema generics make a
@@ -70,18 +71,33 @@ export const defaultControllers = (model: AnyModel, opts: ControllerOpts = {}) =
 
 export default defaultControllers
 
-// POST /:id/opened: count one opening of the record's page (#333). Uses
-// $inc so concurrent opens don't lose counts, and leaves updatedAt alone
-// so opening something doesn't make it "recently updated".
+// POST /:id/opened: count one opening of the record's page (#333),
+// at most once per record per America/Chicago calendar day (#655).
+// The conditional update makes the cap atomic: it only fires when
+// the last counted open was before today's Chicago day (or never),
+// so concurrent callers cannot both count, `lastOpenedAt` moves
+// only when an open is counted, and updatedAt is left alone so
+// opening something doesn't make it "recently updated".
 export const recordOpened = (model: AnyModel) => async (req: Request, res: Response) => {
+  const now = new Date()
   const doc = await model
     .findOneAndUpdate(
-      { _id: req.params.id },
-      { $inc: { openCount: 1 }, $set: { lastOpenedAt: new Date() } },
+      {
+        _id: req.params.id,
+        $or: [
+          { lastOpenedAt: { $exists: false } },
+          { lastOpenedAt: null },
+          { lastOpenedAt: { $lt: chicagoDayStart(now) } },
+        ],
+      },
+      { $inc: { openCount: 1 }, $set: { lastOpenedAt: now } },
       { new: true, timestamps: false, projection: { openCount: 1 } }
     )
     .lean()
     .exec()
-  if (!doc) return res.status(404).json({ message: 'Not found' })
-  return { openCount: (doc as { openCount?: number }).openCount ?? 0 }
+  if (doc) return { openCount: (doc as { openCount?: number }).openCount ?? 0 }
+  // Already counted today, or no such record: tell them apart.
+  const existing = await model.findOne({ _id: req.params.id }, { openCount: 1 }).lean().exec()
+  if (!existing) return res.status(404).json({ message: 'Not found' })
+  return { openCount: (existing as { openCount?: number }).openCount ?? 0 }
 }

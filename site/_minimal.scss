@@ -1553,7 +1553,12 @@ mark.search-highlight {
 // stripe's left half, so both signals stay visible.
 .note-slim.outer:not(.tile).worn-1,
 .note-slim.outer:not(.tile).worn-2,
-.note-slim.outer:not(.tile).worn-3 {
+.note-slim.outer:not(.tile).worn-3,
+.note-slim.outer:not(.tile).worn-4,
+.note-slim.outer:not(.tile).worn-5,
+.note-slim.outer:not(.tile).worn-6,
+.note-slim.outer:not(.tile).worn-7,
+.note-slim.outer:not(.tile).worn-8 {
   background-image: linear-gradient(to right, var(--worn-color) 4px, transparent 4px);
 }
 

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { ageAtYear, formatYear, yearsLabel, retiredNickMessage } from '../utils'
+import { ageAtYear, formatYear, yearsLabel, retiredNickMessage, wornClass } from '../utils'
 
 describe('formatYear', () => {
   it('shows years before 1 as BC (#361)', () => {
@@ -52,6 +52,23 @@ describe('retiredNickMessage (#366)', () => {
 
   it('says less for nicks retired before names were kept', () => {
     expect(retiredNickMessage('n1', {})).toBe('n1 pointed to something that has since been deleted.')
+  })
+})
+
+describe('wornClass Fibonacci thresholds (#655)', () => {
+  it('maps every boundary to its stripe class', () => {
+    const cases: [number | null | undefined, string][] = [
+      [0, ''], [null, ''], [undefined, ''],
+      [1, ' worn-1'], [2, ' worn-1'],
+      [3, ' worn-2'], [4, ' worn-2'],
+      [5, ' worn-3'], [7, ' worn-3'],
+      [8, ' worn-4'], [12, ' worn-4'],
+      [13, ' worn-5'], [20, ' worn-5'],
+      [21, ' worn-6'], [33, ' worn-6'],
+      [34, ' worn-7'], [54, ' worn-7'],
+      [55, ' worn-8'], [100, ' worn-8'],
+    ]
+    for (const [n, cls] of cases) expect(wornClass(n)).toBe(cls)
   })
 })
 

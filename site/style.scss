@@ -2310,25 +2310,52 @@ mark.search-highlight {
   text-decoration: underline;
 }
 
-// Well-worn notes and works (#333): a warm stripe down the left edge that
-// deepens the more something is opened. Drawn as a background so it
-// doesn't shift the layout or clash with borders and edit-mode rings.
+// Well-worn notes and works (#333): a stripe down the left edge whose
+// color steps through a readable progression at Fibonacci open counts
+// (#655: 1, 3, 5, 8, 13, 21, 34, 55+). Colors come only from design
+// tokens and mixes of them, so light and dark both work. Drawn as a
+// background so it doesn't shift layout or clash with borders/rings.
 .worn-1,
 .worn-2,
-.worn-3 {
+.worn-3,
+.worn-4,
+.worn-5,
+.worn-6,
+.worn-7,
+.worn-8 {
   background-image: linear-gradient(to right, var(--worn-color) 4px, transparent 4px);
 }
 
 .worn-1 {
-  --worn-color: color-mix(in srgb, var(--warning) 30%, transparent);
+  --worn-color: var(--success);
 }
 
 .worn-2 {
-  --worn-color: color-mix(in srgb, var(--warning) 60%, transparent);
+  --worn-color: color-mix(in srgb, var(--success) 50%, var(--accent));
 }
 
 .worn-3 {
-  --worn-color: color-mix(in srgb, var(--warning) 95%, transparent);
+  --worn-color: var(--accent);
+}
+
+.worn-4 {
+  --worn-color: var(--category);
+}
+
+.worn-5 {
+  --worn-color: color-mix(in srgb, var(--category) 50%, var(--warning));
+}
+
+.worn-6 {
+  --worn-color: var(--warning);
+}
+
+.worn-7 {
+  --worn-color: color-mix(in srgb, var(--warning) 50%, var(--danger));
+}
+
+.worn-8 {
+  --worn-color: var(--danger);
 }
 
 // How-to line above the taggable list of search-result notes (#319).

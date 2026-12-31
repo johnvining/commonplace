@@ -34,16 +34,16 @@ describe('slim row worn stripe', () => {
   it('puts the worn class on the outer row, not the text column', () => {
     const { container } = renderSlim()
     const outer = container.querySelector('.note-slim.outer')
-    expect(outer?.classList.contains('worn-1')).toBe(true)
+    expect(outer?.classList.contains('worn-3')).toBe(true)
     // No descendant carries it: the stripe is the row edge, full
     // height, not a bar jammed against the text.
-    expect(outer?.querySelector('.worn-1')).toBeNull()
+    expect(outer?.querySelector('.worn-3')).toBeNull()
   })
 
   it('keeps the worn class on a checked row', () => {
     const { container } = renderSlim(true)
     const outer = container.querySelector('.note-slim.outer')
     expect(outer?.classList.contains('selected')).toBe(true)
-    expect(outer?.classList.contains('worn-1')).toBe(true)
+    expect(outer?.classList.contains('worn-3')).toBe(true)
   })
 })

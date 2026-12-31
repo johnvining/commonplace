@@ -91,11 +91,15 @@ export const NO_AUTOFILL = {
   'data-form-type': 'other',
 } as const
 
-// "Well-worn" look for notes and works that get opened a lot (#333): a
-// class for the stripe's strength, and a tooltip with the count.
+// "Well-worn" look for notes and works that get opened a lot (#333,
+// Fibonacci thresholds #655): a class naming the stripe's color step
+// (see .worn-* in style.scss), and a tooltip with the count.
+const WORN_THRESHOLDS = [1, 3, 5, 8, 13, 21, 34, 55]
 export function wornClass(openCount?: number | null): string {
   const n = openCount ?? 0
-  return n >= 50 ? ' worn-3' : n >= 20 ? ' worn-2' : n >= 5 ? ' worn-1' : ''
+  let step = 0
+  for (const t of WORN_THRESHOLDS) if (n >= t) step++
+  return step ? ` worn-${step}` : ''
 }
 
 export function wornTitle(openCount?: number | null): string | undefined {
