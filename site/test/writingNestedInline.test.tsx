@@ -78,13 +78,21 @@ describe('writing nested inline formatting', () => {
     expect(container.textContent).toContain('plain')
   })
 
-  it('reveals nested raw markers when the cursor is in the link', () => {
+  it('cursor in the link text reveals nothing; on a marker, only that marker', () => {
     const text = 'See [*Some Title*](https://example.com/page), 2025.\n'
     const { container, view } = mount(text)
     view().focus()
     view().dispatch({ selection: { anchor: text.indexOf('Some') } })
+    expect(container.textContent).not.toContain('*')
+    expect(container.textContent).not.toContain('example.com')
+    // On the italic marker: italic raw, link still previewed.
+    view().dispatch({ selection: { anchor: text.indexOf('*') } })
     expect(container.textContent).toContain('*Some Title*')
+    expect(container.textContent).not.toContain('example.com')
+    // On the link bracket: link raw, italic still previewed.
+    view().dispatch({ selection: { anchor: text.indexOf('[') } })
+    expect(container.textContent).not.toContain('*')
+    expect(container.textContent).toContain('example.com')
     expect(container.querySelector('.md-italic')?.textContent).toBe('Some Title')
-    expect(container.querySelector('.md-link')?.textContent).toContain('Some Title')
   })
 })

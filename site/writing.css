@@ -498,7 +498,15 @@
   background-size: 1px 100%; background-position: 0.85em 0, 2.55em 0, 4.25em 0, 5.95em 0, 7.65em 0, 9.35em 0;
 }
 .writing-live .md-depth-0 { padding-left: 1.7em; text-indent: -1.7em; }
-.writing-live .md-list-raw { padding-left: 0; text-indent: 0; background-image: none; }
+/* Revealed raw marker keeps the bullet slot, so the item text
+   starts at the same x whether the preview is on or undone. */
+.writing-live .md-list-marker-raw,
+.writing-live .md-checkbox-raw {
+  display: inline-block;
+  min-width: 1.7em;
+  text-indent: 0;
+  white-space: pre;
+}
 .writing-live .md-todo { color: var(--warning); font-weight: var(--weight-semibold); background: var(--hover); }
 .writing-live .md-tk { color: var(--category); font-weight: var(--weight-semibold); background: var(--hover); }
 .writing-live .md-start-here {

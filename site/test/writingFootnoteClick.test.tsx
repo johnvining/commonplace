@@ -41,16 +41,19 @@ function mount() {
 describe('writing footnote clicks', () => {
   it('clicking the revealed definition marker goes back to the reference', () => {
     const { container, onFootnoteClick, view } = mount()
-    // Jumping to a definition lands the cursor in its line,
-    // revealing the raw [^1]: marker.
+    // Cursor in the definition text keeps the number widget;
+    // only cursor on the marker characters reveals [^1]: raw.
     view().focus()
     view().dispatch({ selection: { anchor: TEXT.indexOf('The note') } })
+    expect(container.querySelector('.md-footnote-raw')).toBeNull()
+    expect(container.querySelector('.md-footnote-def-marker')).not.toBeNull()
+    view().dispatch({ selection: { anchor: TEXT.lastIndexOf('[^1]') } })
     const marker = container.querySelector('.md-footnote-raw')
     expect(marker?.textContent).toContain('[^1]:')
     fireEvent.mouseDown(marker!, { clientX: 10, clientY: 10 })
     // jsdom has no layout, so CodeMirror's mousedown selection
     // is meaningless; a real click leaves an empty selection.
-    view().dispatch({ selection: { anchor: TEXT.indexOf('The note') } })
+    view().dispatch({ selection: { anchor: TEXT.lastIndexOf('[^1]') } })
     // Activation is on mouseup, not click: mousedown on a widget
     // reveals its raw form and removes the widget from the DOM,
     // and Chrome then fires no click event at all.

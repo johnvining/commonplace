@@ -28,9 +28,12 @@ import {
 // separate Preview or Edit mode. Markdown renders in place —
 // headings sized, emphasis applied, links as link text, list
 // markers as bullet dots with indent guides, Commonplace nicks
-// as pills — and the syntax markers (`#`, `**`, backticks, link
-// URLs) stay hidden until the cursor moves into that token or
-// line, when the raw markdown reveals itself for editing.
+// as pills — and the syntax markers (`#`, `-`, `**`, backticks,
+// link URLs) stay hidden until the cursor or selection is on
+// the marker characters themselves, when the raw markdown
+// reveals itself for editing. Cursor in the text a marker
+// decorates (a list item, a heading, bold words) never undoes
+// the preview, so moving through lines does not jump around.
 // CodeMirror decorations/widgets keep caret, selection,
 // wrapping, and undo exact.
 
@@ -180,9 +183,23 @@ function buildDecorations(
   const doc = view.state.doc
   const sel = view.state.selection.main
   const focused = view.hasFocus
-  // Syntax reveals only where the cursor/selection actually is,
-  // and only while this editor has focus.
-  const revealed = (from: number, to: number) =>
+  // Syntax reveals only on the marker characters themselves,
+  // and only while this editor has focus. A caret reveals a
+  // marker range [from, to) when it sits before one of its
+  // characters; a caret at `to` is at the start of the decorated
+  // text (a new bullet's content, a heading title, a bold word)
+  // and keeps the preview. A selection reveals when it covers
+  // any marker character. Whole-line constructs (a rule, a
+  // fence, a hidden heading) are all marker, so the line test
+  // stays for those; whole-syntax tokens (image, footnote ref,
+  // nick) use the same test over their full range.
+  const onMarker = (from: number, to: number) =>
+    focused &&
+    (sel.empty
+      ? sel.head >= from && sel.head < to
+      : sel.from < to && sel.to > from)
+  const revealed = onMarker
+  const lineTouched = (from: number, to: number) =>
     focused && sel.from <= to && sel.to >= from
   // Footnotes for the whole document: display numbers, definition
   // text for ref tooltips, and definition ranges for styling.
@@ -206,7 +223,7 @@ function buildDecorations(
     while (pos <= to) {
       const line = doc.lineAt(pos)
       const text = line.text
-      const lineRevealed = revealed(line.from, line.to)
+      const lineRevealed = lineTouched(line.from, line.to)
       const add = (start: number, end: number, cls: string) => {
         if (end > start) builder.add(line.from + start, line.from + end, markDeco(cls))
       }
@@ -272,11 +289,11 @@ function buildDecorations(
           const label = footnoteDef[2]
           const def = footnoteByLabel.get(label)
           builder.add(line.from, line.from, lineDeco('md-footnote-def'))
-          if (lineRevealed) {
-            // Revealed raw marker stays clickable back to the
-            // reference: jumping to a definition lands the
-            // cursor in this line, so this is the form the
-            // back-click actually hits.
+          if (onMarker(line.from, line.from + footnoteDef[1].length)) {
+            // Cursor on the marker characters: the raw marker
+            // shows and stays clickable back to the reference.
+            // Cursor in the definition text keeps the number
+            // widget, which is clickable the same way.
             builder.add(
               line.from,
               line.from + footnoteDef[1].length,
@@ -325,7 +342,16 @@ function buildDecorations(
             )
           } else {
             builder.add(line.from, line.from, lineDeco(`md-h${heading[1].length}`))
-            marker(0, heading[1].length + heading[2].length, lineRevealed)
+            // Hide-headers is the exception: cursor anywhere in
+            // the collapsed line reveals the whole raw heading,
+            // hashes included, or its text could not be edited.
+            marker(
+              0,
+              heading[1].length + heading[2].length,
+              hideHeaders
+                ? lineRevealed
+                : onMarker(line.from, line.from + heading[1].length + heading[2].length)
+            )
           }
         } else if (isHr) {
           builder.add(line.from, line.from, lineDeco('md-hr'))
@@ -338,23 +364,39 @@ function buildDecorations(
             )
         } else if (quote) {
           builder.add(line.from, line.from, lineDeco('md-quote'))
-          marker(0, quote[1].length, lineRevealed)
+          marker(0, quote[1].length, onMarker(line.from, line.from + quote[1].length))
         } else if (list) {
           const indent = list[1].replace(/\t/g, '  ').length
           const depth = Math.min(6, Math.floor(indent / 2))
           const ordered = /\d/.test(list[2])
+          const markerEnd =
+            list[1].length + list[2].length + list[3].length + (list[4]?.length || 0)
+          // Raw only with the cursor/selection on the marker
+          // characters (dash, number, checkbox), never merely
+          // in the item text or at its start.
+          const listRevealed = onMarker(
+            line.from + list[1].length,
+            line.from + markerEnd
+          )
           builder.add(
             line.from,
             line.from,
-            lineDeco(
-              `md-list md-depth-${depth}` + (lineRevealed ? ' md-list-raw' : '')
-            )
+            lineDeco(`md-list md-depth-${depth}`)
           )
-          if (lineRevealed) {
-            add(list[1].length, list[1].length + list[2].length, 'md-list-marker')
+          if (listRevealed) {
+            // Same slot as the bullet widget: indent collapsed,
+            // marker and its space in the fixed-width slot, depth
+            // padding kept, so revealing shifts nothing.
+            if (indent) hide(0, list[1].length)
+            add(
+              list[1].length,
+              list[1].length + list[2].length + list[3].length,
+              'md-list-marker md-list-marker-raw'
+            )
             if (list[4]) {
               const at = list[1].length + list[2].length + list[3].length
-              add(at, at + list[4].trimEnd().length, 'md-checkbox')
+              add(at, at + list[4].length, 'md-checkbox md-checkbox-raw')
+              if (/[xX]/.test(list[4])) add(markerEnd, text.length, 'md-done')
             }
           } else {
             // Bullet dot (or the number) in a fixed-width slot,
@@ -407,11 +449,7 @@ function buildDecorations(
         // Spans disliked-phrase highlighting must not touch:
         // code, images, footnote refs, link URLs, nicks.
         const consumed: [number, number][] = []
-        const scanInline = (
-          segFrom: number,
-          segTo: number,
-          revealedOverride: boolean | null
-        ): void => {
+        const scanInline = (segFrom: number, segTo: number): void => {
           const segment = text.slice(segFrom, segTo)
           const re = new RegExp(INLINE.source, 'g')
           let m: RegExpExecArray | null
@@ -423,9 +461,33 @@ function buildDecorations(
             consumed.push([at, at + whole.length])
           else if (linkText !== undefined)
             consumed.push([at + 1 + linkText.length, at + whole.length])
+          // Marker characters only: cursor in the decorated
+          // text keeps the preview. Links reveal on their
+          // brackets/URL, emphasis/code/strike on their opening
+          // or closing marks; image, footnote ref, and nick are
+          // whole-syntax tokens, revealed on any of their
+          // characters. Nested formatting decides for itself,
+          // so revealing a parent never undoes a child.
           const tokenRevealed =
-            revealedOverride ??
-            revealed(line.from + at, line.from + at + whole.length)
+            linkText !== undefined
+              ? onMarker(line.from + at, line.from + at + 1) ||
+                onMarker(
+                  line.from + at + 1 + linkText.length,
+                  line.from + at + whole.length
+                )
+              : bold || strike
+                ? onMarker(line.from + at, line.from + at + 2) ||
+                  onMarker(
+                    line.from + at + whole.length - 2,
+                    line.from + at + whole.length
+                  )
+                : (italic || code) && !code?.match(/^`:?[nwipa]\d{6}`$/)
+                  ? onMarker(line.from + at, line.from + at + 1) ||
+                    onMarker(
+                      line.from + at + whole.length - 1,
+                      line.from + at + whole.length
+                    )
+                  : revealed(line.from + at, line.from + at + whole.length)
           const codeNick = code?.match(/^`:?([nwipa]\d{6})`$/)
           if (imgSrc !== undefined) {
             if (tokenRevealed) add(at, at + whole.length, 'md-marker')
@@ -479,28 +541,28 @@ function buildDecorations(
             marker(at, at + 1, tokenRevealed)
             add(at + 1, at + 1 + linkText.length, 'md-link')
             marker(at + 1 + linkText.length, at + whole.length, tokenRevealed)
-            scanInline(at + 1, at + 1 + linkText.length, tokenRevealed)
+            scanInline(at + 1, at + 1 + linkText.length)
           } else if (bold) {
             marker(at, at + 2, tokenRevealed)
             add(at + 2, at + whole.length - 2, 'md-bold')
             marker(at + whole.length - 2, at + whole.length, tokenRevealed)
-            scanInline(at + 2, at + whole.length - 2, tokenRevealed)
+            scanInline(at + 2, at + whole.length - 2)
           } else if (italic) {
             marker(at, at + 1, tokenRevealed)
             add(at + 1, at + whole.length - 1, 'md-italic')
             marker(at + whole.length - 1, at + whole.length, tokenRevealed)
-            scanInline(at + 1, at + whole.length - 1, tokenRevealed)
+            scanInline(at + 1, at + whole.length - 1)
           } else if (strike) {
             marker(at, at + 2, tokenRevealed)
             add(at + 2, at + whole.length - 2, 'md-strike')
             marker(at + whole.length - 2, at + whole.length, tokenRevealed)
-            scanInline(at + 2, at + whole.length - 2, tokenRevealed)
+            scanInline(at + 2, at + whole.length - 2)
           } else if (markerWord) add(at, at + whole.length, `md-${markerWord.toLowerCase()}`)
           else if (startHere) add(at, at + whole.length, 'md-start-here')
           else if (nick) addNick(at, at + whole.length, nick)
           }
         }
-        if (!hideInline) scanInline(0, text.length, null)
+        if (!hideInline) scanInline(0, text.length)
         // Disliked phrases: a subtle wash + dotted underline,
         // wherever they appear in prose (not code/URLs/nicks).
         const disliked =
