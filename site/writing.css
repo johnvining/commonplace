@@ -274,10 +274,10 @@
   align-items: center;
   gap: var(--space-lg);
   height: var(--topbar-height);
-  /* Header controls hug the pane edges (action button to the
-     right, toward the divider); only the text below uses the
-     wider --pane-pad inset. */
-  padding: 0 var(--space-lg);
+  /* Header controls share the text column's --pane-pad inset,
+     so the file picker's left edge lines up with the editor
+     text below it (John, Dec 31, 2026: bad margins). */
+  padding: 0 var(--pane-pad);
   border-bottom: 1px solid var(--hairline);
   flex: none;
 }
