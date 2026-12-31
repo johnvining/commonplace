@@ -288,12 +288,27 @@
   font: inherit;
   font-size: var(--text-md);
   color: var(--ink);
-  background: transparent;
+  background-color: transparent;
   border: 1px solid var(--hairline);
   border-radius: var(--radius-input);
   height: var(--button-height);
   max-width: 260px;
-  padding: 0 var(--space-md);
+  /* The native arrow hugs the right border while the label
+     sits a full inset from the left (John, Dec 31, 2026).
+     Draw the chevron instead, inset --space-lg from the
+     right edge to match the label's left inset. */
+  appearance: none;
+  -webkit-appearance: none;
+  padding: 0 calc(var(--space-lg) + 18px) 0 var(--space-lg);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6' fill='none' stroke='%236e6e6b' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1l4 4 4-4'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right var(--space-lg) center;
+  background-size: 10px 6px;
+}
+@media (prefers-color-scheme: dark) {
+  .writing-pane-head select {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6' fill='none' stroke='%239b9b96' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1l4 4 4-4'/%3E%3C/svg%3E");
+  }
 }
 .writing-pane-meta {
   color: var(--muted);
