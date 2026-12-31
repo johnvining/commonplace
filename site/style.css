@@ -2818,20 +2818,45 @@ mark.search-highlight {
 
 .worn-1,
 .worn-2,
-.worn-3 {
+.worn-3,
+.worn-4,
+.worn-5,
+.worn-6,
+.worn-7,
+.worn-8 {
   background-image: linear-gradient(to right, var(--worn-color) 4px, transparent 4px);
 }
 
 .worn-1 {
-  --worn-color: color-mix(in srgb, var(--warning) 30%, transparent);
+  --worn-color: var(--success);
 }
 
 .worn-2 {
-  --worn-color: color-mix(in srgb, var(--warning) 60%, transparent);
+  --worn-color: color-mix(in srgb, var(--success) 50%, var(--accent));
 }
 
 .worn-3 {
-  --worn-color: color-mix(in srgb, var(--warning) 95%, transparent);
+  --worn-color: var(--accent);
+}
+
+.worn-4 {
+  --worn-color: var(--category);
+}
+
+.worn-5 {
+  --worn-color: color-mix(in srgb, var(--category) 50%, var(--warning));
+}
+
+.worn-6 {
+  --worn-color: var(--warning);
+}
+
+.worn-7 {
+  --worn-color: color-mix(in srgb, var(--warning) 50%, var(--danger));
+}
+
+.worn-8 {
+  --worn-color: var(--danger);
 }
 
 .search-tag-hint {
@@ -4204,7 +4229,12 @@ mark.search-highlight {
 
 .note-slim.outer:not(.tile).worn-1,
 .note-slim.outer:not(.tile).worn-2,
-.note-slim.outer:not(.tile).worn-3 {
+.note-slim.outer:not(.tile).worn-3,
+.note-slim.outer:not(.tile).worn-4,
+.note-slim.outer:not(.tile).worn-5,
+.note-slim.outer:not(.tile).worn-6,
+.note-slim.outer:not(.tile).worn-7,
+.note-slim.outer:not(.tile).worn-8 {
   background-image: linear-gradient(to right, var(--worn-color) 4px, transparent 4px);
 }
 

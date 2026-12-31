@@ -15,6 +15,10 @@ function NoteView(props: any) {
   // Set when the note doesn't exist (#388)
   const [missing, setMissing] = React.useState<{ name?: string | null } | null>(null)
   React.useEffect(() => setMissing(null), [id, nick])
+  // One counted open per note-page visit (#655): the loader below is
+  // re-called by silent refresh and fetch retries, so remember which
+  // note this visit already counted. A different note counts again.
+  const openedForRef = React.useRef<string | null>(null)
 
   const getListOfOneNote = async () => {
     let notesResponse: any
@@ -53,8 +57,12 @@ function NoteView(props: any) {
     }
     setNote(note)
 
-    // NoteList loads this once per page visit, so this counts one open.
-    db.recordOpened(db.types.note, note._id)
+    // Count one open per visit: silent refresh and retries re-run
+    // this loader, and the server also caps opens at one per day.
+    if (openedForRef.current !== note._id) {
+      openedForRef.current = note._id
+      db.recordOpened(db.types.note, note._id)
+    }
 
     props.setPageTitle(notePageTitle(note))
 
