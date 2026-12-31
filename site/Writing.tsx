@@ -35,6 +35,7 @@ import TopBarTimer from './TopBarTimer'
 import writingFavicon from 'url:./favicon-writing.svg'
 import writingFaviconDark from 'url:./favicon-writing-dark.svg'
 import { useSurfaceFavicon } from './favicon'
+import { setPageTitle } from './pageTitle'
 import './writing.css'
 
 // Writing surface, promoted to production (Dec 23, 2026):
@@ -308,7 +309,7 @@ function WritingPieces() {
   // Pieces store the pile by name only; resolve names to ids
   // so the pile link can go to the pile page.
   const [pileIds, setPileIds] = useState<Record<string, string>>({})
-  useEffect(() => { document.title = 'writing pieces — commonplace' }, [])
+  useEffect(() => { setPageTitle('writing') }, [])
   useEffect(() => {
     db.getWritingPieces().then((res: any) => {
       const server: Piece[] = res?.data?.data || []
@@ -637,7 +638,7 @@ export default function Writing() {
   }, [pieces, serverLoaded])
 
   useEffect(() => {
-    document.title = 'writing — commonplace'
+    setPageTitle('writing')
   }, [])
 
   useEffect(() => {
