@@ -1615,6 +1615,72 @@ struct WritingEditor: NSViewRepresentable {
             }
         }
 
+        /// Live-preview styling (#660, web marker-only reveal):
+        /// markers sit faint until the caret or selection is on
+        /// the marker characters themselves, when they return
+        /// to full ink; decorated text carries its traits.
+        /// Temporary attributes only — storage and undo never
+        /// see them, and nothing shifts.
+        func applySyntaxDecorations(in tv: WTextView) {
+            guard let lm = tv.layoutManager, let storage = tv.textStorage,
+                  storage.length > 0 else { return }
+            let full = NSRange(location: 0, length: storage.length)
+            for attr in [NSAttributedString.Key.foregroundColor, .font,
+                         NSAttributedString.Key.strikethroughStyle,
+                         NSAttributedString.Key.backgroundColor] {
+                lm.removeTemporaryAttribute(attr, forCharacterRange: full)
+            }
+            let displaySel = tv.selectedRange()
+            let canonicalSel = NSRange(
+                location: layout.displayToCanonical(displaySel.location),
+                length: max(0, layout.displayToCanonical(
+                    displaySel.location + displaySel.length)
+                    - layout.displayToCanonical(displaySel.location)))
+            let focused = tv.window?.firstResponder === tv
+            let revealedRanges = Set(WritingText.revealedMarkers(
+                in: canonical, selection: canonicalSel, focused: focused)
+                .map { $0.wholeRange })
+            let baseFont = tv.font ?? WritingEditor.serifFont(parent.fontSize)
+            for token in WritingText.markerTokens(in: canonical) {
+                let isRevealed = revealedRanges.contains(token.wholeRange)
+                for marker in token.markerRanges {
+                    let d = layout.canonicalRangeToDisplay(marker)
+                    guard d.length > 0 else { continue }
+                    lm.addTemporaryAttribute(
+                        .foregroundColor,
+                        value: isRevealed ? WritingEditor.inkColor
+                            : WritingEditor.faintColor,
+                        forCharacterRange: d)
+                }
+                let whole = layout.canonicalRangeToDisplay(token.wholeRange)
+                guard whole.length > 0 else { continue }
+                switch token.kind {
+                case .bold:
+                    let bold = NSFontManager.shared.convert(
+                        baseFont, toHaveTrait: .boldFontMask)
+                    lm.addTemporaryAttribute(.font, value: bold,
+                                             forCharacterRange: whole)
+                case .italic:
+                    let italic = NSFontManager.shared.convert(
+                        baseFont, toHaveTrait: .italicFontMask)
+                    lm.addTemporaryAttribute(.font, value: italic,
+                                             forCharacterRange: whole)
+                case .strike:
+                    lm.addTemporaryAttribute(
+                        .strikethroughStyle,
+                        value: NSUnderlineStyle.single.rawValue,
+                        forCharacterRange: whole)
+                case .heading:
+                    let bold = NSFontManager.shared.convert(
+                        baseFont, toHaveTrait: .boldFontMask)
+                    lm.addTemporaryAttribute(.font, value: bold,
+                                             forCharacterRange: whole)
+                default:
+                    break
+                }
+            }
+        }
+
         private func displayBounds(for image: NSImage, tv: NSTextView) -> NSRect {
             let containerWidth = tv.textContainer?.containerSize.width
                 ?? tv.bounds.width
@@ -1634,10 +1700,12 @@ struct WritingEditor: NSViewRepresentable {
             guard !applyingExternal, !converting, let tv = textView else { return }
             syncAttachments(in: tv)
             parent.onTextChange(canonical)
+            applySyntaxDecorations(in: tv)
         }
 
         func textViewDidChangeSelection(_ notification: Notification) {
             guard let tv = textView else { return }
+            applySyntaxDecorations(in: tv)
             // The pane thinks in canonical offsets (#620).
             parent.onSelection(layout.displayRangeToCanonical(tv.selectedRange()))
         }

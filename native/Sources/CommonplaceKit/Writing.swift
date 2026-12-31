@@ -607,6 +607,217 @@ public enum WritingText {
         return (text, (text as NSString).length)
     }
 
+    // MARK: Marker-only reveal (#660, web d9de418)
+
+    public enum WritingMarkerKind: Equatable, Sendable {
+        case heading, quote, list, footnoteDef, rule, fence
+        case bold, strike, italic, code, link, image, footnoteRef, nick
+    }
+
+    /// One decorated construct: the marker character ranges the
+    /// reveal test watches, and the whole decorated extent.
+    public struct WritingMarker: Equatable, Sendable {
+        public var kind: WritingMarkerKind
+        public var markerRanges: [NSRange]
+        public var wholeRange: NSRange
+        /// Rule/fence/hidden-heading: the whole line is marker.
+        public var revealByLine: Bool
+        public var lineRange: NSRange
+
+        public init(kind: WritingMarkerKind, markerRanges: [NSRange],
+                    wholeRange: NSRange, revealByLine: Bool = false,
+                    lineRange: NSRange) {
+            self.kind = kind
+            self.markerRanges = markerRanges
+            self.wholeRange = wholeRange
+            self.revealByLine = revealByLine
+            self.lineRange = lineRange
+        }
+    }
+
+    private static func markerRegex(_ pattern: String) -> NSRegularExpression {
+        try! NSRegularExpression(pattern: pattern)
+    }
+
+    /// Every marker construct in the text (UTF-16 offsets):
+    /// line constructs first, then the web INLINE scan.
+    public static func markerTokens(in text: String) -> [WritingMarker] {
+        let ns = text as NSString
+        var tokens: [WritingMarker] = []
+        var inFence = false
+        var cursor = 0
+        while cursor <= ns.length {
+            let nl = ns.range(of: "\n", options: [],
+                              range: NSRange(location: cursor,
+                                             length: ns.length - cursor))
+            let lineEnd = nl.location == NSNotFound ? ns.length : nl.location
+            let lineRange = NSRange(location: cursor, length: lineEnd - cursor)
+            let line = ns.substring(with: lineRange)
+            let lineLen = (line as NSString).length
+            defer { cursor = lineEnd + 1 }
+            if cursor > ns.length { break }
+
+            // Whole-line constructs.
+            if markerRegex(#"^\s*(```|~~~)"#).firstMatch(
+                in: line, range: NSRange(location: 0, length: lineLen)) != nil {
+                tokens.append(WritingMarker(
+                    kind: .fence, markerRanges: [lineRange],
+                    wholeRange: lineRange, revealByLine: true,
+                    lineRange: lineRange))
+                inFence.toggle()
+                continue
+            }
+            if inFence { continue }
+            if markerRegex(#"^ {0,3}(-[ \t]*){3,}$|^ {0,3}(\*[ \t]*){3,}$|^ {0,3}(_[ \t]*){3,}$"#)
+                .firstMatch(in: line, range: NSRange(location: 0, length: lineLen)) != nil {
+                tokens.append(WritingMarker(
+                    kind: .rule, markerRanges: [lineRange],
+                    wholeRange: lineRange, revealByLine: true,
+                    lineRange: lineRange))
+                continue
+            }
+            // Heading: hashes plus following spaces.
+            if let m = markerRegex(#"^(#{1,6})([ \t]+)"#).firstMatch(
+                in: line, range: NSRange(location: 0, length: lineLen)) {
+                tokens.append(WritingMarker(
+                    kind: .heading,
+                    markerRanges: [NSRange(location: cursor, length: m.range.length)],
+                    wholeRange: lineRange, lineRange: lineRange))
+                continue
+            }
+            // Footnote definition: [^label]: marker.
+            if let m = markerRegex(#"^\[\^([^\]\s]+)\]:[ \t]?"#).firstMatch(
+                in: line, range: NSRange(location: 0, length: lineLen)) {
+                tokens.append(WritingMarker(
+                    kind: .footnoteDef,
+                    markerRanges: [NSRange(location: cursor, length: m.range.length)],
+                    wholeRange: lineRange, lineRange: lineRange))
+                continue
+            }
+            // Quote: leading > plus one space.
+            if let m = markerRegex(#"^(\s*>[ \t]?)"#).firstMatch(
+                in: line, range: NSRange(location: 0, length: lineLen)) {
+                tokens.append(WritingMarker(
+                    kind: .quote,
+                    markerRanges: [NSRange(location: cursor, length: m.range.length)],
+                    wholeRange: lineRange, lineRange: lineRange))
+                continue
+            }
+            // List: indent excluded; dash/number plus checkbox.
+            if let m = markerRegex(#"^(\s*)([-*+]|[0-9]{1,9}[.)])([ \t]+)(\[[ xX]\][ \t]+)?"#)
+                .firstMatch(in: line, range: NSRange(location: 0, length: lineLen)) {
+                let indent = m.range(at: 1).length
+                tokens.append(WritingMarker(
+                    kind: .list,
+                    markerRanges: [NSRange(location: cursor + indent,
+                                           length: m.range.length - indent)],
+                    wholeRange: lineRange, lineRange: lineRange))
+                continue
+            }
+            tokens += inlineTokens(in: line, lineRange: lineRange)
+            if lineEnd >= ns.length { break }
+        }
+        return tokens
+    }
+
+    /// The web INLINE scan over one line's text.
+    private static func inlineTokens(in line: String,
+                                     lineRange: NSRange) -> [WritingMarker] {
+        let base = lineRange.location
+        let pattern = #"!\[([^\]]*)\]\((?:<([^>]+)>|([^\)\s]+))(?:\s+"[^"]*")?\)|(`[^`]+`)|\[\^([^\]\s]+)\](?![ \t]*:)|(\[[^\]]*\]\([^)]*\))|(\*\*[^*]+\*\*|__[^_]+__)|(\*[^*\n]+\*|_[^_\n]+_)|(\~\~[^~]+\~\~)|(:?\b[nwipa][0-9]{6}\b)"#
+        let re = markerRegex(pattern)
+        let lineLen = (line as NSString).length
+        var tokens: [WritingMarker] = []
+        for m in re.matches(in: line, range: NSRange(location: 0, length: lineLen)) {
+            let whole = NSRange(location: base + m.range.location,
+                                length: m.range.length)
+            func twoEnds(_ kind: WritingMarkerKind, _ width: Int) -> WritingMarker {
+                WritingMarker(
+                    kind: kind,
+                    markerRanges: [
+                        NSRange(location: whole.location, length: width),
+                        NSRange(location: whole.location + whole.length - width,
+                                length: width),
+                    ],
+                    wholeRange: whole, lineRange: lineRange)
+            }
+            if m.range(at: 1).location != NSNotFound || m.range(at: 3).location != NSNotFound {
+                // Image (alt or src group present): any character.
+                tokens.append(WritingMarker(
+                    kind: .image, markerRanges: [whole], wholeRange: whole,
+                    lineRange: lineRange))
+            } else if m.range(at: 4).location != NSNotFound {
+                tokens.append(twoEnds(.code, 1))
+            } else if m.range(at: 5).location != NSNotFound {
+                tokens.append(WritingMarker(
+                    kind: .footnoteRef, markerRanges: [whole], wholeRange: whole,
+                    lineRange: lineRange))
+            } else if m.range(at: 6).location != NSNotFound {
+                // Link: reveal on the opening bracket or the
+                // ](url) tail.
+                let full = m.range(at: 6)
+                let openBracket = NSRange(location: base + full.location, length: 1)
+                let tailStart = base + full.location + full.length
+                // Find "](" tail relative to whole text.
+                let text = (line as NSString).substring(with: full)
+                let close = (text as NSString).range(of: "](")
+                let tail = close.location == NSNotFound
+                    ? NSRange(location: tailStart, length: 0)
+                    : NSRange(location: base + full.location + close.location,
+                              length: full.length - close.location)
+                tokens.append(WritingMarker(
+                    kind: .link, markerRanges: [openBracket, tail],
+                    wholeRange: whole, lineRange: lineRange))
+            } else if m.range(at: 7).location != NSNotFound {
+                tokens.append(twoEnds(.bold, 2))
+            } else if m.range(at: 8).location != NSNotFound {
+                tokens.append(twoEnds(.italic, 1))
+            } else if m.range(at: 9).location != NSNotFound {
+                tokens.append(twoEnds(.strike, 2))
+            } else if m.range(at: 10).location != NSNotFound {
+                tokens.append(WritingMarker(
+                    kind: .nick, markerRanges: [whole], wholeRange: whole,
+                    lineRange: lineRange))
+            }
+        }
+        return tokens
+    }
+
+    /// Web onMarker: a caret reveals when it sits before one of
+    /// the marker characters (at `to` is the decorated text's
+    /// start and keeps the preview); a selection reveals when it
+    /// covers any marker character. Whole-line constructs use
+    /// the line test; hide-headers headings reveal by line.
+    public static func onMarker(_ range: NSRange, selection: NSRange,
+                                focused: Bool) -> Bool {
+        guard focused else { return false }
+        if selection.length == 0 {
+            return selection.location >= range.location
+                && selection.location < range.location + range.length
+        }
+        return selection.location < range.location + range.length
+            && selection.location + selection.length > range.location
+    }
+
+    public static func revealedMarkers(
+        in text: String, selection: NSRange, focused: Bool,
+        hideHeaders: Bool = false
+    ) -> [WritingMarker] {
+        markerTokens(in: text).filter { token in
+            if token.revealByLine {
+                return onMarker(token.lineRange, selection: selection,
+                                focused: focused)
+            }
+            if token.kind == .heading && hideHeaders {
+                return onMarker(token.lineRange, selection: selection,
+                                focused: focused)
+            }
+            return token.markerRanges.contains {
+                onMarker($0, selection: selection, focused: focused)
+            }
+        }
+    }
+
     // MARK: Bullet list toggle (#646, web toggleBulletList)
 
     public enum BulletListState: Equatable, Sendable {

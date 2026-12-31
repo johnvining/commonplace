@@ -316,3 +316,68 @@ final class BulletListTests: XCTestCase {
                        "- alpha\n\n- beta")
     }
 }
+
+final class MarkerRevealTests: XCTestCase {
+    private func revealed(_ text: String, _ sel: NSRange) -> [WritingText.WritingMarker] {
+        WritingText.revealedMarkers(in: text, selection: sel, focused: true)
+    }
+
+    func testListMarkerRules() {
+        let text = "- alpha beta"
+        // Cursor in item text: preview kept, nothing revealed.
+        XCTAssertTrue(revealed(text, NSRange(location: 6, length: 0)).isEmpty)
+        // At content start (right after "- "): still preview.
+        XCTAssertTrue(revealed(text, NSRange(location: 2, length: 0)).isEmpty)
+        // On the dash: raw reveals.
+        XCTAssertEqual(revealed(text, NSRange(location: 0, length: 0)).map(\.kind), [.list])
+        // Selection over item text only: preview kept.
+        XCTAssertTrue(revealed(text, NSRange(location: 2, length: 5)).isEmpty)
+        // Selection covering the dash: revealed.
+        XCTAssertEqual(revealed(text, NSRange(location: 0, length: 3)).map(\.kind), [.list])
+    }
+
+    func testEmptyBulletAndCheckbox() {
+        // A new empty bullet previews; caret at content start.
+        let text = "- "
+        XCTAssertTrue(revealed(text, NSRange(location: 2, length: 0)).isEmpty)
+        let task = "- [ ] do it"
+        XCTAssertTrue(revealed(task, NSRange(location: 6, length: 0)).isEmpty)
+        // On the checkbox: revealed.
+        XCTAssertEqual(revealed(task, NSRange(location: 3, length: 0)).map(\.kind), [.list])
+    }
+
+    func testHeadingQuoteInline() {
+        let text = "## Title\n> quoted\nSome **bold** and *calm* text"
+        // Heading text keeps preview; hash reveals.
+        XCTAssertTrue(revealed(text, NSRange(location: 4, length: 0)).isEmpty)
+        XCTAssertEqual(revealed(text, NSRange(location: 1, length: 0)).map(\.kind), [.heading])
+        // Quote text vs marker.
+        XCTAssertTrue(revealed(text, NSRange(location: 13, length: 0)).isEmpty)
+        XCTAssertEqual(revealed(text, NSRange(location: 9, length: 0)).map(\.kind), [.quote])
+        // Bold: inside word keeps, on ** reveals.
+        let boldStart = (text as NSString).range(of: "**bold**").location
+        XCTAssertTrue(revealed(text, NSRange(location: boldStart + 4, length: 0)).isEmpty)
+        XCTAssertEqual(revealed(text, NSRange(location: boldStart + 1, length: 0)).map(\.kind), [.bold])
+        // Italic opening mark reveals; unfocused never reveals.
+        let itStart = (text as NSString).range(of: "*calm*").location
+        XCTAssertEqual(revealed(text, NSRange(location: itStart, length: 0)).map(\.kind), [.italic])
+        XCTAssertTrue(WritingText.revealedMarkers(
+            in: text, selection: NSRange(location: 1, length: 0),
+            focused: false).isEmpty)
+    }
+
+    func testWholeLineAndTokens() {
+        let text = "---\n![alt](img.png) and [^1] ref\n[^1]: note text"
+        // Rule line: anywhere on it reveals.
+        XCTAssertEqual(revealed(text, NSRange(location: 1, length: 0)).map(\.kind), [.rule])
+        // Image and footnote-ref tokens reveal on any character.
+        let imgAt = (text as NSString).range(of: "![alt]").location
+        XCTAssertEqual(revealed(text, NSRange(location: imgAt + 3, length: 0)).map(\.kind), [.image])
+        let refAt = (text as NSString).range(of: "[^1] ref").location
+        XCTAssertEqual(revealed(text, NSRange(location: refAt + 2, length: 0)).map(\.kind), [.footnoteRef])
+        // Definition text keeps the widget; on the marker reveals.
+        let defAt = (text as NSString).range(of: "[^1]:").location
+        XCTAssertTrue(revealed(text, NSRange(location: defAt + 8, length: 0)).isEmpty)
+        XCTAssertEqual(revealed(text, NSRange(location: defAt + 1, length: 0)).map(\.kind), [.footnoteDef])
+    }
+}
