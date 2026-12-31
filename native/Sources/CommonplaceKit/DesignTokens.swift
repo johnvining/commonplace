@@ -32,6 +32,16 @@ public enum DS {
         public static let iconAccent = SwiftUI.Color(light: 0x1D4E79, dark: 0x5B9BD5)
         // Widgets only: specify once here, never system background.
         public static let widgetBackground = SwiftUI.Color(light: 0xFBFBFA, dark: 0x111214)
+        /// Worn-stripe steps 1...8 (#656): the approved
+        /// cool-to-warm token progression, light and dark.
+        public static let wornProgression: [SwiftUI.Color] =
+            wornProgressionHex.map { SwiftUI.Color(light: $0.light, dark: $0.dark) }
+        /// Stripe color for a step; nil for no stripe.
+        public static func worn(step: Int?) -> SwiftUI.Color? {
+            guard let step, wornProgression.indices.contains(step - 1)
+            else { return nil }
+            return wornProgression[step - 1]
+        }
     }
     public enum Text {
         public static let micro: CGFloat = 10, xs: CGFloat = 11, sm: CGFloat = 12

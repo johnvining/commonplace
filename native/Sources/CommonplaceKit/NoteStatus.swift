@@ -77,16 +77,39 @@ public func noteStatusText(note: Note, now: Date = Date()) -> String {
     return parts.joined(separator: " · ")
 }
 
-// MARK: - Worn stripe (web wornClass/wornTitle, thresholds 5/20/50)
+// MARK: - Worn stripe (web wornClass/wornTitle, #656)
 
-/// Stripe opacity for an open count; nil below 5, where no stripe
-/// is drawn. Drawn as a background so it never shifts layout.
-public func wornOpacityValue(openCount: Int?) -> Double? {
-    guard let n = openCount, n >= 5 else { return nil }
-    if n >= 50 { return 0.95 }
-    if n >= 20 { return 0.6 }
-    return 0.3
+/// Fibonacci open-count thresholds; the stripe starts at 1
+/// and 55+ keeps the last step (web #655 amendment).
+public let wornStripeThresholds = [1, 3, 5, 8, 13, 21, 34, 55]
+
+/// Stripe step 1...8 for an open count; nil at zero, where no
+/// stripe is drawn. Drawn as a background so it never shifts
+/// layout. Step colors live in DS.Color.wornProgression.
+public func wornStripeStep(openCount: Int?) -> Int? {
+    guard let n = openCount, n >= 1 else { return nil }
+    var step = 1
+    for (i, t) in wornStripeThresholds.enumerated() where n >= t {
+        step = i + 1
+    }
+    return step
 }
+
+/// The 8-step cool-to-warm progression (John's decision,
+/// #656): success, mix(success, accent), accent, category,
+/// mix(category, warning), warning, mix(warning, danger),
+/// danger — as (light, dark) sRGB hex pairs derived from the
+/// design tokens.
+public let wornProgressionHex: [(light: UInt32, dark: UInt32)] = [
+    (0x2E7D32, 0x81C784), // success
+    (0x2A6A7E, 0x80B6C2), // mix(success, accent)
+    (0x2557C9, 0x7EA4FF), // accent
+    (0x7B3FA3, 0xC69AE6), // category
+    (0x975552, 0xE3C99A), // mix(category, warning)
+    (0xB26A00, 0xFFB74D), // warning
+    (0xB3480F, 0xF9B881), // mix(warning, danger)
+    (0xB3261E, 0xF2B8B5), // danger
+]
 
 /// "Opened 12 times" tooltip/accessibility text; nil at zero.
 public func wornTitle(openCount: Int?) -> String? {

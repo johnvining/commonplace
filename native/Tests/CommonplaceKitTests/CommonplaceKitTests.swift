@@ -1542,11 +1542,20 @@ final class NoteStatusTextTests: XCTestCase {
 
 final class WornTests: XCTestCase {
     func testThresholdsAndTitle() {
-        XCTAssertNil(wornOpacityValue(openCount: nil))
-        XCTAssertNil(wornOpacityValue(openCount: 4))
-        XCTAssertEqual(wornOpacityValue(openCount: 5), 0.3)
-        XCTAssertEqual(wornOpacityValue(openCount: 20), 0.6)
-        XCTAssertEqual(wornOpacityValue(openCount: 50), 0.95)
+        // #656: every Fibonacci boundary, plus the approved
+        // cool-to-warm progression's first and last steps.
+        let cases: [(Int?, Int?)] = [
+            (nil, nil), (0, nil), (1, 1), (2, 1), (3, 2), (4, 2),
+            (5, 3), (7, 3), (8, 4), (12, 4), (13, 5), (20, 5),
+            (21, 6), (33, 6), (34, 7), (54, 7), (55, 8), (200, 8),
+        ]
+        for (count, step) in cases {
+            XCTAssertEqual(wornStripeStep(openCount: count), step,
+                           "openCount \(String(describing: count))")
+        }
+        XCTAssertEqual(wornProgressionHex.count, 8)
+        XCTAssertEqual(wornProgressionHex.first?.light, 0x2E7D32)
+        XCTAssertEqual(wornProgressionHex.last?.light, 0xB3261E)
         XCTAssertNil(wornTitle(openCount: 0))
         XCTAssertEqual(wornTitle(openCount: 1), "Opened 1 time")
         XCTAssertEqual(wornTitle(openCount: 12), "Opened 12 times")

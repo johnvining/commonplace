@@ -31,9 +31,6 @@ enum DS {
     /// Removal/danger tint (--semantic-removal).
     static let removalSoft = CommonplaceKit.DS.Color.dangerSoft
     static let danger = CommonplaceKit.DS.Color.danger
-    /// Worn-stripe amber: the warning token family; only opacity
-    /// varies (see wornOpacity).
-    static let worn = CommonplaceKit.DS.Color.warning
     /// Inverse surface (web --inverse-*): ink ground, background text.
     static var inverseBackground: Color { ink }
     static var inverseForeground: Color { background }
@@ -67,11 +64,11 @@ enum DS {
     /// `.button.compact:disabled`). Lightbox/reader ends use 0.35.
     static let disabledOpacity: Double = CommonplaceKit.DS.Opacity.disabled
 
-    /// Worn-stripe opacity for an open count (web thresholds 5/20/50);
-    /// nil below 5, where no stripe is drawn. Logic lives in Kit
-    /// (`wornOpacityValue`) so it is unit-tested.
-    static func wornOpacity(openCount: Int?) -> Double? {
-        wornOpacityValue(openCount: openCount)
+    /// Worn-stripe color for an open count (#656 Fibonacci
+    /// steps); nil at zero opens, where no stripe is drawn.
+    /// Logic lives in Kit (`wornStripeStep`) so it is unit-tested.
+    static func wornColor(openCount: Int?) -> Color? {
+        CommonplaceKit.DS.Color.worn(step: wornStripeStep(openCount: openCount))
     }
 
     // MARK: - Token scales (site/_minimal.scss, plan §2.1)
@@ -286,8 +283,8 @@ struct HairlineRow<Content: View>: View {
             .overlay(alignment: .leading) {
                 // The worn stripe is a data mark (web slim rows),
                 // not selection chrome; selection is the ground.
-                if let opacity = DS.wornOpacity(openCount: wornOpenCount) {
-                    Rectangle().fill(DS.worn.opacity(opacity)).frame(width: 4)
+                if let color = DS.wornColor(openCount: wornOpenCount) {
+                    Rectangle().fill(color).frame(width: 4)
                 }
             }
             .overlay(alignment: .bottom) {

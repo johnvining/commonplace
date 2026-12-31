@@ -363,14 +363,14 @@ struct WornBackground: ViewModifier {
 
     func body(content: Content) -> some View {
         let striped = content.background(alignment: .leading) {
-            if showsStripe, let opacity = DS.wornOpacity(openCount: openCount) {
+            if showsStripe, let color = DS.wornColor(openCount: openCount) {
                 Rectangle()
-                    .fill(DS.worn.opacity(opacity))
+                    .fill(color)
                     .frame(width: 4)
                     .offset(x: -(DS.Space.contentMargin / 2 + 2))
             }
         }
-        if let title = wornTitle(openCount: openCount), DS.wornOpacity(openCount: openCount) != nil {
+        if let title = wornTitle(openCount: openCount), DS.wornColor(openCount: openCount) != nil {
             striped.help(title).accessibilityHint(title)
         } else {
             striped
