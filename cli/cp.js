@@ -2056,6 +2056,29 @@ async function cmdAllPiles(args, config) {
   piles.forEach(p => console.log(`${MAGENTA}${p.name}${RESET}  ${DIM}${p._id}${RESET}`))
 }
 
+const PDF_IMPORT_REFUSAL =
+  'This looks like a PDF file, not text notes — no notes were imported. ' +
+  'Attach the PDF with Add PDF instead, or export/copy its text and import that.'
+
+// Refuse a PDF/binary file before it is decoded as text (mirrors the
+// server-side import guard). Returns a refusal message or null.
+function pdfOrBinaryRefusal(file, bytes) {
+  if (/\.pdf$/i.test(file)) return PDF_IMPORT_REFUSAL
+  if (bytes.subarray(0, 5).toString('latin1') === '%PDF-') return PDF_IMPORT_REFUSAL
+  let controls = 0
+  for (const b of bytes) {
+    if ((b < 0x09) || (b > 0x0d && b < 0x20) || b === 0x7f) controls++
+  }
+  if (controls >= 3 && bytes.length && controls / bytes.length > 0.01) return PDF_IMPORT_REFUSAL
+  const text = bytes.toString('utf8')
+  const lines = text.split(/\r?\n/)
+  const nonEmpty = lines.filter((l) => l.trim()).length || 1
+  const syntax = [/^\s*\d+\s+\d+\s+obj\b/, /\bendobj\b/, /\/Filter\b/, /\/Length\b/, /\bstartxref\b/, /^%%EOF\b/]
+  const hits = lines.filter((l) => syntax.some((re) => re.test(l))).length
+  if (hits >= 3 && hits / nonEmpty >= 0.05) return PDF_IMPORT_REFUSAL
+  return null
+}
+
 async function cmdImport(args, config) {
   const kind = args[0]
   const file = args[1]
@@ -2066,7 +2089,13 @@ async function cmdImport(args, config) {
     console.error('       cp import work <file> --work=<workId>')
     return
   }
-  const importList = readFileSync(file, 'utf8')
+  // Check the extension before touching the file, then the raw bytes
+  // before decoding — a PDF read as UTF-8 would otherwise be sent whole.
+  if (/\.pdf$/i.test(file)) { console.error(PDF_IMPORT_REFUSAL); process.exitCode = 1; return }
+  const bytes = readFileSync(file)
+  const refusal = pdfOrBinaryRefusal(file, bytes)
+  if (refusal) { console.error(refusal); process.exitCode = 1; return }
+  const importList = bytes.toString('utf8')
 
   // The server reports each row (#374)
   const report = (result) => {

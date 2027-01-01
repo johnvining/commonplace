@@ -143,6 +143,55 @@ describe('note imports', () => {
     })
   })
 
+  describe('PDF/binary guardrail', () => {
+    // Synthetic PDF-syntax fixture only — no real PDF, no user data.
+    const SYNTHETIC_PDF = [
+      '%PDF-1.4',
+      '1 0 obj',
+      '<< /Type /Catalog /Length 123 /Filter /FlateDecode >>',
+      'endobj',
+      '2 0 obj',
+      '<< /Length 45 /Filter /FlateDecode >>',
+      'endobj',
+      'startxref',
+      '%%EOF',
+    ].join('\n')
+
+    it('refuses a PDF-syntax payload on work import with 400 and zero notes', async () => {
+      const agent = await authedAgent()
+      const work = await createWork(agent, { name: 'Guarded Work' })
+      const res = await agent
+        .put(`/api/note/import/work/${work._id}`)
+        .send({ notesText: SYNTHETIC_PDF })
+        .expect(400)
+      expect(res.body.message).toMatch(/looks like a PDF file/)
+      expect(res.body.message).toMatch(/Add PDF/)
+      const notesRes = await agent.get(`/api/work/${work._id}/notes`).expect(200)
+      expect(notesRes.body.data).toHaveLength(0)
+    })
+
+    it('refuses a PDF-syntax payload on csv, instapaper and kindle imports', async () => {
+      const agent = await authedAgent()
+      for (const path of ['/api/note/import/csv', '/api/note/import/instapaper', '/api/note/import/kindle']) {
+        const res = await agent.put(path).send({ importList: SYNTHETIC_PDF }).expect(400)
+        expect(res.body.message).toMatch(/Add PDF/)
+      }
+      const notes = await agent.get('/api/note/all/1').expect(200)
+      expect(notes.body.data).toHaveLength(0)
+    })
+
+    it('refuses a binary-looking payload on work import', async () => {
+      const agent = await authedAgent()
+      const work = await createWork(agent, { name: 'Guarded Binary' })
+      await agent
+        .put(`/api/note/import/work/${work._id}`)
+        .send({ notesText: 'a\x00\x01\x02\x03 binary \x7f\x0b\x0c payload \x00\x01\x02' })
+        .expect(400)
+      const notesRes = await agent.get(`/api/work/${work._id}/notes`).expect(200)
+      expect(notesRes.body.data).toHaveLength(0)
+    })
+  })
+
   describe('importCsvFromString (#374)', () => {
     it('rejects an unsupported record type loudly', async () => {
       const { importCsvFromString } = await import('../src/cli/import.js')

@@ -280,6 +280,43 @@ test('new auth refuses a name that is an existing author’s synonym', async () 
   assert.equal(postsTo(requests, '/api/auth').length, 0)
 })
 
+// ── Import guardrail ──────────────────────────────────────────────────
+// Synthetic fixtures only; a PDF/binary file must be refused locally,
+// before any request reaches the stub API.
+test('import refuses a .pdf file, a PDF-syntax .txt, and binary bytes', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cplace-import-'))
+  try {
+    const pdf = join(dir, 'book.pdf')
+    writeFileSync(pdf, '%PDF-1.4\n1 0 obj\nendobj\n')
+    const asText = join(dir, 'dump.txt')
+    writeFileSync(asText, ['%PDF-1.4', '1 0 obj', '<< /Length 9 /Filter /FlateDecode >>', 'endobj', 'startxref', '%%EOF'].join('\n'))
+    const binary = join(dir, 'blob.txt')
+    writeFileSync(binary, Buffer.from([0x61, 0x00, 0x01, 0x02, 0x03, 0x62, 0x7f, 0x0b, 0x0c, 0x00, 0x01]))
+    for (const file of [pdf, asText, binary]) {
+      const { status, out, requests } = await runCliWithApi({}, ['import', 'work', file, `--work=${ID('a')}`])
+      assert.equal(status, 1, file)
+      assert.match(out, /looks like a PDF file/, file)
+      assert.match(out, /Add PDF/, file)
+      assert.equal(requests.length, 0, file)
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('import still sends a legit text file', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cplace-import-'))
+  try {
+    const file = join(dir, 'notes.txt')
+    writeFileSync(file, 'first quote\nsecond quote\n')
+    const { status, requests } = await runCliWithApi({}, ['import', 'work', file, `--work=${ID('a')}`])
+    assert.equal(status, 0)
+    assert.equal(putsTo(requests, `/api/note/import/work/${ID('a')}`).length, 1)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('auth add-synonym PUTs the merged synonym list', async () => {
   const { status, out, requests } = await runCliWithApi(
     { auth: [{ _id: ID('a'), name: 'C. S. Peirce', synonyms: ['CSP'] }] },

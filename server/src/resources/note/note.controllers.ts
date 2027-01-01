@@ -15,6 +15,7 @@ import config from '../../config'
 import fs from 'fs'
 import { fillFromUrl, fillWorkUrl } from '../../utils/inference.js'
 import { embedNoteIfStale, generateEmbedding, cosineSimilarity } from '../../utils/embeddings.js'
+import { assertBulkImportText } from '../../utils/importGuard.js'
 import { searchPdfChunks } from '../pdf/pdfSearch.js'
 import { weightedSearchScore } from '../../utils/pdfText.js'
 import { attachPdfAnchors } from '../../utils/attachPdfAnchors.js'
@@ -528,6 +529,7 @@ const BULK_LIMIT = 1000
 
 export const reqBulkImportForWork = async (req: Request, res: Response) => {
   // TODO: Validate work ID
+  assertBulkImportText(req.body.notesText)
   const input: string = req.body.notesText
   const lines = input.split(/\r?\n/).filter((line) => line).slice(0, BULK_LIMIT)
   const notePromises = lines
@@ -538,18 +540,21 @@ export const reqBulkImportForWork = async (req: Request, res: Response) => {
 }
 
 export const reqBulkImportNotesCSV = async (req: Request, res: Response) => {
+  assertBulkImportText(req.body.importList)
   let csv = req.body.importList
   const recordsImported = await importCsvFromString(csv, 1)
   return recordsImported
 }
 
 export const reqBulkImportInstapaper = async (req: Request, res: Response) => {
+  assertBulkImportText(req.body.importList)
   let tsv = req.body.importList
   const recordsImported = await importCsvFromString(tsv, 3)
   return recordsImported
 }
 
 export const reqBulkImportKindle = async (req: Request, res: Response) => {
+  assertBulkImportText(req.body.importList)
   return importKindleFromString(req.body.importList)
 }
 
