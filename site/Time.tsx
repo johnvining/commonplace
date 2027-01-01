@@ -13,6 +13,18 @@ import {
   TopLevelStandardButtonContainer,
   TopLevelStandardButton,
 } from './TopLevelStandardButton'
+import {
+  PENDING_START_STORAGE_KEY,
+  createPendingStart,
+  decidePutFailure,
+  decideRetry,
+  isTransportError,
+  parsePendingStart,
+  pendingElapsedMinutes,
+  serializePendingStart,
+  type PendingStart,
+  type RemoteTimerLike,
+} from './pendingStart'
 // Time logging: minutes spent reading or writing each day, labelled with a
 // free-text title, a pile (the piece being read/written), or both. Daily and
 // weekly summaries break the time down by kind and by subject, so a pile
@@ -259,6 +271,13 @@ function Time(props: any) {
   const [timerKind, setTimerKind] = useState('writing')
   const [timerStartedAt, setTimerStartedAt] = useState<number | null>(null)
   const [timerStartedBy, setTimerStartedBy] = useState<string | null>(null)
+  // Pending-start outbox (#663): a start the server never confirmed.
+  // Kept apart from the confirmed timer state so it can never paint
+  // as a normal running timer.
+  const [pendingStart, setPendingStart] = useState<PendingStart | null>(null)
+  const [pendingConflict, setPendingConflict] = useState<RemoteTimerLike | null>(null)
+  const pendingRef = useRef<PendingStart | null>(null)
+  const retryInFlight = useRef(false)
   const [auditEvents, setAuditEvents] = useState<any[]>([])
   const [now, setNow] = useState(Date.now())
   const [manualOpen, setManualOpen] = useState(false)
@@ -279,6 +298,81 @@ function Time(props: any) {
   const [pileResults, setPileResults] = useState<any[]>([])
   const [editingId, setEditingId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+
+  const persistPending = (p: PendingStart | null) => {
+    pendingRef.current = p
+    setPendingStart(p)
+    try {
+      if (p) localStorage.setItem(PENDING_START_STORAGE_KEY, serializePendingStart(p))
+      else localStorage.removeItem(PENDING_START_STORAGE_KEY)
+    } catch {}
+    if (!p) setPendingConflict(null)
+  }
+
+  const adoptConfirmedTimer = (key: string, kind: string, startedAt: number, label: string, startedBy: string | null) => {
+    persistPending(null)
+    setTimerKey(key)
+    setTimerKind(kind)
+    setTimerStartedAt(startedAt)
+    setTimerStartedBy(startedBy)
+    if (label) setTimerLabel(label)
+    try {
+      localStorage.setItem(
+        TIMER_STORAGE_KEY,
+        JSON.stringify({ key, kind, startedAt, label: label ?? '', startedBy: startedBy ?? null })
+      )
+    } catch {}
+  }
+
+  // One retry of the pending start with its original startedAt.
+  // A different timer already running stops automatic retry and
+  // surfaces a conflict; the pending start is never discarded or
+  // overwritten silently.
+  const retryPending = async (manual = false) => {
+    const pending = pendingRef.current
+    if (!pending || retryInFlight.current) return
+    if (pendingConflict && !manual) return
+    retryInFlight.current = true
+    try {
+      let remote: RemoteTimerLike | null = null
+      try {
+        const res: any = await db.getRunningTimer()
+        remote = res.data?.data?.timer ?? null
+      } catch {
+        return // Still unreachable: stay pending, next trigger retries.
+      }
+      if (manual) setPendingConflict(null)
+      const decision = decideRetry(pending, remote)
+      if (decision.action === 'confirmed') {
+        adoptConfirmedTimer(pending.key, pending.kind, pending.startedAt, pending.label, pending.startedBy)
+        return
+      }
+      if (decision.action === 'conflict') {
+        setPendingConflict(decision.remote)
+        return
+      }
+      try {
+        await db.setRunningTimer(decision.timer, 'pending-retry')
+        adoptConfirmedTimer(pending.key, pending.kind, pending.startedAt, pending.label, pending.startedBy)
+      } catch (e: any) {
+        const failure = decidePutFailure(e)
+        if (failure.action === 'conflict') {
+          try {
+            const res: any = await db.getRunningTimer()
+            const nowRemote = res.data?.data?.timer
+            if (nowRemote?.key) setPendingConflict(nowRemote)
+            else setPendingConflict({ key: pending.key, kind: pending.kind, startedAt: new Date(pending.startedAt).toISOString(), startedBy: null })
+          } catch {
+            setPendingConflict({ key: pending.key, kind: pending.kind, startedAt: new Date(pending.startedAt).toISOString(), startedBy: null })
+          }
+        }
+      }
+    } finally {
+      retryInFlight.current = false
+    }
+  }
+  const retryPendingRef = useRef(retryPending)
+  retryPendingRef.current = retryPending
 
   const load = async (day: string, silent = false) => {
     if (!silent) setLoading(true)
@@ -319,9 +413,26 @@ function Time(props: any) {
   // while the manual form or timer picker is in use; the
   // running timer itself already polls every 5s (TopBarTimer).
   useSilentPoll(async () => {
+    void retryPendingRef.current()
     if (editingId || manualOpen || timerOpen || isEditingFocus()) return
     await load(selectedDate, true)
   })
+
+  // Retry on foreground and on network return (#663).
+  useEffect(() => {
+    const onForeground = () => {
+      if (!document.hidden) void retryPendingRef.current()
+    }
+    const onOnline = () => void retryPendingRef.current()
+    document.addEventListener('visibilitychange', onForeground)
+    window.addEventListener('focus', onForeground)
+    window.addEventListener('online', onOnline)
+    return () => {
+      document.removeEventListener('visibilitychange', onForeground)
+      window.removeEventListener('focus', onForeground)
+      window.removeEventListener('online', onOnline)
+    }
+  }, [])
 
   useEffect(() => {
     const refresh = () => setStarred(getPinnedItems().filter((p) => p.type === 'time'))
@@ -333,18 +444,28 @@ function Time(props: any) {
   // reconcile with the server's shared timer (a timer started in the
   // app shows here too; a local-only one is pushed up).
   useEffect(() => {
-    let local: { key: string; kind: string; startedAt: number } | null = null
+    let restoredPending: PendingStart | null = null
+    try {
+      restoredPending = parsePendingStart(localStorage.getItem(PENDING_START_STORAGE_KEY))
+    } catch {}
+    if (restoredPending) {
+      pendingRef.current = restoredPending
+      setPendingStart(restoredPending)
+      setTimerKey(restoredPending.key)
+      setTimerKind(restoredPending.kind)
+      if (restoredPending.label) setTimerLabel(restoredPending.label)
+    }
     try {
       const raw = localStorage.getItem(TIMER_STORAGE_KEY)
       const t = raw ? JSON.parse(raw) : null
       if (
+        !restoredPending &&
         t &&
         typeof t.key === 'string' &&
         t.key &&
         (t.kind === 'reading' || t.kind === 'writing') &&
         Number.isFinite(t.startedAt)
       ) {
-        local = t
         setTimerKey(t.key)
         setTimerKind(t.kind)
         setTimerStartedAt(t.startedAt)
@@ -355,7 +476,19 @@ function Time(props: any) {
     db.getRunningTimer()
       .then((res: any) => {
         const remote = res.data?.data?.timer
+        const pending = pendingRef.current
         if (remote && remote.key && Number.isFinite(Date.parse(remote.startedAt))) {
+          if (pending) {
+            const decision = decideRetry(pending, remote)
+            if (decision.action === 'confirmed') {
+              adoptConfirmedTimer(pending.key, pending.kind, pending.startedAt, pending.label, pending.startedBy)
+            } else {
+              // Another timer is running: surface the conflict,
+              // keep the pending start, never overwrite.
+              setPendingConflict(remote)
+            }
+            return
+          }
           const startedAt = Date.parse(remote.startedAt)
           setTimerKey(remote.key)
           setTimerKind(remote.kind)
@@ -368,6 +501,10 @@ function Time(props: any) {
               JSON.stringify({ key: remote.key, kind: remote.kind, startedAt, label: remote.label ?? '', startedBy: remote.startedBy ?? null })
             )
           } catch {}
+        } else if (pending) {
+          // Nothing running on the server: retry the pending start
+          // with its original startedAt.
+          void retryPendingRef.current()
         } else {
           // Server is the source of truth (#417): a timer stopped or
           // deleted on another client must stay gone. A local copy is
@@ -383,16 +520,19 @@ function Time(props: any) {
           setTimerStartedBy(null)
         }
       })
-      .catch(() => {})
+      .catch(() => {
+        // Unreachable on load: a restored pending start stays
+        // pending and retries on the next trigger.
+      })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // Tick the elapsed display while the timer runs.
+  // Tick the elapsed display while the timer runs (or is pending).
   useEffect(() => {
-    if (timerStartedAt === null) return
+    if (timerStartedAt === null && !pendingStart) return
     const id = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(id)
-  }, [timerStartedAt])
+  }, [timerStartedAt, pendingStart])
 
   // The timer's subject, resolved against recents first (original-case
   // titles, pile names), then starred pins, then the raw key.
@@ -516,18 +656,27 @@ function Time(props: any) {
     return () => clearTimeout(t)
   }, [timerQuery, timerOpen, timerKey])
 
-  // Only an explicit Start tap starts a timer, and only after the
-  // server confirms nothing is running: local state never authorizes
-  // a start, and a stale page must not overwrite or resurrect one.
-  // Server unreachable = no start.
+  // An explicit Start tap starts a timer. When the server confirms
+  // nothing is running the start PUTs at once; when it cannot be
+  // confirmed (unreachable, or the PUT fails in transport) the start
+  // goes to the pending outbox (#663) with its original startedAt
+  // and retries — it never paints as a confirmed running timer, and
+  // a confirmed running timer elsewhere is never overwritten.
   const startTimerFor = async (key: string, kind: string, trigger = 'explicit-start') => {
-    if (timerStartedAt !== null || !resolveTimerSubject(key)) return
+    if (timerStartedAt !== null || pendingRef.current || !resolveTimerSubject(key)) return
+    const label = subjectLabelForKey(key)
     let remote: any
     try {
       const res: any = await db.getRunningTimer()
       remote = res.data?.data?.timer
     } catch {
-      setError('Could not check the server timer, so nothing was started. Try again when the server is reachable.')
+      const pending = createPendingStart({ key, kind, label, startedAt: Date.now(), startedBy: 'commonplace-web' })
+      setTimerKey(key)
+      setTimerKind(kind)
+      if (label) setTimerLabel(label)
+      setNow(pending.startedAt)
+      setError(null)
+      persistPending(pending)
       return
     }
     if (remote && remote.key && Number.isFinite(Date.parse(remote.startedAt))) {
@@ -561,15 +710,27 @@ function Time(props: any) {
         {
           key,
           kind,
-          label: subjectLabelForKey(key),
+          label,
           startedAt: new Date(startedAt).toISOString(),
           startedBy: 'commonplace-web',
         },
         trigger
       )
     } catch (e: any) {
-      // The server refused (409: another timer won the race) or is
-      // unreachable: the local copy must not pretend to be running.
+      if (isTransportError(e)) {
+        // Not on the server yet: move the start to the outbox with
+        // its original startedAt instead of rolling it back.
+        setTimerStartedAt(null)
+        setTimerStartedBy(null)
+        try {
+          localStorage.removeItem(TIMER_STORAGE_KEY)
+        } catch {}
+        persistPending(createPendingStart({ key, kind, label, startedAt, startedBy: 'commonplace-web' }))
+        load(selectedDate)
+        return
+      }
+      // The server answered and refused (409: another timer won the
+      // race): the local copy must not pretend to be running.
       setTimerStartedAt(null)
       setTimerStartedBy(null)
       try {
@@ -594,7 +755,58 @@ function Time(props: any) {
     startTimerFor(subject.key, subject.kind === 'reading' ? 'reading' : 'writing', 'start-again')
   }
 
+  // Stop while pending (#663): log the elapsed minutes from the
+  // original startedAt; the pending record clears only after that
+  // log is confirmed, so a failed log keeps the pending start.
+  const stopPendingTimer = async () => {
+    const pending = pendingRef.current
+    if (!pending) return
+    const subject = resolveTimerSubject(pending.key)
+    const elapsedMin = pendingElapsedMinutes(pending, Date.now())
+    if (elapsedMin > 1440) {
+      setError(
+        `This timer ran ${formatMinutes(elapsedMin)} — past 24 hours, so it cannot be logged as one entry (entries cap at 24 hours). Discard it and log the real minutes below.`
+      )
+      return
+    }
+    if (!subject || (!subject.pileId && !subject.workId && !subject.title)) {
+      setError('Pick what this time was for first.')
+      return
+    }
+    setError(null)
+    const body: any = {
+      kind: pending.kind,
+      minutes: elapsedMin,
+      date: toLocalDay(new Date(pending.startedAt)),
+      startedAt: new Date(pending.startedAt).toISOString(),
+      endedAt: new Date().toISOString(),
+      startedBy: pending.startedBy,
+      endedBy: 'commonplace-web',
+    }
+    if (subject.pileId) body.pile = subject.pileId
+    if (subject.workId) body.work = subject.workId
+    if (subject.title) body.title = subject.title
+    try {
+      await db.createTimeEntry(body, 'pending-stop')
+    } catch (e: any) {
+      setError(e?.response?.data?.message ?? 'Could not save that entry. The pending start is kept so you can try again.')
+      return
+    }
+    persistPending(null)
+    setTimerStartedAt(null)
+    setTimerStartedBy(null)
+    load(selectedDate)
+  }
+
+  const discardPendingTimer = () => {
+    if (!pendingRef.current) return
+    if (!confirm('Discard this pending start without logging any time?')) return
+    persistPending(null)
+    setError(null)
+  }
+
   const stopTimer = async () => {
+    if (pendingRef.current) return stopPendingTimer()
     if (timerStartedAt === null) return
     const subject = resolveTimerSubject(timerKey)
     const elapsedMin = Math.max(1, Math.round((Date.now() - timerStartedAt) / 60000))
@@ -665,6 +877,7 @@ function Time(props: any) {
   // way out for a timer left running by mistake, including one past 24
   // hours that Stop cannot log.
   const discardTimer = () => {
+    if (pendingRef.current) return discardPendingTimer()
     if (timerStartedAt === null) return
     if (!confirm('Discard this timer without logging any time?')) return
     const discardedStartedAt = new Date(timerStartedAt).toISOString()
@@ -951,13 +1164,21 @@ function Time(props: any) {
               <button
                 key={k}
                 className={'button compact' + (timerKind === k ? ' button-selected' : '')}
-                onClick={() => timerStartedAt === null && setTimerKind(k)}
+                onClick={() => timerStartedAt === null && !pendingStart && setTimerKind(k)}
               >
                 {k === 'reading' ? 'Reading' : 'Writing'}
               </button>
             ))}
           </div>
-          {timerStartedAt !== null ? (
+          {pendingStart ? (
+            <>
+              <span className="time-elapsed time-pending-elapsed">{formatElapsed(now - pendingStart.startedAt)}</span>
+              <TopLevelStandardButton name="Stop" className="compact" onClick={stopTimer} />
+              <button className="button compact" onClick={discardTimer}>
+                Discard
+              </button>
+            </>
+          ) : timerStartedAt !== null ? (
             <>
               <span className="time-elapsed">{formatElapsed(now - timerStartedAt)}</span>
               <TopLevelStandardButton name="Stop" className="compact" onClick={stopTimer} />
@@ -976,7 +1197,27 @@ function Time(props: any) {
             </button>
           )}
         </div>
-        {timerStartedAt !== null ? (
+        {pendingStart ? (
+          <div className="time-pending" role="status">
+            Not on the server yet, retrying — {pendingStart.kind} started{' '}
+            {formatClockTime(pendingStart.startedAt)} by {clientAppLabel(pendingStart.startedBy)}.
+            Stopping logs the elapsed time from that start, discarding logs nothing.
+          </div>
+        ) : null}
+        {pendingStart && pendingConflict ? (
+          <div className="time-pending-conflict" role="alert">
+            Another timer is already running on the server (started{' '}
+            {formatClockTime(pendingConflict.startedAt)} by {clientAppLabel(pendingConflict.startedBy)}).
+            Your pending start was not put over it and retrying has stopped.{' '}
+            <button className="button compact" onClick={() => void retryPendingRef.current(true)}>
+              Retry
+            </button>{' '}
+            <button className="button compact" onClick={discardPendingTimer}>
+              Discard pending start
+            </button>
+          </div>
+        ) : null}
+        {timerStartedAt !== null && !pendingStart ? (
           <div className="sidebar-muted">
             Timing {timerKind} — started {formatClockTime(timerStartedAt)} by{' '}
             {clientAppLabel(timerStartedBy)}. Stopping logs it to today, discarding logs nothing.
@@ -1007,8 +1248,8 @@ function Time(props: any) {
                   </span>
                   <button
                     className="button compact time-recent-restart"
-                    disabled={timerStartedAt !== null}
-                    title={timerStartedAt !== null ? 'Stop the running timer first' : 'Restart this timer'}
+                    disabled={timerStartedAt !== null || !!pendingStart}
+                    title={timerStartedAt !== null || pendingStart ? 'Stop the running timer first' : 'Restart this timer'}
                     aria-label={`Restart ${subjectLabelForKey(subject.key)}`}
                     onClick={() => restartRecent(subject)}
                   >
@@ -1142,8 +1383,8 @@ function Time(props: any) {
                         />
                         <button
                           className="button compact"
-                          disabled={timerStartedAt !== null}
-                          title={timerStartedAt !== null ? 'Stop the running timer first' : 'Start this again'}
+                          disabled={timerStartedAt !== null || !!pendingStart}
+                          title={timerStartedAt !== null || pendingStart ? 'Stop the running timer first' : 'Start this again'}
                           onClick={() => startAgain(e)}
                         >
                           Start again

@@ -217,7 +217,7 @@ describe('Time timer (#417, #418)', () => {
     expect(setRunningTimer).not.toHaveBeenCalled()
   })
 
-  it('invariant: server unreachable on Start means no start and no PUT', async () => {
+  it('invariant: server unreachable on Start queues a pending start, never a confirmed one (#663)', async () => {
     mockLoad()
     getRunningTimer
       .mockResolvedValueOnce({ data: { data: { timer: null } } })
@@ -236,12 +236,13 @@ describe('Time timer (#417, #418)', () => {
     fireEvent.focus(input)
     fireEvent.click(await screen.findByRole('option', { name: 'Piece' }))
     fireEvent.click(screen.getByText('Start'))
-    await waitFor(() => {
-      const err = document.querySelector('.time-error')
-      expect(err?.textContent).toMatch(/nothing was started/)
-    })
+    expect(await screen.findByText(/Not on the server yet, retrying/)).toBeTruthy()
+    expect(screen.queryByText(/Timing writing/)).toBeNull()
     expect(setRunningTimer).not.toHaveBeenCalled()
-    expect(screen.queryByText('Stop')).toBeNull()
+    const pending = JSON.parse(localStorage.getItem('time_pending_start_v1')!)
+    expect(pending.key).toBe(PILE_KEY)
+    expect(pending.kind).toBe('writing')
+    expect(Number.isFinite(pending.startedAt)).toBe(true)
   })
 
   it('recent timers restart yesterday in one click', async () => {
