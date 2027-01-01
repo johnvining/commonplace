@@ -36,11 +36,12 @@ class IdeaList extends React.Component<any, any> {
           <div>
             {(this.props.limit ? this.state.ideas.slice(0, this.props.limit) : this.state.ideas).map((idea: any) => {
               return (
-                <Link to={`/idea/${idea._id}`} key={'idea-list-' + idea._id}>
-                  <div className="result-box">
+                <div className="result-box" key={'idea-list-' + idea._id}>
                     <div className="result-box header">
-                      <img src={idea_img} />
-                      {idea.name}
+                      <Link to={`/idea/${idea._id}`} className="result-row-main">
+                        <img src={idea_img} />
+                        {idea.name}
+                      </Link>
                       <PinButton
                         type="idea"
                         id={idea._id}
@@ -51,13 +52,12 @@ class IdeaList extends React.Component<any, any> {
                       />
                     </div>
                     {idea.note_count ? (
-                      <div className="result-box content">
+                      <Link to={`/idea/${idea._id}`} tabIndex={-1} className="result-box content">
                         <img src={note_img} />
                         {idea.note_count}
-                      </div>
+                      </Link>
                     ) : null}
-                  </div>
-                </Link>
+                </div>
               )
             })}
           </div>

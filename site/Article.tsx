@@ -17,6 +17,7 @@ import readLaterFavicon from 'url:./favicon-read-later.svg'
 import readLaterFaviconDark from 'url:./favicon-read-later-dark.svg'
 import { useSurfaceFavicon } from './favicon'
 import { listenClock } from './ListenMiniPlayer'
+import { isPlainLeftClick } from './utils'
 import type { ListenMarkAnchor } from './listenMark'
 import {
   findAnchorInText,
@@ -1294,6 +1295,11 @@ function Article(props: any) {
           onMouseUp={onBodyMouseUp}
           onTouchEnd={onBodyTouchEnd}
           onClick={event => {
+            // Links in the article are plain anchors: a modified
+            // click opens a background tab and must not also open
+            // the highlight bar here.
+            if (!isPlainLeftClick(event)) return
+            if ((event.target as Element).closest?.('a')) return
             const mark = (event.target as Element).closest?.(
               'mark[data-highlight-id]',
             )
@@ -1366,7 +1372,11 @@ function Article(props: any) {
           {active.noteId ? (
             <Link
               to={`/note/${active.noteId}`}
-              onClick={() => {
+              onClick={(event) => {
+                // Modified click opens the note in a background
+                // tab; this page stays, so nothing flushes as if
+                // leaving it.
+                if (!isPlainLeftClick(event)) return
                 flushPositionBeforeNavigate()
                 void flushTake()
               }}

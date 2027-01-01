@@ -2,7 +2,7 @@ import { useNavigate, useParams } from 'react-router'
 import * as db from './Database'
 import Missing, { isNotFound, whatBecameOf } from './Missing'
 import ClickToCopyNick from './ClickToCopyNick'
-import { titleWithNick } from './utils'
+import { isPlainLeftClick, titleWithNick } from './utils'
 import ResultWork from './ResultWork'
 import NoteResult from './NoteResult'
 import YearSpan from './YearSpan'
@@ -335,6 +335,7 @@ function Author(props: any) {
                 <TopLevelStandardButton
                   name="Show Notes"
                   shortcut="v"
+                  href={`/auth/${id}/notes`}
                   onClick={() => navigate(`/auth/${id}/notes`)}
                 />
                 <TopLevelStandardButton name="Delete" shortcut="#" onClick={deleteAuthor} />
@@ -391,6 +392,7 @@ function Author(props: any) {
           <a
             href={`/auth/${id}/notes`}
             onClick={e => {
+              if (!isPlainLeftClick(e)) return
               e.preventDefault()
               navigate(`/auth/${id}/notes`)
             }}

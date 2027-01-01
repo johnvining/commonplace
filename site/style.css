@@ -997,6 +997,8 @@ div .top-bar {
 .stats-display .stat-item {
   margin-right: 8px;
   white-space: nowrap;
+  color: inherit;
+  text-decoration: none;
 }
 .stats-display .stat-item:last-child {
   margin-right: 0;
@@ -1187,6 +1189,7 @@ div .top-bar {
 .pile.label,
 .person.label,
 .link.label {
+  display: inline-block;
   border-radius: 4px;
   border-style: none;
   color: var(--font-color);
@@ -1291,6 +1294,7 @@ div .top-bar {
 .pile .option,
 .person .option,
 .link .option {
+  display: inline-block;
   border-radius: 4px;
   border-style: none;
   border-width: 0px;
@@ -6992,6 +6996,8 @@ sup.footnote-ref a:hover {
 
 .pdf-panel-item {
   display: block;
+  box-sizing: border-box;
+  text-decoration: none;
   width: 100%;
   text-align: left;
   background: none;
@@ -7585,6 +7591,30 @@ a.pdf-note-chip:hover, a.pdf-note-chip:focus-visible {
 .result-box .result-meta {
   align-items: center;
   min-height: var(--tag-height);
+}
+a.option {
+  display: inline-block;
+  text-decoration: none;
+}
+.result-box .result-row-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+}
+.result-box .result-row-main > img {
+  display: block;
+  flex: none;
+}
+.result-box .result-row-main > span {
+  min-width: 0;
+}
+.result-box a.result-box.content, .result-box.content {
+  color: inherit;
+  text-decoration: none;
 }
 
 html.modifier-hints [aria-keyshortcuts] {

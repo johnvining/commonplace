@@ -656,8 +656,8 @@ function Work(props: any) {
                   <PileListForItem piles={piles} allowTabbing={true} />
                 )}
                 {ideas.map((idea: any) => (
-                  <Link to={'/idea/' + idea._id} key={idea._id} tabIndex={-1}>
-                    <button className="idea label">{idea.name}</button>
+                  <Link to={'/idea/' + idea._id} key={idea._id} className="idea label" tabIndex={-1}>
+                    {idea.name}
                   </Link>
                 ))}
                 <button
@@ -701,6 +701,7 @@ function Work(props: any) {
                 <TopLevelStandardButton
                   name="Read notes"
                   shortcut="r"
+                  href={'/read/' + id}
                   onClick={() => {
                     navigate('/read/' + id)
                   }}
@@ -771,12 +772,10 @@ function Work(props: any) {
               {scans
                 .filter((s: any) => s.status !== 'done' || s.pendingDrafts > 0)
                 .map((s: any) => (
-                  <Link key={s._id} to={`/work/${id}/scan/${s._id}`}>
-                    <button className="button label">
-                      Page scan — {s.pendingDrafts ?? 0} draft
-                      {s.pendingDrafts === 1 ? '' : 's'} to review, {s.pageCount ?? 0}{' '}
-                      page{s.pageCount === 1 ? '' : 's'}
-                    </button>
+                  <Link key={s._id} to={`/work/${id}/scan/${s._id}`} className="button label">
+                    Page scan — {s.pendingDrafts ?? 0} draft
+                    {s.pendingDrafts === 1 ? '' : 's'} to review, {s.pageCount ?? 0}{' '}
+                    page{s.pageCount === 1 ? '' : 's'}
                   </Link>
                 ))}
             </div>

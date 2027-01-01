@@ -1,4 +1,5 @@
 import ClickToCopyNick from './ClickToCopyNick'
+import { isPlainLeftClick } from './utils'
 
 // Hover text for a button: its label plus its keyboard shortcut, e.g.
 // "Edit (Ctrl+E)". Every button with a shortcut passes it this way.
@@ -29,6 +30,32 @@ export function TopLevelStandardButton(props: any) {
     className += ` ${props.className}`
   }
 
+  const title = withShortcut(props.label ?? (typeof props.name === 'string' ? props.name : undefined), props.shortcut)
+  // A button that navigates is a plain anchor with a real href, so
+  // Cmd/Ctrl/middle-click opens the destination in a background
+  // tab. Only a plain left click runs onClick (the in-app route);
+  // modified clicks pass through to the browser untouched.
+  if (props.href) {
+    return (
+      <a
+        className={className}
+        href={props.href}
+        onClick={(event: any) => {
+          if (!isPlainLeftClick(event)) return
+          if (props.onClick) {
+            event.preventDefault()
+            props.onClick(event)
+          }
+        }}
+        style={{ userSelect: 'none' }}
+        aria-label={props.label}
+        aria-keyshortcuts={props.shortcut}
+        title={title}
+      >
+        {props.name ?? props.children}
+      </a>
+    )
+  }
   return (
     <button
       className={className}
@@ -39,7 +66,7 @@ export function TopLevelStandardButton(props: any) {
       // shortcut, if any.
       aria-label={props.label}
       aria-keyshortcuts={props.shortcut}
-      title={withShortcut(props.label ?? (typeof props.name === 'string' ? props.name : undefined), props.shortcut)}
+      title={title}
     >
       {props.name ?? props.children}
     </button>
@@ -71,7 +98,31 @@ export function NoteButton(props: {
   shortcut?: string
   onClick?: (e: any) => void
   tabbable?: boolean
+  // Navigating note buttons are anchors with a real href (see
+  // TopLevelStandardButton), never a button nested in a link.
+  href?: string
 }) {
+  if (props.href) {
+    return (
+      <a
+        className="button action-button"
+        href={props.href}
+        onClick={(event: any) => {
+          if (!isPlainLeftClick(event)) return
+          if (props.onClick) {
+            event.preventDefault()
+            props.onClick(event)
+          }
+        }}
+        aria-label={props.label}
+        aria-keyshortcuts={props.shortcut}
+        title={withShortcut(props.label, props.shortcut)}
+        tabIndex={props.tabbable === false ? -1 : undefined}
+      >
+        <img src={props.icon} alt="" />
+      </a>
+    )
+  }
   return (
     <button
       type="button"

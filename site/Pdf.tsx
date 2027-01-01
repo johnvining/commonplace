@@ -37,7 +37,7 @@ import type { OutlineEntry, SearchItem, SearchMatch } from './pdfReader'
 import IdeasPillList from './IdeasPillList'
 import PilesPillList from './PilesPillList'
 import { showToast } from './Toast'
-import { titleWithNick } from './utils'
+import { isPlainLeftClick, titleWithNick } from './utils'
 import {
   isEditingFocus,
   publishIfChanged,
@@ -2045,6 +2045,9 @@ function Pdf(props: any) {
   }
 
   const onPagesClick = (event: React.MouseEvent) => {
+    // Modified clicks pass through untouched; only a plain click
+    // opens a highlight's bar.
+    if (!isPlainLeftClick(event)) return
     if (ocrMode || inkMode) return
     if (window.getSelection()?.isCollapsed === false) return
     const pageElement = (event.target as Element).closest?.(
@@ -2204,14 +2207,19 @@ function Pdf(props: any) {
             </span>
           ) : null}
           <span className="pdf-pager">
-            <button
+            <a
               className="button compact"
               aria-label="Previous page"
-              disabled={currentPage <= 1}
-              onClick={() => goToPage(currentPage - 1)}
+              aria-disabled={currentPage <= 1 || undefined}
+              href={`/pdf/${id}?page=${Math.max(1, currentPage - 1)}`}
+              onClick={(event) => {
+                if (!isPlainLeftClick(event)) return
+                event.preventDefault()
+                if (currentPage > 1) goToPage(currentPage - 1)
+              }}
             >
               ‹
-            </button>
+            </a>
             <input
               className="pdf-page-input"
               aria-label="Page number"
@@ -2229,14 +2237,19 @@ function Pdf(props: any) {
               }}
             />
             <span className="pdf-page-total">/ {pageCount || '…'}</span>
-            <button
+            <a
               className="button compact"
               aria-label="Next page"
-              disabled={pageCount > 0 && currentPage >= pageCount}
-              onClick={() => goToPage(currentPage + 1)}
+              aria-disabled={(pageCount > 0 && currentPage >= pageCount) || undefined}
+              href={`/pdf/${id}?page=${currentPage + 1}`}
+              onClick={(event) => {
+                if (!isPlainLeftClick(event)) return
+                event.preventDefault()
+                if (!(pageCount > 0 && currentPage >= pageCount)) goToPage(currentPage + 1)
+              }}
             >
               ›
-            </button>
+            </a>
           </span>
           <span className="pdf-zoom">
             <button
@@ -2507,14 +2520,17 @@ function Pdf(props: any) {
                   .join(' … ')
                 return (
                   <li key={group.note} className="pdf-annotation">
-                    <button
+                    <a
                       className="pdf-panel-item"
+                      href={`/pdf/${id}?page=${first.page}`}
                       title={
                         group.pieces.length > 1
                           ? 'Click to cycle through this note’s pieces'
                           : undefined
                       }
-                      onClick={() => {
+                      onClick={(event) => {
+                        if (!isPlainLeftClick(event)) return
+                        event.preventDefault()
                         const at =
                           panelCycleRef.current.get(group.note) ?? -1
                         const next = (at + 1) % group.pieces.length
@@ -2546,7 +2562,7 @@ function Pdf(props: any) {
                           {first.take}
                         </span>
                       ) : null}
-                    </button>
+                    </a>
                     {first.note ? (
                       <Link
                         className="pdf-annotation-note"

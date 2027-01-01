@@ -1,7 +1,7 @@
 import React from 'react'
 import { showToast } from './Toast'
 import { Link } from 'react-router'
-import { guessYearFromURL, NO_AUTOFILL, wornClass } from './utils'
+import { guessYearFromURL, isPlainLeftClick, NO_AUTOFILL, wornClass } from './utils'
 import * as db from './Database'
 import Autocomplete from './Autocomplete'
 import AuthorsChipList from './AuthorsChipList'
@@ -354,9 +354,9 @@ class Note extends React.Component<any, any> {
     }
   }
 
-  // Clicking a note (anywhere but its controls) opens it on its own page;
-  // Cmd/Ctrl-click opens it in a new tab. Not while editing, not after
-  // selecting text, and not on the note's own page.
+  // Clicking a note (anywhere but its controls) opens it on its own page.
+  // Not while editing, not after selecting text, and not on the note's
+  // own page. Modified clicks pass through to the title anchor.
   handleCardClick = (event: any) => {
     const viewing =
       this.props.mode === constants.note_modes.NO_SELECTION ||
@@ -369,10 +369,12 @@ class Note extends React.Component<any, any> {
       'a, button, input, textarea, select, img, label, .action-bar, .click-to-copy-nick, .image-reader, .lightbox-backdrop'
     if ((event.target as HTMLElement).closest(interactive)) return
     if (!window.getSelection()?.isCollapsed) return
-    if (event.metaKey || event.ctrlKey) {
-      window.open(url, '_blank')
-      return
-    }
+    // Modified clicks belong to the browser: the title link is a
+    // plain anchor, so Cmd/Ctrl/middle-click there opens the note
+    // in a background tab. The card handler must not intercept a
+    // modified click (window.open would steal focus to a new
+    // foreground tab, and Shift/Alt-click must not navigate here).
+    if (!isPlainLeftClick(event)) return
     this.props.openNote(this.props.id)
   }
 
@@ -1246,37 +1248,34 @@ class Note extends React.Component<any, any> {
                   pills with their own × buttons, so we skip the inline
                   chip row to avoid duplication. */}
               {!edit_ideas && note.ideas?.map((idea: any) => (
-                <Link to={'/idea/' + idea._id} key={'idea-link' + idea._id} tabIndex={-1}>
-                  <button
-                    className="idea label"
-                    key={'idea-button' + idea._id}
-                    tabIndex={selected ? undefined : -1}
-                  >
-                    {idea.name}
-                  </button>
+                <Link
+                  to={'/idea/' + idea._id}
+                  key={'idea-link' + idea._id}
+                  className="idea label"
+                  tabIndex={selected ? undefined : -1}
+                >
+                  {idea.name}
                 </Link>
               ))}
               {note.people?.map((person: any) => (
-                <Link to={'/auth/' + person._id} key={'person-link' + person._id} tabIndex={-1}>
-                  <button
-                    className="person label"
-                    tabIndex={selected ? undefined : -1}
-                  >
-                    {person.name}
-                  </button>
+                <Link
+                  to={'/auth/' + person._id}
+                  key={'person-link' + person._id}
+                  className="person label"
+                  tabIndex={selected ? undefined : -1}
+                >
+                  {person.name}
                 </Link>
               ))}
               {Object.keys(this.state.linkedNotes).length > 0 &&
                 Object.keys(this.state.linkedNotes).map((note: any) => (
                   <span key={note} className="link-chip">
-                    <Link to={'/note/' + note} tabIndex={-1}>
-                      <button
-                        className="link label"
-                        key={'link-button' + note}
-                        tabIndex={selected || edit_ideas ? undefined : -1}
-                      >
-                        {this.state.linkedNotes[note]}
-                      </button>
+                    <Link
+                      to={'/note/' + note}
+                      className="link label"
+                      tabIndex={selected || edit_ideas ? undefined : -1}
+                    >
+                      {this.state.linkedNotes[note]}
                     </Link>
                     {edit_links ? (
                       <button
@@ -1475,9 +1474,14 @@ class Note extends React.Component<any, any> {
                       )
                     }}
                   />
-                  <Link to={'/note/' + this.props.id} tabIndex={-1}>
-                    <NoteButton icon={document_image} label="Open note" shortcut="o or Enter" tabbable={selected} />
-                  </Link>
+                  <NoteButton
+                    icon={document_image}
+                    label="Open note"
+                    shortcut="o or Enter"
+                    tabbable={selected}
+                    href={'/note/' + this.props.id}
+                    onClick={this.props.openNote ? () => this.props.openNote(this.props.id) : undefined}
+                  />
                   <NoteButton
                     icon={link}
                     label="Links"

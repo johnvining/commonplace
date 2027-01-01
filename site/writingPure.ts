@@ -239,15 +239,9 @@ export function encodeWritingUrl(state: WritingUrlState): string {
   return q.toString()
 }
 
-// Only a plain left click may be handled in-page. Modified
-// clicks (Cmd/Ctrl/Shift/Alt, middle button) belong to the
-// browser: anchors carry a real href so they open a new tab.
-export function isPlainLeftClick(e: {
-  button: number; metaKey: boolean; ctrlKey: boolean
-  shiftKey: boolean; altKey: boolean
-}): boolean {
-  return e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey
-}
+// The plain-click rule lives in utils (every surface); re-exported
+// here for the writing imports.
+export { isPlainLeftClick } from './utils'
 
 export function parseWritingUrl(search: string): Partial<WritingUrlState> {
   const q = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search)

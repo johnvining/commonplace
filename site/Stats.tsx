@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { useNavigate } from 'react-router'
+import { Link } from 'react-router'
 import * as db from './Database'
 import { publishIfChanged, useSilentPoll } from './silentRefresh'
 
@@ -30,7 +30,6 @@ function Stats() {
   // fresh fetch fails, so the first counts painted are the only ones.
   const [stats, setStats] = useState<any>(null)
   const [error, setError] = useState<any>(null)
-  const navigate = useNavigate()
 
   useEffect(() => {
     let mounted = true
@@ -61,10 +60,6 @@ function Stats() {
     writeCache(response.data.data)
   })
 
-  const handleStatClick = (type: any) => {
-    navigate(`/recent/${type}`)
-  }
-
   if (error && !stats) {
     return null
   }
@@ -75,41 +70,21 @@ function Stats() {
 
   return (
     <div className="stats-display">
-      <span 
-        className="stat-item" 
-        onClick={() => handleStatClick('notes')}
-        style={{ cursor: 'pointer' }}
-      >
+      <Link className="stat-item" to="/recent/notes">
         {stats.notes.toLocaleString()} notes
-      </span>
-      <span 
-        className="stat-item"
-        onClick={() => handleStatClick('authors')}
-        style={{ cursor: 'pointer' }}
-      >
+      </Link>
+      <Link className="stat-item" to="/recent/authors">
         {stats.authors.toLocaleString()} authors
-      </span>
-      <span 
-        className="stat-item"
-        onClick={() => handleStatClick('ideas')}
-        style={{ cursor: 'pointer' }}
-      >
+      </Link>
+      <Link className="stat-item" to="/recent/ideas">
         {stats.ideas.toLocaleString()} ideas
-      </span>
-      <span 
-        className="stat-item"
-        onClick={() => handleStatClick('works')}
-        style={{ cursor: 'pointer' }}
-      >
+      </Link>
+      <Link className="stat-item" to="/recent/works">
         {stats.works.toLocaleString()} works
-      </span>
-      <span 
-        className="stat-item"
-        onClick={() => handleStatClick('piles')}
-        style={{ cursor: 'pointer' }}
-      >
+      </Link>
+      <Link className="stat-item" to="/recent/piles">
         {stats.piles.toLocaleString()} piles
-      </span>
+      </Link>
     </div>
   )
 }

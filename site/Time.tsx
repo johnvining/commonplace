@@ -8,6 +8,7 @@ import timerFaviconDark from 'url:./favicon-timer-dark.svg'
 import { useSurfaceFavicon } from './favicon'
 import { PileLabel } from './PilesPillList'
 import { isEditingFocus, publishIfChanged, useSilentPoll } from './silentRefresh'
+import { isPlainLeftClick } from './utils'
 import {
   TopLevelStandardButtonContainer,
   TopLevelStandardButton,
@@ -221,13 +222,32 @@ function SubjectTable({
 
 function Time(props: any) {
   useSurfaceFavicon(timerFavicon, timerFaviconDark)
-  const [selectedDate, setSelectedDate] = useState(todayLocal())
+  const [params, setParams] = useSearchParams()
+  // The selected day lives in the URL (?date=2026-12-31), so the
+  // day navigation is plain anchors with real hrefs: Cmd/Ctrl/
+  // middle-click opens that day in a background tab, a plain
+  // click switches in place.
+  const dateParam = params.get('date')
+  const [selectedDate, setSelectedDateState] = useState(
+    dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam) ? dateParam : todayLocal()
+  )
+  const setSelectedDate = (day: string) => {
+    setSelectedDateState(day)
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev)
+        if (day === todayLocal()) next.delete('date')
+        else next.set('date', day)
+        return next
+      },
+      { replace: true }
+    )
+  }
   const [summary, setSummary] = useState<any>(null)
   const [dayEntries, setDayEntries] = useState<any[]>([])
   const [subjects, setSubjects] = useState<any[]>([])
   const [starred, setStarred] = useState<any[]>(() => getPinnedItems().filter((p) => p.type === 'time'))
   const [loading, setLoading] = useState(true)
-  const [params, setParams] = useSearchParams()
   const subjectApplied = useRef<string | null>(null)
   const [timerKey, setTimerKey] = useState('')
   const [timerQuery, setTimerQuery] = useState('')
@@ -665,7 +685,14 @@ function Time(props: any) {
     if (key && subjectApplied.current !== key && (subjects.length || starred.length)) {
       subjectApplied.current = key
       selectTimerKey(key)
-      setParams({}, { replace: true })
+      setParams(
+        (prev) => {
+          const next = new URLSearchParams(prev)
+          next.delete('subject')
+          return next
+        },
+        { replace: true }
+      )
     }
   })
 
@@ -1023,13 +1050,18 @@ function Time(props: any) {
                 {selectedDate === todayLocal() ? 'Today' : selectedDate}
               </div>
               <div className="time-day-nav">
-                <button
+                <a
                   className="button compact"
                   aria-label="Previous day"
-                  onClick={() => setSelectedDate(shiftDay(selectedDate, -1))}
+                  href={`/time?date=${shiftDay(selectedDate, -1)}`}
+                  onClick={(e) => {
+                    if (!isPlainLeftClick(e)) return
+                    e.preventDefault()
+                    setSelectedDate(shiftDay(selectedDate, -1))
+                  }}
                 >
                   ‹
-                </button>
+                </a>
                 <input
                   aria-label="Selected day"
                   className="top-level input compact time-date-input"
@@ -1037,16 +1069,29 @@ function Time(props: any) {
                   value={selectedDate}
                   onChange={(e) => e.target.value && setSelectedDate(e.target.value)}
                 />
-                <button
+                <a
                   className="button compact"
                   aria-label="Next day"
-                  onClick={() => setSelectedDate(shiftDay(selectedDate, 1))}
+                  href={`/time?date=${shiftDay(selectedDate, 1)}`}
+                  onClick={(e) => {
+                    if (!isPlainLeftClick(e)) return
+                    e.preventDefault()
+                    setSelectedDate(shiftDay(selectedDate, 1))
+                  }}
                 >
                   ›
-                </button>
-                <button className="button compact" onClick={() => setSelectedDate(todayLocal())}>
+                </a>
+                <a
+                  className="button compact"
+                  href="/time"
+                  onClick={(e) => {
+                    if (!isPlainLeftClick(e)) return
+                    e.preventDefault()
+                    setSelectedDate(todayLocal())
+                  }}
+                >
                   Today
-                </button>
+                </a>
               </div>
             </div>
             {dayEntries.length ? (
@@ -1174,9 +1219,17 @@ function Time(props: any) {
                     {scoped.byDay.map((d: any) => (
                       <tr key={d.date} className={d.date === selectedDate ? 'time-today' : undefined}>
                         <td>
-                          <button className="time-day-link" onClick={() => setSelectedDate(d.date)}>
+                          <a
+                            className="time-day-link"
+                            href={`/time?date=${d.date}`}
+                            onClick={(e) => {
+                              if (!isPlainLeftClick(e)) return
+                              e.preventDefault()
+                              setSelectedDate(d.date)
+                            }}
+                          >
                             {d.date}
-                          </button>
+                          </a>
                         </td>
                         <td>{formatMinutes(d.readingMinutes)}</td>
                         <td>{formatMinutes(d.writingMinutes)}</td>

@@ -1411,7 +1411,7 @@ export default function Writing() {
         onClick={(e) => {
           const a = (e.target as HTMLElement).closest('a')
           const m = a?.getAttribute('href')?.match(/^\/([nwipa]\d{6})$/)
-          if (m && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+          if (m && isPlainLeftClick(e)) {
             e.preventDefault()
             openNick(m[1], pane)
           }
@@ -1567,17 +1567,21 @@ export default function Writing() {
             {expandedWork === w._id
               ? workNotes.map((n: any) => (
                   <div key={n._id} className="writing-browse-note">
-                    <button
-                      type="button"
+                    <a
                       className="writing-row writing-browse-row"
-                      onClick={() => n.nick && openNick(n.nick, 1)}
+                      href={n.nick ? `/${n.nick}` : undefined}
+                      onClick={(e) => {
+                        if (!n.nick || !isPlainLeftClick(e)) return
+                        e.preventDefault()
+                        openNick(n.nick, 1)
+                      }}
                       title="Open in the material pane"
                     >
                       <span className="writing-browse-nick">{n.nick}</span>
                       <span className="writing-browse-title">
                         {n.title || w.name}
                       </span>
-                    </button>
+                    </a>
                     {n.nick ? (
                       <button
                         type="button"
@@ -1601,17 +1605,21 @@ export default function Writing() {
             </div>
             {pileNotes.map((n: any) => (
               <div key={n._id} className="writing-browse-note">
-                <button
-                  type="button"
+                <a
                   className="writing-row writing-browse-row"
-                  onClick={() => n.nick && openNick(n.nick, 1)}
+                  href={n.nick ? `/${n.nick}` : undefined}
+                  onClick={(e) => {
+                    if (!n.nick || !isPlainLeftClick(e)) return
+                    e.preventDefault()
+                    openNick(n.nick, 1)
+                  }}
                   title="Open in the material pane"
                 >
                   <span className="writing-browse-nick">{n.nick}</span>
                   <span className="writing-browse-title">
                     {n.title || n.work?.name || 'Note'}
                   </span>
-                </button>
+                </a>
                 {n.nick ? (
                   <button
                     type="button"
@@ -1641,38 +1649,56 @@ export default function Writing() {
         {relatedStatus ? <p className="writing-empty">{relatedStatus}</p> : null}
         {related?.ideas?.length ? (
           <div className="writing-related-ideas">
-            {related.ideas.map((idea: any) => (
-              <a
-                key={idea.id}
-                href={idea.nick ? `/${idea.nick}` : '#'}
-                className="idea label idea"
-                title={idea.count > 1 ? `${idea.count} related notes` : 'Related idea'}
-                onClick={(e) => {
-                  if (!idea.nick || !isPlainLeftClick(e)) return
-                  e.preventDefault()
-                  openNick(idea.nick, 1)
-                }}
-              >
-                {idea.name}
-                {idea.count > 1 ? <span> ×{idea.count}</span> : null}
-              </a>
-            ))}
+            {related.ideas.map((idea: any) => {
+              const label = (
+                <>
+                  {idea.name}
+                  {idea.count > 1 ? <span> ×{idea.count}</span> : null}
+                </>
+              )
+              const title = idea.count > 1 ? `${idea.count} related notes` : 'Related idea'
+              return idea.nick ? (
+                <a
+                  key={idea.id}
+                  href={`/${idea.nick}`}
+                  className="idea label idea"
+                  title={title}
+                  onClick={(e) => {
+                    if (!isPlainLeftClick(e)) return
+                    e.preventDefault()
+                    openNick(idea.nick, 1)
+                  }}
+                >
+                  {label}
+                </a>
+              ) : (
+                <span key={idea.id} className="idea label idea" title={title}>
+                  {label}
+                </span>
+              )
+            })}
           </div>
         ) : null}
         {(related?.notes || []).map((n: any) => (
           <div key={n.id} className="writing-related-note">
             <div className="writing-related-note-head">
-              <a
-                href={n.nick ? `/${n.nick}` : '#'}
-                className="writing-related-title"
-                onClick={(e) => {
-                  if (!n.nick || !isPlainLeftClick(e)) return
-                  e.preventDefault()
-                  openNick(n.nick, 1)
-                }}
-              >
-                {n.title || n.work || n.nick || 'Untitled note'}
-              </a>
+              {n.nick ? (
+                <a
+                  href={`/${n.nick}`}
+                  className="writing-related-title"
+                  onClick={(e) => {
+                    if (!isPlainLeftClick(e)) return
+                    e.preventDefault()
+                    openNick(n.nick, 1)
+                  }}
+                >
+                  {n.title || n.work || n.nick || 'Untitled note'}
+                </a>
+              ) : (
+                <span className="writing-related-title">
+                  {n.title || n.work || 'Untitled note'}
+                </span>
+              )}
               <span className="writing-related-score">{Math.round(n.score * 100)}%</span>
               {n.nick ? (
                 <button
@@ -1714,7 +1740,10 @@ export default function Writing() {
       <section
         className={'writing-pane' + (activePane === pane ? ' writing-pane-active' : '')}
         onFocus={() => setActivePane(pane as 0 | 1)}
-        onClick={() => setActivePane(pane as 0 | 1)}
+        onClick={(e) => {
+          if (!isPlainLeftClick(e)) return
+          setActivePane(pane as 0 | 1)
+        }}
       >
         <header className="writing-pane-head">
           {top ? (
@@ -1754,14 +1783,18 @@ export default function Writing() {
               ) : readOnly ? <span className="writing-pane-meta">read-only</span> : null}
               <span className="writing-pane-actions">
                 {cursorNick[pane] ? (
-                  <button
-                    type="button"
+                  <a
                     className="writing-nick-open"
-                    onClick={() => openNick(cursorNick[pane]!, pane)}
+                    href={`/${cursorNick[pane]}`}
+                    onClick={(e) => {
+                      if (!isPlainLeftClick(e)) return
+                      e.preventDefault()
+                      openNick(cursorNick[pane]!, pane)
+                    }}
                     title="Open this note in the material pane"
                   >
                     Open {cursorNick[pane]}
-                  </button>
+                  </a>
                 ) : null}
                 {!isPile && !isRelated && !readOnly ? (
                   <>

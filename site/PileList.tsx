@@ -36,11 +36,12 @@ class PileList extends React.Component<any, any> {
           <div className="search-empty-state">No piles found.</div>
         ) : (this.props.limit ? this.state.piles.slice(0, this.props.limit) : this.state.piles).map((pile: any) => {
               return (
-                <Link to={`/pile/${pile._id}`} key={'pile-list-' + pile._id}>
-                  <div className="result-box">
+                <div className="result-box" key={'pile-list-' + pile._id}>
                     <div className="result-box header">
-                      <img src={pile_img} />
-                      <div><PileName name={pile.name} /></div>
+                      <Link to={`/pile/${pile._id}`} className="result-row-main">
+                        <img src={pile_img} />
+                        <span><PileName name={pile.name} /></span>
+                      </Link>
                       <PinButton
                         type="pile"
                         id={pile._id}
@@ -51,7 +52,7 @@ class PileList extends React.Component<any, any> {
                       />
                     </div>
                     {pile.note_count || pile.work_count ? (
-                      <div className="result-box content">
+                      <Link to={`/pile/${pile._id}`} tabIndex={-1} className="result-box content">
                         {pile.note_count ? (
                           <>
                             <img src={note_img} />
@@ -64,10 +65,9 @@ class PileList extends React.Component<any, any> {
                             {pile.work_count}
                           </>
                         ) : null}
-                      </div>
+                      </Link>
                     ) : null}
-                  </div>
-                </Link>
+                </div>
               )
             })}
       </div>

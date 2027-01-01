@@ -268,6 +268,7 @@ class App extends React.Component<any, any> {
               <TopLevelStandardButton
                 label="Home"
                 shortcut="h"
+                href="/"
                 onClick={() => this.props.navigate('/')}
               >
                 <img src={home_door} alt="" />

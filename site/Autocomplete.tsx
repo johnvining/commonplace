@@ -2,7 +2,7 @@ import React from 'react'
 import lightbulb from 'url:./icons/lightbulb.svg'
 import loader from 'url:./icons/loader.svg'
 import * as constants from './constants'
-import { yearsLabel, NO_AUTOFILL } from './utils'
+import { isPlainLeftClick, yearsLabel, NO_AUTOFILL } from './utils'
 import { isExactAuthorLabel, matchedSynonym, normalizeAuthorName } from './authorSynonyms'
 import { useKeyboardShortcuts, shortcuts } from './KeyboardContext'
 
@@ -100,7 +100,8 @@ class Autocomplete extends React.Component<any, any> {
     if (event.keyCode === constants.keyCodes.enter) {
       const activeElement = document.activeElement
       const isOption =
-        activeElement?.tagName === 'BUTTON' &&
+        (activeElement?.tagName === 'BUTTON' ||
+          activeElement?.tagName === 'A') &&
         activeElement?.classList?.contains('option')
       if (isOption) {
         ;(activeElement as HTMLElement).click()
@@ -140,7 +141,7 @@ class Autocomplete extends React.Component<any, any> {
   handleInputKeyDown = (event: any) => {
     if (event.keyCode === 9) {
       const container = this.containerRef.current
-      const firstOption = container?.querySelector('button.option') as HTMLElement | null
+      const firstOption = container?.querySelector('button.option, a.option') as HTMLElement | null
       if (firstOption) {
         event.preventDefault()
         event.stopPropagation()
@@ -171,7 +172,7 @@ class Autocomplete extends React.Component<any, any> {
     }
     const container = this.containerRef.current
     const options = Array.from(
-      container?.querySelectorAll('button.option') || []
+      container?.querySelectorAll('button.option, a.option') || []
     ) as HTMLElement[]
     if (!options.length) {
       return
@@ -400,25 +401,53 @@ class Autocomplete extends React.Component<any, any> {
             <ul className={this.style.ul}>
               {responses?.slice(0, MAX_VISIBLE_MATCHES).map((res: any) => {
                 const optionId = res?._id || res?.id
+                const label = (
+                  <>
+                    <span className="option-label">{res.name}</span>
+                    {matchedSynonym(res, this.state.currentTypedText ?? '') && (
+                      <span className="pill-input-years">
+                        also: {matchedSynonym(res, this.state.currentTypedText ?? '')}
+                      </span>
+                    )}
+                    {yearsLabel(res) && <span className="pill-input-years">{yearsLabel(res)}</span>}
+                  </>
+                )
+                // When picking an option navigates (the quick bar),
+                // the option is a plain anchor with a real href:
+                // Cmd/Ctrl/middle-click opens the record in a
+                // background tab, a plain click picks it here.
+                // Pickers that set a value keep the button.
+                const href = this.props.optionHref?.(res)
                 return (
                   <li key={optionId} className={this.style.li}>
-                    <button
-                      id={optionId}
-                      data-id={optionId}
-                      name={res.name}
-                      data-name={res.name}
-                      className={this.style.option}
-                      onClick={this.handleOptionSelect.bind(this)}
-                      onKeyDown={this.handleOptionKeyDown}
-                    >
-                      <span className="option-label">{res.name}</span>
-                      {matchedSynonym(res, this.state.currentTypedText ?? '') && (
-                        <span className="pill-input-years">
-                          also: {matchedSynonym(res, this.state.currentTypedText ?? '')}
-                        </span>
-                      )}
-                      {yearsLabel(res) && <span className="pill-input-years">{yearsLabel(res)}</span>}
-                    </button>
+                    {href ? (
+                      <a
+                        id={optionId}
+                        data-id={optionId}
+                        data-name={res.name}
+                        className={this.style.option}
+                        href={href}
+                        onClick={(event: any) => {
+                          if (!isPlainLeftClick(event)) return
+                          this.handleOptionSelect(event)
+                        }}
+                        onKeyDown={this.handleOptionKeyDown}
+                      >
+                        {label}
+                      </a>
+                    ) : (
+                      <button
+                        id={optionId}
+                        data-id={optionId}
+                        name={res.name}
+                        data-name={res.name}
+                        className={this.style.option}
+                        onClick={this.handleOptionSelect.bind(this)}
+                        onKeyDown={this.handleOptionKeyDown}
+                      >
+                        {label}
+                      </button>
+                    )}
                   </li>
                 )
               })}

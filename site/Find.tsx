@@ -55,64 +55,64 @@ function UnifiedResult({ entry, query }: any) {
 
   if (type === 'work') {
     return (
-      <Link to={`/work/${item._id}`}>
-        <div className={'result-box' + wornClass(item.openCount)} title={wornTitle(item.openCount)}>
-          <div className="result-box header">
+      <div className={'result-box' + wornClass(item.openCount)} title={wornTitle(item.openCount)}>
+        <div className="result-box header">
+          <Link to={`/work/${item._id}`} className="result-row-main">
             <img src={work_img} />
             <span className="truncate">
               {item.authors?.length ? <>{highlight(joinAuthorNames(item.authors), query)},&nbsp;</> : null}
               <em>{highlight(item.name, query)}</em>
               {item.year ? <span className="date">&nbsp;{formatYear(item.year)}</span> : null}
             </span>
-            <PinButton type="work" id={item._id} label={item.name} href={`/work/${item._id}`} compact={true} className="pin-button-inline" />
-          </div>
+          </Link>
+          <PinButton type="work" id={item._id} label={item.name} href={`/work/${item._id}`} compact={true} className="pin-button-inline" />
         </div>
-      </Link>
+      </div>
     )
   }
 
   if (type === 'auth') {
     return (
-      <Link to={`/auth/${item._id}`}>
-        <div className="result-box">
-          <div className="result-box header">
+      <div className="result-box">
+        <div className="result-box header">
+          <Link to={`/auth/${item._id}`} className="result-row-main">
             <img src={author_img} />
             <span className="truncate">{highlight(item.name, query)}</span>
-            <PinButton type="auth" id={item._id} label={item.name} href={`/auth/${item._id}`} compact={true} className="pin-button-inline" />
-          </div>
-          {item.synonyms?.length ? (
-            <div className="result-box content">Also: {item.synonyms.join('; ')}</div>
-          ) : null}
+          </Link>
+          <PinButton type="auth" id={item._id} label={item.name} href={`/auth/${item._id}`} compact={true} className="pin-button-inline" />
         </div>
-      </Link>
+        {item.synonyms?.length ? (
+          <Link to={`/auth/${item._id}`} tabIndex={-1} className="result-box content">Also: {item.synonyms.join('; ')}</Link>
+        ) : null}
+      </div>
     )
   }
 
   if (type === 'idea') {
     return (
-      <Link to={`/idea/${item._id}`}>
-        <div className="result-box">
-          <div className="result-box header">
+      <div className="result-box">
+        <div className="result-box header">
+          <Link to={`/idea/${item._id}`} className="result-row-main">
             <img src={idea_img} />
             <span className="truncate">{highlight(item.name, query)}</span>
-            <PinButton type="idea" id={item._id} label={item.name} href={`/idea/${item._id}`} compact={true} className="pin-button-inline" />
-          </div>
+          </Link>
+          <PinButton type="idea" id={item._id} label={item.name} href={`/idea/${item._id}`} compact={true} className="pin-button-inline" />
         </div>
-      </Link>
+      </div>
     )
   }
 
   if (type === 'pile') {
     return (
-      <Link to={`/pile/${item._id}`}>
-        <div className="result-box">
-          <div className="result-box header">
+      <div className="result-box">
+        <div className="result-box header">
+          <Link to={`/pile/${item._id}`} className="result-row-main">
             <img src={pile_img} />
             <span className="truncate">{highlight(item.name, query)}</span>
-            <PinButton type="pile" id={item._id} label={item.name} href={`/pile/${item._id}`} compact={true} className="pin-button-inline" />
-          </div>
+          </Link>
+          <PinButton type="pile" id={item._id} label={item.name} href={`/pile/${item._id}`} compact={true} className="pin-button-inline" />
         </div>
-      </Link>
+      </div>
     )
   }
 
@@ -302,6 +302,7 @@ function Find(props: any) {
               <TopLevelStandardButton
                 name="Tag notes in these results"
                 shortcut="v"
+                href={'/find/' + encodeURIComponent(search) + '/notes'}
                 onClick={() => navigate('/find/' + encodeURIComponent(search) + '/notes')}
               />
             </TopLevelStandardButtonContainer>

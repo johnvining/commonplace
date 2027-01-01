@@ -37,15 +37,12 @@ class AuthorList extends React.Component<any, any> {
           <div>
             {(this.props.limit ? this.state.authors.slice(0, this.props.limit) : this.state.authors).map((author: any) => {
               return (
-                <Link
-                  to={`/auth/${author._id}`}
-                  key={'author-list-' + author._id}
-                >
-                  <div className="result-box">
+                <div className="result-box" key={'author-list-' + author._id}>
                     <div className="result-box header">
-                      <img src={author_img} />
-
-                      {author.name}
+                      <Link to={`/auth/${author._id}`} className="result-row-main">
+                        <img src={author_img} />
+                        {author.name}
+                      </Link>
                       <PinButton
                         type="auth"
                         id={author._id}
@@ -57,12 +54,12 @@ class AuthorList extends React.Component<any, any> {
                     </div>
 
                     {author.synonyms?.length ? (
-                      <div className="result-box content">
+                      <Link to={`/auth/${author._id}`} tabIndex={-1} className="result-box content">
                         Also: {author.synonyms.join('; ')}
-                      </div>
+                      </Link>
                     ) : null}
                     {author.note_count || author.note_count ? (
-                      <div className="result-box content">
+                      <Link to={`/auth/${author._id}`} tabIndex={-1} className="result-box content">
                         {author.note_count ? (
                           <>
                             <img src={note_img} />
@@ -75,10 +72,9 @@ class AuthorList extends React.Component<any, any> {
                             {author.work_count}
                           </>
                         ) : null}
-                      </div>
+                      </Link>
                     ) : null}
-                  </div>
-                </Link>
+                </div>
               )
             })}
           </div>

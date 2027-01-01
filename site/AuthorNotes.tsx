@@ -51,6 +51,7 @@ function AuthorNotes(props: any) {
         <TopLevelStandardButton
           name="Back to Author"
           shortcut="b"
+          href={`/auth/${id}`}
           onClick={() => navigate(`/auth/${id}`)}
         />
       </TopLevelStandardButtonContainer>

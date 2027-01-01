@@ -502,6 +502,9 @@ function SearchBar(props: any) {
           className="search-bar"
           defaultValue={typedText || ''}
           onSelect={handleUpdate}
+          optionHref={(item: any) =>
+            entityDestinationForModifier(modifier, item._id || item.id)
+          }
           getSuggestions={getSuggestions}
           handleNewSelect={handleCreate}
           onEnter={(text: string) => void openOrSearchEntity(modifier, text)}

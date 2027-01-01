@@ -11,6 +11,7 @@ import './edition.css'
 import editionFavicon from 'url:./favicon-edition.svg'
 import editionFaviconDark from 'url:./favicon-edition-dark.svg'
 import { useSurfaceFavicon } from './favicon'
+import { isPlainLeftClick } from './utils'
 
 // edition: the weekday newspaper (publish days default Mon-Fri,
 // skipping US federal holidays). Front page + sections, frozen
@@ -22,6 +23,13 @@ import { useSurfaceFavicon } from './favicon'
 // does not change during the day. There is no edition reader:
 // reading happens in Read Later (/article/:id), and Back returns
 // here with scroll and selection restored.
+
+// Section jump targets are real hash anchors, so Cmd/Ctrl/middle-
+// click on a section name opens the edition at that section in a
+// background tab; a plain click jumps in place (jumpToSection).
+export function editionSectionSlug(section: string): string {
+  return 'section-' + section.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+}
 
 // Counts agree in number, everywhere (design-system copy rule).
 function plural(n: number, one: string, many: string): string {
@@ -397,12 +405,20 @@ function StoryActions({
   // is filled + tooltip words; no state text in the row.
   return (
     <div className="edition-actions">
-      <button
-        disabled={!!busy}
+      <a
+        href={`/edition/story/${story._id}`}
         aria-label="Read in Read Later"
         title="Read in Read Later (Enter)"
-        onClick={() =>
-          act('read', async () => {
+        aria-disabled={!!busy || undefined}
+        onClick={(e) => {
+          // Plain click reads here (save + open in Read Later, Back
+          // returns to this edition). A modified click opens the
+          // reader route in a background tab, which saves and opens
+          // the article there; this page is left untouched.
+          if (!isPlainLeftClick(e)) return
+          e.preventDefault()
+          if (busy) return
+          void act('read', async () => {
             const now = new Date().toISOString()
             if (
               await openInReadLater(story, navigate, location.pathname)
@@ -410,10 +426,10 @@ function StoryActions({
               onChange({ readLaterAt: now, handled: true })
             }
           })
-        }
+        }}
       >
         <ActionIcon paths={ICONS.read} />
-      </button>
+      </a>
       <button
         disabled={!!busy}
         aria-label={
@@ -713,7 +729,15 @@ function StoryBlock({
         (selected ? ' selected' : '') +
         (story.dismissedAt ? ' dismissed' : story.readAt ? ' read' : '')
       }
-      onClick={onSelect}
+      onClick={(e) => {
+        // Row selection is plain-click only: a Cmd/Ctrl/middle-
+        // click on the title (or any link/control in the story)
+        // opens a background tab and must not move the selection
+        // or otherwise touch this page.
+        if (!isPlainLeftClick(e)) return
+        if ((e.target as Element).closest('a, button, input, textarea, select, label')) return
+        onSelect()
+      }}
       data-story-id={story._id}
     >
       {(() => {
@@ -1014,6 +1038,23 @@ export default function Edition({
     requestAnimationFrame(() => requestAnimationFrame(restore))
   }, [payload, allStories, location.pathname])
 
+  // A section hash (Cmd/Ctrl/middle-click on a section name opened
+  // this tab at #section-…): scroll there once the edition has
+  // rendered; the browser's own hash jump fires before the fetch
+  // lands, when the section does not exist yet.
+  const hashScrolledRef = useRef(false)
+  useEffect(() => {
+    if (hashScrolledRef.current || !payload?.edition) return
+    const hash = window.location.hash.slice(1)
+    if (!hash.startsWith('section-')) return
+    hashScrolledRef.current = true
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() =>
+        document.getElementById(hash)?.scrollIntoView({ block: 'start' })
+      )
+    )
+  }, [payload])
+
   const patchStory = useCallback(
     (id: string, patch: Partial<EditionStory>) => {
       setLoaded((cur) => {
@@ -1294,13 +1335,18 @@ export default function Edition({
       />
       <nav className="edition-sections" aria-label="Sections">
         {visibleSections.map((section, i) => (
-          <button
+          <a
             key={section.section}
+            href={`#${editionSectionSlug(section.section)}`}
             title={`${section.section} (${i + 1})`}
-            onClick={() => jumpToSection(i)}
+            onClick={(e) => {
+              if (!isPlainLeftClick(e)) return
+              e.preventDefault()
+              jumpToSection(i)
+            }}
           >
             {section.section}
-          </button>
+          </a>
         ))}
         <button
           type="button"
@@ -1403,6 +1449,7 @@ export default function Edition({
         <section
           className="edition-section"
           key={section.section}
+          id={editionSectionSlug(section.section)}
           data-section={section.section}
         >
           <h2>{section.section}</h2>

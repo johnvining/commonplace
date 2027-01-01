@@ -12,6 +12,7 @@ import readLaterFavicon from 'url:./favicon-read-later.svg'
 import readLaterFaviconDark from 'url:./favicon-read-later-dark.svg'
 import { useSurfaceFavicon } from './favicon'
 import { isEditingFocus, publishIfChanged, useSilentPoll } from './silentRefresh'
+import { isPlainLeftClick } from './utils'
 import { articleAudioView, audioIsPreparing } from './articleAudioStatus'
 import {
   audioDurationLabel,
@@ -156,13 +157,31 @@ function ArticleAudioControl({
 // The read-later queue: save a URL, read it here later, archive when done.
 function Articles(props: any) {
   useSurfaceFavicon(readLaterFavicon, readLaterFaviconDark)
-  const [tab, setTab] = useState<Tab>('unread')
+  const [searchParams, setSearchParams] = useSearchParams()
+  // The tab lives in the URL (?tab=listen), so each tab is a plain
+  // anchor with a real href: Cmd/Ctrl/middle-click opens that queue
+  // in a background tab, a plain click switches in place.
+  const tabParam = searchParams.get('tab')
+  const tab: Tab = TABS.some((t) => t.key === tabParam) ? (tabParam as Tab) : 'unread'
+  const setTab = useCallback(
+    (next: Tab) => {
+      setSearchParams(
+        (prev) => {
+          const params = new URLSearchParams(prev)
+          if (next === 'unread') params.delete('tab')
+          else params.set('tab', next)
+          return params
+        },
+        { replace: true }
+      )
+    },
+    [setSearchParams]
+  )
   const [articles, setArticles] = useState<Article[]>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
   const [url, setUrl] = useState('')
   const [saving, setSaving] = useState(false)
-  const [searchParams, setSearchParams] = useSearchParams()
   const bookmarkletRef = useRef<HTMLAnchorElement | null>(null)
   const saveBookmarkletRef = useRef<HTMLAnchorElement | null>(null)
   const autoSavedRef = useRef<string | null>(null)
@@ -640,15 +659,20 @@ function Articles(props: any) {
 
       <div className="articles-tabs" role="tablist" aria-label="Queue">
         {TABS.map(({ key, label }) => (
-          <button
+          <a
             key={key}
             role="tab"
             aria-selected={tab === key}
             className={'articles-tab' + (tab === key ? ' selected' : '')}
-            onClick={() => setTab(key)}
+            href={key === 'unread' ? '/articles' : `/articles?tab=${key}`}
+            onClick={(event) => {
+              if (!isPlainLeftClick(event)) return
+              event.preventDefault()
+              setTab(key)
+            }}
           >
             {label}
-          </button>
+          </a>
         ))}
       </div>
 
@@ -741,6 +765,7 @@ function Articles(props: any) {
                     ref={saveBookmarkletRef}
                     href="/articles"
                     onClick={event => {
+                      if (!isPlainLeftClick(event)) return
                       event.preventDefault()
                       showToast({
                         kind: 'info',
@@ -786,6 +811,7 @@ function Articles(props: any) {
                 ref={bookmarkletRef}
                 href="/articles"
                 onClick={event => {
+                  if (!isPlainLeftClick(event)) return
                   event.preventDefault()
                   showToast({
                     kind: 'info',
@@ -810,10 +836,14 @@ function Articles(props: any) {
 
       {tab === 'unread' && !loading && !loadError ? (
         <div className="articles-listen-banner">
-          <button
-            type="button"
+          <a
             className="articles-listen-banner-main"
-            onClick={() => setTab('listen')}
+            href="/articles?tab=listen"
+            onClick={(event) => {
+              if (!isPlainLeftClick(event)) return
+              event.preventDefault()
+              setTab('listen')
+            }}
             aria-label="Open listen playlist"
           >
             <span className="articles-listen-banner-icon"><MusicListIcon /></span>
@@ -831,7 +861,7 @@ function Articles(props: any) {
                       }`}
               </span>
             </span>
-          </button>
+          </a>
           <button
             type="button"
             className="articles-listen-banner-play"
@@ -1073,14 +1103,18 @@ function Articles(props: any) {
               ) : null}
             </span>
             {tab !== 'listen' ? (
-              <button
-                type="button"
+              <a
                 className="articles-playlist-float-btn"
-                onClick={() => setTab('listen')}
+                href="/articles?tab=listen"
+                onClick={(event) => {
+                  if (!isPlainLeftClick(event)) return
+                  event.preventDefault()
+                  setTab('listen')
+                }}
                 aria-label="Open playlist"
               >
                 ☰
-              </button>
+              </a>
             ) : null}
             <button
               type="button"

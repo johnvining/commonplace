@@ -238,6 +238,7 @@ function Idea(props: any) {
                 <TopLevelStandardButton
                   name="Narrow"
                   shortcut="f"
+                  href={'/filter?ideas=' + id}
                   onClick={() => navigate('/filter?ideas=' + id)}
                 />
                 <TopLevelStandardButton name="Delete" shortcut="#" onClick={deleteIdea} />

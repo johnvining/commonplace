@@ -5,6 +5,7 @@ import * as db from './Database'
 import { getPinnedItems, syncPinned, unpinItem } from './pinned'
 import starSmall from 'url:./icons/star-small.svg'
 import { publishIfChanged, useSilentPoll } from './silentRefresh'
+import { isPlainLeftClick } from './utils'
 
 const RECENT_LIMIT = 15
 const SIDEBAR_CACHE_KEY = 'sidebar_cache'
@@ -155,7 +156,10 @@ function Sidebar({ open = false, onClose }: { open?: boolean; onClose?: () => vo
     <aside
       className={'sidebar' + (open ? ' open' : '')}
       onClick={(e) => {
-        if (onClose && (e.target as Element).closest('a')) onClose()
+        // Only a plain click follows the link here and closes the
+        // panel; a Cmd/Ctrl/middle-click opens a background tab
+        // and leaves this page (and panel) as it is.
+        if (onClose && isPlainLeftClick(e) && (e.target as Element).closest('a')) onClose()
       }}
     >
       {pendingTasks > 0 ? (
@@ -189,7 +193,7 @@ function Sidebar({ open = false, onClose }: { open?: boolean; onClose?: () => vo
                 title={item.pending ? 'Not synced yet' : undefined}
               >
                 <Link
-                  to={item.href ?? '#'}
+                  to={item.href ?? (item.type === 'time' ? '/time' : `/${item.type}/${item.id}`)}
                   className="sidebar-link sidebar-link-compact"
                 >
                   <span className="sidebar-item">{pinLabel(item)}</span>

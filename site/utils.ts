@@ -118,3 +118,16 @@ export function retiredNickMessage(key: string, data: { name?: string | null; re
 }
 
 
+
+// Only a plain left click may be handled in-page. Modified
+// clicks (Cmd/Ctrl/Shift/Alt, middle button) belong to the
+// browser: every link is a plain anchor with a real href, so
+// Cmd/Ctrl/middle-click opens it in a background tab, and no
+// handler intercepts a modified click. Row handlers pass link
+// and modified clicks through by checking this first.
+export function isPlainLeftClick(e: {
+  button: number; metaKey: boolean; ctrlKey: boolean
+  shiftKey: boolean; altKey: boolean
+}): boolean {
+  return e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey
+}

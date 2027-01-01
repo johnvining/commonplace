@@ -40,10 +40,14 @@ import {
 const lineDeco = (cls: string) => Decoration.line({ class: cls })
 const markDeco = (cls: string) => Decoration.mark({ class: cls })
 const hideDeco = Decoration.replace({})
+// A nick is a plain anchor with a real href, revealed or pill:
+// Cmd/Ctrl/middle-click opens the record in a background tab; a
+// plain click opens it in the material pane (mouseup handler).
 const nickMarkDeco = (nick: string) =>
   Decoration.mark({
+    tagName: 'a',
     class: 'md-nick',
-    attributes: { 'data-nick': nick, title: `Open ${nick}` },
+    attributes: { 'data-nick': nick, href: `/${nick}`, title: `Open ${nick}` },
   })
 
 class SpanWidget extends WidgetType {
@@ -66,12 +70,14 @@ class SpanWidget extends WidgetType {
     )
   }
   toDOM() {
-    const el = document.createElement('span')
+    const el = document.createElement(this.nick ? 'a' : 'span') as HTMLElement
     el.className = this.cls
     el.textContent = this.text
     if (this.nick) {
       el.dataset.nick = this.nick
       el.title = `Open ${this.nick}`
+      ;(el as HTMLAnchorElement).href = `/${this.nick}`
+      ;(el as HTMLAnchorElement).draggable = false
     }
     if (this.footnote) {
       el.dataset.footnote = this.footnote.label
@@ -236,7 +242,7 @@ function buildDecorations(
         if (show) add(start, end, 'md-marker')
         else hide(start, end)
       }
-      const addNick = (start: number, end: number, nick: string) => {
+      const addNick = (start: number, end: number, nick: string, anchor = true) => {
         if (end <= start) return
         if (revealed(line.from + start, line.from + end)) {
           // Cursor in: raw form shows, backticks/colon faint,
@@ -247,7 +253,7 @@ function buildDecorations(
           builder.add(
             line.from + start + nickAt,
             line.from + start + nickAt + nick.length,
-            nickMarkDeco(nick)
+            anchor ? nickMarkDeco(nick) : markDeco('md-nick')
           )
           marker(start + nickAt + nick.length, end, true)
         } else {
@@ -255,7 +261,9 @@ function buildDecorations(
           builder.add(
             line.from + start,
             line.from + end,
-            Decoration.replace({ widget: new SpanWidget('md-nick-pill', nick, nick) })
+            Decoration.replace({
+              widget: new SpanWidget('md-nick-pill', nick, anchor ? nick : undefined),
+            })
           )
         }
       }
@@ -449,12 +457,12 @@ function buildDecorations(
         // Spans disliked-phrase highlighting must not touch:
         // code, images, footnote refs, link URLs, nicks.
         const consumed: [number, number][] = []
-        const scanInline = (segFrom: number, segTo: number): void => {
+        const scanInline = (segFrom: number, segTo: number, inLink = false): void => {
           const segment = text.slice(segFrom, segTo)
           const re = new RegExp(INLINE.source, 'g')
           let m: RegExpExecArray | null
           while ((m = re.exec(segment))) {
-          const [whole, imgAlt, imgSrcAngle, imgSrcRaw, code, footnoteLabel, linkText, , bold, italic, strike, markerWord, startHere, nick] = m
+          const [whole, imgAlt, imgSrcAngle, imgSrcRaw, code, footnoteLabel, linkText, linkDest, bold, italic, strike, markerWord, startHere, nick] = m
           const at = segFrom + m.index
           const imgSrc = imgSrcAngle ?? imgSrcRaw
           if (imgSrc !== undefined || footnoteLabel !== undefined || code || nick || startHere)
@@ -532,34 +540,55 @@ function buildDecorations(
                 })
               )
             }
-          } else if (codeNick) addNick(at, at + whole.length, codeNick[1])
+          } else if (codeNick) addNick(at, at + whole.length, codeNick[1], !inLink)
           else if (code) {
             marker(at, at + 1, tokenRevealed)
             add(at + 1, at + whole.length - 1, 'md-code')
             marker(at + whole.length - 1, at + whole.length, tokenRevealed)
           } else if (linkText !== undefined) {
             marker(at, at + 1, tokenRevealed)
-            add(at + 1, at + 1 + linkText.length, 'md-link')
+            // Link text is a plain anchor with the real href, so
+            // Cmd/Ctrl/middle-click opens it in a background tab;
+            // a plain click just places the cursor (click handler
+            // below prevents navigation). Unsafe destinations
+            // (javascript: and friends) stay plain styled text.
+            const dest = (linkDest || '').trim()
+            const href = dest.startsWith('<')
+              ? dest.slice(1, dest.indexOf('>'))
+              : dest.split(/\s+/)[0]
+            if (!inLink && /^(https?:|mailto:|\/|#)/i.test(href)) {
+              builder.add(
+                line.from + at + 1,
+                line.from + at + 1 + linkText.length,
+                Decoration.mark({
+                  tagName: 'a',
+                  class: 'md-link',
+                  attributes: { href, title: href },
+                })
+              )
+            } else {
+              add(at + 1, at + 1 + linkText.length, 'md-link')
+            }
             marker(at + 1 + linkText.length, at + whole.length, tokenRevealed)
-            scanInline(at + 1, at + 1 + linkText.length)
+            scanInline(at + 1, at + 1 + linkText.length, true)
           } else if (bold) {
             marker(at, at + 2, tokenRevealed)
             add(at + 2, at + whole.length - 2, 'md-bold')
             marker(at + whole.length - 2, at + whole.length, tokenRevealed)
-            scanInline(at + 2, at + whole.length - 2)
+            scanInline(at + 2, at + whole.length - 2, inLink)
           } else if (italic) {
             marker(at, at + 1, tokenRevealed)
             add(at + 1, at + whole.length - 1, 'md-italic')
             marker(at + whole.length - 1, at + whole.length, tokenRevealed)
-            scanInline(at + 1, at + whole.length - 1)
+            scanInline(at + 1, at + whole.length - 1, inLink)
           } else if (strike) {
             marker(at, at + 2, tokenRevealed)
             add(at + 2, at + whole.length - 2, 'md-strike')
             marker(at + whole.length - 2, at + whole.length, tokenRevealed)
-            scanInline(at + 2, at + whole.length - 2)
+            scanInline(at + 2, at + whole.length - 2, inLink)
           } else if (markerWord) add(at, at + whole.length, `md-${markerWord.toLowerCase()}`)
           else if (startHere) add(at, at + whole.length, 'md-start-here')
-          else if (nick) addNick(at, at + whole.length, nick)
+          else if (nick) addNick(at, at + whole.length, nick, !inLink)
           }
         }
         if (!hideInline) scanInline(0, text.length)
@@ -989,11 +1018,39 @@ export default function LiveEditor(props: LiveEditorProps) {
               const nick =
                 nickPending && stayed(nickPending) ? nickPending.nick : null
               if (nick && v.state.selection.main.empty) {
-                if (event.metaKey || event.ctrlKey) {
-                  window.open(`/${nick}`, '_blank')
-                } else {
-                  propsRef.current.onNickClick(nick)
+                // Modified clicks belong to the anchor: Cmd/Ctrl/
+                // middle-click opens /nick in a background tab.
+                // Only a plain click opens the material pane.
+                if (
+                  event.button !== 0 ||
+                  event.metaKey ||
+                  event.ctrlKey ||
+                  event.shiftKey ||
+                  event.altKey
+                ) {
+                  return false
                 }
+                propsRef.current.onNickClick(nick)
+                return true
+              }
+              return false
+            },
+            // The nick anchor's default navigation is for modified
+            // clicks only; a plain click already opened the pane
+            // on mouseup.
+            click: (event) => {
+              const el = (event.target as HTMLElement).closest?.(
+                'a.md-nick-pill, a.md-nick, a.md-link'
+              )
+              if (!el) return false
+              if (
+                event.button === 0 &&
+                !event.metaKey &&
+                !event.ctrlKey &&
+                !event.shiftKey &&
+                !event.altKey
+              ) {
+                event.preventDefault()
                 return true
               }
               return false

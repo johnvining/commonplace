@@ -145,7 +145,7 @@
   padding: var(--space-sm) 0;
   border-bottom: 1px solid var(--hairline);
 }
-.edition-sections button {
+.edition-sections button, .edition-sections a {
   font: inherit;
   font-size: var(--text-sm);
   color: var(--muted);
@@ -160,7 +160,7 @@
   flex: none;
   cursor: pointer;
 }
-.edition-sections button:hover { background: var(--hover); color: var(--ink); }
+.edition-sections button:hover, .edition-sections a:hover { background: var(--hover); color: var(--ink); }
 .edition-sections .edition-read-toggle { margin-left: auto; }
 .edition-section {
   margin-top: var(--space-xxl);
@@ -686,7 +686,7 @@
   .edition-actions a,
   .edition-actions button,
   .edition-brand nav a, .edition-brand nav button,
-  .edition-sections button,
+  .edition-sections button, .edition-sections a,
   .edition-button {
     min-height: 44px;
     display: inline-flex;

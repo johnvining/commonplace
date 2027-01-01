@@ -1,11 +1,11 @@
-import { useNavigate } from 'react-router'
+import { Link } from 'react-router'
 import PileName, { splitPileName } from './PileName'
 
 // A record's piles as tags that link to each pile. "Prefix: Name" piles
 // show the prefix as a key (see PileName). Editing piles is PilesPillList's
-// job.
+// job. The tags are plain anchors with real hrefs, so Cmd/Ctrl/middle-
+// click opens the pile (or the queue) in a background tab.
 function PileListForItem(props: { piles?: any[]; allowTabbing?: boolean }) {
-  const navigate = useNavigate()
   const names = (props.piles ?? []).map((pile: any) => pile.name)
   const readingStatus = names.includes('Read Later')
     ? 'Unread'
@@ -15,25 +15,25 @@ function PileListForItem(props: { piles?: any[]; allowTabbing?: boolean }) {
   return (
     <>
       {readingStatus ? (
-        <button
+        <Link
           className="pile label reading-status"
-          onClick={() => navigate('/articles')}
+          to="/articles"
           tabIndex={!props.allowTabbing ? -1 : undefined}
         >
           {readingStatus}
-        </button>
+        </Link>
       ) : null}
       {props.piles?.map((pile: any) => {
         const keyed = !!splitPileName(pile.name).pre
         return (
-          <button
+          <Link
             key={'/pile/' + pile._id}
             className={'pile label' + (keyed ? ' keyed' : '')}
-            onClick={() => navigate('/pile/' + pile._id)}
+            to={'/pile/' + pile._id}
             tabIndex={!props.allowTabbing ? -1 : undefined}
           >
             <PileName name={pile.name} />
-          </button>
+          </Link>
         )
       })}
     </>

@@ -306,6 +306,7 @@ function Pile(props: any) {
                   <TopLevelStandardButton
                     name="View notes"
                     shortcut="v"
+                    href={'/pile/' + id + '/notes'}
                     onClick={() => {
                       navigate('/pile/' + id + '/notes')
                     }}
@@ -314,6 +315,7 @@ function Pile(props: any) {
                   <TopLevelStandardButton
                     name="View all"
                     shortcut="v"
+                    href={'/pile/' + id}
                     onClick={() => {
                       navigate('/pile/' + id)
                     }}
@@ -323,10 +325,12 @@ function Pile(props: any) {
                 <TopLevelStandardButton
                   name="Narrow"
                   shortcut="f"
+                  href={'/filter?piles=' + id}
                   onClick={() => navigate('/filter?piles=' + id)}
                 />
                 <TopLevelStandardButton
                   name="Timeline"
+                  href={'/timeline?pile=' + id}
                   onClick={() => navigate('/timeline?pile=' + id)}
                 />
                 <TopLevelStandardButton

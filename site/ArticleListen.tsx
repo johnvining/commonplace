@@ -4,6 +4,7 @@ import type { ArticleTts, ArticleTtsWord } from './Database'
 import ListenMiniPlayer, { LISTEN_SPEEDS } from './ListenMiniPlayer'
 import { listenMarkAnchor } from './listenMark'
 import type { ListenMarkAnchor } from './listenMark'
+import { isPlainLeftClick } from './utils'
 
 // Listen to a saved article: server-rendered TTS audio (ElevenLabs,
 // cached on the server; mock placeholder tones until a key is set —
@@ -745,6 +746,12 @@ export default function ArticleListen({
     const root = bodyRef.current
     if (!root || !playable) return
     const onClick = (event: MouseEvent) => {
+      // Plain clicks on words seek. A modified click belongs to
+      // the browser (a link in the article opens in a background
+      // tab), and a plain click on a link follows the link —
+      // neither seeks or starts playback here.
+      if (!isPlainLeftClick(event)) return
+      if ((event.target as Element).closest?.('a, button')) return
       const selection = window.getSelection()
       if (selection && !selection.isCollapsed) return
       if ((event.target as Element).closest?.('mark[data-highlight-id]')) return
