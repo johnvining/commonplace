@@ -2395,6 +2395,9 @@ struct NoteGridRow: View {
 /// no images, 2 with), tag line, plain citation footer.
 struct NoteTileView: View {
     let note: Note
+    #if os(macOS)
+    @Environment(\.openWindow) private var openWindow
+    #endif
     var selected: Bool = false
     var onToggle: () -> Void = {}
     var onShiftToggle: () -> Void = {}
@@ -2454,6 +2457,18 @@ struct NoteTileView: View {
         .clipShape(RoundedRectangle(cornerRadius: DS.Radius.tag))
         .contentShape(Rectangle())
         .onTapGesture { onOpen() }
+        #if os(macOS)
+        // Cmd-click opens the note in a new window in the
+        // background (#662): no selection change, no load.
+        .gesture(
+            TapGesture().modifiers(.command).onEnded {
+                if LinkActivation.resolve(command: true) == .background,
+                   let id = note._id {
+                    openWindow(value: id)
+                }
+            }
+        )
+        #endif
     }
 }
 
