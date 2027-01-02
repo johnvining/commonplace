@@ -53,6 +53,13 @@ struct WritingMacApp: App {
     @StateObject private var store = WritingStore()
 
     var body: some Scene {
+        // A piece window (#662): opened by Cmd-click, its
+        // own store selected to that piece, the source
+        // window untouched.
+        WindowGroup("writing", for: String.self) { $pieceId in
+            WritingPieceWindow(pieceId: pieceId)
+                .frame(minWidth: 920, minHeight: 560)
+        }
         WindowGroup("writing") {
             WritingRootView()
                 .environmentObject(store)
@@ -622,6 +629,21 @@ extension WritingStore {
 
 // MARK: - Root
 
+/// A Writing window opened at one piece by Cmd-click.
+struct WritingPieceWindow: View {
+    var pieceId: String?
+    @StateObject private var store = WritingStore()
+
+    var body: some View {
+        WritingRootView()
+            .environmentObject(store)
+            .task {
+                await store.start()
+                if let pieceId { store.selectPiece(pieceId) }
+            }
+    }
+}
+
 struct WritingRootView: View {
     @EnvironmentObject var store: WritingStore
     @State private var showingLogin = false
@@ -832,6 +854,7 @@ struct WritingButtonStyle: ButtonStyle {
 
 struct WritingSidebar: View {
     @EnvironmentObject var store: WritingStore
+    @Environment(\.openWindow) private var openWindow
     @State private var renameTarget: WritingFile?
     @State private var renameText = ""
     @State private var newScrapName = ""
@@ -859,6 +882,13 @@ struct WritingSidebar: View {
                     }
                     .buttonStyle(.plain)
                     .listRowBackground(p.id == piece?.id ? WDS.accentSoft : Color.clear)
+                    // Cmd-click opens the piece in a new
+                    // window (#662); selection unchanged.
+                    .gesture(TapGesture().modifiers(.command).onEnded {
+                        if LinkActivation.resolve(command: true) == .background {
+                            openWindow(value: p.id)
+                        }
+                    })
                 }
                 Button("+ New piece") { store.createPiece() }
                     .buttonStyle(.plain)
