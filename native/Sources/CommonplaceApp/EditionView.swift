@@ -15,6 +15,9 @@ import CommonplaceKit
 /// silent poll, publishing on change.
 struct EditionView: View {
     @EnvironmentObject var state: AppState
+    #if os(macOS)
+    @Environment(\.openWindow) private var openWindow
+    #endif
     @EnvironmentObject var router: AppRouter
     @Environment(\.isKeyboardScopeActive) private var isActiveSection
     @Environment(\.openURL) private var openURL
@@ -506,6 +509,15 @@ struct EditionView: View {
         .opacity(story.dismissedAt != nil ? 0.55 : 1)
         .contentShape(Rectangle())
         .onTapGesture { selectedId = story._id }
+        #if os(macOS)
+        // Cmd-click opens the story in a new window (#662)
+        // without changing the edition selection.
+        .gesture(TapGesture().modifiers(.command).onEnded {
+            if LinkActivation.resolve(command: true) == .background {
+                openWindow(value: story._id)
+            }
+        })
+        #endif
     }
 
     // MARK: Actions (web StoryActions: patch after the server
