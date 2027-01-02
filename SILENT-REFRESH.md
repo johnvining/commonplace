@@ -33,6 +33,15 @@ fallback.
   the works list above it). A failed fetch settles as its empty
   section, so the page never waits forever. Silent polls after
   that first paint publish only on change, as above.
+- No poll loader mutates (#667): a silent-refresh loader makes no
+  mutating Database call except the allowlist in
+  `site/test/silentRefreshGuard.test.tsx` (the sidebar pin-outbox
+  sync, and the note loader's once-per-visit counted open behind
+  its per-visit guard). The guard walks every poll loader and
+  fails on any other mutating call, so an open count or write can
+  never be re-wired into a poll path unnoticed. The server caps
+  counted opens at one per record per America/Chicago day
+  (`server/test/openedGuard.test.js`).
 
 ## Coverage
 
